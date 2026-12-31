@@ -49,6 +49,7 @@ struct Stage {
     view: ViewState,
     /// What it has in the world.
     character: Character,
+    you: EntityId,
     hands: RefCell<Hands>,
     /// In seconds, for the hands.
     now: f64,
@@ -92,6 +93,7 @@ impl Stage {
             window: uvec2(1280, 720),
             steady: RefCell::default(),
             character: Character::new(class.clone(), def, || 1),
+            you: EntityId(1),
             hands: RefCell::default(),
             now: 0.0,
             bundle,
@@ -125,6 +127,7 @@ impl Stage {
             WorldKind::Arena => "arena",
         };
         let things = Things {
+            you: self.you,
             character: &self.character,
             bag: self.view.loot.as_ref(),
             content: &self.bundle.content,

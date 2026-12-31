@@ -2,6 +2,7 @@
 //! the rug before it.
 
 use egui::{PointerButton, RichText, Sense, Ui};
+use sim::EntityId;
 use sim::character::Item;
 use sim::defs::Slot;
 use sim::loot::{BAG_REACH, LootBag};
@@ -123,6 +124,9 @@ fn slots(ui: &mut Ui, shown: &Shown, places: Vec<Place>, touched: &mut Touched) 
     }
 }
 
+/// What lies in a slot, and for whom.
+type Below = Option<(EntityId, u64)>;
+
 fn thing(ui: &mut Ui, shown: &Shown, place: &Place, touched: &mut Touched) {
     let sense = match place.thing {
         // Without the focus: no key does anything here.
@@ -139,6 +143,12 @@ fn thing(ui: &mut Ui, shown: &Shown, place: &Place, touched: &mut Touched) {
         slot(ui, place.kind, item, shown.bundle, sense)
     });
     let slot = slot.inner;
+    // A click is reported when the button is let go, and by then something else may be there.
+    let you = shown.things.map(|things| things.you);
+    let below: Below = you.zip(place.thing.map(|(_, item)| item.uid));
+    if slot.contains_pointer() && ui.input(|input| input.pointer.any_pressed()) {
+        ui.data_mut(|data| data.insert_temp(slot.id, below));
+    }
     let Some((spot, _)) = place.thing else {
         return;
     };
@@ -147,6 +157,9 @@ fn thing(ui: &mut Ui, shown: &Shown, place: &Place, touched: &mut Touched) {
     }
     if slot.hovered() {
         touched.pointed = Some(Pointed::Thing(spot));
+    }
+    if ui.data(|data| data.get_temp::<Below>(slot.id)) != Some(below) {
+        return;
     }
     if slot.clicked_by(PointerButton::Primary) {
         touched.press = Some(Press::Left(spot));

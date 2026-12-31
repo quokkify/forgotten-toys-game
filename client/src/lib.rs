@@ -19,12 +19,12 @@ use glam::Vec2;
 use protocol::{
     ClientMsg, ContentParts, DecodeError, PROTOCOL_VERSION, Refusal, ServerMsg, decode,
 };
-use sim::Tick;
 use sim::character::{Character, CharacterSummary};
 use sim::defs::Bundle;
 use sim::inventory::InvAction;
 use sim::map::Map;
 use sim::player::Hit;
+use sim::{EntityId, Tick};
 
 pub use camera::{Camera, Sight, TILE};
 pub use driver::Driver;
@@ -298,9 +298,15 @@ impl Client {
         self.stay.as_ref().map(Stay::character)
     }
 
+    /// What stands for the character in the world it is in now. After a portal and after an escape it
+    /// is another one.
+    pub fn you(&self) -> Option<EntityId> {
+        self.stay.as_ref().map(Stay::you)
+    }
+
     /// The request to do this with the things of the character that is in the world now.
     pub fn handle(&self, action: InvAction) -> Option<ClientMsg> {
-        let you = self.stay.as_ref()?.you();
+        let you = self.you()?;
         Some(ClientMsg::Inv { you, action })
     }
 
