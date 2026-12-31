@@ -92,7 +92,7 @@ pub(crate) fn half(strip: &RgbaImage, first: bool) -> RgbaImage {
 #[cfg(test)]
 mod tests {
     use image::Rgba;
-    use sim::defs::STRIP;
+    use sim::defs::{MAX_PAGE_SIDE, STRIP};
 
     use super::*;
 
@@ -184,5 +184,23 @@ mod tests {
                 strips = halves.map(|(i, strip)| half(strip, i == 0)).collect();
             }
         }
+    }
+
+    /// The whole game should do with 300 MB, and the pages are the largest part of it. New pictures
+    /// must not take back what has been saved.
+    #[test]
+    fn the_pages_of_the_content_take_little_memory() {
+        let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../data");
+        let bundle = content::load(data.as_ref()).unwrap();
+        let pages = bundle.pages.iter().enumerate().map(|(number, page)| {
+            let size = page_size(page, MAX_PAGE_SIDE).unwrap();
+            let levels = (0..levels_of(number, &bundle)).map(|level| {
+                let [width, height] = size.map(|side| u64::from((side >> level).max(1)));
+                4 * width * height
+            });
+            levels.sum::<u64>()
+        });
+        let bytes = pages.sum::<u64>();
+        assert!(bytes <= 140 << 20, "the pages take {} MB", bytes >> 20);
     }
 }
