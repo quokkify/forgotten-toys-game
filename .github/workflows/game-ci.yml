@@ -45,12 +45,18 @@ jobs:
           fi
           echo "docs_only=$docs_only" | tee -a "$GITHUB_OUTPUT"
 
-  check:
+  parts:
     needs: changes
     # If nobody knows what has changed, everything is checked.
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    strategy:
+      # Everything that is broken is seen at once.
+      fail-fast: false
+      matrix:
+        # Every part that `./check` knows.
+        part: [page, play, net, rest]
     runs-on: ubuntu-24.04
-    # A quarter of that with a cache.
+    # A few minutes with a cache. Without one everything is built first.
     timeout-minutes: 60
     env:
       # Nobody debugs here, and without it there is less to build and to keep.
@@ -61,6 +67,7 @@ jobs:
           persist-credentials: false
       # The tests of `render` draw, and the runner has no graphics card.
       - name: Install a graphics card made of software
+        if: matrix.part == 'rest'
         run: |
           sudo apt-get update
           sudo apt-get install -y mesa-vulkan-drivers vulkan-tools
@@ -69,14 +76,34 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          # Each part builds something else.
+          key: ${{ matrix.part }}
           # What Trunk downloads: wasm-bindgen and wasm-opt.
           cache-directories: ~/.cache/trunk
           # A failed test says nothing about what has been built.
           cache-on-failure: true
-      # `./check` ends with the size of the page.
+      # This part ends with the size of the page.
       - uses: ./.github/actions/install-trunk
+        if: matrix.part == 'page'
       - name: Check
-        run: ./check
+        env:
+          PART: ${{ matrix.part }}
+        run: ./check part "$PART"
+
+  # The rules of stage-1 ask for this name.
+  check:
+    needs: [changes, parts]
+    # Even after a part was cancelled: a job that is skipped counts as passed.
+    if: ${{ always() && needs.changes.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every part has passed
+        env:
+          PARTS: ${{ needs.parts.result }}
+        run: |
+          echo "parts: $PARTS"
+          [ "$PARTS" = success ]
 
   e2e:
     needs: changes
@@ -85,10 +112,10 @@ jobs:
     timeout-minutes: 40
     env:
       BROWSER_REMOTE_URL: http://127.0.0.1:4444/wd/hub
-      # There is no graphics card, so the two processors draw: 3 to 6 frames a second in this window and
-      # 1 in a large one. That is why nothing here depends on how smoothly the game goes.
+      # There is no graphics card, so the four processors draw: 14 to 17 frames a second in this window
+      # and fewer in a larger one. That is why nothing here depends on how smoothly the game goes.
       BROWSER_SIZE: 800x560
-      # They are faster to draw. The painted pictures are drawn by the tests of `render`, in the other job.
+      # They are faster to draw. The painted pictures are drawn by the tests of `render`, in `rest`.
       TOYS_SIMPLE_PICTURES: 1
       TOYS_CHROME_ARGUMENTS: --use-angle=swiftshader,--enable-unsafe-swiftshader
     steps:

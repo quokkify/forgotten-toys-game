@@ -1,13 +1,15 @@
 #!/bin/sh
 # ./check: everything.
 # ./check quick: the style of everything, the tests of the crates that differ from `stage-1` on GitHub.
+# ./check part page|play|net|rest: a quarter of everything. GitHub runs the four at once, each on a
+# machine of its own (.github/workflows/game-ci.yml).
 set -eu
 cd "$(dirname "$0")"
 
 case "$*" in
-    "" | quick) ;;
+    "" | quick | "part page" | "part play" | "part net" | "part rest") ;;
     *)
-        echo "usage: ./check [quick]" >&2
+        echo "usage: ./check [quick | part page|play|net|rest]" >&2
         exit 2
         ;;
 esac
@@ -17,42 +19,76 @@ if ! command -v cargo >/dev/null 2>&1; then
 fi
 
 WASM_CRATES="sim protocol client render app"
+# The tests of a part. Those of every other crate are in `rest`, so a new one is not forgotten.
+PLAY="app client"
+NET="bot server"
 
-cargo fmt --check
-cargo clippy --locked --workspace --all-targets -- -D warnings
-# The server by itself, the way it is built for players: together with the others it gets what their
-# tests ask for.
-cargo clippy --locked -p server -- -D warnings
-features=$(cargo tree --locked -p server --edges no-dev --format '{p} {f}')
-case "$features" in
-    *test-hooks*)
-        echo "check: the server for players has the hooks of the tests" >&2
-        exit 1
+style() {
+    cargo fmt --check
+    cargo clippy --locked --workspace --all-targets -- -D warnings
+    # The server by itself, the way it is built for players: together with the others it gets what
+    # their tests ask for.
+    cargo clippy --locked -p server -- -D warnings
+    features=$(cargo tree --locked -p server --edges no-dev --format '{p} {f}')
+    case "$features" in
+        *test-hooks*)
+            echo "check: the server for players has the hooks of the tests" >&2
+            exit 1
+            ;;
+    esac
+}
+
+tests() {
+    cargo test --locked "$@" --features sim/test-hooks
+}
+
+# `each -p app client` is `-p app -p client`.
+each() {
+    option=$1
+    shift
+    for crate in "$@"; do
+        printf '%s %s ' "$option" "$crate"
+    done
+}
+
+page() {
+    for crate in $WASM_CRATES; do
+        [ -d "$crate" ] || continue
+        cargo clippy --locked --target wasm32-unknown-unknown -p "$crate" -- -D warnings
+    done
+    # The page for the browser tests. Nothing else is built with this feature.
+    cargo clippy --locked --target wasm32-unknown-unknown -p app --features e2e -- -D warnings
+
+    # Builds the page, which takes a while, so it comes last.
+    ./size
+}
+
+# shellcheck disable=SC2046,SC2086 # Several arguments.
+case "$*" in
+    # GitHub runs only the parts: what is added here belongs into one of them too.
+    "")
+        style
+        tests --workspace
+        page
         ;;
+    quick)
+        style
+        # One by one: `set -e` does not see a failure inside of another command.
+        base=$(git merge-base origin/stage-1 HEAD)
+        # A moved file belongs to both crates, and a name in Russian comes as it is.
+        changed=$(git -c core.quotePath=false diff --no-renames --name-only "$base")
+        new=$(git -c core.quotePath=false ls-files --others --exclude-standard)
+        crates=$(printf '%s\n%s\n' "$changed" "$new" | cargo run --locked --quiet -p xtask -- changed-crates)
+        echo "check: tests of ${crates:-nothing}"
+        if [ -n "$crates" ]; then
+            tests $crates
+        fi
+        ;;
+    "part page")
+        style
+        page
+        ;;
+    "part play") tests $(each -p $PLAY) ;;
+    "part net") tests $(each -p $NET) ;;
+    "part rest") tests --workspace $(each --exclude $PLAY $NET) ;;
 esac
-
-if [ "$*" = quick ]; then
-    # One by one: `set -e` does not see a failure inside of another command.
-    base=$(git merge-base origin/stage-1 HEAD)
-    # A moved file belongs to both crates, and a name in Russian comes as it is.
-    changed=$(git -c core.quotePath=false diff --no-renames --name-only "$base")
-    new=$(git -c core.quotePath=false ls-files --others --exclude-standard)
-    crates=$(printf '%s\n%s\n' "$changed" "$new" | cargo run --locked --quiet -p xtask -- changed-crates)
-    echo "check: tests of ${crates:-nothing}"
-    if [ -n "$crates" ]; then
-        # shellcheck disable=SC2086 # Several arguments.
-        cargo test --locked $crates --features sim/test-hooks
-    fi
-    exit
-fi
-
-cargo test --locked --workspace --features sim/test-hooks
-for crate in $WASM_CRATES; do
-    [ -d "$crate" ] || continue
-    cargo clippy --locked --target wasm32-unknown-unknown -p "$crate" -- -D warnings
-done
-# The page for the browser tests. Nothing else is built with this feature.
-cargo clippy --locked --target wasm32-unknown-unknown -p app --features e2e -- -D warnings
-
-# Builds the page, which takes a while, so it comes last.
-./size
