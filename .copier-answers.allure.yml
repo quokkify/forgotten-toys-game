@@ -1,0 +1,18 @@
+_commit: v5.2.0
+_src_path: https://github.com/quokkify/ci-kit.git
+module: allure
+project_name: "Забытые игрушки"
+allure_source: external
+allure_external_workflow_name: Game CI
+allure_external_workflow_path: .github/workflows/game-ci.yml
+allure_external_artifact_min_count: 1
+allure_external_artifact_max_count: 5
+allure_group_by:
+  - epic
+  - feature
+allure_publish_pages: true
+allure_pages_url: https://quokkify.github.io/forgotten-toys-game
+toolkit_version: v5.2.0
+allure_external_artifact_prefix: allure-results-
+allure_categories_file: ""
+allure_pages_publisher: action
