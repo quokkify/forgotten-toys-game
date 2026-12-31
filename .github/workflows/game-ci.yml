@@ -165,12 +165,21 @@ jobs:
       - name: Show the log of Chromium
         if: failure()
         run: docker logs browser
+      # Nothing else: the workflow with the report takes everything under this name.
+      - name: Keep the results for the report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: allure-results-e2e
+          path: test-automation/build/allure-results
+          # If the game could not be built, no test has run.
+          if-no-files-found: ignore
+          retention-days: 3
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: e2e
           path: |
             test-automation/build/e2e
-            test-automation/build/allure-results
             target/e2e/*.log
           retention-days: 3
