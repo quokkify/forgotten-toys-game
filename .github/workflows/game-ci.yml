@@ -165,6 +165,14 @@ jobs:
       - name: Show the log of Chromium
         if: failure()
         run: docker logs browser
+      # Without this file ci-kit refuses to build the report.
+      - name: Tell the report where the results come from
+        if: always()
+        run: |
+          results=test-automation/build/allure-results
+          if [ -d "$results" ]; then
+            echo "Module=test-automation" >"$results/ci-env-fragment.properties"
+          fi
       # Nothing else: the workflow with the report takes everything under this name.
       - name: Keep the results for the report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
