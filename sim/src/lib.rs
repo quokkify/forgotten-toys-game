@@ -44,3 +44,11 @@ impl EntityId {
         self.0 & Self::ENEMY != 0
     }
 }
+
+#[cfg(test)]
+mod trial {
+    #[test]
+    fn fails_on_purpose() {
+        assert_eq!(1, 2);
+    }
+}

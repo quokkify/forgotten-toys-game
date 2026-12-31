@@ -59,6 +59,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Trial
+        run: nproc; free -g
       # The tests of `render` draw, and the runner has no graphics card.
       - name: Install a graphics card made of software
         run: |
