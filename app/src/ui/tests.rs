@@ -9,7 +9,7 @@ use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Shape, TextureI
 use glam::{UVec2, Vec2, uvec2, vec2};
 use image::{ImageFormat, Rgba, RgbaImage, imageops};
 use protocol::DeathReport;
-use render::{BACKGROUND, BackgroundChange, Bars, viewport};
+use render::{BACKGROUND_ID, BackgroundChange, Bars, viewport};
 use sim::EntityId;
 use sim::arena::ArenaPhase;
 use sim::character::{Character, CharacterSummary, Item};
@@ -226,7 +226,7 @@ impl Stage {
             Shape::Mesh(mesh) => mesh,
             _ => return,
         };
-        let texture = if mesh.texture_id == BACKGROUND {
+        let texture = if mesh.texture_id == BACKGROUND_ID {
             self.background.shown()
         } else {
             let textures = self.ctx.tex_manager();

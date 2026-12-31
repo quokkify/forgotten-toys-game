@@ -107,13 +107,19 @@ fn hash_of(strip: &Strip) -> u64 {
 fn file(strip: &Strip) -> File {
     let hash = hash_of(strip);
     let last = || LAST.lock().unwrap_or_else(PoisonError::into_inner);
-    let known = last().iter().find(|(other, _)| *other == hash).cloned();
-    if let Some((_, file)) = known {
+    let find = |last: &VecDeque<(u64, Arc<[u8]>)>| {
+        let known = last.iter().find(|(other, _)| *other == hash);
+        known.map(|(_, file)| Arc::clone(file))
+    };
+    if let Some(file) = find(&last()) {
         return Ok(file);
     }
-    // Others may pack their strips meanwhile.
+    // Others may pack their strips meanwhile, and one of them the same.
     let file = pack(strip)?;
     let mut last = last();
+    if let Some(file) = find(&last) {
+        return Ok(file);
+    }
     if last.len() == KEPT {
         last.pop_front();
     }
@@ -186,6 +192,8 @@ fn with_hidden_colours(page: &RgbaImage) -> RgbaImage {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Barrier;
+
     use super::*;
 
     fn read(file: &[u8]) -> RgbaImage {
@@ -273,6 +281,26 @@ mod tests {
         assert!(file(&strip).is_err());
         let last = LAST.lock().unwrap();
         assert!(last.iter().all(|(hash, _)| *hash != hash_of(&strip)));
+    }
+
+    /// Or it would push out another one.
+    #[test]
+    fn a_strip_that_several_threads_pack_is_remembered_once() {
+        let page = picture(200, 200);
+        let strip = cut(&page, Quality::Good).next().unwrap();
+        let together = Barrier::new(8);
+        thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    together.wait();
+                    file(&strip).unwrap();
+                });
+            }
+        });
+        let last = LAST.lock().unwrap();
+        let known = last.iter().filter(|(hash, _)| *hash == hash_of(&strip));
+        // Another test may have pushed it out already.
+        assert!(known.count() <= 1);
     }
 
     /// The author of the game changes numbers much more often than pictures.

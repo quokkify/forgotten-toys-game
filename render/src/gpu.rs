@@ -16,7 +16,7 @@ use crate::sprites::{Sprites, half, levels_of, page_size, unpack};
 use crate::viewport::{Viewport, viewport};
 
 /// Around the field and outside the map.
-const BACKGROUND: [u8; 3] = [0x0b, 0x09, 0x10];
+const VOID: [u8; 3] = [0x0b, 0x09, 0x10];
 /// Per pixel. The shader smooths within a sprite, and this where two of them meet: between the
 /// tiles of a turned floor and along the walls.
 pub(crate) const SAMPLES: u32 = 4;
@@ -270,19 +270,26 @@ impl Painter {
     }
 
     /// Fills a texture without smaller levels, from the top. The rows are asked for piece by piece,
-    /// so that all of them are never there together.
+    /// so that all of them are never there together. They have to be those of the whole texture.
     pub fn fill(&self, texture: &wgpu::Texture, mut rows: impl Iterator<Item = Vec<Color32>>) {
-        let most = rows_at_once(texture.width());
+        let (width, height) = (texture.width(), texture.height());
+        let most = rows_at_once(width);
         let mut piece = Vec::new();
-        for top in (0..texture.height()).step_by(most as usize) {
+        for top in (0..height).step_by(most as usize) {
             piece.clear();
-            for row in rows.by_ref().take(most as usize) {
+            for _ in top..height.min(top + most) {
+                let row = rows.next().expect("too few rows for the texture");
+                assert!(
+                    row.len() == width as usize,
+                    "a row is not as wide as the texture"
+                );
                 piece.extend_from_slice(bytemuck::cast_slice(&row));
             }
             self.write(texture, 0, top, &piece);
             // As in `upload`.
             self.queue.submit([]);
         }
+        assert!(rows.next().is_none(), "too many rows for the texture");
     }
 
     /// Fills the rows of a level from `top` on. `rows` has all of their pixels.
@@ -359,8 +366,8 @@ impl Painter {
             })
         });
 
-        let [r, g, b] = BACKGROUND.map(|colour| f64::from(colour) / 255.0);
-        let background = wgpu::Color { r, g, b, a: 1.0 };
+        let [r, g, b] = VOID.map(|colour| f64::from(colour) / 255.0);
+        let void = wgpu::Color { r, g, b, a: 1.0 };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &canvas.create_view(&Default::default()),
@@ -368,7 +375,7 @@ impl Painter {
                 resolve_target: Some(target),
                 // A transient texture takes nothing else.
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(background),
+                    load: wgpu::LoadOp::Clear(void),
                     store: wgpu::StoreOp::Discard,
                 },
             })],
@@ -428,7 +435,7 @@ fn instance_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::io::Cursor;
 
     use image::{ImageFormat, Rgba, RgbaImage};
@@ -442,6 +449,15 @@ mod tests {
             let format = wgpu::TextureFormat::Rgba8Unorm;
             Painter::new(&adapter, format).await.unwrap()
         })
+    }
+
+    /// Whether nothing can be written into it any more.
+    pub(crate) fn is_destroyed(painter: &Painter, texture: &wgpu::Texture) -> bool {
+        let filter = wgpu::ErrorFilter::Validation;
+        let errors = painter.device.push_error_scope(filter);
+        painter.write(texture, 0, 0, &vec![0; 4 * texture.width() as usize]);
+        painter.queue.submit([]);
+        pollster::block_on(errors.pop()).is_some()
     }
 
     fn webp(colour: u8) -> defs::Page {
