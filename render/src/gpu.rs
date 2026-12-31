@@ -488,7 +488,7 @@ mod tests {
 
     /// In a window as large as a screen, it would be a hundred megabytes.
     #[test]
-    fn the_canvas_needs_no_memory() {
+    fn the_canvas_is_transient() {
         let mut painter = painter();
         let picture = painter.device.create_texture(&wgpu::TextureDescriptor {
             label: None,

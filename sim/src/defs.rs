@@ -14,6 +14,10 @@ pub const MAX_PAGE_PIXELS: u64 = 4 * (MAX_PAGE_SIDE as u64).pow(2);
 /// How many rows of a page are in one of its strips. They can be halved as often as the densest
 /// sprite needs it, so a strip can be made smaller without its neighbours.
 pub const STRIP: u32 = 256;
+const _: () = {
+    let [.., densest] = Sprite::DENSITIES;
+    assert!(STRIP.is_multiple_of(densest as u32));
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]

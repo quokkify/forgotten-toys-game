@@ -64,7 +64,8 @@ fn reader(strip: &[u8]) -> ImageReader<Cursor<&[u8]>> {
 }
 
 /// How many levels a page needs, the page itself included: with the last one, a sprite can be drawn
-/// at one pixel per point.
+/// at one pixel per point. The first ones cannot be left out for a small window: the shader samples
+/// one level finer than the screen, so the picture would change.
 pub(crate) fn levels_of(page: usize, b: &Bundle) -> u32 {
     let sprites = b.sprites.values().filter(|s| usize::from(s.page) == page);
     let density = sprites.map(|sprite| sprite.density).max().unwrap_or(1);
