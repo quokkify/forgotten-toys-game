@@ -45,7 +45,8 @@ pub fn run(data: &Path, args: &[String]) -> anyhow::Result<()> {
     };
     let half = viewport(options.size).half;
     let scene = build_scene(&view, map, &bundle, &camera, half);
-    draw_offscreen(options.size, &scene, &bundle)?.save(&options.out)?;
+    let picture = draw_offscreen(options.size, &scene, &bundle, Some(&options.map))?;
+    picture.save(&options.out)?;
     Ok(())
 }
 

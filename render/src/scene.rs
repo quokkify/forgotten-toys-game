@@ -6,7 +6,7 @@ mod signs;
 
 use client::{BulletView, Camera, EnemyView, TILE, ViewState};
 use glam::{UVec2, Vec2, uvec2, vec2};
-use sim::defs::{Bundle, ClassId, Sprite};
+use sim::defs::{Bundle, ClassId, OwnSprite, Sprite};
 use sim::map::Map;
 
 use crate::viewport::{Bars, Field};
@@ -122,6 +122,23 @@ fn share(value: f32, max: f32) -> f32 {
     if max > 0.0 { value / max } else { 0.0 }
 }
 
+/// What a sprite is called. The code cannot make up a name: those of the content are `String`s, and
+/// its own are `OwnSprite`s. So `content` knows all of them when it decides which map needs a sprite.
+#[derive(Clone, Copy)]
+struct Name<'a>(&'a str);
+
+impl<'a> From<&'a String> for Name<'a> {
+    fn from(name: &'a String) -> Self {
+        Self(name)
+    }
+}
+
+impl From<OwnSprite> for Name<'_> {
+    fn from(sprite: OwnSprite) -> Self {
+        Self(sprite.name())
+    }
+}
+
 struct Scene<'a> {
     items: Vec<DrawItem<'a>>,
     bundle: &'a Bundle,
@@ -135,9 +152,16 @@ struct Scene<'a> {
 }
 
 impl<'a> Scene<'a> {
-    fn push(&mut self, layer: Layer, sort: f32, sprite: &'a str, shape: Shape, tint: [u8; 4]) {
+    fn push(
+        &mut self,
+        layer: Layer,
+        sort: f32,
+        sprite: impl Into<Name<'a>>,
+        shape: Shape,
+        tint: [u8; 4],
+    ) {
         self.items.push(DrawItem {
-            sprite,
+            sprite: sprite.into().0,
             shape,
             layer,
             sort,
@@ -153,8 +177,8 @@ impl<'a> Scene<'a> {
     }
 
     /// In points. Zero for an unknown sprite: the renderer is the one to report it.
-    fn size(&self, sprite: &str) -> Vec2 {
-        let sprite = self.bundle.sprites.get(sprite);
+    fn size<'b>(&self, sprite: impl Into<Name<'b>>) -> Vec2 {
+        let sprite = self.bundle.sprites.get(sprite.into().0);
         sprite.map_or(Vec2::ZERO, Sprite::size)
     }
 
@@ -162,7 +186,7 @@ impl<'a> Scene<'a> {
 
     fn map(&mut self, map: &'a Map) {
         if let Some(sprite) = &map.backdrop {
-            self.backdrop(map, sprite);
+            self.backdrop(map, sprite.into());
         }
         let (first, last) = self.tiles_around(map);
         for y in first.y..last.y {
@@ -173,7 +197,7 @@ impl<'a> Scene<'a> {
                 let sprite = &map.floor[index];
                 if map.solid[index] {
                     if self.in_view(&corners, walls::HEIGHT) {
-                        self.wall(map, uvec2(x, y), sprite, corners);
+                        self.wall(map, uvec2(x, y), sprite.into(), corners);
                     }
                 } else if !sprite.is_empty() && self.in_view(&corners, 0.0) {
                     self.push(Layer::Floor, 0.0, sprite, Shape::Quad(corners), PLAIN);
@@ -214,7 +238,7 @@ impl<'a> Scene<'a> {
         low.cmplt(self.half).all() && high.cmpgt(-self.half).all()
     }
 
-    fn wall(&mut self, map: &Map, tile: UVec2, sprite: &'a str, corners: [Vec2; 4]) {
+    fn wall(&mut self, map: &Map, tile: UVec2, sprite: Name<'a>, corners: [Vec2; 4]) {
         let sort = self.depth(tile.as_vec2() + 0.5);
         for (side, light) in walls::sides(map, tile, corners, self.down) {
             let light = (light * 255.0) as u8;
@@ -232,36 +256,42 @@ impl<'a> Scene<'a> {
     }
 
     /// The sprite `<sprite>.<what>`, or `sprite` itself if there is none.
-    fn variant(&self, sprite: &'a str, what: &str) -> &'a str {
-        let name = format!("{sprite}.{what}");
+    fn variant(&self, sprite: Name<'a>, what: &str) -> Name<'a> {
+        let name = format!("{}.{what}", sprite.0);
         let variant = self.bundle.sprites.get_key_value(&name);
-        variant.map_or(sprite, |(name, _)| name)
+        variant.map_or(sprite, |(name, _)| name.into())
     }
 
     // --- Figures ---
 
-    fn standing(&mut self, sprite: &'a str, pos: Vec2, foot: f32) {
+    fn standing(&mut self, sprite: Name<'a>, pos: Vec2, foot: f32) {
         let foot = Shape::Upright(self.cam.to_view(pos) + vec2(0.0, foot));
         self.push(Layer::Standing, self.depth(pos), sprite, foot, PLAIN);
     }
 
-    fn figure(&mut self, sprite: &'a str, pos: Vec2, foot: f32) {
+    fn figure(&mut self, sprite: Name<'a>, pos: Vec2, foot: f32) {
         let shadow = self.cam.to_view(pos) + vec2(0.0, foot + SHADOW_FOOT);
         let shadow = Shape::Upright(shadow);
-        self.push(Layer::Shadow, self.depth(pos), "shadow", shadow, PLAIN);
+        self.push(
+            Layer::Shadow,
+            self.depth(pos),
+            OwnSprite::SHADOW,
+            shadow,
+            PLAIN,
+        );
         self.standing(sprite, pos, foot);
     }
 
     fn player(&mut self, class: &'a ClassId, pos: Vec2) {
         let def = self.bundle.content.classes.get(class);
         let sprite = def.map_or(&class.0, |def| &def.sprite);
-        self.figure(sprite, pos, PLAYER_FOOT);
+        self.figure(sprite.into(), pos, PLAYER_FOOT);
     }
 
     fn enemy(&mut self, enemy: &'a EnemyView) {
         let def = self.bundle.content.enemies.get(&enemy.kind);
         let sprite = def.map_or(&enemy.kind.0, |def| &def.sprite);
-        let sprite = self.variant(sprite, &enemy.pose);
+        let sprite = self.variant(sprite.into(), &enemy.pose);
         self.figure(sprite, enemy.pos, ENEMY_FOOT);
         self.enemy_signs(enemy, self.size(sprite));
     }

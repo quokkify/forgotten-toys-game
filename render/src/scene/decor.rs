@@ -3,11 +3,11 @@
 
 use client::{MeView, TILE};
 use glam::{IVec2, Vec2, ivec2, vec2};
-use sim::defs::{ItemKind, Tier};
+use sim::defs::{ItemKind, OwnSprite, Tier};
 use sim::loot::LootBag;
 use sim::map::Map;
 
-use super::{Layer, PLAIN, PLAYER_FOOT, Scene, Shape, bounds};
+use super::{Layer, Name, PLAIN, PLAYER_FOOT, Scene, Shape, bounds};
 
 /// How far below its point in the world a thing ends.
 const FOOT: f32 = 6.0;
@@ -59,7 +59,7 @@ impl Rect {
 impl<'a> Scene<'a> {
     /// The picture under everything, laid side by side over the whole world. What the floor hides is
     /// cut out along the tiles: without a graphics card, every pixel that is painted twice counts.
-    pub(super) fn backdrop(&mut self, map: &Map, sprite: &'a str) {
+    pub(super) fn backdrop(&mut self, map: &Map, sprite: Name<'a>) {
         let size = self.size(sprite);
         if size.min_element() <= 0.0 {
             return;
@@ -116,7 +116,7 @@ impl<'a> Scene<'a> {
             self.thing(sprite, *pos, player);
         }
         if let Some((pos, _)) = map.portal {
-            self.thing("portal", pos, player);
+            self.thing(OwnSprite::PORTAL, pos, player);
         }
         if let Some(bag) = loot {
             self.thing(self.bag(bag), bag.pos, player);
@@ -124,25 +124,26 @@ impl<'a> Scene<'a> {
     }
 
     /// Which picture a bag has: the better the best thing in it, the better the bag.
-    fn bag(&self, bag: &LootBag) -> &'static str {
+    fn bag(&self, bag: &LootBag) -> OwnSprite {
         let items = &self.bundle.content.items;
-        let mut sprite = "loot_bag";
+        let mut sprite = OwnSprite::LOOT_BAG;
         for item in bag.items.iter().flatten() {
             match items.get(&item.def).map(|def| &def.kind) {
                 Some(ItemKind::Gear {
                     tier: Tier::Unique, ..
-                }) => return "loot_bag_unique",
+                }) => return OwnSprite::LOOT_BAG_UNIQUE,
                 Some(ItemKind::Gear {
                     tier: Tier::T3 | Tier::T4,
                     ..
-                }) => sprite = "loot_bag_rare",
+                }) => sprite = OwnSprite::LOOT_BAG_RARE,
                 _ => {}
             }
         }
         sprite
     }
 
-    fn thing(&mut self, sprite: &'a str, pos: Vec2, (player, depth): (Rect, f32)) {
+    fn thing(&mut self, sprite: impl Into<Name<'a>>, pos: Vec2, (player, depth): (Rect, f32)) {
+        let sprite = sprite.into();
         let size = self.size(sprite);
         let foot = self.cam.to_view(pos) + vec2(0.0, FOOT);
         let shadow = vec2(1.0, SHADOW_HEIGHT) * SHADOW_WIDTH * size.x;
@@ -153,7 +154,13 @@ impl<'a> Scene<'a> {
             return;
         }
         let sort = self.depth(pos);
-        self.push(Layer::Shadow, sort, "shadow", Shape::Quad(under), PLAIN);
+        self.push(
+            Layer::Shadow,
+            sort,
+            OwnSprite::SHADOW,
+            Shape::Quad(under),
+            PLAIN,
+        );
 
         // The player shows through what stands before him, all the more the less is seen of him.
         let hidden = if sort > depth {

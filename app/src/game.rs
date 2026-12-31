@@ -338,6 +338,11 @@ impl Game {
         self.driver.client.bundle()
     }
 
+    /// Of the map where the player is. `None` in a menu.
+    pub fn map_name(&self) -> Option<&str> {
+        self.driver.client.map_name()
+    }
+
     #[cfg(any(test, all(feature = "e2e", target_arch = "wasm32")))]
     pub fn confirmed(&self) -> Option<(Tick, Vec2)> {
         self.driver.client.confirmed()

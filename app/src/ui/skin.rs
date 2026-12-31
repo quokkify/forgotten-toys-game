@@ -24,7 +24,7 @@ use crate::fit::REST;
 /// Of the files of the pieces, in pixels per point.
 const DENSITY: f32 = 8.0;
 /// In pixels.
-const BACKGROUND: Vec2 = vec2(2560.0, 1440.0);
+const BACKGROUND_SIZE: Vec2 = vec2(2560.0, 1440.0);
 /// The sprite of what heals. It is not an item.
 pub(super) const TEA: &str = "heal";
 
@@ -128,17 +128,17 @@ impl Skin {
         shelf.sprites.clear();
     }
 
-    /// Sees to it that `render::BACKGROUND` is this background and fills a window of `window` pixels.
+    /// Sees to it that `render::BACKGROUND_ID` is this background and fills a window of `window` pixels.
     /// Returns the part of it that can be seen, or `None` as long as its file is not there.
     pub fn background(&self, ctx: &Context, name: &str, window: Vec2) -> Option<Rect> {
-        let zoom = (window / BACKGROUND).max_elem();
-        let size = (BACKGROUND * zoom).round();
+        let zoom = (window / BACKGROUND_SIZE).max_elem();
+        let size = (BACKGROUND_SIZE * zoom).round();
         let corner = ((size - window) / 2.0).floor() / size;
         let seen = Rect::from_min_size(corner.to_pos2(), window / size);
 
         // There is nothing to gain from a texture that is larger than the picture.
-        let limit = ctx.input(|input| input.max_texture_side) as f32 / BACKGROUND.x;
-        let size = whole(BACKGROUND * zoom.min(limit).min(1.0));
+        let limit = ctx.input(|input| input.max_texture_side) as f32 / BACKGROUND_SIZE.x;
+        let size = whole(BACKGROUND_SIZE * zoom.min(limit).min(1.0));
         let shelf = &mut *self.0.lock();
         if let Some((shown, made_for)) = &shelf.background
             && shown == name

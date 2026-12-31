@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use glam::{UVec2, Vec2, vec2};
 use serde::{Deserialize, Serialize};
 
@@ -20,6 +22,23 @@ pub struct Map {
 }
 
 impl Map {
+    /// The names of all sprites that it is drawn with. A wall may have one of its own for the top, and
+    /// that name is among them even if there is none.
+    pub fn sprites(&self) -> BTreeSet<String> {
+        let walls = self
+            .floor
+            .iter()
+            .zip(&self.solid)
+            .filter(|(_, solid)| **solid);
+        // There are thousands of tiles, but only a few of them differ.
+        let walls: BTreeSet<_> = walls.map(|(name, _)| name).collect();
+        let tops = walls.into_iter().map(|name| format!("{name}.top"));
+        let things = self.decals.iter().chain(&self.props).map(|(_, name)| name);
+        let named = self.floor.iter().chain(things).chain(&self.backdrop);
+        let named: BTreeSet<_> = named.filter(|name| !name.is_empty()).collect();
+        named.into_iter().cloned().chain(tops).collect()
+    }
+
     /// Whether a body of `radius` centred at `p` overlaps a wall, the map edge or the circle edge.
     pub fn blocked(&self, p: Vec2, radius: f32) -> bool {
         let (low, high) = (p - radius, p + radius);
@@ -66,6 +85,28 @@ mod tests {
             props: Vec::new(),
             backdrop: None,
         }
+    }
+
+    #[test]
+    fn a_map_names_every_sprite_that_it_is_drawn_with() {
+        let mut m = Map {
+            decals: vec![(Vec2::ONE, "mat".to_owned())],
+            props: vec![
+                (Vec2::ONE, "tree".to_owned()),
+                (Vec2::ZERO, "tree".to_owned()),
+            ],
+            backdrop: Some("lawn".to_owned()),
+            ..room()
+        };
+        m.floor[7] = "wall".to_owned();
+        // There, only the backdrop is.
+        m.floor[8] = String::new();
+        let sprites = m.sprites();
+        let sprites: Vec<_> = sprites.iter().map(String::as_str).collect();
+        assert_eq!(
+            sprites,
+            ["floor", "lawn", "mat", "tree", "wall", "wall.top"]
+        );
     }
 
     #[test]

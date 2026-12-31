@@ -63,7 +63,7 @@ fn props_stand_and_sort_with_figures() {
 
             let standing = scene.iter().filter(|item| item.layer == Layer::Standing);
             let standing: Vec<DrawItem> = standing.copied().collect();
-            let picture = draw_offscreen(uvec2(640, 360), &standing, &bundle).unwrap();
+            let picture = draw_offscreen(uvec2(640, 360), &standing, &bundle, None).unwrap();
             let background = *picture.get_pixel(0, 0);
             let drawn = |(x, y, colour): (u32, u32, &Rgba<u8>)| {
                 (*colour != background).then_some((x, y, *colour))
@@ -186,7 +186,7 @@ fn backdrop_covers_everything_in_view() {
                 let half = field.half;
                 let scene = floor_of(&build_scene(&view, &map, &bundle, &camera, half));
                 assert!(scene.len() < 800, "{} pieces", scene.len());
-                let picture = draw_offscreen(window, &scene, &bundle).unwrap();
+                let picture = draw_offscreen(window, &scene, &bundle, None).unwrap();
                 // Lawn and house have nothing blue, and the background has.
                 let bare = picture
                     .enumerate_pixels()
@@ -299,8 +299,8 @@ fn what_is_left_out_of_the_backdrop_was_not_to_be_seen() {
         let window = uvec2(1280, 720);
         let scene = build_scene(&view, map, bundle, &camera, viewport(window).half);
         let whole = over_whole_pictures(&scene, backdrop, size, &camera);
-        let [picture, expected] =
-            [&scene, &whole].map(|scene| draw_offscreen(window, scene, bundle).unwrap());
+        let [picture, expected] = [&scene, &whole]
+            .map(|scene| draw_offscreen(window, scene, bundle, Some(name)).unwrap());
         let differ = differences(&picture, &expected);
         // Where the lawn is cut, a piece lies a little over the picture beside it.
         assert!(differ < 92, "{differ} in {name} from {pos} at {degrees}");

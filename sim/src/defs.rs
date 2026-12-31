@@ -337,10 +337,54 @@ impl Sprite {
     }
 }
 
+/// A sprite that the code draws by itself, whatever the content names. The code can draw no others, so
+/// all of them are known here: a map may show one as well, and yet it is needed in every place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OwnSprite(&'static str);
+
+impl OwnSprite {
+    pub fn name(self) -> &'static str {
+        self.0
+    }
+}
+
+macro_rules! own_sprites {
+    ($($name:ident $file:literal)*) => {
+        impl OwnSprite {
+            $(pub const $name: Self = Self($file);)*
+            pub const ALL: &[Self] = &[$(Self::$name),*];
+        }
+    };
+}
+
+own_sprites! {
+    SHADOW "shadow"
+    PORTAL "portal"
+    LOOT_BAG "loot_bag"
+    LOOT_BAG_RARE "loot_bag_rare"
+    LOOT_BAG_UNIQUE "loot_bag_unique"
+    WHITE "white"
+    TELEGRAPH "telegraph"
+    BOSS_MARK "boss_mark"
+    ARROW "arrow"
+    DIGIT_0 "digit_0"
+    DIGIT_1 "digit_1"
+    DIGIT_2 "digit_2"
+    DIGIT_3 "digit_3"
+    DIGIT_4 "digit_4"
+    DIGIT_5 "digit_5"
+    DIGIT_6 "digit_6"
+    DIGIT_7 "digit_7"
+    DIGIT_8 "digit_8"
+    DIGIT_9 "digit_9"
+}
+
 /// A large picture with many sprites. It is cut into strips, so that nobody has to unpack all of it
 /// at once: a browser never gives back the memory that this takes.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Page {
+    /// The only map that needs it, a key of `Bundle::maps`. `None` is one that is always needed.
+    pub map: Option<String>,
     /// WebP files from top to bottom, each as wide as the page.
     pub strips: Vec<Vec<u8>>,
 }

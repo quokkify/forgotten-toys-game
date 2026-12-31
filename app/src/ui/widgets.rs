@@ -283,7 +283,7 @@ pub(super) fn background(ui: &Ui, name: &str) {
     let Some(seen) = Skin::of(ctx).background(ctx, name, pixels) else {
         return;
     };
-    let mut mesh = Mesh::with_texture(render::BACKGROUND);
+    let mut mesh = Mesh::with_texture(render::BACKGROUND_ID);
     mesh.add_rect_with_uv(window, seen, Color32::WHITE);
     ctx.layer_painter(LayerId::background()).add(mesh);
 }

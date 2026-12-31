@@ -82,8 +82,9 @@ fn largest_difference(a: Rgba<u8>, b: Rgba<u8>) -> u8 {
 
 #[test]
 fn detail_keeps_the_size_on_screen() {
-    // The cloth is too large for the common page in the detailed version, as the rug is. There, the
-    // other two are on a page without the placeholders of the shipped sprites.
+    // The placeholders of the shipped sprites have a common page and one for each map. In the detailed
+    // version, the cloth is too large for a page with others, and the other two are on one of their
+    // own.
     let sprites = [
         ("doll", 8, 21, 24),
         ("tile", 8, 24, 24),
@@ -96,7 +97,7 @@ fn detail_keeps_the_size_on_screen() {
             (name, density, quarters(width, height, scale))
         }))
     });
-    assert_eq!((plain.pages.len(), detailed.pages.len()), (1, 3));
+    assert_eq!((plain.pages.len(), detailed.pages.len()), (3, 5));
 
     let mut map = map(uvec2(60, 60), "tile", &[]);
     map.decals = vec![(vec2(39.0, 30.2), "cloth".to_owned())];
@@ -109,7 +110,7 @@ fn detail_keeps_the_size_on_screen() {
                 scene.extend(
                     [vec2(-100.3, 20.6), vec2(50.0, 0.0)].map(|foot| upright("doll", foot)),
                 );
-                draw_offscreen(size, &scene, bundle).unwrap()
+                draw_offscreen(size, &scene, bundle, None).unwrap()
             });
             let pixels = plain.enumerate_pixels().zip(detailed.pixels());
             for ((x, y, before), after) in pixels {
@@ -147,7 +148,7 @@ fn detail_is_scaled_down_smoothly() {
             // Between two levels of the page, a little of the pattern is left.
             let most = if scale.fract() == 0.0 { 3 } else { 11 };
             for (what, scene) in [("floor", floor), ("figure", figure)] {
-                let picture = draw_offscreen(size, &scene, &bundle).unwrap();
+                let picture = draw_offscreen(size, &scene, &bundle, None).unwrap();
                 // Points around the middle, all of them within the sprite.
                 let (middle, near) = (size / 2, (40.0 * scale) as u32);
                 for (x, y) in square(middle - near, 2 * near) {
@@ -175,7 +176,7 @@ fn detail_stays_sharp() {
     let bundle = with_files(&[("doll", 8, halves(8 * 40, 8 * 40))]);
     let scene = [upright("doll", vec2(0.0, 20.0))];
     for (scale, size) in windows() {
-        let picture = draw_offscreen(size, &scene, &bundle).unwrap();
+        let picture = draw_offscreen(size, &scene, &bundle, None).unwrap();
         let near = (20.0 * scale) as u32;
         let row = size.x / 2 - near..size.x / 2 + near;
         let row = row.map(|x| *picture.get_pixel(x, size.y / 2));
@@ -202,8 +203,9 @@ fn neighbours_do_not_bleed() {
         };
         let bundle = with_files(&[("blue", density, plain(BLUE)), ("red", density, plain(RED))]);
         let [blue, red] = ["blue", "red"].map(|name| bundle.sprites[name].rect);
-        assert_eq!((blue[1], red[1]), (red[1], blue[1]), "not side by side");
-        assert!(red[0].abs_diff(blue[0]) <= red[2] + 24, "{blue:?} {red:?}");
+        let apart = |axis: usize| red[axis].abs_diff(blue[axis]);
+        let meet = |axis: usize| apart(axis) < red[axis + 2] + 32 && apart(1 - axis) == 0;
+        assert!(meet(0) || meet(1), "no neighbours: {blue:?} {red:?}");
 
         let map = map(uvec2(4, 4), "red", &[]);
         let view = alone(vec2(2.0, 2.0));
@@ -211,7 +213,7 @@ fn neighbours_do_not_bleed() {
             for degrees in [0.0, 37.0] {
                 let mut scene = lying(&view, &map, &bundle, degrees);
                 scene.push(upright("red", vec2(-120.3, 20.7)));
-                let picture = draw_offscreen(size, &scene, &bundle).unwrap();
+                let picture = draw_offscreen(size, &scene, &bundle, None).unwrap();
                 let background = *picture.get_pixel(0, 0);
                 // Their page is not exact.
                 let middle = *picture.get_pixel(size.x / 2 + 3, size.y / 2 + 3);

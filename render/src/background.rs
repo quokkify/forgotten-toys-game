@@ -8,7 +8,7 @@ use glam::UVec2;
 use crate::gpu::Painter;
 
 /// What egui knows it by, whichever picture it is.
-pub const BACKGROUND: TextureId = TextureId::User(0);
+pub const BACKGROUND_ID: TextureId = TextureId::User(0);
 
 /// What becomes of it. Without a change, it stays.
 pub enum BackgroundChange {
@@ -17,7 +17,8 @@ pub enum BackgroundChange {
         name: String,
         /// In pixels.
         size: UVec2,
-        /// From top to bottom. Each is made when its turn has come.
+        /// `size.y` of them from top to bottom, each with `size.x` pixels. Each is made when its turn
+        /// has come.
         rows: Box<dyn Iterator<Item = Vec<Color32>> + Send>,
     },
     /// Nothing is drawn with it until there is a new one.
@@ -25,7 +26,7 @@ pub enum BackgroundChange {
 }
 
 pub(crate) struct Background {
-    texture: wgpu::Texture,
+    pub texture: wgpu::Texture,
 }
 
 impl Background {
@@ -35,7 +36,7 @@ impl Background {
         let view = texture.create_view(&Default::default());
         let filter = wgpu::FilterMode::Linear;
         let id = ui.register_native_texture(&painter.device, &view, filter);
-        ensure!(id == BACKGROUND, "egui knows the background as {id:?}");
+        ensure!(id == BACKGROUND_ID, "egui knows the background as {id:?}");
         Ok(Self { texture })
     }
 
@@ -54,14 +55,12 @@ impl Background {
         painter.fill(&self.texture, rows);
         let view = self.texture.create_view(&Default::default());
         let filter = wgpu::FilterMode::Linear;
-        ui.update_egui_texture_from_wgpu_texture(&painter.device, &view, filter, BACKGROUND);
+        ui.update_egui_texture_from_wgpu_texture(&painter.device, &view, filter, BACKGROUND_ID);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::iter;
-
     use egui::epaint::ImageDelta;
     use egui::{ClippedPrimitive, ColorImage, Mesh, Rect, TextureOptions, pos2, vec2};
     use glam::uvec2;
@@ -69,6 +68,7 @@ mod tests {
 
     use super::*;
     use crate::gpu::SAMPLES;
+    use crate::gpu::tests::is_destroyed;
     use crate::offscreen::photograph;
 
     const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -140,26 +140,46 @@ mod tests {
             let expected = shown(&mut painter, &mut ui, id);
 
             background.change(&painter, &mut ui, new(seed, size));
-            let there = shown(&mut painter, &mut ui, BACKGROUND);
+            let there = shown(&mut painter, &mut ui, BACKGROUND_ID);
             assert!(there == expected, "{size}");
         }
+    }
+
+    /// `BackgroundChange::New` with rows that do not make up a picture of 640×360.
+    fn change_to(rows: impl Iterator<Item = Vec<Color32>> + Send + 'static) {
+        let (painter, mut ui, mut background) = start();
+        let change = BackgroundChange::New {
+            name: "attic".to_owned(),
+            size: WINDOW,
+            rows: Box::new(rows),
+        };
+        background.change(&painter, &mut ui, change);
+    }
+
+    #[test]
+    #[should_panic(expected = "too few rows")]
+    fn a_background_has_all_of_its_rows() {
+        change_to((0..359).map(|_| vec![Color32::BLACK; 640]));
+    }
+
+    #[test]
+    #[should_panic(expected = "too many rows")]
+    fn a_background_has_no_rows_left_over() {
+        change_to((0..361).map(|_| vec![Color32::BLACK; 640]));
+    }
+
+    /// The picture would be crooked, and nobody would say why.
+    #[test]
+    #[should_panic(expected = "as wide as the texture")]
+    fn every_row_of_a_background_is_as_wide_as_the_others() {
+        change_to((0..360).map(|y| vec![Color32::BLACK; if y == 7 { 639 } else { 640 }]));
     }
 
     /// It is as large as the screen. A browser would keep one that is only dropped for a while.
     #[test]
     fn a_background_that_is_not_shown_takes_no_memory() {
         let (painter, mut ui, mut background) = start();
-        let destroyed = |texture: &wgpu::Texture| {
-            let errors = painter
-                .device
-                .push_error_scope(wgpu::ErrorFilter::Validation);
-            painter.fill(
-                texture,
-                iter::once(vec![Color32::BLACK; texture.width() as usize]),
-            );
-            painter.queue.submit([]);
-            pollster::block_on(errors.pop()).is_some()
-        };
+        let destroyed = |texture: &wgpu::Texture| is_destroyed(&painter, texture);
         background.change(&painter, &mut ui, new(1, uvec2(800, 450)));
         let first = background.texture.clone();
         assert!(!destroyed(&first));

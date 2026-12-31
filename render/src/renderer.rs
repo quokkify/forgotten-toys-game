@@ -68,7 +68,9 @@ impl Renderer {
         }
         // wgpu keeps a copy of all that is handed over until a fence says that it has arrived. In
         // WebGL2, no fence says so before the frame is over, and the copies of all pages would be
-        // there together. It is safe not to wait: WebGL has a copy of its own when a call returns.
+        // there together. It is safe not to wait: WebGL has a copy of its own when a call returns. But
+        // only as long as the game reads nothing back from the graphics card in a browser: that would
+        // be taken for ready before it is.
         if cfg!(target_arch = "wasm32") {
             options.backend_options.gl.fence_behavior = wgpu::GlFenceBehavior::AutoFinish;
         }
@@ -149,9 +151,10 @@ impl Renderer {
         self.painter.device.limits().max_texture_dimension_2d as usize
     }
 
-    /// The sprites of `b` replace all others. If they are broken, the old ones stay.
-    pub fn load(&mut self, b: &Bundle) {
-        if let Err(e) = self.painter.load(b) {
+    /// The sprites of `b` replace all others: those that are needed everywhere, and those of `map`,
+    /// where the player is. What is broken is left out.
+    pub fn load(&mut self, b: &Bundle, map: Option<&str>) {
+        if let Err(e) = self.painter.load(b, map) {
             log::error!("the sprites cannot be used: {e:#}");
         }
     }
@@ -279,6 +282,7 @@ mod tests {
         use objc2_quartz_core::CAMetalLayer;
 
         use super::*;
+        use crate::gpu::extent;
 
         thread_local! {
             /// What this test has been warned about. The others run on their own threads.
@@ -313,6 +317,33 @@ mod tests {
             let mut renderer = pollster::block_on(renderer).unwrap();
             assert!(renderer.wait(), "no frame to hold");
             renderer
+        }
+
+        /// It is told once, and there is not always a frame to draw it in.
+        #[test]
+        fn a_background_is_not_lost_with_the_frame_that_brings_it() {
+            let layer = CAMetalLayer::new();
+            let mut renderer = holding_a_frame(&layer);
+            // As a window that is folded up.
+            renderer.resize(UVec2::ZERO);
+            assert!(!renderer.wait());
+            let change = BackgroundChange::New {
+                name: "attic".to_owned(),
+                size: uvec2(8, 6),
+                rows: Box::new((0..6).map(|_| vec![egui::Color32::BROWN; 8])),
+            };
+            let ui = UiFrame {
+                primitives: Vec::new(),
+                textures: Default::default(),
+                background: Some(change),
+                pixels_per_point: 1.0,
+            };
+            renderer.draw(&[], Some(ui)).unwrap();
+            assert_eq!(renderer.background.texture.size(), extent(uvec2(8, 6)));
+            // And it stays until the window is there again.
+            renderer.resize(uvec2(640, 360));
+            renderer.draw(&[], None).unwrap();
+            assert_eq!(renderer.background.texture.size(), extent(uvec2(8, 6)));
         }
 
         fn drop_quietly(renderer: Renderer) {

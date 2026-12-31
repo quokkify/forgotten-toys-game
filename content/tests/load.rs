@@ -4,7 +4,7 @@ use std::path::Path;
 use content::{ContentError, load};
 use glam::vec2;
 use image::{Rgba, RgbaImage};
-use sim::defs::{Bundle, Sprite};
+use sim::defs::{Bundle, OwnSprite, Sprite};
 use tempfile::TempDir;
 
 fn data_copy() -> TempDir {
@@ -1139,6 +1139,88 @@ fn pages_are_smaller_than_the_files_they_are_made_from() {
     );
 }
 
+/// The only map that needs the page of each of these sprites.
+fn places<'a>(bundle: &'a Bundle, names: &[&str]) -> Vec<Option<&'a str>> {
+    let places = names.iter().map(|name| {
+        let page = bundle.sprites[*name].page;
+        bundle.pages[usize::from(page)].map.as_deref()
+    });
+    places.collect()
+}
+
+/// The game holds only the pages of the place where the player is.
+#[test]
+fn what_only_one_map_names_is_on_its_own_pages() {
+    let bundle = load(Path::new("../data")).unwrap();
+    let town = [
+        "floor_lawn",
+        "floor_lawn_b",
+        "floor_tile",
+        "wall_house",
+        "wall_house.top",
+        "yard_tree",
+        "yard_flower",
+        "sheet_big",
+        "lamp_glow",
+    ];
+    assert_eq!(places(&bundle, &town), [Some("town"); 9]);
+    assert_eq!(places(&bundle, &["rug"]), [Some("arena")]);
+    let common = [
+        // On both maps.
+        "floor_wood",
+        // Named by the tables: a class, enemies and the looks of them, items, shots and patterns.
+        "toy_soldier",
+        "windup_mouse",
+        "windup_mouse.still",
+        "jack_box.out",
+        "musket",
+        "pot_hp",
+        "shot_volley",
+        "bullet_enemy",
+        // By nobody but the interface.
+        "heal",
+    ];
+    assert_eq!(places(&bundle, &common), [None; 10]);
+    for sprite in OwnSprite::ALL {
+        assert_eq!(places(&bundle, &[sprite.name()]), [None], "{sprite:?}");
+    }
+}
+
+/// On the page of a map, it would be missing wherever else it is drawn.
+#[test]
+fn what_is_needed_elsewhere_too_is_on_a_common_page() {
+    let place = |name: &str, sprite: &str| {
+        let dir = placeholders();
+        replace(
+            dir.path(),
+            "maps/arena.tmx",
+            "\"rug\"",
+            &format!("{name:?}"),
+        );
+        let bundle = load(dir.path()).unwrap();
+        places(&bundle, &[sprite])[0].map(str::to_owned)
+    };
+    assert_eq!(place("rug", "rug").as_deref(), Some("arena"));
+    // Another map, the code, and the tables: a class, an enemy, one of its looks, an item, what is
+    // shot with it, and a pattern.
+    for name in [
+        "floor_tile",
+        "portal",
+        "digit_7",
+        "loot_bag_unique",
+        "toy_soldier",
+        "plush_king",
+        "jack_box.box",
+        "musket",
+        "shot_player",
+        "bullet_enemy",
+    ] {
+        assert_eq!(place(name, name), None, "{name}");
+    }
+    // Nobody names it any more.
+    assert_eq!(place("floor_tile", "rug"), None);
+}
+
 /// With its padding, a larger one would not fit into the 4096 pixels that every browser has.
 #[test]
 fn a_sprite_that_is_too_large_for_a_texture_is_refused_by_name() {
@@ -1196,32 +1278,44 @@ fn a_huge_sprite_gets_its_own_page() {
     }
 }
 
+/// What is empty takes as much memory as the rest.
 #[test]
-fn a_page_is_no_larger_than_it_must_be() {
+fn little_of_a_page_is_empty() {
+    let bundle = load(Path::new("../data")).unwrap();
+    for (number, page) in pages(&bundle).iter().enumerate() {
+        let sprites = bundle.sprites.values();
+        let there = sprites.filter(|sprite| usize::from(sprite.page) == number);
+        let filled = there.map(|sprite| {
+            let padding = if sprite.density == 1 { 2 } else { 8 };
+            let [_, _, w, h] = sprite.rect.map(u32::from);
+            (w + 2 * padding) * (h + 2 * padding)
+        });
+        let share = f64::from(filled.sum::<u32>()) / f64::from(page.width() * page.height());
+        assert!(share >= 0.75, "page {number} is filled to {share:.2}");
+    }
+}
+
+#[test]
+fn a_page_ends_with_its_last_sprites() {
     let dir = placeholders();
-    // As wide as a texture may be that holds it.
-    let side = |dir: &TempDir| {
-        let bundle = load(dir.path()).unwrap();
-        assert_eq!(bundle.pages.len(), 1);
-        let (width, height) = pages(&bundle)[0].dimensions();
-        let ends = bundle.sprites.values().map(|sprite| {
+    // As wide as nothing else, and as high.
+    add_sprite(&dir, "a.png", (2048, 8), RED);
+    add_sprite(&dir, "b.png", (8, 2048), RED);
+    let bundle = load(dir.path()).unwrap();
+    for (number, page) in pages(&bundle).iter().enumerate() {
+        let sprites = bundle.sprites.values();
+        let there = sprites.filter(|sprite| usize::from(sprite.page) == number);
+        let ends = there.map(|sprite| {
             let [x, y, w, h] = sprite.rect.map(u32::from);
             (x + w, y + h)
         });
         let right = ends.clone().map(|end| end.0).max().unwrap();
         let bottom = ends.map(|end| end.1).max().unwrap();
-        // With nothing but the padding of the last sprites.
+        // With nothing but their padding.
+        let (width, height) = page.dimensions();
         assert!((right + 2..right + 18).contains(&width), "{width}");
         assert!((bottom + 2..bottom + 18).contains(&height), "{height}");
-        width.max(height).next_power_of_two()
-    };
-    fs::remove_file(dir.path().join("sprites/rug.png")).unwrap();
-    replace(dir.path(), "maps/arena.tmx", "\"rug\"", "\"portal\"");
-    assert_eq!(side(&dir), 1024);
-    add_sprite(&dir, "a.png", (1024, 8), RED);
-    assert_eq!(side(&dir), 2048);
-    add_sprite(&dir, "b.png", (2048, 8), RED);
-    assert_eq!(side(&dir), 4096);
+    }
 
     // Two of them fit neither beside nor below each other.
     add_sprite(&dir, "c.png", (2048, 2048), RED);

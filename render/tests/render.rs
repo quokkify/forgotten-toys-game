@@ -118,7 +118,8 @@ fn white_square(middle: Vec2, reach: f32) -> DrawItem<'static> {
 fn the_field_fills_the_window() {
     let bundle = with_sprites(&[("white", plain(4))]);
     for window in FULL_WINDOWS {
-        let picture = draw_offscreen(window, &[white_square(Vec2::ZERO, 5000.0)], &bundle).unwrap();
+        let picture =
+            draw_offscreen(window, &[white_square(Vec2::ZERO, 5000.0)], &bundle, None).unwrap();
         let bytes = picture.as_raw();
         assert!(*bytes == vec![255; bytes.len()], "bars in {window}");
         let field = viewport(window);
@@ -258,7 +259,7 @@ fn the_mouse_points_where_it_is_in_any_window() {
             let mouse = window.as_vec2() * part;
             // What lies under it, eight pixels wide.
             let there = white_square(field.to_points(mouse), 4.0 / field.scale);
-            let picture = draw_offscreen(window, &[there], &bundle).unwrap();
+            let picture = draw_offscreen(window, &[there], &bundle, None).unwrap();
             let background = i32::from(picture.get_pixel(0, 0).0[0]);
             let (mut sum, mut middle) = (0.0, Vec2::ZERO);
             let low = mouse.as_uvec2() - 20;
@@ -293,7 +294,7 @@ fn enemy_bullets_are_always_on_top() {
         assert_ne!(last[2], "bullet_enemy");
 
         // The bullet on the player is 13 points wide and right in the middle.
-        let picture = draw_offscreen(uvec2(1280, 720), &scene, bundle).unwrap();
+        let picture = draw_offscreen(uvec2(1280, 720), &scene, bundle, Some("town")).unwrap();
         assert_drawn(&picture, &bullet, uvec2(640, 360) - 13, 2, None);
     }
 }
@@ -602,7 +603,7 @@ fn upright_sprite_is_pixel_exact() {
         let soldiers = scene.iter().filter(|item| item.sprite == "toy_soldier");
         let scene: Vec<DrawItem> = soldiers.copied().collect();
         let foot = feet(&scene, "toy_soldier")[0];
-        (draw_offscreen(size, &scene, bundle).unwrap(), foot)
+        (draw_offscreen(size, &scene, bundle, None).unwrap(), foot)
     };
     // In the middle of the screen, and between the pixels.
     for pos in [vec2(24.5, 22.0), vec2(27.87, 20.91)] {
@@ -618,7 +619,7 @@ fn upright_sprite_is_pixel_exact() {
     // With everything else around it.
     view.me.pos = camera.center;
     let scene = build_scene(&view, &bundle.maps["town"], bundle, &camera, HALF);
-    let picture = draw_offscreen(size, &scene, bundle).unwrap();
+    let picture = draw_offscreen(size, &scene, bundle, Some("town")).unwrap();
     assert_drawn(&picture, &soldier, uvec2(929, 492), 3, None);
 }
 
@@ -634,7 +635,7 @@ fn a_figure_looks_the_same_wherever_it_stands() {
                 shape: Shape::Upright(foot),
                 ..white_square(foot, 0.0)
             };
-            let picture = draw_offscreen(window, &[figure], &bundle).unwrap();
+            let picture = draw_offscreen(window, &[figure], &bundle, None).unwrap();
             let background = *picture.get_pixel(0, 0);
             let drawn = picture
                 .enumerate_pixels()
@@ -682,7 +683,7 @@ fn bars_cover_whole_pixels() {
             let scene = build_scene(&view, &map, &bundle, &camera(view.me.pos, 0.0), field);
             let bars: Vec<DrawItem> = scene.into_iter().filter(|i| i.sprite == "white").collect();
             assert_eq!(bars.len(), 8);
-            let picture = draw_offscreen(window, &bars, &bundle).unwrap();
+            let picture = draw_offscreen(window, &bars, &bundle, None).unwrap();
             let mut pixels = BTreeMap::new();
             for colour in picture.pixels() {
                 *pixels.entry(colour.0).or_insert(0) += 1;
@@ -707,7 +708,7 @@ fn whoever_is_alive_has_a_pixel_of_health_left() {
         (view.me.hp, view.me.mp) = (hp, 0.0);
         let scene = build_scene(&view, &map, &bundle, &camera(view.me.pos, 0.0), HALF);
         let bars: Vec<DrawItem> = scene.into_iter().filter(|i| i.sprite == "white").collect();
-        let picture = draw_offscreen(uvec2(1280, 720), &bars, &bundle).unwrap();
+        let picture = draw_offscreen(uvec2(1280, 720), &bars, &bundle, None).unwrap();
         let green = picture.pixels().filter(|colour| colour.0[1] > 100);
         green.count()
     };
@@ -724,7 +725,8 @@ fn nothing_is_drawn_outside_the_field() {
         (uvec2(1000, 300), uvec2(140, 0)),
         (uvec2(400, 500), uvec2(0, 100)),
     ] {
-        let picture = draw_offscreen(size, &[white_square(Vec2::ZERO, 5000.0)], &bundle).unwrap();
+        let picture =
+            draw_offscreen(size, &[white_square(Vec2::ZERO, 5000.0)], &bundle, None).unwrap();
         let high = size - low;
         for (x, y, colour) in picture.enumerate_pixels() {
             let inside = (low.x..high.x).contains(&x) && (low.y..high.y).contains(&y);
@@ -752,7 +754,7 @@ fn floor_has_no_gaps_at_odd_angles() {
         let half = viewport(window).half;
         let floor = floor_of(&build_scene(&view, &map, &bundle, &camera, half));
         assert!(floor.len() > 300);
-        let picture = draw_offscreen(window, &floor, &bundle).unwrap();
+        let picture = draw_offscreen(window, &floor, &bundle, None).unwrap();
         // The darkness behind would show in every pixel it shares, not only in empty ones.
         let gaps = picture.pixels().filter(|colour| **colour != WHITE).count();
         assert_eq!(gaps, 0, "at {degrees} degrees in {window}");
@@ -779,7 +781,7 @@ fn turned_floor_is_smoothed() {
             &camera(view.me.pos, degrees),
             HALF,
         ));
-        let picture = draw_offscreen(uvec2(1920, 1080), &floor, &bundle).unwrap();
+        let picture = draw_offscreen(uvec2(1920, 1080), &floor, &bundle, None).unwrap();
         let grey = picture
             .pixels()
             .filter(|c| (1..255).contains(&c.0[0]))
@@ -806,7 +808,7 @@ fn borders_of_turned_tiles_are_smoothed() {
             &camera(view.me.pos, degrees),
             HALF,
         ));
-        let picture = draw_offscreen(uvec2(1920, 1080), &floor, &bundle).unwrap();
+        let picture = draw_offscreen(uvec2(1920, 1080), &floor, &bundle, None).unwrap();
         let outside = *picture.get_pixel(0, 0);
         let pixels = picture.pixels();
         pixels.filter(|c| **c != WHITE && **c != outside).count()
@@ -843,7 +845,7 @@ fn see_through_edges_leave_no_fringe() {
         HALF,
     ));
     assert_eq!(floor.last().unwrap().sprite, "cloth");
-    let picture = draw_offscreen(uvec2(1280, 720), &floor, &bundle).unwrap();
+    let picture = draw_offscreen(uvec2(1280, 720), &floor, &bundle, None).unwrap();
     for colour in picture.pixels() {
         assert!((99..=101).contains(&colour.0[0]), "{colour:?}");
     }
@@ -885,7 +887,7 @@ fn an_unknown_sprite_is_left_out_with_one_warning() {
     view.bullets[1].sprite = "no such bullet".to_owned();
     view.numbers[0].text = "-3?".to_owned();
     let scene = build_scene(&view, &map, bundle(), &camera(view.me.pos, 37.0), HALF);
-    let picture = draw_offscreen(uvec2(640, 360), &scene, bundle()).unwrap();
+    let picture = draw_offscreen(uvec2(640, 360), &scene, bundle(), Some("town")).unwrap();
     let background = *picture.get_pixel(0, 0);
     assert!(picture.pixels().any(|colour| *colour != background));
 

@@ -122,6 +122,7 @@ pub fn packed(page: &RgbaImage) -> Page {
         webp.into_inner()
     });
     Page {
+        map: None,
         strips: strips.collect(),
     }
 }

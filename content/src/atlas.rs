@@ -10,9 +10,7 @@ use sim::defs::{self, MAX_PAGE_PIXELS, MAX_PAGE_SIDE, MAX_PAGES, Sprite};
 use crate::ContentError;
 use crate::page::{self, Quality};
 
-/// How large the common page may be. The first that is large enough is taken.
-const SIDES: [u32; 3] = [1024, 2048, MAX_PAGE_SIDE];
-/// A larger sprite would leave most of the common page empty, so it gets a page of its own.
+/// A larger sprite would leave most of a page with others empty, so it gets one of its own.
 const HUGE: u32 = 2048;
 /// Up to eight pixels of a page become one when a detailed sprite is drawn small. With everything
 /// in steps of eight, such a pixel is never mixed from two sprites.
@@ -28,12 +26,14 @@ const LARGEST: u32 = MAX_PAGE_SIDE - 2 * STEP;
 const KNOWN: &str = "the density must be @2x, @4x or @8x";
 
 type Sprites = BTreeMap<String, Sprite>;
+/// The only map that needs a sprite, by its name. Everything else is needed everywhere.
+pub type Places = BTreeMap<String, String>;
 /// By the names of the files, without `.png`.
 type Sizes = BTreeMap<String, (u32, u32)>;
 /// The top left one of a picture with its padding, on its page.
 type Corner = (u32, u32);
 
-struct Picture {
+pub struct Picture {
     name: String,
     density: u8,
     image: RgbaImage,
@@ -68,6 +68,7 @@ impl Picture {
 }
 
 struct Page {
+    map: Option<String>,
     size: (u32, u32),
     pictures: Vec<(Picture, Corner)>,
     quality: Quality,
@@ -81,34 +82,42 @@ pub struct Atlas {
 }
 
 /// `icons` are the sprites that are nothing but icons.
-pub fn pack(dir: &Path, icons: &BTreeSet<&str>, errors: &mut Vec<ContentError>) -> Option<Atlas> {
-    let mut pictures = read(dir, errors)?;
+pub fn pack(
+    mut pictures: Vec<Picture>,
+    icons: &BTreeSet<&str>,
+    places: &Places,
+) -> Result<Atlas, ContentError> {
+    let fail = |reason| ContentError::new("sprites", "", reason);
     let see_through = pictures.iter().filter(|p| p.is_see_through());
     let see_through = see_through.map(|p| p.name.clone()).collect();
     // Tallest first wastes the least space on shelves; the name breaks ties deterministically.
     pictures.sort_by(|a, b| (b.image.height(), &a.name).cmp(&(a.image.height(), &b.name)));
-    let (huge, common): (Vec<_>, Vec<_>) = pictures.into_iter().partition(|p| p.longest() > HUGE);
-    let (exact, common): (Vec<_>, Vec<_>) = common.into_iter().partition(|p| p.is_exact(icons));
+    let (huge, others): (Vec<_>, Vec<_>) = pictures.into_iter().partition(|p| p.longest() > HUGE);
+    let mut groups: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for picture in others {
+        let group = (places.get(&picture.name), picture.is_exact(icons));
+        groups.entry(group).or_default().push(picture);
+    }
 
-    let mut fail = |reason| errors.push(ContentError::new("sprites", "", reason));
     let mut pages = Vec::new();
-    for (pictures, quality) in [(common, Quality::Fine), (exact, Quality::Exact)] {
-        if pictures.is_empty() {
-            continue;
-        }
-        let shelves = SIDES.iter().find_map(|&side| shelve(&pictures, side));
-        let Some((size, corners)) = shelves else {
-            let side = SIDES[SIDES.len() - 1];
-            fail(format!("do not fit on one page of {side}×{side}"));
-            return None;
+    for ((map, is_exact), pictures) in groups {
+        let Some((size, corners)) = arrange(&pictures) else {
+            let side = MAX_PAGE_SIDE;
+            return Err(fail(format!("do not fit on one page of {side}×{side}")));
         };
         pages.push(Page {
+            map: map.cloned(),
             size,
             pictures: pictures.into_iter().zip(corners).collect(),
-            quality,
+            quality: if is_exact {
+                Quality::Exact
+            } else {
+                Quality::Fine
+            },
         });
     }
     pages.extend(huge.into_iter().map(|picture| Page {
+        map: places.get(&picture.name).cloned(),
         size: picture.outer(),
         quality: if picture.is_exact(icons) {
             Quality::Exact
@@ -118,22 +127,21 @@ pub fn pack(dir: &Path, icons: &BTreeSet<&str>, errors: &mut Vec<ContentError>) 
         pictures: vec![(picture, (0, 0))],
     }));
     if pages.len() > MAX_PAGES {
-        fail(format!(
+        return Err(fail(format!(
             "need {} pages, but {MAX_PAGES} is the most",
             pages.len()
-        ));
-        return None;
+        )));
     }
 
     let pixels = pages.iter().map(|page| page.size);
     let pixels: u64 = pixels.map(|(w, h)| u64::from(w) * u64::from(h)).sum();
     if pixels > MAX_PAGE_PIXELS {
-        fail(format!(
+        return Err(fail(format!(
             "take {pixels} pixels, but {MAX_PAGE_PIXELS} is the most"
-        ));
-        return None;
+        )));
     }
 
+    let maps: Vec<_> = pages.iter().map(|page| page.map.clone()).collect();
     let mut sprites = Sprites::new();
     let pages = pages.into_iter().enumerate();
     let pages = pages.map(|(number, page)| {
@@ -141,29 +149,34 @@ pub fn pack(dir: &Path, icons: &BTreeSet<&str>, errors: &mut Vec<ContentError>) 
         (draw(number as u8, page, &mut sprites), quality)
     });
     let pages: Vec<_> = pages.collect();
-    match page::files(&pages) {
-        Ok(pages) => Some(Atlas {
-            pages,
-            sprites,
-            see_through,
-        }),
-        Err(reason) => {
-            fail(reason);
-            None
-        }
-    }
+    let files = page::files(&pages).map_err(fail)?;
+    let pages = maps.into_iter().zip(files);
+    Ok(Atlas {
+        pages: pages
+            .map(|(map, strips)| defs::Page { map, strips })
+            .collect(),
+        sprites,
+        see_through,
+    })
 }
 
-/// The size of a page that is no larger than `side` and the corner of every picture on it, unless
-/// they need more.
-fn shelve(pictures: &[Picture], side: u32) -> Option<((u32, u32), Vec<Corner>)> {
+/// The size of the smallest page for these pictures and the corner of every one on it, unless they
+/// do not fit on any.
+fn arrange(pictures: &[Picture]) -> Option<((u32, u32), Vec<Corner>)> {
+    let widths = (BLOCK..=MAX_PAGE_SIDE).step_by(BLOCK as usize);
+    let pages = widths.filter_map(|width| shelve(pictures, width));
+    pages.min_by_key(|((width, height), _)| width * height)
+}
+
+/// The same for a page that is no wider than `most`.
+fn shelve(pictures: &[Picture], most: u32) -> Option<((u32, u32), Vec<Corner>)> {
     let (mut x, mut y, mut shelf, mut right) = (0, 0, 0, 0);
     let mut corners = Vec::new();
     for (width, height) in pictures.iter().map(Picture::outer) {
-        if x + width > side {
+        if x + width > most {
             (x, y, shelf) = (0, y + shelf, 0);
         }
-        if width > side || y + height > side {
+        if width > most || y + height > MAX_PAGE_SIDE {
             return None;
         }
         corners.push((x, y));
@@ -197,7 +210,7 @@ fn draw(number: u8, page: Page, sprites: &mut Sprites) -> RgbaImage {
 }
 
 /// The most detailed picture of every sprite. `None` if anything is wrong with any file.
-fn read(dir: &Path, errors: &mut Vec<ContentError>) -> Option<Vec<Picture>> {
+pub fn read(dir: &Path, errors: &mut Vec<ContentError>) -> Option<Vec<Picture>> {
     let entries = match fs::read_dir(dir).and_then(Iterator::collect::<Result<Vec<_>, _>>) {
         Ok(entries) => entries,
         Err(e) => {

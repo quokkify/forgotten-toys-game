@@ -29,8 +29,8 @@ pub(crate) struct Canvas {
     steady: Steady,
     /// Where the mouse was seen last, in pixels.
     mouse: Vec2,
-    /// What the sprites of the renderer are from.
-    loaded: Option<Arc<Bundle>>,
+    /// What the sprites of the renderer are from, and for which map.
+    loaded: Option<(Arc<Bundle>, Option<String>)>,
 }
 
 impl Canvas {
@@ -100,13 +100,23 @@ impl Canvas {
         }
     }
 
-    pub fn draw(&mut self, game: &mut Game, event_loop: &ActiveEventLoop) -> anyhow::Result<()> {
-        if let Some(bundle) = game.bundle()
-            && !self.loaded.as_ref().is_some_and(|b| Arc::ptr_eq(b, bundle))
-        {
-            self.renderer.load(bundle);
+    /// Whatever changes is loaded at once, before the frame that needs it.
+    fn load(&mut self, bundle: &Arc<Bundle>, map: Option<&str>) {
+        let loaded = self.loaded.as_ref();
+        let is_known = loaded.is_some_and(|(known, _)| Arc::ptr_eq(known, bundle));
+        if is_known && loaded.is_some_and(|(_, known)| known.as_deref() == map) {
+            return;
+        }
+        self.renderer.load(bundle, map);
+        if !is_known {
             Skin::of(self.egui.egui_ctx()).forget_sprites();
-            self.loaded = Some(bundle.clone());
+        }
+        self.loaded = Some((bundle.clone(), map.map(str::to_owned)));
+    }
+
+    pub fn draw(&mut self, game: &mut Game, event_loop: &ActiveEventLoop) -> anyhow::Result<()> {
+        if let Some(bundle) = game.bundle() {
+            self.load(bundle, game.map_name());
         }
 
         let (fit, scale_factor) = (self.fit(), self.window.scale_factor());

@@ -8,12 +8,23 @@ use crate::scene::DrawItem;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
-/// Draws one frame as in a window of `size` pixels, without a window.
-pub fn draw_offscreen(size: UVec2, scene: &[DrawItem], b: &Bundle) -> anyhow::Result<RgbaImage> {
-    pollster::block_on(draw(size, scene, b))
+/// Draws one frame as in a window of `size` pixels, without a window. The player is on this map of
+/// `b`, or on none, and then only the common sprites are there.
+pub fn draw_offscreen(
+    size: UVec2,
+    scene: &[DrawItem],
+    b: &Bundle,
+    map: Option<&str>,
+) -> anyhow::Result<RgbaImage> {
+    pollster::block_on(draw(size, scene, b, map))
 }
 
-async fn draw(size: UVec2, scene: &[DrawItem<'_>], b: &Bundle) -> anyhow::Result<RgbaImage> {
+async fn draw(
+    size: UVec2,
+    scene: &[DrawItem<'_>],
+    b: &Bundle,
+    map: Option<&str>,
+) -> anyhow::Result<RgbaImage> {
     let instance = wgpu::Instance::default();
     let adapter = instance.request_adapter(&Default::default()).await?;
     let mut painter = Painter::new(&adapter, FORMAT).await?;
@@ -22,7 +33,7 @@ async fn draw(size: UVec2, scene: &[DrawItem<'_>], b: &Bundle) -> anyhow::Result
         size.min_element() > 0 && size.max_element() <= max,
         "a picture of {size} pixels cannot be drawn"
     );
-    painter.load(b)?;
+    painter.load(b, map)?;
     photograph(&mut painter, size, |painter, encoder, view| {
         drop(painter.paint(encoder, view, size, scene));
     })

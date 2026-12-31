@@ -17,7 +17,7 @@ use sim::{EntityId, Tick};
 
 pub use parts::{ContentPart, ContentParts, MAX_CONTENT, MAX_PART, PartError};
 
-pub const PROTOCOL_VERSION: u32 = 11;
+pub const PROTOCOL_VERSION: u32 = 12;
 /// The most frames that one `ClientMsg::Inputs` may carry: about a second of them.
 pub const MAX_FRAMES: usize = 64;
 /// The most living characters a profile may have.
@@ -365,7 +365,29 @@ fn sound_bundle<'de, D: Deserializer<'de>>(d: D) -> Result<Box<Bundle>, D::Error
     {
         return Err(D::Error::custom("a sprite is not on its page"));
     }
+    if !every_page_has_its_map(&bundle) {
+        return Err(D::Error::custom("a page is for a map that is not there"));
+    }
+    if !every_map_has_its_pages(&bundle) {
+        return Err(D::Error::custom("a map needs the page of another one"));
+    }
     Ok(bundle)
+}
+
+fn every_page_has_its_map(bundle: &Bundle) -> bool {
+    let mut maps = bundle.pages.iter().filter_map(|page| page.map.as_ref());
+    maps.all(|map| bundle.maps.contains_key(map))
+}
+
+/// Whether every sprite that a map names is on a common page or on one of this map. Those that are
+/// on no page at all are not looked at.
+fn every_map_has_its_pages(bundle: &Bundle) -> bool {
+    bundle.maps.iter().all(|(name, map)| {
+        let names = map.sprites();
+        let sprites = names.iter().filter_map(|name| bundle.sprites.get(name));
+        let mut pages = sprites.filter_map(|sprite| bundle.pages.get(usize::from(sprite.page)));
+        pages.all(|page| page.map.as_ref().is_none_or(|other| other == name))
+    })
 }
 
 /// `None` if a strip is no WebP file or does not fit to the others.
@@ -557,7 +579,7 @@ mod tests {
     /// A page of one strip.
     pub(crate) fn single(strip: Vec<u8>) -> Page {
         let strips = vec![strip];
-        Page { strips }
+        Page { map: None, strips }
     }
 
     /// A page of this size with strips that `strip` makes, given the size of each.
@@ -565,6 +587,7 @@ mod tests {
         let tops = (0..height).step_by(STRIP as usize);
         let strips = tops.map(|top| strip(width, STRIP.min(height - top)));
         Page {
+            map: None,
             strips: strips.collect(),
         }
     }
@@ -895,6 +918,54 @@ mod tests {
         }
     }
 
+    /// Whoever is on a map has only the common pages and those of this map.
+    #[test]
+    fn a_map_without_its_pictures_is_refused() {
+        // The map is `town`, with `wood` on page 1. The other one is just like it.
+        let accepts = |place: Option<&str>, change: fn(&mut Bundle)| {
+            let ServerMsg::Content(mut bundle) = bundle(uvec2(2, 3), 6, 6) else {
+                unreachable!();
+            };
+            let mut attic = bundle.maps["town"].clone();
+            attic.floor.fill("stone".to_owned());
+            bundle.maps.insert("attic".to_owned(), attic);
+            bundle.pages[1].map = place.map(str::to_owned);
+            change(&mut bundle);
+            decode::<ServerMsg>(&encode(&ServerMsg::Content(bundle))).is_ok()
+        };
+        assert!(accepts(None, |_| {}));
+        assert!(accepts(Some("town"), |_| {}));
+        // There is no such map.
+        assert!(!accepts(Some("cellar"), |_| {}));
+        assert!(!accepts(Some(""), |_| {}));
+        // The town needs it, too.
+        assert!(!accepts(Some("attic"), |_| {}));
+        assert!(!accepts(Some("town"), |b| {
+            b.maps.get_mut("attic").unwrap().floor[5] = "wood".to_owned();
+        }));
+        // The top of a wall, a decal, a prop and the backdrop.
+        let others: [fn(&mut Bundle); 4] = [
+            |b| {
+                let wood = b.sprites["wood"];
+                b.sprites.insert("stone.top".to_owned(), wood);
+                b.maps.get_mut("attic").unwrap().solid[2] = true;
+            },
+            |b| {
+                let attic = b.maps.get_mut("attic").unwrap();
+                attic.decals.push((vec2(1.0, 1.0), "wood".to_owned()));
+            },
+            |b| {
+                let attic = b.maps.get_mut("attic").unwrap();
+                attic.props.push((vec2(1.0, 1.0), "wood".to_owned()));
+            },
+            |b| b.maps.get_mut("attic").unwrap().backdrop = Some("wood".to_owned()),
+        ];
+        for (i, change) in others.into_iter().enumerate() {
+            assert!(accepts(None, change), "change {i}");
+            assert!(!accepts(Some("town"), change), "change {i}");
+        }
+    }
+
     /// Whether a message with these pages, besides those of `bundle`, is accepted.
     fn accepts(pages: impl IntoIterator<Item = Page>) -> bool {
         let ServerMsg::Content(mut bundle) = bundle(uvec2(2, 3), 6, 6) else {
@@ -910,6 +981,7 @@ mod tests {
         let accepts = |sizes: &[(u32, u32)]| {
             let strips = sizes.iter().map(|&(width, height)| webp(width, height));
             accepts([Page {
+                map: None,
                 strips: strips.collect(),
             }])
         };

@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
 use image::{Rgba, RgbaImage};
-use sim::defs::{MAX_PAGE_SIDE, MAX_PAGES, Page, STRIP};
+use sim::defs::{MAX_PAGE_SIDE, MAX_PAGES, STRIP};
 use webp::{Encoder, PixelLayout, WebPConfig};
 
 /// Of 6. Less of it saves a second and makes larger files, and more of it saves next to nothing.
@@ -47,8 +47,8 @@ type File = Result<Arc<[u8]>, String>;
 /// they are mostly the same.
 static LAST: Mutex<VecDeque<(u64, Arc<[u8]>)>> = Mutex::new(VecDeque::new());
 
-/// The pages as WebP files. What cannot be seen of them loses its colour.
-pub fn files(pages: &[(RgbaImage, Quality)]) -> Result<Vec<Page>, String> {
+/// The strips of each page as WebP files. What cannot be seen of them loses its colour.
+pub fn files(pages: &[(RgbaImage, Quality)]) -> Result<Vec<Vec<Vec<u8>>>, String> {
     // Of a whole page, or the edge of a strip would show.
     let pages = in_parallel(pages, |(page, quality)| {
         let page = match quality {
@@ -62,8 +62,7 @@ pub fn files(pages: &[(RgbaImage, Quality)]) -> Result<Vec<Page>, String> {
     let mut files = in_parallel(&strips, file).into_iter();
     let pages = pages.iter().map(|(page, quality)| {
         let strips = files.by_ref().take(cut(page, *quality).count());
-        let strips: Result<_, String> = strips.map(|file| Ok(file?.to_vec())).collect();
-        Ok(Page { strips: strips? })
+        strips.map(|file| Ok(file?.to_vec())).collect()
     });
     pages.collect()
 }
@@ -107,13 +106,19 @@ fn hash_of(strip: &Strip) -> u64 {
 fn file(strip: &Strip) -> File {
     let hash = hash_of(strip);
     let last = || LAST.lock().unwrap_or_else(PoisonError::into_inner);
-    let known = last().iter().find(|(other, _)| *other == hash).cloned();
-    if let Some((_, file)) = known {
+    let find = |last: &VecDeque<(u64, Arc<[u8]>)>| {
+        let known = last.iter().find(|(other, _)| *other == hash);
+        known.map(|(_, file)| Arc::clone(file))
+    };
+    if let Some(file) = find(&last()) {
         return Ok(file);
     }
-    // Others may pack their strips meanwhile.
+    // Others may pack their strips meanwhile, and one of them the same.
     let file = pack(strip)?;
     let mut last = last();
+    if let Some(file) = find(&last) {
+        return Ok(file);
+    }
     if last.len() == KEPT {
         last.pop_front();
     }
@@ -186,6 +191,8 @@ fn with_hidden_colours(page: &RgbaImage) -> RgbaImage {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Barrier;
+
     use super::*;
 
     fn read(file: &[u8]) -> RgbaImage {
@@ -198,7 +205,7 @@ mod tests {
         let [page] = &pages[..] else {
             panic!("{} pages", pages.len());
         };
-        page.strips.iter().map(|strip| read(strip)).collect()
+        page.iter().map(|strip| read(strip)).collect()
     }
 
     /// Something that differs from row to row and from column to column, and can be seen.
@@ -238,7 +245,7 @@ mod tests {
         let packed = files(&pages).unwrap();
         assert_eq!(packed.len(), 3);
         for ((page, _), packed) in pages.iter().zip(packed) {
-            let strips = packed.strips.iter().map(|strip| read(strip).into_raw());
+            let strips = packed.iter().map(|strip| read(strip).into_raw());
             assert!(strips.flatten().eq(page.as_raw().iter().copied()));
         }
     }
@@ -273,6 +280,26 @@ mod tests {
         assert!(file(&strip).is_err());
         let last = LAST.lock().unwrap();
         assert!(last.iter().all(|(hash, _)| *hash != hash_of(&strip)));
+    }
+
+    /// Or it would push out another one.
+    #[test]
+    fn a_strip_that_several_threads_pack_is_remembered_once() {
+        let page = picture(200, 200);
+        let strip = cut(&page, Quality::Good).next().unwrap();
+        let together = Barrier::new(8);
+        thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    together.wait();
+                    file(&strip).unwrap();
+                });
+            }
+        });
+        let last = LAST.lock().unwrap();
+        let known = last.iter().filter(|(hash, _)| *hash == hash_of(&strip));
+        // Another test may have pushed it out already.
+        assert!(known.count() <= 1);
     }
 
     /// The author of the game changes numbers much more often than pictures.

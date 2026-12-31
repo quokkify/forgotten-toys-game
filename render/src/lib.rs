@@ -12,7 +12,7 @@ mod sprites;
 mod viewport;
 mod walls;
 
-pub use background::{BACKGROUND, BackgroundChange};
+pub use background::{BACKGROUND_ID, BackgroundChange};
 #[cfg(not(target_arch = "wasm32"))]
 pub use offscreen::draw_offscreen;
 pub use renderer::{Renderer, UiFrame};

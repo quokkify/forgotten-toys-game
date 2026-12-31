@@ -2,7 +2,7 @@
 
 use client::{EnemyView, NumberView, TILE, ViewState};
 use glam::{Vec2, vec2};
-use sim::defs::ClassId;
+use sim::defs::{ClassId, OwnSprite};
 
 use super::{ENEMY_FOOT, Layer, PLAIN, PLAYER_FOOT, Scene, Shape, square};
 use crate::viewport::Viewport;
@@ -24,9 +24,17 @@ const GAP: f32 = 3.0;
 const ARROW: f32 = 1.25;
 const ARROW_WARNING: f32 = 1.75;
 
-const DIGITS: [&str; 10] = [
-    "digit_0", "digit_1", "digit_2", "digit_3", "digit_4", "digit_5", "digit_6", "digit_7",
-    "digit_8", "digit_9",
+const DIGITS: [OwnSprite; 10] = [
+    OwnSprite::DIGIT_0,
+    OwnSprite::DIGIT_1,
+    OwnSprite::DIGIT_2,
+    OwnSprite::DIGIT_3,
+    OwnSprite::DIGIT_4,
+    OwnSprite::DIGIT_5,
+    OwnSprite::DIGIT_6,
+    OwnSprite::DIGIT_7,
+    OwnSprite::DIGIT_8,
+    OwnSprite::DIGIT_9,
 ];
 const DIGIT: Vec2 = vec2(7.0, 9.0);
 /// How many points a number rises in a second, and how many in all.
@@ -54,13 +62,13 @@ impl<'a> Scene<'a> {
         let head = at.y + ENEMY_FOOT - size.y;
         if self.in_sight(at.with_y(head + size.y / 2.0)) {
             if let Some(warning) = enemy.warning {
-                let top = GAP + self.size("telegraph").y - self.half.y;
+                let top = GAP + self.size(OwnSprite::TELEGRAPH).y - self.half.y;
                 self.warning(at.with_y(head.max(top)), warning, sort);
             }
         } else if enemy.boss {
             let beside = self.arrow(at, enemy.warning.is_some());
             if let Some(warning) = enemy.warning {
-                let foot = vec2(0.0, self.size("telegraph").y / 2.0);
+                let foot = vec2(0.0, self.size(OwnSprite::TELEGRAPH).y / 2.0);
                 self.warning(beside + foot, warning, sort);
             }
         }
@@ -72,7 +80,7 @@ impl<'a> Scene<'a> {
         let mut rect = |from: Vec2, size: Vec2, tint| {
             let to = from + size;
             let level = Shape::Level { at, from, to };
-            self.push(Layer::Overlay, sort, "white", level, tint);
+            self.push(Layer::Overlay, sort, OwnSprite::WHITE, level, tint);
         };
         let back = vec2(-width / 2.0 - 1.0, top);
         rect(back, vec2(width, BAR_HEIGHT) + 2.0, BAR_BACK);
@@ -85,19 +93,19 @@ impl<'a> Scene<'a> {
         let alpha = 155.0 + 100.0 * progress.clamp(0.0, 1.0);
         let tint = [255, 255, 255, alpha as u8];
         let sign = Shape::Upright(foot);
-        self.push(Layer::Overlay, sort, "telegraph", sign, tint);
+        self.push(Layer::Overlay, sort, OwnSprite::TELEGRAPH, sign, tint);
     }
 
     /// At the edge of the field on the way to `to`. Returns the middle of the place beside it for
     /// what there is to say.
     fn arrow(&mut self, to: Vec2, warning: bool) -> Vec2 {
         let scale = if warning { ARROW_WARNING } else { ARROW };
-        let size = self.size("arrow") * scale;
+        let size = self.size(OwnSprite::ARROW) * scale;
         let way = (to - self.cam.player).normalize();
         let at = self.edge(way, size.max_element() / 2.0 + GAP);
         let quad = square(at, way.perp() * size.x, -way * size.y);
-        self.push(Layer::Overlay, f32::MAX, "arrow", quad, PLAIN);
-        let sign = self.size("telegraph");
+        self.push(Layer::Overlay, f32::MAX, OwnSprite::ARROW, quad, PLAIN);
+        let sign = self.size(OwnSprite::TELEGRAPH);
         let beside = at - way * (size.y / 2.0 + GAP + sign.y / 2.0);
         if beside.x.abs() + sign.x / 2.0 <= self.half.x - Viewport::PANEL_WIDTH {
             return beside;
@@ -112,10 +120,10 @@ impl<'a> Scene<'a> {
         let (Some(pos), Some(seconds)) = (v.mark(), v.countdown()) else {
             return;
         };
-        let size = self.size("boss_mark") / TILE;
+        let size = self.size(OwnSprite::BOSS_MARK) / TILE;
         // Chalk on the rug, so it turns with it.
         let mark = self.lying(pos, size);
-        self.push(Layer::Floor, 2.0, "boss_mark", mark, PLAIN);
+        self.push(Layer::Floor, 2.0, OwnSprite::BOSS_MARK, mark, PLAIN);
         let at = self.cam.to_view(pos);
         let height = DIGIT.y * COUNTDOWN;
         let middle = if self.in_sight(at) {
@@ -145,7 +153,10 @@ impl<'a> Scene<'a> {
             // The place above the head belongs to the warning.
             Some(_) => {
                 let width = DIGIT.x * number.text.len() as f32;
-                ((self.size("telegraph").x + width) / 2.0 + GAP, PLAIN)
+                (
+                    (self.size(OwnSprite::TELEGRAPH).x + width) / 2.0 + GAP,
+                    PLAIN,
+                )
             }
             None => (0.0, HURT),
         };
