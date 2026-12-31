@@ -1246,6 +1246,43 @@ fn a_boss_is_awaited_until_it_is_there() {
     assert_eq!((view.countdown(), view.mark()), (Some(2), None));
 }
 
+/// Regression guard: before the news of the fight, everyone who was there was the boss.
+#[test]
+fn those_whom_the_boss_summons_are_no_bosses() {
+    let mut game = Game::start(WorldKind::Arena);
+    let inputs = game.frames(5, &STILL);
+    game.play(&inputs);
+    let tick = inputs[4].tick;
+    let bosses = |game: &Game| {
+        let enemies = game.client.view().enemies.iter();
+        enemies.map(|enemy| enemy.boss).collect::<Vec<_>>()
+    };
+    let round = 3;
+    let countdown = ArenaPhase::Countdown {
+        round,
+        boss_at: vec2(20.0, 20.0),
+        until: tick,
+    };
+    let boss = ENEMY;
+    let until = tick + 600;
+    game.spawn(boss, tick, vec2(20.0, 20.0));
+    for id in 901..904 {
+        game.spawn(EntityId(id), tick, vec2(17.0, 20.0));
+    }
+    for (phase, expected) in [
+        (countdown, [true, false, false, false]),
+        (
+            ArenaPhase::Fight { round, boss },
+            [true, false, false, false],
+        ),
+        (ArenaPhase::Loot { round, until }, [false; 4]),
+    ] {
+        game.announce(CombatEvent::Arena { phase, lap: 0 });
+        game.frame(TICK, &STILL);
+        assert_eq!(bosses(&game), expected, "{phase:?}");
+    }
+}
+
 #[test]
 fn a_boss_is_shown_with_its_pose_and_its_warning() {
     let mut game = Game::start(WorldKind::Arena);

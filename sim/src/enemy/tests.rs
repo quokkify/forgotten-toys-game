@@ -195,7 +195,10 @@ impl Fight {
     /// When the first shots of `enemy` were announced to come, and in which direction.
     fn telegraphs(&self, enemy: EntityId) -> Vec<(Tick, Angle)> {
         let telegraphs = self.of(enemy).filter_map(|(_, event)| match event {
-            CombatEvent::Telegraph { to_tick, angle, .. } => Some((*to_tick, *angle)),
+            // Half a second is what all of them take here.
+            CombatEvent::Telegraph {
+                from_tick, angle, ..
+            } => Some((from_tick + secs(0.5), *angle)),
             _ => None,
         });
         telegraphs.collect()
@@ -275,43 +278,45 @@ fn what_is_announced_stays() {
     assert!(kept > 20_000, "{kept}");
 }
 
+/// A warning ends with the last shot of its attack, so no shot comes without one.
 #[test]
 fn every_attack_is_telegraphed() {
     let mut fight = Fight::with_everyone(7);
     fight.play(MINUTE, stroll);
-    let mut attacks = 0;
+    let mut lengths = BTreeMap::new();
     for (id, kind, _) in fight.born() {
-        // The telegraph that has had no shot yet, and the attack that is under way.
-        let (mut warned, mut last) = (None, None);
+        let mut attacks = Vec::new();
         for (_, event) in fight.of(id) {
             match event {
-                CombatEvent::Telegraph {
-                    from_tick,
-                    to_tick,
-                    pattern,
-                    angle,
-                    ..
-                } => {
-                    assert_eq!(warned, None, "{kind:?}");
-                    assert!(to_tick - from_tick >= 24, "{event:?}");
-                    warned = Some((*to_tick, pattern, *angle));
-                }
-                CombatEvent::Fire(e) => {
-                    match warned.take() {
-                        Some(warned) => {
-                            assert_eq!((e.tick, &e.pattern, e.angle), warned);
-                            attacks += 1;
-                        }
-                        // Goes on with an attack that was.
-                        None => assert_eq!(Some((e.tick - 24, &e.pattern)), last),
-                    }
-                    last = Some((e.tick, &e.pattern));
-                }
+                CombatEvent::Telegraph { .. } => attacks.push((event, Vec::new())),
+                CombatEvent::Fire(e) => attacks.last_mut().expect("a warning").1.push(e),
                 _ => {}
             }
         }
+        // The last one may still be under way.
+        attacks.pop();
+        for (warning, shots) in attacks {
+            let CombatEvent::Telegraph {
+                from_tick,
+                to_tick,
+                pattern,
+                angle,
+                ..
+            } = warning
+            else {
+                unreachable!();
+            };
+            let ticks: Vec<_> = shots.iter().map(|e| e.tick).collect();
+            assert_eq!(ticks[0], from_tick + 30, "{kind:?}");
+            assert_eq!(ticks.last(), Some(to_tick), "{kind:?}");
+            assert!(ticks.windows(2).all(|t| t[1] - t[0] == 24), "{ticks:?}");
+            assert!(shots.iter().all(|e| e.pattern == *pattern));
+            assert_eq!(shots[0].angle, *angle);
+            *lengths.entry(shots.len()).or_insert(0) += 1;
+        }
     }
-    assert!(attacks > 60, "{attacks}");
+    assert!(lengths.values().sum::<u32>() > 60, "{lengths:?}");
+    assert!(lengths.keys().eq(&[1, 2, 3]), "{lengths:?}");
 }
 
 #[test]
@@ -379,7 +384,7 @@ fn phase_changes_at_the_threshold() {
 #[test]
 fn a_new_phase_waits_for_what_is_announced() {
     let announced = [attack("dart", Aim::AtPlayer, 3), dash(Target::Center, 5.0)];
-    for action in announced {
+    for (action, shots) in announced.into_iter().zip([3, 0]) {
         let angry = vec![pose("angry"), Action::Wait(1.0)];
         let content = with_boss(enemy(2 * SHOT, vec![(0.5, vec![action]), (0.0, angry)]));
         let (mut fight, boss) = Fight::with_boss_on_me(content);
@@ -396,9 +401,9 @@ fn a_new_phase_waits_for_what_is_announced() {
         assert!(end > fight.w.tick() + PLAN_AHEAD);
         fight.play(120, stand);
         assert_eq!(fight.states(boss), [(end, false, "angry")]);
-        // The shot that was telegraphed comes, the two after it do not.
-        let shots = fight.telegraphs(boss).into_iter().map(|(tick, _)| tick);
-        assert_eq!(fight.fired(boss), shots.collect::<Vec<_>>());
+        // The warning was for all shots, so all of them come.
+        let shots: Vec<_> = (0..shots).rev().map(|i| end - 24 * i).collect();
+        assert_eq!(fight.fired(boss), shots);
     }
 }
 

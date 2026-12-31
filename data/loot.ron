@@ -6,7 +6,6 @@
         gear: [(T1, 0.6), (T2, 0.4)],
         unique: None,
     ),
-    // For the bosses of the second and the third round, who are not there yet.
     "jack_box": (
         pot_chance: 1.0,
         pots: 1,

@@ -13,7 +13,7 @@ use rand_pcg::Pcg32;
 use sim::player::SHOOT;
 use sim::world::WorldKind;
 
-pub use dodge::{DodgeBrain, HALF, on_screen};
+pub use dodge::{DodgeBrain, on_screen};
 pub use harness::{Harness, Hook, PLAYER, Report};
 
 pub trait Brain {

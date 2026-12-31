@@ -665,7 +665,13 @@ fn phases() -> Vec<(ViewState, Vec<&'static str>)> {
             loot(1),
             11,
             None,
-            vec!["Круг 1, заход 12", "Круг пройден", "Новый заход через 4 с"],
+            vec!["Круг 1, заход 12", "Круг пройден", "Следующий через 4 с"],
+        ),
+        (
+            loot(3),
+            11,
+            None,
+            vec!["Круг 3, заход 12", "Круг пройден", "Новый заход через 4 с"],
         ),
         // For a moment after the content has changed, a round may be one that it does not have.
         (

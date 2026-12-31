@@ -9,7 +9,7 @@ use protocol::{ClientMsg, Feed, Notice, ServerMsg, encode};
 use rand::{RngExt, SeedableRng};
 use rand_pcg::Pcg32;
 use sim::character::Character;
-use sim::defs::{Bundle, Content};
+use sim::defs::{Bundle, Content, EnemyDefId};
 use sim::inventory::InvAction;
 use sim::player::{Hit, InputFrame};
 use sim::world::{CombatEvent, InputReject, World};
@@ -39,6 +39,8 @@ pub struct Report {
     pub frozen_ticks: u32,
     /// Whether the player has got through a round.
     pub won: bool,
+    /// Who the player has died of.
+    pub killer: Option<EnemyDefId>,
     /// Less than asked for if the player has died or was sent to town.
     pub secs: f32,
 }
@@ -216,7 +218,9 @@ impl Harness {
         if let Some(player) = self.world.player(PLAYER) {
             self.settled = player.tick;
         }
-        if out.deaths.iter().any(|death| death.id == PLAYER) || out.to_town.contains(&PLAYER) {
+        let mut deaths = out.deaths.into_iter();
+        report.killer = deaths.find(|d| d.id == PLAYER).map(|d| d.killer);
+        if report.killer.is_some() || out.to_town.contains(&PLAYER) {
             return false;
         }
         let news = self.feed.as_mut().and_then(|feed| feed.loot(&self.world));
@@ -312,6 +316,7 @@ impl Report {
             bullets_shown_late: 0,
             frozen_ticks: 0,
             won: false,
+            killer: None,
             secs: 0.0,
         }
     }

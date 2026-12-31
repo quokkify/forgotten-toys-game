@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 use std::f32::consts::TAU;
 use std::mem;
 
-use client::{Camera, Intent, Screen, Sight, TILE, ViewState};
+use client::{Camera, HALF, Intent, PANEL_WIDTH, Screen, Sight, ViewState};
 use glam::{Vec2, vec2};
 use rand::{RngExt, SeedableRng};
 use rand_pcg::Pcg32;
@@ -36,7 +36,8 @@ const DIRECTIONS: u16 = 16;
 /// How near it lets a bullet come, in tiles. Nobody dodges to the pixel.
 const MARGIN: f32 = 0.15;
 /// How far from the boss it likes to be, in tiles: in reach of the musket, with room for the gaps
-/// between the bullets to open and the boss well in sight, whatever the side.
+/// between the bullets to open. With the boss right behind the player, that is where the screen ends
+/// for whoever sees further ahead; to any other side it is well in sight.
 const DISTANCE: f32 = 5.0;
 /// The same while the boss warns of an attack.
 const WARY_DISTANCE: f32 = 6.5;
@@ -47,22 +48,20 @@ const HABIT: f32 = 0.2;
 /// The share of health at which it drinks tea.
 const THIRSTY: f32 = 0.5;
 
-/// From the middle of the screen to its corner, in points: what every window shows at least. In
-/// `render`, that is `Viewport::BASE_HALF`.
-pub const HALF: Vec2 = vec2(320.0, 180.0);
-/// So much of either side is covered above the middle: `Viewport::PANEL_WIDTH` in `render`.
-const PANEL_WIDTH: f32 = 130.0;
+/// How far below the middle of the screen the left and the right panel reach in a fight, in points.
+/// The things of the player are on the left.
+const PANELS: [f32; 2] = [54.0, 0.0];
 
 /// Whether everyone sees something of what is `radius` around `at`, in points from the middle of
 /// the screen.
 pub fn on_screen(at: Vec2, radius: f32) -> bool {
-    let above = (
-        vec2(PANEL_WIDTH - HALF.x, -HALF.y),
-        vec2(HALF.x - PANEL_WIDTH, 0.0),
-    );
-    let below = (vec2(-HALF.x, 0.0), HALF);
+    let free = HALF.x - PANEL_WIDTH;
+    let [left, right] = PANELS;
+    let between = (vec2(-free, -HALF.y), vec2(free, HALF.y));
+    let below_left = (vec2(-HALF.x, left), vec2(free, HALF.y));
+    let below_right = (vec2(-free, right), HALF);
     let near = |(low, high): (Vec2, Vec2)| at.distance(at.clamp(low, high)) <= radius;
-    near(above) || near(below)
+    [between, below_left, below_right].into_iter().any(near)
 }
 
 /// Keeps its distance from the boss, shoots at it, and goes where no bullet will be.
@@ -129,6 +128,8 @@ impl<'a> DodgeBrain<'a> {
     }
 
     fn look(&mut self, v: &ViewState) {
+        /// How exactly it knows where the view ends, in tiles.
+        const STEP: f32 = 0.1;
         let camera = Camera {
             center: v.me.pos,
             angle: 0.0,
@@ -165,7 +166,10 @@ impl<'a> DodgeBrain<'a> {
             pos: if sees(pos) {
                 pos
             } else {
-                v.me.pos + (pos - v.me.pos).normalize_or_zero() * HALF.y / TILE
+                // No nearer than where the view ends on that side.
+                let way = (pos - v.me.pos).normalize_or_zero() * STEP;
+                let mut places = (1..).map(|i| v.me.pos + way * i as f32);
+                places.find(|place| !sees(*place)).unwrap_or(pos)
             },
             there,
             warning,
@@ -355,8 +359,13 @@ mod tests {
             (0.0, -179.0, true),
             (0.0, -181.0, false),
             (189.0, -20.0, true),
+            (191.0, -1.0, false),
+            (191.0, 1.0, true),
+            // The things of the player stand on the left.
+            (-189.0, -20.0, true),
             (-191.0, -20.0, false),
-            (-191.0, 1.0, true),
+            (-191.0, 53.0, false),
+            (-191.0, 55.0, true),
             (319.0, 179.0, true),
             (321.0, 90.0, false),
             (0.0, 181.0, false),
@@ -365,9 +374,9 @@ mod tests {
         }
         assert!(on_screen(vec2(0.0, -184.0), 5.0));
         assert!(!on_screen(vec2(0.0, -186.0), 5.0));
-        // As near to the free part above as to that below.
-        assert!(on_screen(vec2(-194.0, -4.0), 5.0));
-        assert!(!on_screen(vec2(-196.0, -6.0), 5.0));
+        // As near to the free part beside the column as to that below.
+        assert!(on_screen(vec2(-194.0, 50.0), 5.0));
+        assert!(!on_screen(vec2(-196.0, 48.0), 5.0));
     }
 
     /// Regression guard for the judge: it must not get better than a person.
@@ -438,17 +447,49 @@ mod tests {
         assert!(turns.windows(2).all(|t| t[1] - t[0] >= 6), "{turns:?}");
     }
 
-    #[test]
-    fn it_aims_a_little_beside_the_boss() {
-        let mut brain = brain();
-        let boss = EnemyView {
+    fn boss(pos: Vec2) -> EnemyView {
+        EnemyView {
             kind: EnemyDefId("windup_mouse".to_owned()),
-            pos: vec2(20.0, 25.0),
+            pos,
             pose: String::new(),
             hp: 1.0,
             boss: true,
             warning: None,
-        };
+        }
+    }
+
+    /// The view ends 10 tiles ahead of the player and 5 behind, and beside the panels sooner.
+    #[test]
+    fn a_boss_off_the_screen_is_looked_for_at_the_edge() {
+        for (way, edge) in [
+            (vec2(0.0, -14.0), 10.0),
+            (vec2(0.0, 14.0), 5.0),
+            (vec2(14.0, 0.0), 320.0 / 24.0),
+            (vec2(-14.0, 0.0), 320.0 / 24.0),
+            (vec2(-14.0, -7.0), 190.0 / 24.0 * 1.25_f32.sqrt()),
+        ] {
+            let mut brain = brain();
+            let mut view = view(0, &[]);
+            view.enemies = vec![boss(view.me.pos + way)];
+            brain.think(&view);
+            let (_, seen) = brain.boss.back().unwrap();
+            let guess = seen.unwrap().pos - view.me.pos;
+            assert!((guess.length() - edge).abs() < 0.2, "{way}: {guess}");
+            assert!(guess.angle_to(way).abs() < 1e-3, "{way}: {guess}");
+        }
+        // One that is seen is where it is.
+        let mut brain = brain();
+        let mut view = view(0, &[]);
+        view.enemies = vec![boss(vec2(20.0, 24.9))];
+        brain.think(&view);
+        let (_, seen) = brain.boss.back().unwrap();
+        assert_eq!(seen.unwrap().pos, vec2(20.0, 24.9));
+    }
+
+    #[test]
+    fn it_aims_a_little_beside_the_boss() {
+        let mut brain = brain();
+        let boss = boss(vec2(20.0, 25.0));
         let mut errors = Vec::new();
         for tick in 0..600 {
             let mut view = view(tick, &[]);

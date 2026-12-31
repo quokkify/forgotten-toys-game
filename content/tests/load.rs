@@ -13,6 +13,14 @@ fn data_copy() -> TempDir {
     dir
 }
 
+/// For tests that bring enemies of their own: no round asks for another one.
+fn data_of_one_boss() -> TempDir {
+    let dir = data_copy();
+    let rounds = "[\"windup_mouse\", \"jack_box\", \"plush_king\"]";
+    replace(dir.path(), "rules.ron", rounds, "[\"windup_mouse\"]");
+    dir
+}
+
 fn copy(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
     for entry in fs::read_dir(from).unwrap() {
@@ -229,6 +237,16 @@ fn rejects_telegraph_that_would_outlive_its_event() {
         "telegraph: 9.77",
         "windup_mouse.phases[0].actions[2].telegraph",
     );
+    // A warning lasts until the last shot, here for nine seconds more.
+    let shipped = "times: 1,
+                        every: 0.0";
+    load_with("enemies.ron", shipped, "times: 19, every: 0.5").unwrap();
+    assert_rejects(
+        "enemies.ron",
+        shipped,
+        "times: 20, every: 0.5",
+        "windup_mouse.phases[0].actions[2].telegraph",
+    );
 }
 
 #[test]
@@ -252,8 +270,8 @@ fn rejects_unknown_references() {
     );
     assert_rejects(
         "rules.ron",
-        "rounds: [\"windup_mouse\"]",
-        "rounds: [\"nope\"]",
+        "rounds: [\"windup_mouse\"",
+        "rounds: [\"nope\"",
         "arena.rounds[0]",
     );
     assert_rejects(
@@ -474,6 +492,23 @@ fn rejects_actions_that_never_end_or_do_nothing() {
     );
 }
 
+/// Several volleys on one tick look like one and hurt like many.
+#[test]
+fn rejects_volleys_without_time_between_them() {
+    let shipped = "times: 1,
+                        every: 0.0";
+    // Rounds to a single tick, and the other one to none.
+    load_with("enemies.ron", shipped, "times: 2, every: 0.01").unwrap();
+    for every in ["0.0", "0.005"] {
+        assert_rejects(
+            "enemies.ron",
+            shipped,
+            &format!("times: 2, every: {every}"),
+            "windup_mouse.phases[0].actions[2].every",
+        );
+    }
+}
+
 /// The server would drown in them.
 #[test]
 fn rejects_enemies_that_summon_their_own_kind() {
@@ -488,7 +523,7 @@ fn rejects_enemies_that_summon_their_own_kind() {
                 String::from_iter(summons)
             )
         });
-        let dir = data_copy();
+        let dir = data_of_one_boss();
         let text = format!("{{{}}}", String::from_iter(enemies));
         fs::write(dir.path().join("enemies.ron"), text).unwrap();
         let errors = load(dir.path()).err().unwrap_or_default();
@@ -558,7 +593,7 @@ fn rejects_phases_out_of_order() {
 
 #[test]
 fn rejects_phases_that_take_no_time() {
-    let dir = data_copy();
+    let dir = data_of_one_boss();
     fs::write(
         dir.path().join("enemies.ron"),
         r#"{"windup_mouse": (

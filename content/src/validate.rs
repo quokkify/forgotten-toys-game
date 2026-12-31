@@ -20,7 +20,8 @@ const MAX_PLAYER_RADIUS: f32 = 0.3;
 const MAX_PLAYER_SPEED: f32 = 5.0;
 /// A bullet that can hit after its event is forgotten hurts newcomers who were never told of it.
 const MAX_BULLET_LIFE: Tick = EVENTS_KEPT - PLAN_AHEAD - FREEZE_AFTER;
-/// A warning is kept from its notice to its end, or newcomers would not be told of it.
+/// A warning is kept from its notice to its end with the last shot, or newcomers would not be told
+/// of it.
 const MAX_TELEGRAPH: Tick = EVENTS_KEPT - PLAN_AHEAD;
 
 const GEAR_SLOTS: [Slot; 4] = [Slot::Weapon, Slot::Ability, Slot::Armor, Slot::Ring];
@@ -388,12 +389,13 @@ impl Check<'_> {
                     field,
                     format!("must be at least {MIN_TELEGRAPH}"),
                 );
+                let rest = secs(*every).saturating_mul(times.saturating_sub(1));
                 self.require(
-                    secs(*telegraph) <= MAX_TELEGRAPH,
+                    secs(*telegraph).saturating_add(rest) <= MAX_TELEGRAPH,
                     FILE,
                     format!("{path}.telegraph"),
                     format!(
-                        "must be at most {}",
+                        "must be at most {} up to the last shot",
                         MAX_TELEGRAPH as f32 / TICK_RATE as f32
                     ),
                 );
@@ -413,6 +415,12 @@ impl Check<'_> {
                     "must be at least 1",
                 );
                 self.number(FILE, format!("{path}.every"), *every);
+                self.require(
+                    *times < 2 || secs(*every) > 0,
+                    FILE,
+                    format!("{path}.every"),
+                    "must be at least a tick between two volleys",
+                );
                 self.angle(FILE, format!("{path}.spin_deg"), *spin_deg);
             }
             Action::Summon { enemy, radius, .. } => {

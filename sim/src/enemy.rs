@@ -36,7 +36,8 @@ pub(crate) struct Enemy {
     round: Tick,
     /// Everything before this tick is announced. Nothing but death changes it.
     settled: Tick,
-    /// It waits for this tick with its next action or shot, unless a new phase comes first.
+    /// It waits for this tick with its next shot, or with its next action, unless a new phase comes
+    /// first.
     free: Tick,
     attack: Option<Attack>,
     invulnerable: bool,
@@ -159,7 +160,9 @@ impl Enemy {
         }
         let left = self.hp as f32 / self.max_hp as f32;
         let phase = def.phases.iter().position(|p| left > p.until_hp)?;
-        if self.phase != Some(phase) {
+        // An attack that is under way was announced as a whole.
+        let busy = self.phase.is_some() && self.attack.is_some();
+        if self.phase != Some(phase) && !busy {
             self.phase = Some(phase);
             self.action = 0;
             self.round = 0;
@@ -241,7 +244,8 @@ impl Enemy {
                 every,
                 spin_deg,
             } => {
-                let first = at.saturating_add(secs(*telegraph));
+                let (first, every) = (at.saturating_add(secs(*telegraph)), secs(*every));
+                let rest = every.saturating_mul(times.saturating_sub(1));
                 // It may still be on its way.
                 let from = sight.timeline.pos(self.id, f64::from(first))?;
                 let angle = self.aim(pattern, *aim, first, from, target, sight);
@@ -250,7 +254,7 @@ impl Enemy {
                     pattern: pattern.clone(),
                     aim: *aim,
                     times: *times,
-                    every: secs(*every),
+                    every,
                     spin_deg: *spin_deg,
                     fired: 0,
                     promised: Some(angle),
@@ -258,7 +262,8 @@ impl Enemy {
                 Some(Deed::Announce(CombatEvent::Telegraph {
                     enemy: self.id,
                     from_tick: at,
-                    to_tick: first,
+                    // Every shot of the attack has this for its warning.
+                    to_tick: first.saturating_add(rest),
                     pattern: pattern.clone(),
                     angle,
                 }))

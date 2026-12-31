@@ -10,6 +10,11 @@ pub fn all() -> Vec<(String, RgbaImage)> {
     let mut sprites: Vec<(String, Pen)> = [
         ("toy_soldier", toy_soldier()),
         ("plush_king", plush_king()),
+        // Nobody sees it without a pose, but the poses need something to belong to.
+        ("jack_box", jack_box(false)),
+        ("jack_box.box", jack_box(false)),
+        ("jack_box.out", jack_box(true)),
+        ("cotton_lump", cotton_lump()),
         ("windup_mouse", windup_mouse(false)),
         ("windup_mouse.still", windup_mouse(true)),
         ("floor_wood", floor_wood()),
@@ -149,6 +154,53 @@ fn plush_king() -> Pen {
     }
     p.ellipse(white, 40.0, 43.0, 2.0, 1.0);
     p.rect(hex(0xa83a3f), 24.0, 36.0, 15.0, 3.0);
+    p.outline();
+    p
+}
+
+/// Hidden in its box, or `out` of it on its spring.
+fn jack_box(out: bool) -> Pen {
+    let [red, purple, gold] = [0xd0482c, 0x5a3468, 0xc08a2a].map(hex);
+    let mut p = Pen::new(44, 56);
+    p.rect(red, 9.0, 33.0, 13.0, 22.0);
+    p.rect(purple, 11.0, 37.0, 5.0, 14.0);
+    for y in [33.0, 51.0] {
+        p.rect(gold, 8.0, y, 4.0, 4.0);
+    }
+    if out {
+        let [wood, steel, glove] = [0xd0a060, 0xa0a4ac, 0xe0d4b8].map(hex);
+        // The open lid stands behind the spring.
+        p.rect(purple, 11.0, 20.0, 11.0, 13.0);
+        for y in [23.0, 26.0, 29.0] {
+            p.rect(steel, 17.0, y, 5.0, 2.0);
+        }
+        p.line(wood, (8.0, 14.0), (14.0, 18.0), 2.0);
+        p.disc(glove, 5.0, 11.0, 4.0);
+        p.rect(purple, 13.0, 18.0, 9.0, 4.0);
+        p.disc(red, 15.0, 2.0, 2.0);
+        p.disc(wood, 21.0, 10.0, 8.0);
+        p.rect(OUTLINE, 16.0, 8.0, 4.0, 2.0);
+        p.rect(OUTLINE, 16.0, 14.0, 6.0, 2.0);
+    } else {
+        p.rect(red, 9.0, 31.0, 13.0, 2.0);
+        p.rect(OUTLINE, 17.0, 34.0, 5.0, 2.0);
+        p.rect(hex(0xe8a020), 18.0, 35.0, 3.0, 1.0);
+    }
+    p.mirror();
+    p.outline();
+    p
+}
+
+/// What falls out of the king. It has eyes.
+fn cotton_lump() -> Pen {
+    let [cotton, light] = [0xc8bca4, 0xf4efe2].map(hex);
+    let mut p = Pen::new(24, 24);
+    p.disc(cotton, 6.0, 15.0, 5.0);
+    p.disc(cotton, 11.0, 12.0, 10.0);
+    p.disc(light, 11.0, 9.0, 6.0);
+    p.rect(OUTLINE, 7.0, 11.0, 2.0, 3.0);
+    p.mirror();
+    p.line(hex(0xc8332f), (15.0, 17.0), (20.0, 19.0), 1.0);
     p.outline();
     p
 }

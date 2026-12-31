@@ -329,15 +329,17 @@ impl Stay {
 
     fn enemies(&self, tick: f64) -> impl Iterator<Item = EnemyView> {
         let phase = self.phase;
-        self.timeline.enemies(tick).map(move |enemy| EnemyView {
+        let enemies = self.timeline.enemies(tick).enumerate();
+        enemies.map(move |(i, enemy)| EnemyView {
             kind: enemy.def.clone(),
             pos: enemy.pos,
             pose: enemy.pose.to_owned(),
             hp: enemy.hp as f32 / enemy.max_hp as f32,
             boss: match phase {
                 ArenaPhase::Fight { boss, .. } => enemy.id == boss,
-                // It is there a little sooner than the news of the fight, and nobody else can be.
-                ArenaPhase::Countdown { .. } => true,
+                // It is there a little sooner than the news of the fight. Whoever it has summoned by
+                // then has come after it.
+                ArenaPhase::Countdown { .. } => i == 0,
                 ArenaPhase::Empty | ArenaPhase::Loot { .. } => false,
             },
             warning: enemy.warning,

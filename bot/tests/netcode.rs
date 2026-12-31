@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::LazyLock;
+use std::thread;
 
 use bot::{Brain, Harness, PLAYER, RandomWalk};
 use client::{FakeLag, Intent, ViewState};
@@ -79,7 +80,7 @@ fn storm(world: World, rtt_ms: u32, jitter_ms: u32, seed: u64) -> Harness {
         if !world.tick().is_multiple_of(RING_EVERY) {
             return;
         }
-        let from = Angle(random.random::<u16>()).dir() * random.random_range(2.0..6.0);
+        let from = Angle(random.random::<u16>()).dir() * random.random_range(0.0..6.0);
         let ring = Emission {
             seq: 0,
             enemy: EntityId(900),
@@ -431,15 +432,16 @@ fn boss_fight(hp: u32, radius: f32) -> World {
         }],
         ..content.enemies[&mouse].clone()
     };
+    content.rules.arena.rounds = vec![mouse.clone()];
     content.enemies.insert(mouse, boss);
     world(WorldKind::Arena, content)
 }
 
-/// The arena with nothing changed but the damage.
-fn shipped_fight(hp: u32) -> World {
+/// The arena with `boss` in every round, and nothing else changed but the damage and its health.
+fn shipped_fight(boss: &EnemyDefId, hp: u32) -> World {
     let mut content = harmless();
-    let mouse = EnemyDefId("windup_mouse".to_owned());
-    content.enemies.get_mut(&mouse).unwrap().hp = hp;
+    content.rules.arena.rounds = vec![boss.clone()];
+    content.enemies.get_mut(boss).unwrap().hp = hp;
     let map = BUNDLE.maps["arena"].clone();
     World::new(WorldKind::Arena, map.into(), content.into(), 7)
 }
@@ -487,10 +489,14 @@ impl Brain for Hugger {
 #[derive(Default)]
 struct Chronicle {
     seen: u32,
-    /// The pattern of every emission, by its number.
-    fired: BTreeMap<u32, PatternId>,
-    /// The number and the tick of the death of every boss.
-    died: Vec<(u32, Tick)>,
+    /// Every emission, by its number.
+    fired: BTreeMap<u32, Emission>,
+    /// Every boss so far.
+    bosses: BTreeSet<EntityId>,
+    /// Who has died, and when.
+    died: BTreeMap<EntityId, Tick>,
+    /// When the player has fired.
+    shots: BTreeSet<Tick>,
 }
 
 impl Chronicle {
@@ -499,61 +505,98 @@ impl Chronicle {
             self.seen = *number;
             match event {
                 CombatEvent::Fire(e) => {
-                    self.fired.insert(e.seq, e.pattern.clone());
+                    self.fired.insert(e.seq, e.clone());
                 }
-                CombatEvent::EnemyDied { tick, .. } => self.died.push((*number, *tick)),
+                CombatEvent::EnemyDied { enemy, tick } => {
+                    self.died.insert(*enemy, *tick);
+                }
+                CombatEvent::PlayerFired(shot) => {
+                    self.shots.insert(shot.tick);
+                }
+                CombatEvent::Arena {
+                    phase: ArenaPhase::Fight { boss, .. },
+                    ..
+                } => {
+                    self.bosses.insert(*boss);
+                }
                 _ => {}
             }
         }
     }
 
+    fn beaten(&self) -> usize {
+        let dead = |boss: &&EntityId| self.died.contains_key(boss);
+        self.bosses.iter().filter(dead).count()
+    }
+
     /// Whether whoever has fired the bullet was dead on `tick`.
     fn is_from_the_dead(&self, &(tick, hit): &(Tick, Hit)) -> bool {
-        let deaths = &mut self.died.iter();
-        deaths.any(|&(number, died)| hit.emission < number && died <= tick)
+        let died = self.died.get(&self.fired[&hit.emission].enemy);
+        died.is_some_and(|died| *died <= tick)
+    }
+
+    /// The same for the server, where it must never happen. But a shot fired at point-blank range
+    /// kills on the very tick on which it leaves, and whatever hits the player on that tick is
+    /// simultaneous.
+    fn should_have_missed(&self, hit: &(Tick, Hit)) -> bool {
+        let died = self.died.get(&self.fired[&hit.1.emission].enemy);
+        let together = died == Some(&hit.0) && self.shots.contains(&hit.0);
+        self.is_from_the_dead(hit) && !together
     }
 }
 
+/// Plays against `boss` for three minutes. Returns the patterns that have hit.
+fn hits_of(boss: &EnemyDefId, rtt_ms: u32, jitter_ms: u32) -> BTreeSet<PatternId> {
+    let lag = FakeLag { rtt_ms, jitter_ms };
+    let mut harness = Harness::new(shipped_fight(boss, 600), lag, 7);
+    let mut brain = Hunter(RandomWalk::new(7));
+    let mut told = Chronicle::default();
+    let (mut client, mut server) = (Vec::new(), Vec::new());
+    let mut won = 0;
+    for _ in 0..180 {
+        let r = harness.run(1.0, &mut brain);
+        told.read(&harness.world);
+        assert_eq!((r.secs, r.frozen_ticks), (1.0, 0));
+        if rtt_ms + jitter_ms <= 150 {
+            assert_eq!(r.bullets_shown_late, 0);
+        }
+        client.extend(r.client_hits);
+        server.extend(r.server_hits);
+        won += u32::from(r.won);
+    }
+    println!(
+        "{}, rtt {rtt_ms}, jitter {jitter_ms}: {} hits on the server, {} on the screen, {won} \
+         rounds, {} dead",
+        boss.0,
+        server.len(),
+        client.len(),
+        told.died.len()
+    );
+    // One that has just died on the server still hurts on the screen until the news is there.
+    assert!(!server.iter().any(|hit| told.should_have_missed(hit)));
+    client.retain(|hit| !told.is_from_the_dead(hit) || server.contains(hit));
+    assert_eq!(client, server);
+    assert!(server.len() > 15, "{} hits", server.len());
+    let rounds = harness.world.character(PLAYER).unwrap().rounds_cleared;
+    assert!(rounds >= 2);
+    assert_eq!((won, told.beaten()), (rounds, rounds as usize));
+    let hits = server.iter();
+    hits.map(|(_, hit)| told.fired[&hit.emission].pattern.clone())
+        .collect()
+}
+
+/// Every enemy is the boss here, whether it is one in the game or not.
 #[test]
 fn real_boss_hits_match_the_server() {
-    let mut patterns = BTreeSet::new();
-    for (rtt_ms, jitter_ms) in [(0, 0), (50, 0), (150, 0), (0, 100), (50, 100), (150, 100)] {
-        let lag = FakeLag { rtt_ms, jitter_ms };
-        let mut harness = Harness::new(shipped_fight(600), lag, 7);
-        let mut brain = Hunter(RandomWalk::new(7));
-        let mut told = Chronicle::default();
-        let (mut client, mut server) = (Vec::new(), Vec::new());
-        let mut won = 0;
-        for _ in 0..180 {
-            let r = harness.run(1.0, &mut brain);
-            told.read(&harness.world);
-            assert_eq!((r.secs, r.frozen_ticks), (1.0, 0));
-            if rtt_ms + jitter_ms <= 150 {
-                assert_eq!(r.bullets_shown_late, 0);
-            }
-            client.extend(r.client_hits);
-            server.extend(r.server_hits);
-            won += u32::from(r.won);
-        }
-        println!(
-            "rtt {rtt_ms}, jitter {jitter_ms}: {} hits on the server, {} on the screen, {won} rounds",
-            server.len(),
-            client.len()
-        );
-        // A boss that has just died on the server still hurts on the screen until the news is there.
-        assert!(!server.iter().any(|hit| told.is_from_the_dead(hit)));
-        client.retain(|hit| !told.is_from_the_dead(hit));
-        assert_eq!(client, server);
-        assert!(server.len() > 15, "{} hits", server.len());
-        let rounds = harness.world.character(PLAYER).unwrap().rounds_cleared;
-        assert!(rounds >= 2);
-        assert_eq!((won, told.died.len()), (rounds, rounds as usize));
-        patterns.extend(
-            server
-                .iter()
-                .map(|(_, hit)| told.fired[&hit.emission].clone()),
-        );
-    }
+    let links = [(0, 0), (50, 0), (150, 0), (0, 100), (50, 100), (150, 100)];
+    let patterns: BTreeSet<_> = thread::scope(|scope| {
+        let enemies = BUNDLE.content.enemies.keys();
+        let fights = enemies.flat_map(|boss| links.map(|link| (boss, link)));
+        let fights: Vec<_> = fights
+            .map(|(boss, (rtt, jitter))| scope.spawn(move || hits_of(boss, rtt, jitter)))
+            .collect();
+        fights.into_iter().flat_map(|f| f.join().unwrap()).collect()
+    });
     let all: BTreeSet<_> = BUNDLE.content.patterns.keys().cloned().collect();
     assert_eq!(patterns, all, "not every attack has hit");
 }
@@ -566,7 +609,8 @@ fn a_volley_at_no_distance_hurts_the_same_on_the_screen() {
     for (rtt_ms, jitter_ms) in [(0, 0), (150, 0), (50, 100)] {
         let lag = FakeLag { rtt_ms, jitter_ms };
         // It does not fall within the run.
-        let mut harness = Harness::new(shipped_fight(u32::MAX), lag, 7);
+        let mouse = EnemyDefId("windup_mouse".to_owned());
+        let mut harness = Harness::new(shipped_fight(&mouse, u32::MAX), lag, 7);
         let r = harness.run(60.0, &mut Hugger);
         assert_eq!((r.secs, r.frozen_ticks), (60.0, 0));
         assert_eq!(r.client_hits, r.server_hits);
@@ -633,6 +677,8 @@ fn every_shot_comes_with_a_warning() {
                 jitter_ms: 0,
             };
             let mut harness = Harness::new(world, lag, seed);
+            // Even harmless bullets cost a point each, and the king has hundreds of them.
+            harness.world.protect(PLAYER);
             let mut brain = Hunter(RandomWalk::new(seed));
 
             let mut read = 0;
@@ -855,8 +901,9 @@ fn shots_match_the_gear_within_a_round_trip() {
 /// The whole way of a thing: out of the boss, over the link, into the backpack.
 #[test]
 fn loot_is_seen_and_taken_over_a_link() {
+    let mouse = EnemyDefId("windup_mouse".to_owned());
     let mut harness = Harness::new(
-        shipped_fight(300),
+        shipped_fight(&mouse, 300),
         FakeLag {
             rtt_ms: 80,
             jitter_ms: 20,

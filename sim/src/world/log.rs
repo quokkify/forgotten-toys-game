@@ -48,7 +48,8 @@ pub enum CombatEvent {
         from: Vec2,
         to: Vec2,
     },
-    /// The warning before an attack. The first `Fire` comes on `to_tick`, in the direction `angle`.
+    /// The warning of an attack. The first `Fire` goes in the direction `angle`, the last one comes on
+    /// `to_tick`.
     Telegraph {
         enemy: EntityId,
         from_tick: Tick,
