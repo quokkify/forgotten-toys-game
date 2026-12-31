@@ -10,19 +10,23 @@ import dev.quokkify.toys.helper.SpriteMatch;
 import dev.quokkify.toys.model.GameState;
 import dev.quokkify.toys.test.BaseTest;
 
+import io.qameta.allure.Epic;
+import io.qameta.allure.Feature;
 import org.assertj.core.api.Assertions;
 import org.assertj.core.data.Offset;
 import org.testng.annotations.Test;
 
+@Epic("Забытые игрушки")
+@Feature("Сравнение картинок")
 public class SpriteMatchTest extends BaseTest {
 
-  @Test
+  @Test(description = "Одинаковые картинки не отличаются")
   public void sameSpriteHasNoDifference() {
     BufferedImage soldier = soldier();
     Assertions.assertThat(SpriteMatch.difference(on(Color.GRAY, soldier), soldier)).isLessThan(1);
   }
 
-  @Test
+  @Test(description = "Фон вокруг фигурки не считается")
   public void backgroundDoesNotCount() {
     BufferedImage soldier = soldier();
     double onBlack = SpriteMatch.difference(on(Color.BLACK, soldier), soldier);
@@ -30,7 +34,7 @@ public class SpriteMatchTest extends BaseTest {
     Assertions.assertThat(onBlack).isCloseTo(onWhite, Offset.offset(1.0));
   }
 
-  @Test
+  @Test(description = "Снимок с двойной чёткостью вырезается в нужном месте")
   public void retinaScreenshotIsCroppedInTheRightPlace() {
     BufferedImage screenshot = new BufferedImage(200, 200, BufferedImage.TYPE_INT_RGB);
     Graphics2D graphics = screenshot.createGraphics();
@@ -46,7 +50,7 @@ public class SpriteMatchTest extends BaseTest {
   }
 
   /** The painted hero as Chromium has drawn it in CI, 26 pixels wide. */
-  @Test
+  @Test(description = "Солдатик вдвое ближе к своей картинке, чем к другой игрушке")
   public void soldierIsTwiceCloserThanAnotherToy() throws IOException {
     BufferedImage crop = ImageIO.read(SpriteMatchTest.class.getResource("/hero/chromium.png"));
     double soldier = SpriteMatch.difference(crop, soldier());

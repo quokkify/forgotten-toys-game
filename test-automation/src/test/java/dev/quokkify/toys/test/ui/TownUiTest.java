@@ -1,10 +1,14 @@
 package dev.quokkify.toys.test.ui;
 
+import io.qameta.allure.Epic;
+import io.qameta.allure.Feature;
 import org.testng.annotations.Test;
 
+@Epic("Забытые игрушки")
+@Feature("Игра в браузере")
 public class TownUiTest extends BaseUiTest {
 
-  @Test
+  @Test(description = "Новичок входит в город и идёт вправо")
   public void newcomerWalksRight() {
     gamePageSteps
         .openTestPage()

@@ -10,12 +10,12 @@ import org.testng.annotations.BeforeMethod;
 
 public abstract class BaseUiTest extends BaseTest {
 
-  @BeforeMethod(alwaysRun = true)
+  @BeforeMethod(alwaysRun = true, description = "Настроить браузер")
   public void configureBrowser() {
     BrowserSession.configure();
   }
 
-  @AfterMethod(alwaysRun = true)
+  @AfterMethod(alwaysRun = true, description = "Снимок экрана и закрытие браузера")
   public void saveEvidenceAndCloseBrowser(Method test) {
     try {
       gamePageSteps.saveEvidence(test.getName());
