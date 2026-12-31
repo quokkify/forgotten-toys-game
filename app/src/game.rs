@@ -1,0 +1,2006 @@
+//! The game without its window: takes keys, time and what the server says, and gives the scene and
+//! the panels to draw.
+
+use std::sync::Arc;
+
+use client::{Camera, Client, Driver, Screen, Sight, Socket, ViewState};
+use glam::Vec2;
+use protocol::ClientMsg;
+use render::{DrawItem, Field, Viewport, build_scene};
+use sim::Tick;
+use sim::defs::Bundle;
+use sim::world::WorldKind;
+use winit::event::MouseButton;
+use winit::keyboard::{KeyCode, ModifiersState};
+
+use crate::camerawork::Camerawork;
+use crate::frames::FrameTimes;
+use crate::hands::{Hands, Press, Things};
+use crate::input::InputState;
+use crate::settings::{Binding, Command, MouseKey, Settings, Turning};
+use crate::ui::settings::{Change, Choosing, Open, Page, Place};
+use crate::ui::{self, Shown};
+
+/// How many seconds a tap waits for a tick. On a sound link the next one is never that far off, but
+/// without word from the server there are none.
+const TAP_LIFE: f64 = 0.1;
+/// For how many seconds a page that nobody sees stays connected.
+const LONGEST_ABSENCE: f64 = 60.0;
+/// For how many seconds the player is told that the settings could not be saved.
+const UNSAVED_TIME: f64 = 10.0;
+const UNSAVED: &str = "Не удалось сохранить настройки. После выхода вернутся прежние";
+
+/// Keeps the settings for the next time.
+pub type Save = Box<dyn FnMut(&Settings) -> anyhow::Result<()>>;
+
+pub struct Game {
+    driver: Driver,
+    input: InputState,
+    camerawork: Camerawork,
+    hands: Hands,
+    /// The time of the last frame.
+    now: f64,
+    /// The time of the last frame that took the taps.
+    taken_at: f64,
+    /// Since when nobody has seen the page.
+    unseen_since: Option<f64>,
+    debug: bool,
+    /// Shown with the debug numbers.
+    report: Option<String>,
+    frames: FrameTimes,
+    /// What is wrong with the settings, for the player.
+    trouble: Option<String>,
+    save: Save,
+    /// Until when the player is told that they could not be saved.
+    unsaved_until: f64,
+    /// While they are open, nothing that is pressed reaches the game.
+    open: Option<Open>,
+    /// Whatever is pressed together with Command is for the system.
+    command_held: bool,
+    /// How much of the field the panels have covered last, as in `Field`.
+    columns: [f32; 2],
+}
+
+impl Game {
+    /// `settings` are as they come from the file, with what is wrong with it.
+    pub fn new(
+        profile: String,
+        (settings, trouble): (Settings, Option<String>),
+        save: Save,
+        connect: Box<dyn FnMut() -> Box<dyn Socket>>,
+    ) -> Self {
+        Self {
+            driver: Driver::new(profile, connect),
+            camerawork: Camerawork::new(settings.sight),
+            input: InputState::new(settings),
+            hands: Hands::default(),
+            now: 0.0,
+            taken_at: 0.0,
+            unseen_since: None,
+            debug: false,
+            report: None,
+            frames: FrameTimes::default(),
+            trouble,
+            save,
+            unsaved_until: 0.0,
+            open: None,
+            command_held: false,
+            columns: [0.0; 2],
+        }
+    }
+
+    /// In points from the middle of the field.
+    pub fn mouse(&mut self, cursor: Vec2) {
+        self.input.mouse(cursor);
+    }
+
+    /// A window without focus is not told when a key is released.
+    pub fn focus(&mut self, focused: bool) {
+        if !focused {
+            self.input.release();
+            self.command_held = false;
+        }
+    }
+
+    /// Shift, Command and the like that are held now. That one of them is let go, the system does not
+    /// always tell as a key.
+    pub fn modifiers(&mut self, held: ModifiersState) {
+        self.command_held = held.super_key();
+    }
+
+    /// Without the repetitions of a key that is held.
+    pub fn key(&mut self, key: KeyCode, down: bool) {
+        self.press(key.into(), down);
+    }
+
+    /// `on_panel` if something of the interface is under the mouse: what begins there is not for
+    /// the game.
+    pub fn mouse_button(&mut self, button: MouseButton, down: bool, on_panel: bool) {
+        match Binding::of_mouse(button) {
+            // There, any place is right to choose a button, except for the left one.
+            Some(binding) if self.open.is_some() => self.press(binding, down),
+            Some(binding) => self.press(binding, down && !on_panel),
+            None if down => self.refuse(),
+            None => {}
+        }
+    }
+
+    /// The player has pressed something that no command can have.
+    pub fn refuse(&mut self) {
+        if let Some(choosing) = self.open.as_mut().and_then(|open| open.choosing.as_mut()) {
+            choosing.refused = true;
+        }
+    }
+
+    fn press(&mut self, binding: Binding, down: bool) {
+        if let Some(open) = self.open {
+            if down {
+                self.press_in_settings(open, binding);
+            }
+            return;
+        }
+        self.input.press(binding, down);
+        if !down {
+            return;
+        }
+        let playing = self.view().screen == Screen::World;
+        let in_town = playing && self.view().world == WorldKind::Town;
+        let steps = self.input.settings().turning == Turning::Steps;
+        for command in self.input.commands(binding) {
+            match command {
+                Command::Portal if playing => self.driver.send(ClientMsg::EnterPortal),
+                Command::Escape if playing => self.driver.send(ClientMsg::Escape),
+                // Nobody should leave a fight for good by accident.
+                Command::Menu if in_town => self.driver.send(ClientMsg::ToMenu),
+                Command::TurnLeft if playing && steps => self.camerawork.step(-1),
+                Command::TurnRight if playing && steps => self.camerawork.step(1),
+                Command::ResetView if playing => self.camerawork.straighten(),
+                Command::Debug => self.debug = !self.debug,
+                Command::Hints if playing => {
+                    self.change(Change::Hints(!self.input.settings().hints));
+                }
+                Command::TakeAll if playing => self.handle(Press::TakeAll),
+                Command::Sight if playing => {
+                    self.change(Change::Sight(match self.input.settings().sight {
+                        Sight::Ahead => Sight::Centered,
+                        Sight::Centered => Sight::Ahead,
+                    }));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn press_in_settings(&mut self, open: Open, binding: Binding) {
+        match (binding, open.choosing) {
+            (Binding::Key(KeyCode::Escape), Some(_)) => self.choose(None),
+            (Binding::Key(KeyCode::Escape), None) => self.change(Change::Close),
+            // It works the settings themselves, and they tell when it is chosen.
+            (Binding::Mouse(MouseKey::Left), _) | (_, None) => {}
+            _ if self.command_held || binding.is_reserved() => self.refuse(),
+            (_, Some(choosing)) => self.change(Change::Bind(choosing.command, binding)),
+        }
+    }
+
+    /// The next key is for `command`.
+    fn choose(&mut self, command: Option<Command>) {
+        if let Some(open) = &mut self.open {
+            let refused = false;
+            open.choosing = command.map(|command| Choosing { command, refused });
+        }
+    }
+
+    fn change(&mut self, change: Change) {
+        let mut settings = self.input.settings().clone();
+        self.choose(None);
+        match change {
+            Change::Open => {
+                self.open = Place::of(self.view()).map(|place| Open {
+                    place,
+                    page: Page::Keys,
+                    choosing: None,
+                });
+                self.input.release();
+            }
+            Change::Close => self.open = None,
+            Change::Page(page) => {
+                if let Some(open) = &mut self.open {
+                    open.page = page;
+                }
+            }
+            Change::Choose(command) => self.choose(Some(command)),
+            Change::Cancel => {}
+            Change::Bind(command, binding) => settings.bind(command, binding),
+            Change::ResetKeys => settings.reset_keys(),
+            Change::Hints(hints) => settings.hints = hints,
+            Change::Bars(bars) => settings.bars = bars,
+            Change::Sight(sight) => settings.sight = sight,
+            Change::Turning(turning) => settings.turning = turning,
+        }
+        if settings == *self.input.settings() {
+            return;
+        }
+        match (self.save)(&settings) {
+            Ok(()) => {
+                self.unsaved_until = 0.0;
+                // What was wrong with the old ones is mended.
+                self.trouble = None;
+            }
+            Err(error) => {
+                log::warn!("cannot save the settings: {error:#}");
+                self.unsaved_until = self.now + UNSAVED_TIME;
+            }
+        }
+        self.input.set_settings(settings);
+    }
+
+    /// The window cannot be seen any more. `frame` still has to be called to keep the connection.
+    pub fn hide(&mut self) {
+        self.focus(false);
+        self.driver.send(ClientMsg::Hidden);
+    }
+
+    /// The page cannot be seen any more. The server has to know at once: the page has no next
+    /// frame, and the browser may stop it altogether.
+    pub fn hide_page(&mut self, now: f64) {
+        if self.unseen_since.is_none() {
+            self.unseen_since = Some(now);
+            self.hide();
+            self.go_on(now);
+        }
+    }
+
+    /// Goes on to `now` as long as the page cannot be seen. A browser wakes it so seldom that
+    /// messages would pile up, so after a while the connection ends. `false` if there is nothing to
+    /// do until the page is seen again.
+    pub fn frame_unseen(&mut self, now: f64) -> bool {
+        match self.unseen_since {
+            None => false,
+            Some(since) if now - since > LONGEST_ABSENCE => {
+                self.driver.leave();
+                false
+            }
+            Some(_) => {
+                self.go_on(now);
+                true
+            }
+        }
+    }
+
+    /// Goes on to `now`, in seconds, for a picture. Nobody asks a hidden page for one, so from now
+    /// on it can be seen.
+    pub fn frame(&mut self, now: f64) {
+        // It may have slept all the time.
+        self.frame_unseen(now);
+        self.unseen_since = None;
+        self.go_on(now);
+    }
+
+    fn go_on(&mut self, now: f64) {
+        let passed = (now - self.now).max(0.0) as f32;
+        self.now = now;
+        let settings = self.input.settings();
+        let (sight, speed) = (settings.sight, settings.rotate_deg_per_s.to_radians());
+        let turning = settings.turning;
+        let playing = self.view().screen == Screen::World;
+        // Taken in any case, or a tap in a menu would wait for the world.
+        let turn = self.input.turn(passed);
+        let mut held = 0;
+        match turning {
+            Turning::Steps if playing => held = self.input.held_turn(),
+            Turning::Smooth if playing => self.camerawork.turn(turn * speed),
+            Turning::Off => self.camerawork.straighten(),
+            Turning::Steps | Turning::Smooth => {}
+        }
+        self.camerawork.go_on(passed, sight, held);
+
+        let tick = self.view().tick as Tick;
+        let intent = self.input.intent(self.camerawork.camera());
+        self.driver.pump(now, &intent);
+        let view = self.driver.client.view();
+        let taken = view.screen != Screen::World || view.tick as Tick != tick;
+        if taken {
+            self.taken_at = now;
+        }
+        if taken || now - self.taken_at > TAP_LIFE {
+            self.input.tick_passed();
+        }
+        self.camerawork.follow(view.me.pos);
+        let client = &self.driver.client;
+        self.hands.go_on(now, things(client), client.view());
+        if let Some(open) = self.open
+            && Place::of(self.view()) != Some(open.place)
+        {
+            self.open = None;
+        }
+    }
+
+    /// The last frame has taken `work` seconds, without waiting for the screen.
+    pub fn count_frame(&mut self, work: f64) {
+        self.frames.count(self.now, work);
+    }
+
+    /// Shows `text` beside the fight, which goes on, until the player closes it.
+    pub fn report(&mut self, text: String) {
+        self.report = Some(text);
+        self.debug = true;
+    }
+
+    pub fn view(&self) -> &ViewState {
+        self.driver.client.view()
+    }
+
+    pub fn camera(&self) -> &Camera {
+        self.camerawork.camera()
+    }
+
+    pub fn bundle(&self) -> Option<&Arc<Bundle>> {
+        self.driver.client.bundle()
+    }
+
+    #[cfg(any(test, all(feature = "e2e", target_arch = "wasm32")))]
+    pub fn confirmed(&self) -> Option<(Tick, Vec2)> {
+        self.driver.client.confirmed()
+    }
+
+    /// For a field with this way from its middle to its bottom right corner. Empty without a world.
+    pub fn scene(&self, half: Vec2) -> Vec<DrawItem<'_>> {
+        let field = Field {
+            half,
+            columns: self.columns,
+            bars: self.input.settings().bars,
+        };
+        match (self.driver.client.map(), self.bundle()) {
+            (Some(map), Some(bundle)) => {
+                build_scene(self.view(), map, bundle, self.camera(), field)
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The panels or the menu, over a field at `viewport`.
+    pub fn ui(&mut self, ui: &mut egui::Ui, viewport: Viewport) {
+        let answer = ui::show(ui, ui::field(viewport), &self.shown());
+        self.columns = answer.columns;
+        if let Some(request) = answer.request {
+            self.driver.send(request);
+        }
+        if let Some(change) = answer.change {
+            self.change(change);
+        }
+        if let Some(press) = answer.press {
+            self.handle(press);
+        }
+    }
+
+    fn handle(&mut self, press: Press) {
+        let client = &self.driver.client;
+        let action = things(client).and_then(|things| self.hands.press(press, things));
+        if let Some(request) = action.and_then(|action| client.handle(action)) {
+            self.driver.send(request);
+        }
+    }
+
+    fn shown(&self) -> Shown<'_> {
+        let client = &self.driver.client;
+        Shown {
+            view: client.view(),
+            bundle: client.bundle().map(|bundle| &**bundle),
+            map: client.map(),
+            things: things(client),
+            hands: &self.hands,
+            settings: self.input.settings(),
+            trouble: self.trouble.as_deref(),
+            unsaved: (self.now < self.unsaved_until).then_some(UNSAVED),
+            open: self.open,
+            pace: self.debug.then(|| self.frames.pace()),
+            report: self.report.as_deref().filter(|_| self.debug),
+        }
+    }
+}
+
+fn things(client: &Client) -> Option<Things<'_>> {
+    Some(Things {
+        character: client.character()?,
+        bag: client.view().loot.as_ref(),
+        content: &client.bundle()?.content,
+    })
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use client::SocketEvent;
+    use egui::{Event, Modifiers, PointerButton, Pos2, Rect, Shape};
+    use glam::vec2;
+    use protocol::{ServerMsg, Snapshot, decode, encode};
+    use sim::EntityId;
+    use sim::character::{Character, CharacterSummary, Item};
+    use sim::defs::Slot;
+    use sim::inventory::InvAction;
+    use sim::loot::LootBag;
+    use sim::math::Angle;
+    use sim::player::{ABILITY, HEAL, InputFrame, PlayerState, SHOOT};
+
+    use super::*;
+    use crate::settings::USUAL_PROFILE;
+    use crate::settings::tests::{FORBIDDEN, kept};
+    use crate::ui::settings;
+
+    const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../data");
+
+    /// Both ends of a connection that is there at once.
+    #[derive(Default)]
+    pub(crate) struct Line {
+        events: Vec<SocketEvent>,
+        sent: Vec<ClientMsg>,
+        attempts: usize,
+    }
+
+    struct LineSocket(Rc<RefCell<Line>>);
+
+    impl Socket for LineSocket {
+        fn send(&mut self, bytes: Vec<u8>) {
+            self.0.borrow_mut().sent.push(decode(&bytes).unwrap());
+        }
+
+        fn poll(&mut self) -> Vec<SocketEvent> {
+            std::mem::take(&mut self.0.borrow_mut().events)
+        }
+    }
+
+    pub(crate) fn connected() -> (Game, Rc<RefCell<Line>>) {
+        let line = Rc::new(RefCell::new(Line::default()));
+        line.borrow_mut().events.push(SocketEvent::Open);
+        let end = line.clone();
+        let connect = Box::new(move || {
+            end.borrow_mut().attempts += 1;
+            Box::new(LineSocket(end.clone())) as Box<dyn Socket>
+        });
+        let save = Box::new(|_: &Settings| Ok(()));
+        let mut game = Game::new("player".to_owned(), Default::default(), save, connect);
+        game.frame(1.0);
+        (game, line)
+    }
+
+    pub(crate) fn newcomer(bundle: &Bundle) -> Character {
+        let (class, def) = bundle.content.classes.first_key_value().unwrap();
+        Character {
+            id: 1,
+            class: class.clone(),
+            base: def.base,
+            gear: def
+                .gear
+                .clone()
+                .map(|slot| slot.map(|def| Item { uid: 1, def })),
+            bag: Default::default(),
+            heals: def.heals,
+            rounds_cleared: 0,
+        }
+    }
+
+    /// At the list of characters, one second after the start.
+    pub(crate) fn at_the_list() -> (Game, Rc<RefCell<Line>>) {
+        let (mut game, line) = connected();
+        let bundle = content::load(DATA.as_ref()).unwrap();
+        let Character {
+            id,
+            class,
+            base,
+            gear,
+            rounds_cleared,
+            ..
+        } = newcomer(&bundle);
+        let character = CharacterSummary {
+            id,
+            class,
+            base,
+            gear,
+            rounds_cleared,
+        };
+        let list = ServerMsg::Welcome {
+            characters: vec![character],
+        };
+        for message in [ServerMsg::Content(Box::new(bundle)), list] {
+            say(&line, message);
+        }
+        game.frame(1.0);
+        assert!(matches!(game.view().screen, Screen::Characters(_)));
+        line.borrow_mut().sent.clear();
+        (game, line)
+    }
+
+    /// The server sends `message`.
+    pub(crate) fn say(line: &RefCell<Line>, message: ServerMsg) {
+        let event = SocketEvent::Message(encode(&message));
+        line.borrow_mut().events.push(event);
+    }
+
+    /// The server lets a newcomer into the town.
+    fn enter_town(line: &RefCell<Line>) {
+        let bundle = content::load(DATA.as_ref()).unwrap();
+        say(line, enter(&bundle, WorldKind::Town, "town"));
+    }
+
+    fn enter(bundle: &Bundle, world: WorldKind, map: &str) -> ServerMsg {
+        let character = newcomer(bundle);
+        let spawn = bundle.maps[map].spawn;
+        ServerMsg::Enter {
+            world,
+            map: map.to_owned(),
+            tick: 100,
+            you: EntityId(1),
+            state: PlayerState::enter(&character, &bundle.content, spawn, 100),
+            character,
+            events: Vec::new(),
+            seen_event: 0,
+        }
+    }
+
+    pub(crate) fn in_town() -> (Game, Rc<RefCell<Line>>) {
+        in_world(WorldKind::Town, "town")
+    }
+
+    /// One second after the start.
+    fn in_world(world: WorldKind, map: &str) -> (Game, Rc<RefCell<Line>>) {
+        let (mut game, line) = connected();
+        let bundle = content::load(DATA.as_ref()).unwrap();
+        let enter = enter(&bundle, world, map);
+        for message in [ServerMsg::Content(Box::new(bundle)), enter] {
+            say(&line, message);
+        }
+        game.frame(1.0);
+        assert_eq!(game.view().screen, Screen::World);
+        line.borrow_mut().sent.clear();
+        (game, line)
+    }
+
+    fn degrees(game: &Game) -> f32 {
+        game.camera().angle.to_degrees()
+    }
+
+    #[test]
+    fn a_report_is_there_until_the_player_closes_it() {
+        let (mut game, line) = in_town();
+        assert_eq!(game.shown().report, None);
+        game.report("60 кадров в секунду".to_owned());
+        assert_eq!(game.shown().report, Some("60 кадров в секунду"));
+        game.key(KeyCode::F3, true);
+        game.key(KeyCode::F3, false);
+        assert_eq!(game.shown().report, None);
+
+        // It takes nobody out of the fight.
+        assert_eq!(line.borrow().sent, []);
+        game.key(KeyCode::KeyW, true);
+        game.frame(1.1);
+        let sent = line.borrow().sent.clone();
+        assert!(!sent.is_empty() && !sent.contains(&ClientMsg::Hidden));
+    }
+
+    #[test]
+    fn a_page_hidden_for_long_leaves_and_comes_back_when_it_is_seen() {
+        for begin in [in_town, at_the_list] {
+            let (mut game, line) = begin();
+            let screen = game.view().screen.clone();
+            let sockets = Rc::strong_count(&line);
+            // A short look at another page costs nothing.
+            game.hide_page(2.0);
+            for second in 3..=60 {
+                assert!(game.frame_unseen(f64::from(second)));
+            }
+            game.frame(61.0);
+            assert_eq!(game.view().screen, screen);
+            // The browser may wake the page once in a minute, or not at all.
+            game.hide_page(62.0);
+            assert!(!game.frame_unseen(123.0), "goes on after a minute");
+            assert_eq!(Rc::strong_count(&line), sockets - 1, "still connected");
+            for minute in 3..30 {
+                assert!(!game.frame_unseen(f64::from(minute) * 60.0));
+            }
+            assert_eq!(line.borrow().attempts, 1);
+
+            game.frame(1800.0);
+            assert_eq!(line.borrow().attempts, 2);
+            assert_eq!(game.view().screen, Screen::Connecting);
+        }
+    }
+
+    /// A browser that has not woken the page for an hour has kept an hour of messages for it.
+    #[test]
+    fn a_page_that_has_slept_for_long_begins_anew() {
+        let (mut game, line) = in_town();
+        game.hide_page(2.0);
+        game.frame(3600.0);
+        assert_eq!(line.borrow().attempts, 2);
+        assert_eq!(game.view().screen, Screen::Connecting);
+    }
+
+    /// `winit` may tell the same in two ways.
+    #[test]
+    fn a_hidden_page_says_so_once() {
+        let (mut game, line) = in_town();
+        let told = || {
+            let sent = &line.borrow().sent;
+            sent.iter().filter(|m| **m == ClientMsg::Hidden).count()
+        };
+        game.hide_page(2.0);
+        game.hide_page(2.0);
+        assert_eq!(told(), 1);
+        game.frame(3.0);
+        game.hide_page(4.0);
+        assert_eq!(told(), 2);
+    }
+
+    /// Regression guard: `winit` does not always tell that a page is seen again, and then nothing
+    /// was drawn any more. But no hidden page is asked for a frame.
+    #[test]
+    fn whoever_is_asked_for_a_frame_is_seen() {
+        let (mut game, line) = in_town();
+        game.hide_page(2.0);
+        game.frame(3.0);
+        assert!(!game.frame_unseen(3.05), "goes on as a hidden page");
+        // Nor does the time run that ends the connection.
+        game.frame(100.0);
+        assert_eq!(line.borrow().attempts, 1);
+        assert_eq!(game.view().screen, Screen::World);
+    }
+
+    /// Otherwise the player would never read who it was.
+    #[test]
+    fn the_report_of_a_death_waits_in_a_hidden_page() {
+        let (mut game, line) = in_town();
+        let report = protocol::DeathReport {
+            killer: "Заводная мышь".to_owned(),
+            rounds: 0,
+            gear: Default::default(),
+        };
+        say(&line, ServerMsg::Died(report.clone()));
+        game.hide_page(2.0);
+        let sockets = Rc::strong_count(&line);
+        for minute in 1..10 {
+            game.frame_unseen(f64::from(minute) * 60.0 + 3.0);
+        }
+        assert_eq!(Rc::strong_count(&line), sockets - 1, "still connected");
+        assert_eq!(game.view().screen, Screen::Dead(report.clone()));
+        game.frame(1800.0);
+        assert_eq!(line.borrow().attempts, 2);
+        assert_eq!(game.view().screen, Screen::Dead(report));
+    }
+
+    #[test]
+    fn smooth_turning_takes_the_same_time_at_any_frame_rate() {
+        for rate in [24, 60, 144] {
+            for (key, sign) in [(KeyCode::KeyE, 1.0), (KeyCode::KeyQ, -1.0)] {
+                let (mut game, _line) = in_town();
+                game.change(Change::Turning(Turning::Smooth));
+                game.key(key, true);
+                // The first frame may be all of a tap.
+                let start = 1.0 + 1.0 / f64::from(rate);
+                game.frame(start);
+                let first = degrees(&game);
+                assert!((first - sign * 140.0 / rate.max(60) as f32).abs() < 0.01);
+                for frame in 1..=rate {
+                    game.frame(start + f64::from(frame) / f64::from(rate));
+                }
+                let turned = degrees(&game) - first;
+                assert!((turned - sign * 140.0).abs() < 0.01, "{rate}");
+                // Two seconds are more than half a turn.
+                for frame in 1..=rate {
+                    game.frame(start + 1.0 + f64::from(frame) / f64::from(rate));
+                }
+                let turned = degrees(&game) - first;
+                assert!((turned + sign * 80.0).abs() < 0.01, "{rate}");
+
+                game.key(key, false);
+                game.input.tick_passed();
+                game.frame(4.0);
+                let turned = degrees(&game) - first;
+                assert!((turned + sign * 80.0).abs() < 0.01, "{rate}");
+                game.key(KeyCode::KeyZ, true);
+                game.frame(4.15);
+                assert_eq!(degrees(&game), 0.0);
+            }
+        }
+    }
+
+    #[track_caller]
+    fn assert_angle(game: &Game, expected: f32) {
+        let actual = degrees(game);
+        // Half a turn to the left is the same as half a turn to the right.
+        let off = (actual - expected + 180.0).rem_euclid(360.0) - 180.0;
+        assert!(off.abs() < 0.01, "expected {expected}, got {actual}");
+    }
+
+    /// How the steps follow each other is tested beside `Camerawork`.
+    #[test]
+    fn the_keys_turn_the_view_in_steps() {
+        let (mut game, line) = in_town();
+        press(&mut game, KeyCode::KeyE);
+        play(&mut game, &line, 60, 0.2);
+        assert_angle(&game, 45.0);
+        for _ in 0..2 {
+            press(&mut game, KeyCode::KeyQ);
+        }
+        play(&mut game, &line, 60, 0.4);
+        assert_angle(&game, -45.0);
+        // The steps begin at 0 and 0.3 seconds.
+        game.key(KeyCode::KeyQ, true);
+        play(&mut game, &line, 60, 0.4);
+        game.key(KeyCode::KeyQ, false);
+        play(&mut game, &line, 60, 1.0);
+        assert_angle(&game, -135.0);
+        press(&mut game, KeyCode::KeyZ);
+        play(&mut game, &line, 60, 0.2);
+        assert_eq!(degrees(&game), 0.0);
+    }
+
+    /// The window is not told that the key is let go, and the view would never stand still again.
+    #[test]
+    fn a_held_turn_ends_with_the_focus() {
+        for turning in [Turning::Steps, Turning::Smooth] {
+            let (mut game, line) = in_town();
+            game.change(Change::Turning(turning));
+            game.key(KeyCode::KeyQ, true);
+            play(&mut game, &line, 60, 0.4);
+            assert!(degrees(&game) < -45.0, "{turning:?}");
+            game.focus(false);
+            // The step that has begun comes to its end.
+            play(&mut game, &line, 60, 0.2);
+            let rest = degrees(&game);
+            game.focus(true);
+            play(&mut game, &line, 60, 2.0);
+            assert_eq!(degrees(&game), rest, "{turning:?}");
+        }
+    }
+
+    /// Nobody would see it, and find the view turned later.
+    #[test]
+    fn the_view_turns_only_in_the_world() {
+        let dead = || {
+            let (mut game, line) = in_town();
+            let report = protocol::DeathReport {
+                killer: "Заводная мышь".to_owned(),
+                rounds: 0,
+                gear: Default::default(),
+            };
+            say(&line, ServerMsg::Died(report));
+            game.frame(1.01);
+            assert!(matches!(game.view().screen, Screen::Dead(_)));
+            (game, line)
+        };
+        for begin in [&at_the_list as &dyn Fn() -> _, &dead] {
+            for turning in [Turning::Steps, Turning::Smooth] {
+                let (mut game, line) = begin();
+                game.change(Change::Turning(turning));
+                game.camerawork.turn(1.0);
+                play(&mut game, &line, 60, 0.1);
+                let before = game.camera().angle;
+                for key in [KeyCode::KeyQ, KeyCode::KeyE, KeyCode::KeyZ] {
+                    game.key(key, true);
+                    play(&mut game, &line, 60, 1.0);
+                    assert_eq!(game.camera().angle, before, "{key:?}, {turning:?}");
+                    game.key(key, false);
+                }
+                // Nor does a tap wait for the world.
+                press(&mut game, KeyCode::KeyE);
+                play(&mut game, &line, 60, 0.1);
+                // The report of the death waits for the player.
+                game.driver.send(ClientMsg::ToMenu);
+                enter_town(&line);
+                play(&mut game, &line, 60, 0.5);
+                assert_eq!(game.view().screen, Screen::World);
+                assert_eq!(game.camera().angle, before, "{turning:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_view_stays_straight_if_turning_is_off() {
+        // Whoever chooses that finds it straight, the short way.
+        let (mut game, line) = in_town();
+        for _ in 0..5 {
+            press(&mut game, KeyCode::KeyE);
+            play(&mut game, &line, 60, 0.2);
+        }
+        game.change(Change::Open);
+        game.change(Change::Turning(Turning::Off));
+        play(&mut game, &line, 120, 0.075);
+        assert!(
+            (-135.0..-10.0).contains(&degrees(&game)),
+            "{}",
+            degrees(&game)
+        );
+        play(&mut game, &line, 120, 0.1);
+        assert_eq!(degrees(&game), 0.0);
+        game.change(Change::Close);
+        for key in [KeyCode::KeyQ, KeyCode::KeyE, KeyCode::KeyZ] {
+            game.key(key, true);
+            for _ in 0..30 {
+                play(&mut game, &line, 60, 1.0 / 60.0);
+                assert_eq!(degrees(&game), 0.0);
+            }
+            game.key(key, false);
+        }
+        // What was pressed then does not come later.
+        game.change(Change::Turning(Turning::Steps));
+        play(&mut game, &line, 60, 0.5);
+        assert_eq!(degrees(&game), 0.0);
+        press(&mut game, KeyCode::KeyE);
+        play(&mut game, &line, 60, 0.2);
+        assert_angle(&game, 45.0);
+    }
+
+    #[test]
+    fn the_view_can_be_centered() {
+        /// How many tiles the player sees ahead, back, to the left and to the right.
+        fn sees(game: &Game) -> [f32; 4] {
+            let (half, camera) = (Viewport::BASE_HALF, game.camera());
+            let place = camera.player;
+            let edges = [
+                vec2(place.x, -half.y),
+                vec2(place.x, half.y),
+                vec2(-half.x, place.y),
+                vec2(half.x, place.y),
+            ];
+            let me = game.view().me.pos;
+            edges.map(|edge| (camera.to_world(edge).distance(me) * 100.0).round() / 100.0)
+        }
+        let (ahead, centered) = ([10.0, 5.0, 13.33, 13.33], [7.5, 7.5, 13.33, 13.33]);
+        for (world, map) in [(WorldKind::Town, "town"), (WorldKind::Arena, "arena")] {
+            let (mut game, line) = in_world(world, map);
+            let saved = Rc::new(RefCell::new(Vec::new()));
+            let kept = saved.clone();
+            game.save = Box::new(move |settings| {
+                kept.borrow_mut().push(settings.sight);
+                Ok(())
+            });
+            assert_eq!(sees(&game), ahead);
+            press(&mut game, KeyCode::KeyC);
+            // Nobody but the player has to know.
+            assert_eq!(line.borrow().sent, []);
+            play(&mut game, &line, 60, 0.2);
+            assert_eq!(sees(&game), centered);
+            // The settings do the same.
+            game.change(Change::Sight(Sight::Ahead));
+            play(&mut game, &line, 60, 0.2);
+            assert_eq!(sees(&game), ahead);
+            press(&mut game, KeyCode::KeyC);
+            play(&mut game, &line, 60, 0.2);
+            assert_eq!(sees(&game), centered);
+            use Sight::{Ahead, Centered};
+            assert_eq!(*saved.borrow(), [Centered, Ahead, Centered]);
+        }
+        let (mut game, _line) = at_the_list();
+        press(&mut game, KeyCode::KeyC);
+        let sight = game.input.settings().sight;
+        assert_eq!(sight, Sight::Ahead, "nobody would see it");
+
+        // Whoever has chosen it finds it so, without a move at the start.
+        let settings = Settings {
+            sight: Sight::Centered,
+            ..Settings::default()
+        };
+        let connect = Box::new(|| Box::new(LineSocket(Rc::default())) as Box<dyn Socket>);
+        let save = Box::new(|_: &Settings| Ok(()));
+        let mut game = Game::new("player".to_owned(), (settings, None), save, connect);
+        game.frame(0.01);
+        assert_eq!(sees(&game), centered);
+    }
+
+    #[test]
+    fn the_player_changes_places_softly_and_in_time() {
+        for rate in [30, 60, 120, 144] {
+            let (mut game, _line) = in_town();
+            let place = |game: &Game| game.camera().player.y;
+            let ahead = place(&game);
+            press(&mut game, KeyCode::KeyC);
+            assert_eq!(place(&game), ahead, "a jump");
+            let mut way = vec![ahead];
+            for frame in 1..=rate / 5 {
+                let passed = f64::from(frame) / f64::from(rate);
+                game.frame(1.0 + passed);
+                way.push(place(&game));
+                // 0.15 seconds.
+                let there = place(&game).abs() < 0.01;
+                assert_eq!(there, passed > 0.149, "{rate}: {way:?}");
+            }
+            assert_eq!(place(&game), 0.0);
+            assert!(way.is_sorted_by(|a, b| a >= b), "{rate}: {way:?}");
+            if rate == 120 {
+                let steps: Vec<f32> = way.windows(2).map(|two| two[0] - two[1]).collect();
+                assert!((way[9] - ahead / 2.0).abs() < 0.01, "{way:?}");
+                assert!(steps[0] < steps[8] / 4.0 && steps[17] < steps[8] / 4.0);
+            }
+        }
+        // Back again before it is there, and after a frame that takes for ever.
+        let (mut game, line) = in_town();
+        press(&mut game, KeyCode::KeyC);
+        play(&mut game, &line, 120, 0.075);
+        let half = game.camera().player.y;
+        press(&mut game, KeyCode::KeyC);
+        assert_eq!(game.camera().player.y, half);
+        play(&mut game, &line, 120, 0.01);
+        assert!((half..half + 3.0).contains(&game.camera().player.y));
+        play(&mut game, &line, 1, 1.0);
+        assert_eq!(game.camera().player, Sight::Ahead.place());
+    }
+
+    /// In all four quarters around the player.
+    const CURSORS: [Vec2; 4] = [
+        vec2(150.0, -100.0),
+        vec2(-200.0, -20.0),
+        vec2(-90.0, 150.0),
+        vec2(250.0, 110.0),
+    ];
+
+    /// Every input of the next frame aims at what the player sees under the cursor.
+    #[track_caller]
+    fn assert_true_aim(game: &mut Game, line: &RefCell<Line>, cursor: Vec2) -> usize {
+        game.mouse(cursor);
+        let inputs = play(game, line, 60, 1.0 / 60.0);
+        let target = game.camera().to_world(cursor) - game.view().me.pos;
+        // To the right, if a key says so.
+        let right = game.camera().move_angle(glam::ivec2(1, 0)).unwrap();
+        for input in inputs.iter().flatten() {
+            let off = input.aim.dir().angle_to(target);
+            assert!(off.abs() < 2e-3, "{off} beside {cursor}");
+            let way = input
+                .mv
+                .map(|way| way.dir().angle_to(Vec2::from_angle(right)));
+            assert!(way.is_none_or(|off| off.abs() < 2e-3), "{way:?}");
+        }
+        inputs.iter().flatten().count()
+    }
+
+    #[test]
+    fn shots_go_where_the_mouse_is() {
+        let ways = [0.0f32, 45.0, 90.0, 200.0]
+            .into_iter()
+            .flat_map(|degrees| [Sight::Ahead, Sight::Centered].map(|sight| (degrees, sight)));
+        for ((degrees, sight), cursor) in ways.zip(CURSORS.into_iter().cycle()) {
+            let (mut game, line) = in_world(WorldKind::Arena, "arena");
+            game.camerawork.turn(degrees.to_radians());
+            game.change(Change::Sight(sight));
+            play(&mut game, &line, 60, 0.2);
+            for cursor in CURSORS {
+                assert_true_aim(&mut game, &line, cursor);
+            }
+            // The figure is where the view turns around.
+            let place = sight.place();
+            let scene = game.scene(Viewport::BASE_HALF);
+            let shadow = scene.iter().find(|item| item.sprite == "shadow").unwrap();
+            let feet = render::Shape::Upright(place + vec2(0.0, 12.0));
+            assert_eq!(shadow.shape, feet, "{degrees}");
+
+            // And the bullet flies from there to the cursor.
+            game.mouse(cursor);
+            game.mouse_button(MouseButton::Left, true, false);
+            play(&mut game, &line, 60, 0.05);
+            game.mouse_button(MouseButton::Left, false, false);
+            let way = (cursor - place).normalize();
+            let mut flown = 0.0f32;
+            for _ in 0..40 {
+                play(&mut game, &line, 60, 1.0 / 60.0);
+                for shot in game.view().bullets.iter().filter(|bullet| bullet.mine) {
+                    let at = game.camera().to_view(shot.pos);
+                    let aside = way.perp_dot(at - place);
+                    assert!(aside.abs() < 1.0, "{at} is not on the way to {cursor}");
+                    flown = flown.max(way.dot(at - place));
+                }
+            }
+            assert!(flown > 150.0, "only {flown} points towards {cursor}");
+        }
+
+        // While the player changes places, too.
+        let (mut game, line) = in_world(WorldKind::Arena, "arena");
+        game.camerawork.turn(0.5);
+        play(&mut game, &line, 60, 0.1);
+        for _ in 0..4 {
+            press(&mut game, KeyCode::KeyC);
+            let mut between = 0;
+            for frame in 0..12 {
+                let inputs = assert_true_aim(&mut game, &line, CURSORS[frame % 4]);
+                let place = game.camera().player.y;
+                between += inputs * usize::from(place > 0.0 && place < 60.0);
+            }
+            assert!(between >= 5, "only {between} inputs on the way");
+        }
+        // And while the view turns, with a key of the movement held.
+        let (mut game, line) = in_world(WorldKind::Arena, "arena");
+        game.key(KeyCode::KeyD, true);
+        for key in [KeyCode::KeyE, KeyCode::KeyE, KeyCode::KeyZ] {
+            press(&mut game, key);
+            let mut between = 0;
+            for frame in 0..12 {
+                let before = degrees(&game);
+                let inputs = assert_true_aim(&mut game, &line, CURSORS[frame % 4]);
+                between += inputs * usize::from(degrees(&game) != before);
+            }
+            assert!(between >= 5, "only {between} inputs on the way");
+        }
+    }
+
+    #[test]
+    fn a_press_moves_the_figure_in_the_next_frame() {
+        let (mut game, _line) = in_town();
+        game.frame(1.1);
+        let start = game.view().me.pos;
+        assert_eq!(game.camera().center, start);
+        game.key(KeyCode::KeyD, true);
+        // Less than a tick.
+        game.frame(1.105);
+        let moved = game.view().me.pos - start;
+        assert!(moved.x > 0.0 && moved.y == 0.0, "{moved}");
+        assert_eq!(game.camera().center, game.view().me.pos);
+        assert!(!game.scene(Viewport::BASE_HALF).is_empty());
+    }
+
+    #[test]
+    fn a_click_between_two_ticks_is_a_shot() {
+        let (mut game, line) = in_town();
+        game.frame(1.1);
+        line.borrow_mut().sent.clear();
+        game.mouse(game.camera().player + vec2(0.0, 50.0));
+        game.mouse_button(MouseButton::Left, true, false);
+        game.mouse_button(MouseButton::Left, false, false);
+        for frame in 1..=8 {
+            game.frame(1.1 + f64::from(frame) / 240.0);
+        }
+        let line = line.borrow();
+        let inputs = line.sent.iter().filter_map(|message| match message {
+            ClientMsg::Inputs { frames, .. } => Some(frames),
+            _ => None,
+        });
+        let inputs: Vec<_> = inputs.flatten().collect();
+        assert_eq!(inputs.len(), 2);
+        assert_eq!((inputs[0].buttons, inputs[1].buttons), (SHOOT, 0));
+        assert_eq!(inputs[0].aim, Angle(16384));
+        let mine = game.view().bullets.iter().filter(|bullet| bullet.mine);
+        assert_eq!(mine.count(), 1);
+    }
+
+    fn tap(game: &mut Game) {
+        for key in [KeyCode::KeyE, KeyCode::KeyF, KeyCode::Space, KeyCode::KeyD] {
+            game.key(key, true);
+            game.key(key, false);
+        }
+        game.mouse_button(MouseButton::Left, true, false);
+        game.mouse_button(MouseButton::Left, false, false);
+    }
+
+    /// Goes on for `seconds` and returns the inputs that were sent, those of a frame together.
+    fn play(
+        game: &mut Game,
+        line: &RefCell<Line>,
+        rate: u32,
+        seconds: f64,
+    ) -> Vec<Vec<InputFrame>> {
+        line.borrow_mut().sent.clear();
+        let start = game.now;
+        for frame in 1..=(f64::from(rate) * seconds) as u32 {
+            game.frame(start + f64::from(frame) / f64::from(rate));
+        }
+        let sent = line.borrow_mut().sent.split_off(0);
+        let inputs = sent.into_iter().filter_map(|message| match message {
+            ClientMsg::Inputs { frames, .. } => Some(frames),
+            _ => None,
+        });
+        inputs.collect()
+    }
+
+    fn does_something(input: &InputFrame) -> bool {
+        input.mv.is_some() || input.buttons != 0
+    }
+
+    #[test]
+    fn a_tap_counts_for_one_frame_at_any_rate() {
+        for rate in [24, 60, 144, 240] {
+            let (mut game, line) = in_town();
+            game.change(Change::Turning(Turning::Smooth));
+            game.frame(1.1);
+            tap(&mut game);
+            let inputs = play(&mut game, &line, rate, 0.5);
+            let busy = inputs
+                .iter()
+                .filter(|frame| frame.iter().any(does_something));
+            assert_eq!(busy.count(), 1, "{rate}");
+            let busy = inputs.iter().flatten().find(|input| does_something(input));
+            let busy = busy.unwrap();
+            assert_eq!(busy.buttons, SHOOT | ABILITY | HEAL, "{rate}");
+            assert!(busy.mv.is_some(), "{rate}");
+            // As by a frame of a usual screen.
+            let turned = 140.0 / 60.0;
+            assert!(
+                (degrees(&game) - turned).abs() < 0.01,
+                "{rate}: {}",
+                degrees(&game)
+            );
+        }
+    }
+
+    /// Regression guard: without ticks, a tap stayed pressed until the server was back. The view
+    /// turned by itself, and the potion was drunk seconds later.
+    #[test]
+    fn a_tap_while_the_server_is_silent_is_forgotten() {
+        let (mut game, line) = in_town();
+        assert!(!play(&mut game, &line, 120, 3.0).is_empty());
+        tap(&mut game);
+        let inputs = play(&mut game, &line, 120, 1.0);
+        assert!(inputs.is_empty(), "the clock should stand");
+        assert_angle(&game, 45.0);
+        let intent = game.input.intent(game.camera());
+        assert_eq!((intent.mv, intent.buttons), (None, 0));
+
+        let bundle = game.bundle().unwrap();
+        let spawn = bundle.maps["town"].spawn;
+        let snapshot = Snapshot {
+            tick: 340,
+            me: PlayerState::enter(&newcomer(bundle), &bundle.content, spawn, 340),
+            frozen: false,
+            slack: 2,
+            gear: None,
+            others: Vec::new(),
+            events: Vec::new(),
+        };
+        let snapshot = SocketEvent::Message(encode(&ServerMsg::Snapshot(snapshot)));
+        line.borrow_mut().events.push(snapshot);
+        let inputs = play(&mut game, &line, 120, 0.5);
+        assert!(!inputs.is_empty(), "the clock should run again");
+        assert!(!inputs.iter().flatten().any(does_something));
+    }
+
+    #[test]
+    fn what_is_tapped_in_a_menu_does_nothing_in_the_world() {
+        let (mut game, line) = connected();
+        for key in [KeyCode::Space, KeyCode::KeyX, KeyCode::KeyR] {
+            game.key(key, true);
+            game.key(key, false);
+        }
+        game.frame(1.01);
+        let intent = game.input.intent(game.camera());
+        assert_eq!(intent.buttons, 0);
+        let asked = [ClientMsg::EnterPortal, ClientMsg::Escape];
+        assert!(!line.borrow().sent.iter().any(|m| asked.contains(m)));
+    }
+
+    #[test]
+    fn keys_for_the_way_there_and_back_ask_the_server() {
+        let (mut game, line) = in_town();
+        for (key, message) in [
+            (KeyCode::KeyX, ClientMsg::EnterPortal),
+            (KeyCode::KeyR, ClientMsg::Escape),
+        ] {
+            game.key(key, true);
+            game.key(key, false);
+            assert_eq!(line.borrow_mut().sent.pop(), Some(message));
+            assert_eq!(line.borrow().sent, []);
+        }
+    }
+
+    #[test]
+    fn escape_leads_to_the_characters_only_from_the_town() {
+        let press = |game: &mut Game| {
+            game.key(KeyCode::Escape, true);
+            game.key(KeyCode::Escape, false);
+        };
+        let (mut game, line) = in_town();
+        press(&mut game);
+        assert_eq!(line.borrow().sent, [ClientMsg::ToMenu]);
+
+        // On the rug, it would take the character out of the fight by accident.
+        let (mut game, line) = in_world(WorldKind::Arena, "arena");
+        press(&mut game);
+        assert_eq!(line.borrow().sent, []);
+        let (mut game, line) = at_the_list();
+        press(&mut game);
+        assert_eq!(line.borrow().sent, []);
+    }
+
+    #[test]
+    fn the_scene_knows_how_high_the_columns_are() {
+        let (mut game, _line) = in_town();
+        assert_eq!(game.columns, [0.0; 2]);
+        let ctx = egui::Context::default();
+        ui::set_style(&ctx);
+        let viewport = render::viewport(glam::uvec2(1280, 720));
+        let draw = |game: &mut Game| {
+            let output = ctx.run_ui(Default::default(), |ui| game.ui(ui, viewport));
+            output.drop_without_applying_deltas();
+            game.columns
+        };
+        let [left, right] = draw(&mut game);
+        assert!(
+            left > 50.0 && right > 50.0 && left != right,
+            "{left}, {right}"
+        );
+        // The debug numbers stand on the right.
+        game.key(KeyCode::F3, true);
+        let more = draw(&mut game);
+        assert!(more[0] == left && more[1] > right, "{more:?}");
+    }
+
+    /// When the height of the menu changes, its frame is laid out twice, and only the first time
+    /// knows of the click.
+    #[test]
+    fn a_click_is_sent_once_when_the_menu_grows() {
+        let (mut game, line) = at_the_list();
+        let ctx = egui::Context::default();
+        ui::set_style(&ctx);
+        let draw = |game: &mut Game, pressed: Option<bool>| {
+            let key = |pressed| egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let mut input = egui::RawInput {
+                events: pressed.map(key).into_iter().collect(),
+                ..Default::default()
+            };
+            let window = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+            window.native_pixels_per_point = Some(2.0);
+            let mut times = 0;
+            let output = ctx.run_ui(input, |ui| {
+                times += 1;
+                game.ui(ui, render::viewport(glam::uvec2(1280, 720)));
+            });
+            output.drop_without_applying_deltas();
+            times
+        };
+        for _ in 0..3 {
+            draw(&mut game, None);
+        }
+        assert_eq!(line.borrow().sent, []);
+        say(&line, ServerMsg::Refused(protocol::Refusal::InUse));
+        game.frame(1.01);
+        assert_eq!(draw(&mut game, Some(true)), 2, "the menu jumps");
+        assert_eq!(draw(&mut game, Some(false)), 1);
+        let play = ClientMsg::Play { id: 1 };
+        let sent = &line.borrow().sent;
+        assert_eq!(sent.iter().filter(|m| **m == play).count(), 1);
+    }
+
+    #[test]
+    fn a_hidden_window_says_so_and_lets_go_of_the_keys() {
+        let (mut game, line) = in_town();
+        game.key(KeyCode::KeyW, true);
+        game.mouse_button(MouseButton::Left, true, false);
+        game.hide();
+        assert_eq!(line.borrow_mut().sent.pop(), Some(ClientMsg::Hidden));
+        game.frame(1.1);
+        let line = line.borrow();
+        let frames = line.sent.iter().find_map(|message| match message {
+            ClientMsg::Inputs { frames, .. } => frames.last(),
+            _ => None,
+        });
+        // The connection lives on.
+        let last = frames.expect("no inputs");
+        assert_eq!((last.mv, last.buttons), (None, 0));
+    }
+
+    // --- Things ------------------------------------------------------------------------------------
+
+    fn item(uid: u64, def: &str) -> Option<Item> {
+        let def = sim::defs::ItemDefId(def.to_owned());
+        Some(Item { uid, def })
+    }
+
+    /// A bag with these things falls at the feet of the player.
+    fn put_down(game: &mut Game, line: &RefCell<Line>, things: &[&str]) {
+        let items = (100..).zip(things).map(|(uid, def)| item(uid, def));
+        let pos = game.view().me.pos;
+        let items = items.collect();
+        say(line, ServerMsg::Loot(Some(LootBag { pos, items })));
+        game.frame(game.now + 1.0 / 60.0);
+        line.borrow_mut().sent.clear();
+    }
+
+    /// The server tells what the player has now.
+    fn give(game: &mut Game, line: &RefCell<Line>, change: impl FnOnce(&mut Character)) {
+        let mut character = game.driver.client.character().unwrap().clone();
+        change(&mut character);
+        say(line, ServerMsg::Character(character));
+        game.frame(game.now + 1.0 / 60.0);
+        line.borrow_mut().sent.clear();
+    }
+
+    /// What has been asked with the things, and nothing else.
+    fn asked(line: &RefCell<Line>) -> Vec<InvAction> {
+        let sent = line.borrow_mut().sent.split_off(0);
+        let asked = sent.into_iter().filter_map(|message| match message {
+            ClientMsg::Inv { you, action } => {
+                assert_eq!(you, EntityId(1));
+                Some(action)
+            }
+            ClientMsg::Inputs { frames, .. } => {
+                let shots = frames.iter().any(|input| input.buttons & SHOOT != 0);
+                assert!(!shots, "a click on a thing is a shot");
+                None
+            }
+            _ => None,
+        });
+        asked.collect()
+    }
+
+    #[test]
+    fn a_click_takes_wears_or_drinks() {
+        for (world, map) in [(WorldKind::Town, "town"), (WorldKind::Arena, "arena")] {
+            let (mut game, line) = in_world(world, map);
+            let page = Page::new();
+            give(&mut game, &line, |character| {
+                character.bag[1] = item(11, "musket_t3");
+                character.bag[4] = item(12, "pot_def");
+            });
+            put_down(&mut game, &line, &["armor_t2", "pot_hp"]);
+            for (picture, action) in [
+                ("armor_t2", InvAction::Take(0)),
+                ("pot_hp", InvAction::Take(1)),
+                ("musket_t3", InvAction::Equip(1)),
+                ("pot_def", InvAction::Use(4)),
+                ("volley", InvAction::Unequip(Slot::Ability)),
+                ("musket", InvAction::Unequip(Slot::Weapon)),
+            ] {
+                let place = page.find(&mut game, picture);
+                page.click_at(&mut game, place, MouseButton::Left);
+                game.frame(game.now + 1.0 / 60.0);
+                let expected = match picture {
+                    // It is where the other weapon goes, and that is on its way.
+                    "musket" => vec![],
+                    _ => vec![action],
+                };
+                assert_eq!(asked(&line), expected, "{picture}");
+                game.frame(game.now + 0.1);
+                line.borrow_mut().sent.clear();
+            }
+            page.click(&mut game, "Взять всё");
+            assert_eq!(asked(&line), [InvAction::TakeAll]);
+        }
+    }
+
+    /// The server is quick, and the second click falls on what has come out of the hidden part.
+    #[test]
+    fn a_double_click_on_a_full_bag_takes_one_thing() {
+        let (mut game, line) = in_town();
+        let page = Page::new();
+        let mut things = ["pot_def"; 11];
+        things[10] = "king_pillow";
+        put_down(&mut game, &line, &things);
+        let place = page.find(&mut game, "king_pillow");
+        page.click_at(&mut game, place, MouseButton::Left);
+        assert_eq!(asked(&line), [InvAction::Take(10)]);
+        let mut bag = game.view().loot.clone().unwrap();
+        bag.items[10] = None;
+        say(&line, ServerMsg::Loot(Some(bag)));
+        game.frame(game.now + 0.1);
+        page.click_at(&mut game, place, MouseButton::Left);
+        assert_eq!(asked(&line), []);
+        game.frame(game.now + 0.5);
+        page.click_at(&mut game, place, MouseButton::Left);
+        assert_eq!(asked(&line), [InvAction::Take(7)]);
+    }
+
+    #[test]
+    fn a_held_button_or_key_asks_once() {
+        let (mut game, line) = in_town();
+        let page = Page::new();
+        put_down(&mut game, &line, &["armor_t2", "pot_hp"]);
+        let place = page.find(&mut game, "armor_t2");
+        page.mouse(&mut game, place, MouseButton::Left, true);
+        for _ in 0..180 {
+            game.frame(game.now + 1.0 / 60.0);
+            page.draw(&mut game, Vec::new());
+        }
+        page.mouse(&mut game, place, MouseButton::Left, false);
+        // Whoever holds it that long has thought better of it.
+        assert_eq!(asked(&line), []);
+        page.click_at(&mut game, place, MouseButton::Left);
+        game.key(KeyCode::KeyG, true);
+        for _ in 0..180 {
+            game.frame(game.now + 1.0 / 60.0);
+            page.draw(&mut game, Vec::new());
+        }
+        assert_eq!(asked(&line), [InvAction::Take(0), InvAction::TakeAll]);
+        game.key(KeyCode::KeyG, false);
+        press(&mut game, KeyCode::KeyG);
+        assert_eq!(asked(&line), [InvAction::TakeAll]);
+    }
+
+    #[test]
+    fn throwing_away_takes_two_clicks() {
+        let (mut game, line) = in_town();
+        let page = Page::new();
+        give(&mut game, &line, |character| {
+            character.bag[0] = item(11, "musket_t3");
+            character.bag[1] = item(12, "pot_def");
+        });
+        let right = |game: &mut Game, picture: &str, wait: f64| {
+            let place = page.find(game, picture);
+            page.click_at(game, place, MouseButton::Right);
+            let texts = page.draw(game, Vec::new());
+            game.frame(game.now + wait);
+            let more = "Ещё раз – выбросить насовсем";
+            (asked(&line), texts.iter().any(|(text, _)| text == more))
+        };
+        assert_eq!(right(&mut game, "musket_t3", 2.1), (vec![], true));
+        // Too late.
+        assert_eq!(right(&mut game, "musket_t3", 0.5), (vec![], true));
+        // Another thing.
+        assert_eq!(right(&mut game, "pot_def", 0.5), (vec![], true));
+        assert_eq!(right(&mut game, "musket_t3", 1.5), (vec![], true));
+        let gone = (vec![InvAction::Discard(11)], false);
+        assert_eq!(right(&mut game, "musket_t3", 0.5), gone);
+        // The key of the mouse may have a command, but not here.
+        game.change(Change::Bind(
+            Command::TakeAll,
+            Binding::Mouse(MouseKey::Right),
+        ));
+        put_down(&mut game, &line, &["ring_t1"]);
+        for picture in ["ring_t1", "ring_t1", "volley", "volley"] {
+            assert_eq!(right(&mut game, picture, 0.5), (vec![], false), "{picture}");
+        }
+    }
+
+    #[test]
+    fn with_the_settings_open_no_thing_can_be_touched() {
+        let (mut game, line) = in_town();
+        let page = Page::new();
+        give(&mut game, &line, |character| {
+            character.bag[0] = item(11, "musket_t3");
+        });
+        put_down(&mut game, &line, &["armor_t2"]);
+        page.click(&mut game, "Настройки");
+        assert!(game.open.is_some());
+        for picture in ["musket_t3", "armor_t2", "volley"] {
+            for button in [MouseButton::Left, MouseButton::Right, MouseButton::Right] {
+                let place = page.find(&mut game, picture);
+                page.click_at(&mut game, place, button);
+            }
+        }
+        page.click(&mut game, "Взять всё");
+        press(&mut game, KeyCode::KeyG);
+        assert_eq!(asked(&line), []);
+        assert_eq!(game.hands.notice(), None);
+    }
+
+    // --- Settings ----------------------------------------------------------------------------------
+
+    /// What the window does for the interface and the mouse.
+    struct Page {
+        ctx: egui::Context,
+        viewport: Viewport,
+    }
+
+    impl Page {
+        fn new() -> Self {
+            let ctx = egui::Context::default();
+            ui::set_style(&ctx);
+            let viewport = render::viewport(glam::uvec2(1280, 720));
+            Self { ctx, viewport }
+        }
+
+        /// Returns all texts and where they are.
+        fn draw(&self, game: &mut Game, events: Vec<Event>) -> Vec<(String, Rect)> {
+            fn collect(shape: &Shape, texts: &mut Vec<(String, Rect)>) {
+                match shape {
+                    Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, texts)),
+                    Shape::Text(text) => {
+                        let place = text.visual_bounding_rect();
+                        texts.push((text.galley.text().to_owned(), place));
+                    }
+                    _ => {}
+                }
+            }
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let output = self.ctx.run_ui(input, |ui| game.ui(ui, self.viewport));
+            let mut texts = Vec::new();
+            for clipped in &output.shapes {
+                collect(&clipped.shape, &mut texts);
+            }
+            output.drop_without_applying_deltas();
+            texts
+        }
+
+        /// Where the first picture with this name is.
+        fn find(&self, game: &mut Game, name: &str) -> Pos2 {
+            self.draw(game, Vec::new());
+            let input = egui::RawInput::default();
+            let output = self.ctx.run_ui(input, |ui| game.ui(ui, self.viewport));
+            let found = output.shapes.iter().find_map(|clipped| {
+                let Shape::Mesh(mesh) = &clipped.shape else {
+                    return None;
+                };
+                let textures = self.ctx.tex_manager();
+                let textures = textures.read();
+                let here = textures.meta(mesh.texture_id)?.name == name;
+                here.then(|| mesh.calc_bounds().center())
+            });
+            output.drop_without_applying_deltas();
+            found.unwrap_or_else(|| panic!("no picture of {name}"))
+        }
+
+        /// Hands on a button of the mouse as `Canvas::hear` does.
+        fn mouse(&self, game: &mut Game, pos: Pos2, button: MouseButton, pressed: bool) {
+            let point = pos - ui::field(self.viewport).center();
+            let point = glam::vec2(point.x, point.y);
+            game.mouse(point);
+            let on_panel = ui::covers(&self.ctx, self.viewport, point);
+            game.mouse_button(button, pressed, on_panel);
+            let button = match button {
+                MouseButton::Left => PointerButton::Primary,
+                MouseButton::Right => PointerButton::Secondary,
+                MouseButton::Middle => PointerButton::Middle,
+                MouseButton::Back => PointerButton::Extra1,
+                _ => PointerButton::Extra2,
+            };
+            let button = Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            self.draw(game, vec![Event::PointerMoved(pos), button]);
+        }
+
+        fn click_at(&self, game: &mut Game, pos: Pos2, button: MouseButton) {
+            self.mouse(game, pos, button, true);
+            self.mouse(game, pos, button, false);
+        }
+
+        fn click(&self, game: &mut Game, text: &str) {
+            self.draw(game, Vec::new());
+            let texts = self.draw(game, Vec::new());
+            let found = texts.iter().find(|(found, _)| found == text);
+            let Some((_, place)) = found else {
+                panic!("no {text:?} in {texts:?}");
+            };
+            self.click_at(game, place.center(), MouseButton::Left);
+        }
+    }
+
+    fn press(game: &mut Game, key: KeyCode) {
+        game.key(key, true);
+        game.key(key, false);
+    }
+
+    fn choosing(game: &Game) -> Option<Choosing> {
+        game.open.expect("the settings are closed").choosing
+    }
+
+    fn choose(game: &mut Game, command: Command) {
+        game.change(Change::Choose(command));
+        let refused = false;
+        assert_eq!(choosing(game), Some(Choosing { command, refused }));
+    }
+
+    #[test]
+    fn a_key_or_a_button_is_chosen_with_a_click_and_a_press() {
+        for (begin, place) in [
+            (in_town as fn() -> _, Place::Town),
+            (at_the_list, Place::List),
+        ] {
+            let (mut game, _line): (Game, Rc<RefCell<Line>>) = begin();
+            let page = Page::new();
+            page.click(&mut game, "Настройки");
+            let open = Open {
+                place,
+                page: settings::Page::Keys,
+                choosing: None,
+            };
+            assert_eq!(game.open, Some(open));
+
+            page.click(&mut game, "Лечиться");
+            assert_eq!(choosing(&game).unwrap().command, Command::Heal);
+            press(&mut game, KeyCode::KeyX);
+            assert_eq!(choosing(&game), None);
+            let bound = |game: &Game, command| game.input.settings().keys[&command];
+            assert_eq!(bound(&game, Command::Heal), KeyCode::KeyX.into());
+            assert_eq!(bound(&game, Command::Portal), KeyCode::KeyF.into());
+
+            // A button counts wherever the mouse is, also on the panel.
+            page.click(&mut game, "Лечиться");
+            let middle = ui::field(page.viewport).center();
+            page.click_at(&mut game, middle, MouseButton::Right);
+            assert_eq!(bound(&game, Command::Heal), Binding::Mouse(MouseKey::Right));
+            // The left one is for the interface, but another click on the row means the button.
+            page.click(&mut game, "Лечиться");
+            for _ in 0..40 {
+                page.draw(&mut game, Vec::new());
+            }
+            page.click(&mut game, "Лечиться");
+            assert_eq!(bound(&game, Command::Heal), Binding::Mouse(MouseKey::Left));
+            assert_eq!(
+                bound(&game, Command::Shoot),
+                Binding::Mouse(MouseKey::Right)
+            );
+            // And it goes on working the interface.
+            page.click(&mut game, "Вернуть обычные");
+            assert_eq!(game.input.settings(), &Settings::default());
+            page.click(&mut game, "Готово");
+            assert_eq!(game.open, None);
+        }
+    }
+
+    #[test]
+    fn the_settings_open_on_the_keys() {
+        for begin in [in_town as fn() -> _, at_the_list] {
+            let (mut game, _line): (Game, Rc<RefCell<Line>>) = begin();
+            let page = Page::new();
+            let shown = |game: &Game| game.open.expect("the settings are closed").page;
+            for _ in 0..2 {
+                page.click(&mut game, "Настройки");
+                assert_eq!(shown(&game), settings::Page::Keys);
+                // Nobody is asked for a key on the other page.
+                page.click(&mut game, "Лечиться");
+                assert!(choosing(&game).is_some());
+                page.click(&mut game, "Вид");
+                assert_eq!(shown(&game), settings::Page::View);
+                assert_eq!(choosing(&game), None);
+                press(&mut game, KeyCode::KeyV);
+                assert_eq!(game.input.settings(), &Settings::default());
+                page.click(&mut game, "Кнопки");
+                assert_eq!(shown(&game), settings::Page::Keys);
+                // It begins with them the next time, too.
+                page.click(&mut game, "Вид");
+                page.click(&mut game, "Готово");
+                assert_eq!(game.open, None);
+            }
+        }
+    }
+
+    #[test]
+    fn escape_cancels_the_choice() {
+        let (mut game, line) = in_town();
+        game.change(Change::Open);
+        choose(&mut game, Command::Heal);
+        press(&mut game, KeyCode::Escape);
+        assert_eq!(choosing(&game), None);
+        assert_eq!(game.input.settings(), &Settings::default());
+        // Then it closes the settings, and only then it leads to the characters.
+        press(&mut game, KeyCode::Escape);
+        assert_eq!(game.open, None);
+        assert_eq!(line.borrow().sent, []);
+        press(&mut game, KeyCode::Escape);
+        assert_eq!(line.borrow().sent, [ClientMsg::ToMenu]);
+    }
+
+    #[test]
+    fn what_cannot_be_a_key_of_the_game_is_refused() {
+        let (mut game, _line) = in_town();
+        // Nobody is choosing.
+        game.refuse();
+        assert_eq!(game.open, None);
+        game.change(Change::Open);
+        game.refuse();
+        assert_eq!(choosing(&game), None);
+
+        let refused = |game: &mut Game| {
+            let choice = choosing(game).expect("the choice is over");
+            assert_eq!(game.input.settings(), &Settings::default());
+            // It is there until the player tries again.
+            choose(game, choice.command);
+            choice.refused
+        };
+        choose(&mut game, Command::Heal);
+        assert!(!refused(&mut game));
+        game.refuse();
+        assert!(refused(&mut game), "a key without a name");
+        game.mouse_button(MouseButton::Other(9), true, false);
+        assert!(refused(&mut game), "a button without a name");
+        press(&mut game, KeyCode::CapsLock);
+        assert!(refused(&mut game), "a key of the system");
+        // Command and what is pressed with it.
+        game.key(KeyCode::SuperLeft, true);
+        game.modifiers(ModifiersState::SUPER);
+        assert!(refused(&mut game));
+        press(&mut game, KeyCode::KeyR);
+        assert!(refused(&mut game));
+        // Regression guard: the system does not always tell that the key is let go, and then no
+        // key could be chosen any more.
+        game.modifiers(ModifiersState::empty());
+        press(&mut game, KeyCode::KeyV);
+        let keys = &game.input.settings().keys;
+        assert_eq!(keys[&Command::Heal], KeyCode::KeyV.into());
+
+        // Command+Tab.
+        choose(&mut game, Command::Heal);
+        game.modifiers(ModifiersState::SUPER);
+        game.focus(false);
+        game.focus(true);
+        press(&mut game, KeyCode::KeyG);
+        let keys = &game.input.settings().keys;
+        assert_eq!(keys[&Command::Heal], KeyCode::KeyG.into());
+        // The others leave the keys to the game.
+        choose(&mut game, Command::Heal);
+        game.modifiers(ModifiersState::SHIFT | ModifiersState::ALT);
+        press(&mut game, KeyCode::KeyV);
+        let keys = &game.input.settings().keys;
+        assert_eq!(keys[&Command::Heal], KeyCode::KeyV.into());
+    }
+
+    #[test]
+    fn a_click_beside_the_row_keeps_the_keys_as_they_are() {
+        let (mut game, _line) = in_town();
+        let page = Page::new();
+        page.click(&mut game, "Настройки");
+        let beside = ui::field(page.viewport).left_bottom() + egui::vec2(5.0, -5.0);
+        page.click(&mut game, "Лечиться");
+        assert!(choosing(&game).is_some());
+        page.click_at(&mut game, beside, MouseButton::Left);
+        assert_eq!(choosing(&game), None);
+        assert_eq!(game.input.settings(), &Settings::default());
+    }
+
+    #[test]
+    fn nothing_reaches_the_game_from_the_settings() {
+        // Both while they only stand open and while they wait for a key.
+        for choice in [None, Some(Command::Portal)] {
+            let (mut game, line) = in_town();
+            let page = Page::new();
+            play(&mut game, &line, 60, 0.1);
+            // They are held while the settings are opened, and one is let go after that.
+            game.key(KeyCode::KeyW, true);
+            game.key(KeyCode::KeyE, true);
+            play(&mut game, &line, 60, 0.05);
+            page.click(&mut game, "Настройки");
+            assert!(game.open.is_some());
+            // The step that has begun comes to its end.
+            play(&mut game, &line, 60, 0.2);
+            assert_angle(&game, 45.0);
+            game.key(KeyCode::KeyW, false);
+            let (angle, start) = (degrees(&game), game.view().me.pos);
+
+            let corner = ui::field(page.viewport).left_bottom() + egui::vec2(5.0, -5.0);
+            for (command, binding) in Settings::default().keys {
+                // It is the only key that does something here.
+                if command == Command::Menu {
+                    continue;
+                }
+                if let Some(command) = choice {
+                    choose(&mut game, command);
+                }
+                match binding {
+                    Binding::Key(key) => game.key(key, true),
+                    Binding::Mouse(_) => page.click_at(&mut game, corner, MouseButton::Left),
+                }
+                let inputs = play(&mut game, &line, 60, 0.034);
+                assert!(!inputs.is_empty(), "the connection lives on");
+                assert!(!inputs.iter().flatten().any(does_something), "{command:?}");
+                if let Binding::Key(key) = binding {
+                    game.key(key, false);
+                }
+                game.change(Change::ResetKeys);
+            }
+            assert_eq!((degrees(&game), game.view().me.pos), (angle, start));
+            assert_eq!(game.input.settings(), &Settings::default());
+            assert!(!game.debug);
+
+            // Nothing waits until they are closed, and then all is as before.
+            page.click(&mut game, "Готово");
+            let inputs = play(&mut game, &line, 60, 0.05);
+            assert!(!inputs.iter().flatten().any(does_something));
+            game.key(KeyCode::KeyW, true);
+            let inputs = play(&mut game, &line, 60, 0.05);
+            assert!(inputs.iter().flatten().any(does_something));
+        }
+    }
+
+    /// `play` keeps only the inputs, so what else is sent has a test of its own.
+    #[test]
+    fn nothing_is_asked_of_the_server_from_the_settings() {
+        let (mut game, line) = in_town();
+        put_down(&mut game, &line, &["pot_def"]);
+        game.change(Change::Open);
+        for (command, binding) in Settings::default().keys {
+            if let Binding::Key(key) = binding
+                && command != Command::Menu
+            {
+                press(&mut game, key);
+            }
+        }
+        assert_eq!(line.borrow().sent, []);
+        // Nor by the button that is chosen for the way there.
+        choose(&mut game, Command::Portal);
+        press(&mut game, KeyCode::KeyX);
+        assert_eq!(line.borrow().sent, []);
+    }
+
+    #[test]
+    fn the_settings_close_with_the_place_they_were_opened_from() {
+        // The server takes the player to the rug, or the link is lost.
+        let (mut game, line) = in_town();
+        game.change(Change::Open);
+        game.frame(1.1);
+        assert!(game.open.is_some());
+        line.borrow_mut().events.push(SocketEvent::Closed);
+        game.frame(1.2);
+        assert_ne!(game.view().screen, Screen::World);
+        assert_eq!(game.open, None);
+
+        let (mut game, line) = at_the_list();
+        game.change(Change::Open);
+        game.frame(1.1);
+        assert!(game.open.is_some());
+        enter_town(&line);
+        game.frame(1.2);
+        assert_eq!(game.view().screen, Screen::World);
+        assert_eq!(game.open, None);
+
+        // On the rug they would cover bullets.
+        let (mut game, _line) = in_world(WorldKind::Arena, "arena");
+        game.change(Change::Open);
+        assert_eq!(game.open, None);
+        let texts = Page::new().draw(&mut game, Vec::new());
+        assert!(texts.iter().all(|(text, _)| text != "Настройки"));
+    }
+
+    #[test]
+    fn the_hints_can_be_hidden_everywhere_while_playing() {
+        for (world, map) in [(WorldKind::Town, "town"), (WorldKind::Arena, "arena")] {
+            let (mut game, line) = in_world(world, map);
+            press(&mut game, KeyCode::KeyH);
+            assert!(!game.shown().settings.hints);
+            press(&mut game, KeyCode::KeyH);
+            assert!(game.shown().settings.hints);
+            assert_eq!(line.borrow().sent, []);
+        }
+        let (mut game, _line) = at_the_list();
+        press(&mut game, KeyCode::KeyH);
+        assert!(game.shown().settings.hints, "nobody would see it");
+    }
+
+    #[test]
+    fn the_scene_has_the_bars_that_are_chosen() {
+        let (mut game, _line) = in_town();
+        let mut bars = |bars| {
+            game.change(Change::Bars(bars));
+            let scene = game.scene(Viewport::BASE_HALF);
+            scene.iter().filter(|item| item.sprite == "white").count()
+        };
+        use render::Bars::{Health, HealthAndMana, Hidden};
+        // Each has its back.
+        let counts = [HealthAndMana, Health, Hidden].map(&mut bars);
+        assert_eq!(counts.map(|count| count - counts[2]), [4, 2, 0]);
+    }
+
+    /// In the file and in what a browser keeps.
+    #[test]
+    fn settings_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let drawer = Rc::new(kept(&[]));
+        let saved = Rc::new(RefCell::new(0));
+        let (mut game, _line) = in_town();
+        let (path, page, count) = (dir.path().to_owned(), drawer.clone(), saved.clone());
+        game.save = Box::new(move |settings| {
+            *count.borrow_mut() += 1;
+            settings.save_to(&*page, USUAL_PROFILE)?;
+            settings.save(&path, USUAL_PROFILE)
+        });
+        game.trouble = Some("Файл настроек сломан.".to_owned());
+        type Step<'a> = (&'a dyn Fn(&mut Game), usize);
+        let changes: [Step; 11] = [
+            (&|game| press(game, KeyCode::KeyH), 1),
+            (&|game| game.change(Change::Open), 0),
+            (&|game| game.change(Change::Hints(true)), 1),
+            (&|game| game.change(Change::Bars(render::Bars::Health)), 1),
+            // It is so already.
+            (&|game| game.change(Change::Bars(render::Bars::Health)), 0),
+            (&|game| game.change(Change::Sight(Sight::Centered)), 1),
+            (&|game| game.change(Change::Turning(Turning::Off)), 1),
+            (&|game| choose(game, Command::Up), 0),
+            (&|game| press(game, KeyCode::ArrowUp), 1),
+            (&|game| game.change(Change::ResetKeys), 1),
+            (&|game| game.change(Change::Close), 0),
+        ];
+        for (number, (change, writes)) in changes.into_iter().enumerate() {
+            let before = *saved.borrow();
+            change(&mut game);
+            assert_eq!(*saved.borrow() - before, writes, "change {number}");
+            let now = (game.input.settings().clone(), None);
+            assert_eq!(
+                Settings::load(dir.path(), USUAL_PROFILE),
+                now,
+                "change {number}"
+            );
+            assert_eq!(
+                Settings::load_from(&*drawer, USUAL_PROFILE),
+                now,
+                "change {number}"
+            );
+            assert_eq!(game.shown().unsaved, None);
+            assert_eq!(game.shown().trouble, None, "it is mended");
+        }
+
+        // The player is told if that is not possible, and plays with the new ones.
+        game.save = Box::new(|settings| settings.save_to(&FORBIDDEN, USUAL_PROFILE));
+        press(&mut game, KeyCode::KeyH);
+        assert!(!game.shown().settings.hints);
+        let told = game.shown().unsaved.expect("the player is not told");
+        assert!(told.contains("Не удалось сохранить настройки"), "{told}");
+        game.frame(1.0 + UNSAVED_TIME - 0.1);
+        assert!(game.shown().unsaved.is_some());
+        game.frame(1.0 + UNSAVED_TIME);
+        assert_eq!(game.shown().unsaved, None);
+        // Not any longer than it is true.
+        press(&mut game, KeyCode::KeyH);
+        assert!(game.shown().unsaved.is_some());
+        game.save = Box::new(|_| Ok(()));
+        press(&mut game, KeyCode::KeyH);
+        assert_eq!(game.shown().unsaved, None);
+    }
+
+    #[test]
+    fn a_mouse_button_can_do_any_command() {
+        /// Everything that a command can change, right after a press and after a few frames.
+        fn effect(settings: &Settings, command: Command, binding: Binding) -> String {
+            let (mut game, line) = in_town();
+            put_down(&mut game, &line, &["pot_def"]);
+            assert_eq!(settings.keys[&command], binding);
+            game.input.set_settings(settings.clone());
+            game.camerawork.turn(1.0);
+            match binding {
+                Binding::Key(key) => game.key(key, true),
+                Binding::Mouse(button) => {
+                    let button = match button {
+                        MouseKey::Left => MouseButton::Left,
+                        MouseKey::Right => MouseButton::Right,
+                        MouseKey::Middle => MouseButton::Middle,
+                        MouseKey::Back => MouseButton::Back,
+                        MouseKey::Forward => MouseButton::Forward,
+                    };
+                    game.mouse_button(button, true, false);
+                }
+            }
+            let (debug, hints) = (game.debug, game.input.settings().hints);
+            let asked = line.borrow().sent.clone();
+            let inputs = play(&mut game, &line, 60, 0.1);
+            let first = inputs[0][0];
+            let Camera { angle, player, .. } = game.camera();
+            format!("{debug} {hints} {asked:?} {first:?} {angle} {player}")
+        }
+        let usual = Settings::default();
+        let buttons = [
+            MouseKey::Right,
+            MouseKey::Middle,
+            MouseKey::Back,
+            MouseKey::Forward,
+            MouseKey::Left,
+        ];
+        let mut effects = Vec::new();
+        for ((command, key), button) in usual.keys.iter().zip(buttons.iter().cycle()) {
+            let by_key = effect(&usual, *command, *key);
+            let button = Binding::Mouse(*button);
+            let mut settings = usual.clone();
+            settings.bind(*command, button);
+            assert_eq!(effect(&settings, *command, button), by_key, "{command:?}");
+            // And that is something: no other command does the same.
+            assert!(!effects.contains(&by_key), "{command:?} does nothing");
+            effects.push(by_key);
+        }
+        // What begins on a panel does nothing, whatever the button is for.
+        for command in [Command::Shoot, Command::Heal, Command::Portal] {
+            let (mut game, line) = in_town();
+            let mut settings = usual.clone();
+            settings.bind(command, Binding::Mouse(MouseKey::Right));
+            game.input.set_settings(settings);
+            game.mouse_button(MouseButton::Right, true, true);
+            assert_eq!(line.borrow().sent, []);
+            let inputs = play(&mut game, &line, 60, 0.1);
+            assert!(!inputs.iter().flatten().any(does_something));
+            // What has begun on the field goes on over a panel and ends there.
+            game.mouse_button(MouseButton::Right, true, false);
+            play(&mut game, &line, 60, 0.1);
+            let held = command != Command::Portal;
+            let inputs = play(&mut game, &line, 60, 0.1);
+            assert_eq!(inputs.iter().flatten().any(does_something), held);
+            game.mouse_button(MouseButton::Right, false, true);
+            let inputs = play(&mut game, &line, 60, 0.1);
+            assert!(!inputs.iter().flatten().any(does_something));
+        }
+    }
+}

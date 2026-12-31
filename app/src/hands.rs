@@ -1,0 +1,684 @@
+//! What the presses on the things ask of the server: one press is one request.
+
+use client::ViewState;
+use sim::character::{Character, Item};
+use sim::defs::{Content, ItemKind, Slot};
+use sim::inventory::{InvAction, InvReject, apply};
+use sim::loot::LootBag;
+
+use crate::cells::Cells;
+
+/// For how many seconds a place takes no press while its answer is on the way.
+const LONGEST_LOCK: f64 = 1.0;
+/// For how many seconds it is still told what is left of a bag that was to be emptied.
+const LONGEST_TRIP: f64 = 5.0;
+/// Of two presses on the same place, the second one is by mistake if it comes so soon, in seconds.
+const DOUBLE_CLICK: f64 = 0.4;
+/// How many seconds there are to press again.
+const MARK_TIME: f64 = 2.0;
+/// As long as one of the server.
+const NOTICE_TIME: f64 = 5.0;
+const LEFT_OVER: &str = "В мешке ещё есть вещи";
+const UNKNOWN: &str = "Игра не знает эту вещь. Её можно только хранить или выбросить";
+
+/// Where a thing can be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Spot {
+    Worn(Slot),
+    Backpack(u8),
+    /// In the bag on the rug.
+    Bag(u8),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Press {
+    /// Takes, wears, drinks or takes off what is there.
+    Left(Spot),
+    /// Twice, it throws away what is there.
+    Right(Spot),
+    TakeAll,
+}
+
+/// What the player has and what lies on the rug for it, as the server has told last.
+#[derive(Clone, Copy)]
+pub(crate) struct Things<'a> {
+    pub character: &'a Character,
+    pub bag: Option<&'a LootBag>,
+    pub content: &'a Content,
+}
+
+impl<'a> Things<'a> {
+    /// What is there.
+    pub fn at(&self, spot: Spot) -> Option<&'a Item> {
+        let place = match spot {
+            Spot::Worn(slot) => self.character.gear.get(slot as usize),
+            Spot::Backpack(place) => self.character.bag.get(usize::from(place)),
+            Spot::Bag(place) => self.bag?.items.get(usize::from(place)),
+        };
+        place?.as_ref()
+    }
+}
+
+/// A request that the server has not answered yet.
+struct Waiting {
+    press: Press,
+    /// The places it is about, with what was there. As soon as one of them changes, the server has
+    /// done it.
+    was: Vec<(Spot, Option<Item>)>,
+    since: f64,
+}
+
+/// How everything was when the player asked for the whole bag.
+struct Wanted {
+    character: Character,
+    bag: LootBag,
+    since: f64,
+}
+
+/// What will be thrown away if it is pressed once more.
+struct Marked {
+    spot: Spot,
+    item: Item,
+    since: f64,
+}
+
+#[derive(Default)]
+pub(crate) struct Hands {
+    now: f64,
+    waiting: Vec<Waiting>,
+    wanted: Option<Wanted>,
+    marked: Option<Marked>,
+    last: Option<(Press, f64)>,
+    /// With the time it was said.
+    notice: Option<(&'static str, f64)>,
+    /// What the server has said last.
+    heard: Option<String>,
+    /// What the player sees of the bag on the rug.
+    pub cells: Cells,
+}
+
+impl Hands {
+    /// Goes on to `now`, in seconds. There are no things outside the world.
+    pub fn go_on(&mut self, now: f64, things: Option<Things>, view: &ViewState) {
+        self.now = now;
+        let Some(things) = things else {
+            *self = Self {
+                now,
+                ..Self::default()
+            };
+            return;
+        };
+        if self.heard != view.notice {
+            self.heard.clone_from(&view.notice);
+            // It is the answer to one of them, and nobody knows to which.
+            if self.heard.is_some() {
+                self.waiting.clear();
+                self.wanted = None;
+                self.notice = None;
+            }
+        }
+        self.cells.go_on(now, things.bag, things.content);
+        let fresh = |since: f64, life: f64| now - since < life;
+        self.waiting.retain(|waiting| {
+            let same = |(spot, item): &(Spot, Option<Item>)| things.at(*spot) == item.as_ref();
+            fresh(waiting.since, LONGEST_LOCK) && waiting.was.iter().all(same)
+        });
+        self.marked.take_if(|marked| {
+            !fresh(marked.since, MARK_TIME) || things.at(marked.spot) != Some(&marked.item)
+        });
+        self.notice
+            .take_if(|(_, since)| !fresh(*since, NOTICE_TIME));
+        self.wanted
+            .take_if(|wanted| !fresh(wanted.since, LONGEST_TRIP));
+        if self
+            .wanted
+            .as_ref()
+            .is_some_and(|wanted| wanted.is_done(things))
+        {
+            self.wanted = None;
+            self.say(LEFT_OVER);
+        }
+    }
+
+    pub fn press(&mut self, press: Press, things: Things) -> Option<InvAction> {
+        let last = self.last.replace((press, self.now));
+        let again = last.is_some_and(|(last, at)| last == press && self.now - at < DOUBLE_CLICK);
+        let marked = self.marked.take();
+        let (action, spots) = match press {
+            Press::TakeAll => {
+                let bag = things.bag.filter(|bag| bag.has_any())?;
+                if again || self.waiting.iter().any(|waiting| waiting.press == press) {
+                    return None;
+                }
+                self.wanted = Some(Wanted {
+                    character: things.character.clone(),
+                    bag: bag.clone(),
+                    since: self.now,
+                });
+                let places = 0..bag.items.len().min(usize::from(u8::MAX));
+                let spots = places.map(|place| Spot::Bag(place as u8));
+                (InvAction::TakeAll, spots.collect())
+            }
+            Press::Left(spot) => {
+                let item = things.at(spot)?;
+                if again || self.is_waiting(spot) {
+                    return None;
+                }
+                match (spot, things.content.items.get(&item.def)) {
+                    (Spot::Bag(place), _) => (InvAction::Take(place), vec![spot]),
+                    (Spot::Worn(slot), _) => (InvAction::Unequip(slot), vec![spot]),
+                    (Spot::Backpack(place), Some(def)) => match def.kind {
+                        // What is worn now comes to the same place.
+                        ItemKind::Gear { slot, .. } => {
+                            (InvAction::Equip(place), vec![spot, Spot::Worn(slot)])
+                        }
+                        ItemKind::StatPotion(_) | ItemKind::HealPotion => {
+                            (InvAction::Use(place), vec![spot])
+                        }
+                    },
+                    (Spot::Backpack(_), None) => {
+                        self.say(UNKNOWN);
+                        return None;
+                    }
+                }
+            }
+            Press::Right(spot) => {
+                if !matches!(spot, Spot::Backpack(_)) || self.is_waiting(spot) {
+                    return None;
+                }
+                let item = things.at(spot)?;
+                if marked.is_none_or(|marked| marked.spot != spot || marked.item != *item) {
+                    self.marked = Some(Marked {
+                        spot,
+                        item: item.clone(),
+                        since: self.now,
+                    });
+                    return None;
+                }
+                (InvAction::Discard(item.uid), vec![spot])
+            }
+        };
+        self.waiting.push(Waiting {
+            press,
+            was: spots
+                .into_iter()
+                .map(|spot| (spot, things.at(spot).cloned()))
+                .collect(),
+            since: self.now,
+        });
+        Some(action)
+    }
+
+    fn say(&mut self, text: &'static str) {
+        self.notice = Some((text, self.now));
+    }
+
+    /// Whether nothing can be done there now: the server has still to answer what was asked last, or
+    /// the thing has only just come there.
+    pub fn is_waiting(&self, spot: Spot) -> bool {
+        let settling = |place| self.cells.is_settling(self.now, place);
+        self.waiting.iter().any(|waiting| waiting.is_about(spot))
+            || matches!(spot, Spot::Bag(place) if settling(place))
+    }
+
+    /// Whether one more press throws away what is there.
+    pub fn is_marked(&self, spot: Spot) -> bool {
+        let marked = self.marked.as_ref();
+        marked.is_some_and(|marked| marked.spot == spot)
+    }
+
+    /// What the server does not tell the player by itself.
+    pub fn notice(&self) -> Option<&'static str> {
+        self.notice.map(|(text, _)| text)
+    }
+}
+
+impl Waiting {
+    fn is_about(&self, spot: Spot) -> bool {
+        self.was.iter().any(|(place, _)| *place == spot)
+    }
+}
+
+impl Wanted {
+    /// Whether the player has got all there is room for, and something is left. The bag and the
+    /// backpack change one after the other.
+    fn is_done(&self, things: Things) -> bool {
+        let Some(bag) = things.bag else { return false };
+        if *things.character == self.character || *bag == self.bag {
+            return false;
+        }
+        let (mut character, mut bag) = (things.character.clone(), bag.clone());
+        let more = apply(
+            &mut character,
+            Some(&mut bag),
+            InvAction::TakeAll,
+            things.content,
+        );
+        more == Err(InvReject::BagFull)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::LazyLock;
+
+    use sim::defs::ItemDefId;
+
+    use super::*;
+
+    static CONTENT: LazyLock<Content> = LazyLock::new(|| {
+        let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../data");
+        content::load(data.as_ref()).unwrap().content
+    });
+
+    fn item(uid: u64, def: &str) -> Option<Item> {
+        let def = ItemDefId(def.to_owned());
+        Some(Item { uid, def })
+    }
+
+    /// What the server knows, with a way to do there what is asked.
+    struct World {
+        hands: Hands,
+        character: Character,
+        bag: Option<LootBag>,
+        view: ViewState,
+    }
+
+    impl World {
+        fn new(backpack: [Option<Item>; 8], bag: Vec<Option<Item>>) -> Self {
+            let (class, def) = CONTENT.classes.first_key_value().unwrap();
+            let mut character = Character::new(class.clone(), def, || 1);
+            character.bag = backpack;
+            let pos = glam::Vec2::ZERO;
+            Self {
+                hands: Hands::default(),
+                character,
+                bag: (!bag.is_empty()).then_some(LootBag { pos, items: bag }),
+                view: ViewState::default(),
+            }
+        }
+
+        /// With one thing of every kind in the backpack and in the bag.
+        fn rich() -> Self {
+            let things = |uid| {
+                [
+                    item(uid, "musket_t3"),
+                    item(uid + 1, "pot_def"),
+                    item(uid + 2, "lost_long_ago"),
+                    None,
+                ]
+            };
+            let [a, b, c, _] = things(10);
+            let backpack = [a, b, c, None, None, None, None, None];
+            Self::new(backpack, things(20).into())
+        }
+
+        fn go_on(&mut self, now: f64) {
+            let things = Things {
+                character: &self.character,
+                bag: self.bag.as_ref(),
+                content: &CONTENT,
+            };
+            self.hands.go_on(now, Some(things), &self.view);
+        }
+
+        fn press(&mut self, now: f64, press: Press) -> Option<InvAction> {
+            self.go_on(now);
+            let things = Things {
+                character: &self.character,
+                bag: self.bag.as_ref(),
+                content: &CONTENT,
+            };
+            self.hands.press(press, things)
+        }
+
+        /// The answer of the server. Its two parts come one after the other.
+        fn answer(&mut self, now: f64, action: InvAction) {
+            let mut character = self.character.clone();
+            let done = apply(&mut character, self.bag.as_mut(), action, &CONTENT);
+            self.bag = self.bag.take().filter(LootBag::has_any);
+            self.go_on(now);
+            match done {
+                Ok(()) => self.character = character,
+                Err(reject) => {
+                    let notice = protocol::Notice::Inv(reject).text();
+                    self.view.notice = Some(notice.to_owned());
+                }
+            }
+            self.go_on(now);
+        }
+    }
+
+    use Spot::{Backpack, Bag, Worn};
+
+    #[test]
+    fn a_press_does_what_the_thing_is_for() {
+        for (spot, action) in [
+            (Bag(0), Some(InvAction::Take(0))),
+            (Bag(1), Some(InvAction::Take(1))),
+            // Whatever it is, it can be taken.
+            (Bag(2), Some(InvAction::Take(2))),
+            (Bag(3), None),
+            (Bag(4), None),
+            (Backpack(0), Some(InvAction::Equip(0))),
+            (Backpack(1), Some(InvAction::Use(1))),
+            (Backpack(3), None),
+            (Backpack(200), None),
+            (Worn(Slot::Weapon), Some(InvAction::Unequip(Slot::Weapon))),
+            (Worn(Slot::Ability), Some(InvAction::Unequip(Slot::Ability))),
+            (Worn(Slot::Ring), None),
+        ] {
+            let mut world = World::rich();
+            assert_eq!(world.press(1.0, Press::Left(spot)), action, "{spot:?}");
+            assert_eq!(world.hands.notice(), None, "{spot:?}");
+            assert_eq!(world.hands.is_waiting(spot), action.is_some(), "{spot:?}");
+        }
+        let mut world = World::new(Default::default(), vec![None, item(5, "tea")]);
+        world.character.bag[2] = item(6, "tea");
+        let tea = world.press(1.0, Press::Left(Backpack(2)));
+        assert_eq!(tea, Some(InvAction::Use(2)));
+        assert_eq!(world.press(1.0, Press::TakeAll), Some(InvAction::TakeAll));
+        world.bag = None;
+        assert_eq!(world.press(9.0, Press::TakeAll), None);
+    }
+
+    /// The server would only say that things are worn and potions are drunk.
+    #[test]
+    fn an_unknown_thing_is_explained_without_the_server() {
+        let mut world = World::rich();
+        assert_eq!(world.press(1.0, Press::Left(Backpack(2))), None);
+        let notice = world.hands.notice().expect("nothing is said");
+        assert!(notice.contains("выбросить"), "{notice}");
+        world.go_on(5.9);
+        assert_eq!(world.hands.notice(), Some(notice));
+        world.go_on(6.1);
+        assert_eq!(world.hands.notice(), None);
+
+        // What the server says next is news.
+        world.press(7.0, Press::Left(Backpack(2)));
+        assert!(world.hands.notice().is_some());
+        world.view.notice = Some("Подойдите ближе к мешку".to_owned());
+        world.go_on(7.1);
+        assert_eq!(world.hands.notice(), None);
+    }
+
+    #[test]
+    fn one_press_is_one_request() {
+        for (spot, twin) in [
+            (Bag(0), Bag(0)),
+            (Backpack(0), Backpack(0)),
+            (Backpack(1), Backpack(1)),
+            (Worn(Slot::Weapon), Worn(Slot::Weapon)),
+            // It is on its way there.
+            (Backpack(0), Worn(Slot::Weapon)),
+        ] {
+            // Until something is heard, for a second.
+            let mut world = World::rich();
+            assert!(world.press(1.0, Press::Left(spot)).is_some());
+            for now in [1.01, 1.45, 1.99] {
+                assert!(world.hands.is_waiting(twin));
+                assert_eq!(
+                    world.press(now, Press::Left(twin)),
+                    None,
+                    "{spot:?} at {now}"
+                );
+            }
+            // Something else can be done meanwhile.
+            assert!(world.press(1.99, Press::Left(Bag(1))).is_some());
+            assert!(world.press(2.5, Press::Left(twin)).is_some(), "{spot:?}");
+
+            // Or until the server has done it.
+            let mut world = World::rich();
+            let action = world.press(1.0, Press::Left(spot)).unwrap();
+            world.answer(1.1, action);
+            assert!(!world.hands.is_waiting(twin), "{spot:?}");
+
+            // Or until it says why not.
+            let mut world = World::rich();
+            assert!(world.press(1.0, Press::Left(spot)).is_some());
+            world.view.notice = Some("Нет".to_owned());
+            world.go_on(1.1);
+            assert!(!world.hands.is_waiting(twin));
+            assert!(world.press(1.5, Press::Left(twin)).is_some(), "{spot:?}");
+        }
+    }
+
+    /// Here, the server answers before the second click.
+    #[test]
+    fn a_double_click_does_not_undo_itself() {
+        let mut world = World::rich();
+        let spot = Press::Left(Backpack(0));
+        assert_eq!(world.press(1.0, spot), Some(InvAction::Equip(0)));
+        world.answer(1.03, InvAction::Equip(0));
+        assert_eq!(world.character.bag[0], item(1, "musket_t1"));
+        for now in [1.15, 1.3, 1.6] {
+            assert_eq!(world.press(now, spot), None, "at {now}");
+        }
+        // Whoever has seen what has happened may want it back.
+        assert_eq!(world.press(2.1, spot), Some(InvAction::Equip(0)));
+        // And two things one after the other are no double click.
+        let mut world = World::rich();
+        for place in [0, 1, 2] {
+            let now = 1.0 + f64::from(place) / 10.0;
+            let action = world.press(now, Press::Left(Bag(place)));
+            assert_eq!(action, Some(InvAction::Take(place)));
+        }
+    }
+
+    #[test]
+    fn taking_all_is_one_request_for_the_whole_bag() {
+        let mut world = World::rich();
+        assert_eq!(world.press(1.0, Press::TakeAll), Some(InvAction::TakeAll));
+        assert_eq!(world.press(1.5, Press::TakeAll), None);
+        for place in 0..3 {
+            assert!(world.hands.is_waiting(Bag(place)));
+            assert_eq!(world.press(1.6, Press::Left(Bag(place))), None);
+        }
+        assert!(!world.hands.is_waiting(Backpack(0)));
+        assert_eq!(world.press(2.1, Press::TakeAll), Some(InvAction::TakeAll));
+    }
+
+    #[test]
+    fn what_is_left_in_the_bag_is_told_once() {
+        // Five things, and room for `room` of them.
+        let crowd = |room: usize| {
+            let things = |from: u64| move |place| item(from + place, "ring_t1");
+            let mut backpack: [_; 8] = std::array::from_fn(|place| things(100)(place as u64));
+            backpack[8 - room..].fill(None);
+            World::new(backpack, (0..5).map(things(200)).collect())
+        };
+        for room in 1..=5 {
+            let mut world = crowd(room);
+            assert_eq!(world.press(1.0, Press::TakeAll), Some(InvAction::TakeAll));
+            assert_eq!(world.hands.notice(), None);
+            world.answer(1.1, InvAction::TakeAll);
+            let left = (room < 5).then_some("В мешке ещё есть вещи");
+            assert_eq!(world.hands.notice(), left, "{room}");
+            assert_eq!(world.view.notice, None);
+            // The rest is not waited for.
+            assert!(!world.hands.is_waiting(Bag(4)));
+            world.go_on(6.2);
+            assert_eq!(world.hands.notice(), None, "{room}");
+        }
+        // The server says it itself if nothing at all has room.
+        let mut world = crowd(0);
+        world.press(1.0, Press::TakeAll);
+        world.answer(1.1, InvAction::TakeAll);
+        let full = protocol::Notice::Inv(sim::inventory::InvReject::BagFull).text();
+        assert_eq!(world.view.notice.as_deref(), Some(full));
+        assert_eq!(world.hands.notice(), None);
+        // Whoever takes one thing sees what is left.
+        let mut world = crowd(1);
+        world.press(1.0, Press::Left(Bag(0)));
+        world.answer(1.1, InvAction::Take(0));
+        assert_eq!(world.hands.notice(), None);
+        // One that was taken just before is not the answer to the whole bag.
+        let mut world = crowd(5);
+        world.press(1.0, Press::Left(Bag(0)));
+        world.press(1.01, Press::TakeAll);
+        world.answer(1.1, InvAction::Take(0));
+        assert_eq!(world.hands.notice(), None);
+        world.answer(1.2, InvAction::TakeAll);
+        assert_eq!(world.hands.notice(), None);
+        assert_eq!(world.bag, None);
+    }
+
+    #[test]
+    fn only_a_second_press_throws_away() {
+        let right = |place| Press::Right(Backpack(place));
+        let mut world = World::rich();
+        assert_eq!(world.press(1.0, right(0)), None);
+        assert!(world.hands.is_marked(Backpack(0)));
+        assert!(!world.hands.is_marked(Backpack(1)));
+        assert_eq!(world.press(2.9, right(0)), Some(InvAction::Discard(10)));
+        assert!(!world.hands.is_marked(Backpack(0)));
+        // The third one is on its way after the second.
+        assert_eq!(world.press(3.0, right(0)), None);
+        assert!(!world.hands.is_marked(Backpack(0)));
+        world.answer(3.1, InvAction::Discard(10));
+        assert_eq!(world.press(3.2, right(0)), None);
+
+        // Even a thing that nobody knows.
+        assert_eq!(world.press(4.0, right(2)), None);
+        assert_eq!(world.press(4.2, right(2)), Some(InvAction::Discard(12)));
+
+        // Too late, it is the first one again.
+        let mut world = World::rich();
+        world.press(1.0, right(0));
+        world.go_on(3.1);
+        assert!(!world.hands.is_marked(Backpack(0)));
+        assert_eq!(world.press(3.1, right(0)), None);
+        assert_eq!(world.press(3.2, right(0)), Some(InvAction::Discard(10)));
+
+        // Another thing in between, or anything else that is done.
+        for between in [
+            right(1),
+            Press::Left(Backpack(1)),
+            Press::Left(Bag(0)),
+            Press::Left(Backpack(5)),
+            Press::Right(Bag(0)),
+            Press::Right(Worn(Slot::Weapon)),
+            Press::TakeAll,
+        ] {
+            let mut world = World::rich();
+            world.press(1.0, right(0));
+            world.press(1.1, between);
+            assert!(!world.hands.is_marked(Backpack(0)), "{between:?}");
+            assert_eq!(world.press(1.2, right(0)), None, "{between:?}");
+        }
+
+        // Another thing has come to the same place.
+        let mut world = World::rich();
+        world.press(1.0, right(0));
+        world.character.bag[0] = item(77, "musket_t3");
+        world.go_on(1.1);
+        assert!(!world.hands.is_marked(Backpack(0)));
+        assert_eq!(world.press(1.2, right(0)), None);
+
+        // What is worn or lies on the rug stays there.
+        for spot in [Worn(Slot::Weapon), Bag(0), Backpack(4)] {
+            let mut world = World::rich();
+            for now in [1.0, 1.2, 1.4] {
+                assert_eq!(world.press(now, Press::Right(spot)), None);
+                assert!(!world.hands.is_marked(spot), "{spot:?}");
+            }
+        }
+    }
+
+    /// The rest of the bag may come to the cell that the player is still clicking on.
+    #[test]
+    fn a_double_click_does_not_take_the_next_thing_as_well() {
+        let things = (20..29).map(|uid| item(uid, "pot_def")).collect();
+        let mut world = World::new(Default::default(), things);
+        assert_eq!(
+            world.press(1.0, Press::Left(Bag(3))),
+            Some(InvAction::Take(3))
+        );
+        assert!(!world.hands.cells.places().any(|place| place == Some(8)));
+        world.answer(1.1, InvAction::Take(3));
+        assert_eq!(world.hands.cells.places().nth(3), Some(Some(8)));
+        for now in [1.15, 1.3, 1.45] {
+            assert!(world.hands.is_waiting(Bag(8)));
+            assert_eq!(world.press(now, Press::Left(Bag(8))), None, "at {now}");
+        }
+        // The ones that were there all the time are not concerned.
+        assert_eq!(
+            world.press(1.45, Press::Left(Bag(4))),
+            Some(InvAction::Take(4))
+        );
+        assert_eq!(
+            world.press(1.9, Press::Left(Bag(8))),
+            Some(InvAction::Take(8))
+        );
+
+        // The same if another bag has fallen meanwhile, but not with the first one.
+        let mut world = World::new(Default::default(), vec![item(20, "pot_def")]);
+        assert!(world.press(1.0, Press::Left(Bag(0))).is_some());
+        world.bag.as_mut().unwrap().items = vec![item(20, "pot_def"), item(30, "king_pillow")];
+        for place in [0, 1] {
+            assert_eq!(world.press(1.2, Press::Left(Bag(place))), None);
+        }
+        assert_eq!(
+            world.press(1.7, Press::Left(Bag(1))),
+            Some(InvAction::Take(1))
+        );
+    }
+
+    /// `server` does at once what is asked for, but the player hears of it only when it is on disk.
+    /// The bag is told of right away.
+    fn ask(world: &mut World, server: &mut Character, now: f64, press: Press) {
+        if let Some(action) = world.press(now, press) {
+            let _ = apply(server, world.bag.as_mut(), action, &CONTENT);
+            world.bag = world.bag.take().filter(LootBag::has_any);
+        }
+    }
+
+    #[test]
+    fn a_slow_disk_costs_nobody_a_thing_that_was_not_marked() {
+        let right = Press::Right(Backpack(0));
+        let backpack = std::array::from_fn(|place| item(10 + place as u64, "ring_t1"));
+        let mut world = World::new(backpack, vec![item(99, "king_pillow")]);
+        let mut server = world.character.clone();
+        ask(&mut world, &mut server, 1.0, right);
+        ask(&mut world, &mut server, 1.2, right);
+        assert_eq!(server.bag[0], None);
+        ask(&mut world, &mut server, 1.6, Press::Left(Bag(0)));
+        assert_eq!(server.bag[0], item(99, "king_pillow"));
+        // The player still sees the old ring there.
+        assert_eq!(world.character.bag[0], item(10, "ring_t1"));
+        ask(&mut world, &mut server, 2.3, right);
+        ask(&mut world, &mut server, 2.5, right);
+        assert_eq!(server.bag[0], item(99, "king_pillow"));
+    }
+
+    #[test]
+    fn a_refusal_of_something_else_costs_nobody_a_thing_that_was_not_marked() {
+        let right = Press::Right(Backpack(0));
+        let mut backpack = std::array::from_fn(|place| item(10 + place as u64, "ring_t1"));
+        backpack[0] = item(10, "musket_t3");
+        let mut world = World::new(backpack, vec![item(99, "king_pillow")]);
+        let mut server = world.character.clone();
+        // There is no room for it.
+        ask(&mut world, &mut server, 1.0, Press::Left(Bag(0)));
+        ask(&mut world, &mut server, 1.3, Press::Left(Backpack(0)));
+        assert_eq!(server.bag[0], item(1, "musket_t1"));
+        let full = protocol::Notice::Inv(InvReject::BagFull).text();
+        world.view.notice = Some(full.to_owned());
+        ask(&mut world, &mut server, 1.5, right);
+        ask(&mut world, &mut server, 1.7, right);
+        assert_eq!(server.bag[0], item(1, "musket_t1"));
+    }
+
+    #[test]
+    fn nothing_is_remembered_outside_the_world() {
+        let mut world = World::rich();
+        world.press(1.0, Press::Left(Backpack(2)));
+        world.press(1.0, Press::Left(Bag(0)));
+        world.press(1.0, Press::Right(Backpack(0)));
+        let view = ViewState::default();
+        world.hands.go_on(1.1, None, &view);
+        assert!(!world.hands.is_waiting(Bag(0)));
+        assert!(!world.hands.is_marked(Backpack(0)));
+        assert_eq!(world.hands.notice(), None);
+    }
+}

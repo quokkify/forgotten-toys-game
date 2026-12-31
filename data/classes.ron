@@ -1,0 +1,11 @@
+{
+    "soldier": (
+        name: "Солдатик",
+        sprite: "toy_soldier",
+        base: (hp: 200, mp: 100, atk: 10, def: 10, spd: 10, dex: 10, vit: 10, wis: 10),
+        cap: (hp: 250, mp: 150, atk: 20, def: 20, spd: 20, dex: 20, vit: 20, wis: 20),
+        // Weapon, ability, armor, ring.
+        gear: (Some("musket_t1"), Some("volley_t1"), None, None),
+        heals: 2,
+    ),
+}

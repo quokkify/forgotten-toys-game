@@ -1,0 +1,312 @@
+//! Everything between the socket and the picture: turns the messages of the server and the intents
+//! of the player into a `ViewState`. No graphics, and no clock: `now` is always passed in, in
+//! seconds from any moment.
+
+mod camera;
+mod clock;
+mod driver;
+mod numbers;
+mod others;
+mod ping;
+mod predict;
+mod socket;
+mod stay;
+mod view;
+
+use std::sync::Arc;
+
+use glam::Vec2;
+use protocol::{
+    ClientMsg, ContentParts, DecodeError, PROTOCOL_VERSION, Refusal, ServerMsg, decode,
+};
+use sim::Tick;
+use sim::character::{Character, CharacterSummary};
+use sim::defs::Bundle;
+use sim::inventory::InvAction;
+use sim::map::Map;
+use sim::player::Hit;
+
+pub use camera::{Camera, Sight, TILE};
+pub use driver::Driver;
+pub use numbers::BLOW;
+pub use socket::{FakeLag, LagQueue, Socket, SocketEvent, connect};
+pub use view::{BulletView, EnemyView, MeView, NumberView, OtherView, Screen, ViewState};
+
+use ping::Pings;
+use stay::{Entry, Stay};
+
+/// How many seconds a notice is shown.
+const NOTICE_TIME: f64 = 5.0;
+/// The average way there and back, in seconds, from which on the link is bad.
+const BAD_TRIP: f64 = 0.15;
+
+/// What the player wants to do right now. The angles are those of the world, in radians.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Intent {
+    pub mv: Option<f32>,
+    pub aim: f32,
+    /// `SHOOT`, `ABILITY` and `HEAL` of `sim::player`.
+    pub buttons: u8,
+}
+
+impl Intent {
+    pub const NOTHING: Self = Self {
+        mv: None,
+        aim: 0.0,
+        buttons: 0,
+    };
+}
+
+pub struct Client {
+    profile: String,
+    /// Whether there is a connection.
+    open: bool,
+    /// The last content that is complete, perhaps from an earlier connection.
+    bundle: Option<Arc<Bundle>>,
+    /// Of newer content.
+    parts: ContentParts,
+    /// Whether this connection has brought its content. Before that, nobody can play.
+    up_to_date: bool,
+    /// The characters, if they have come before that.
+    early_list: Option<Vec<CharacterSummary>>,
+    pings: Pings,
+    stay: Option<Stay>,
+    hits: Vec<(Tick, Hit)>,
+    /// Whether the list of characters is on its way because the player has asked for it.
+    asked: bool,
+    notice_until: f64,
+    view: ViewState,
+}
+
+impl Client {
+    pub fn new(profile: String) -> Self {
+        Self {
+            profile,
+            open: false,
+            bundle: None,
+            parts: ContentParts::default(),
+            up_to_date: false,
+            early_list: None,
+            pings: Pings::default(),
+            stay: None,
+            hits: Vec::new(),
+            asked: false,
+            notice_until: 0.0,
+            view: ViewState::default(),
+        }
+    }
+
+    /// A connection is there. Returns what has to be sent first.
+    pub fn on_open(&mut self) -> Vec<ClientMsg> {
+        self.open = true;
+        self.parts = ContentParts::default();
+        self.up_to_date = false;
+        self.early_list = None;
+        self.pings = Pings::default();
+        self.turn_to(Screen::Connecting);
+        vec![ClientMsg::Hello {
+            version: PROTOCOL_VERSION,
+            profile: self.profile.clone(),
+        }]
+    }
+
+    pub fn on_close(&mut self) {
+        self.open = false;
+        self.stay = None;
+        if self.view.screen != Screen::WrongVersion {
+            self.turn_to(Screen::ServerDown);
+        }
+    }
+
+    /// The connection has ended because this side wanted it to.
+    fn on_leave(&mut self) {
+        self.open = false;
+        self.stay = None;
+        self.turn_to(Screen::Connecting);
+    }
+
+    /// The player wants `message` sent. `false` if it must not be: there is no connection, or it is
+    /// a second click before the answer to the first one.
+    pub fn on_ask(&mut self, message: &ClientMsg) -> bool {
+        if !self.open {
+            if *message == ClientMsg::ToMenu {
+                self.view.screen = Screen::Connecting;
+            }
+            return false;
+        }
+        match message {
+            ClientMsg::Create { .. } | ClientMsg::ToMenu => {
+                !std::mem::replace(&mut self.asked, true)
+            }
+            _ => true,
+        }
+    }
+
+    /// Shows what the server or the connection has brought. Only the player can put away the report
+    /// of a death.
+    fn turn_to(&mut self, screen: Screen) {
+        let asked = std::mem::take(&mut self.asked);
+        if asked || !matches!(self.view.screen, Screen::Dead(_)) {
+            self.view.screen = screen;
+        }
+    }
+
+    pub fn on_message(&mut self, now: f64, bytes: &[u8]) -> Result<(), DecodeError> {
+        match decode(bytes)? {
+            ServerMsg::Welcome { characters } => {
+                if self.stay.take().is_some() {
+                    self.view.notice = None;
+                }
+                if self.up_to_date {
+                    self.turn_to(Screen::Characters(characters));
+                } else {
+                    self.early_list = Some(characters);
+                }
+            }
+            ServerMsg::Content(bundle) => self.learn(bundle),
+            ServerMsg::Part(part) => {
+                if let Some(bundle) = self.parts.add(part)? {
+                    self.learn(bundle);
+                }
+            }
+            ServerMsg::Refused(Refusal::Version { .. }) => self.turn_to(Screen::WrongVersion),
+            ServerMsg::Refused(refusal) => {
+                self.asked = false;
+                self.notify(now, refusal.text());
+            }
+            ServerMsg::Notice(notice) => self.notify(now, notice.text()),
+            ServerMsg::Enter {
+                world,
+                map,
+                tick,
+                you,
+                state,
+                character,
+                events,
+                seen_event,
+            } => {
+                let entry = Entry {
+                    world,
+                    map,
+                    tick,
+                    you,
+                    state,
+                    character,
+                    events,
+                    seen_event,
+                };
+                self.stay = Some(Stay::new(now, entry, self.pings.middle()));
+                self.view.notice = None;
+                self.turn_to(Screen::World);
+                self.show(now, &Intent::NOTHING);
+            }
+            ServerMsg::Snapshot(snapshot) => {
+                if let (Some(stay), Some(bundle)) = (&mut self.stay, &self.bundle) {
+                    stay.hear(now, snapshot, self.pings.middle(), bundle);
+                }
+            }
+            ServerMsg::Loot(loot) => {
+                if let Some(stay) = &mut self.stay {
+                    stay.hear_loot(loot);
+                }
+            }
+            ServerMsg::Character(character) => {
+                if let Some(stay) = &mut self.stay {
+                    stay.hear_character(character);
+                }
+            }
+            ServerMsg::Died(report) => {
+                self.stay = None;
+                self.view.notice = None;
+                self.turn_to(Screen::Dead(report));
+            }
+            ServerMsg::Pong(number) => self.pings.hear(now, number),
+        }
+        Ok(())
+    }
+
+    fn learn(&mut self, bundle: Box<Bundle>) {
+        self.bundle = Some(Arc::from(bundle));
+        self.up_to_date = true;
+        if let Some(characters) = self.early_list.take() {
+            self.turn_to(Screen::Characters(characters));
+        }
+    }
+
+    /// Makes up for the time since the last call and shows the world as it is now. Returns what has
+    /// to be sent.
+    pub fn frame(&mut self, now: f64, intent: &Intent) -> Vec<ClientMsg> {
+        self.hits.clear();
+        let mut messages = Vec::new();
+        if self.open {
+            messages.extend(self.pings.due(now).map(ClientMsg::Ping));
+        }
+        if let (Some(stay), Some(bundle)) = (&mut self.stay, &self.bundle) {
+            // News may be about something that is still on its way.
+            if !self.parts.is_underway() {
+                stay.confirm_events();
+            }
+            let frames = stay.frame(now, intent, bundle, &mut self.hits);
+            if !frames.is_empty() {
+                let you = stay.you();
+                messages.push(ClientMsg::Inputs { you, frames });
+            }
+        }
+        self.show(now, intent);
+        messages
+    }
+
+    fn show(&mut self, now: f64, intent: &Intent) {
+        if let (Some(stay), Some(bundle)) = (&self.stay, &self.bundle) {
+            stay.show(now, intent, bundle, &mut self.view);
+        }
+        let trip = self.pings.average();
+        let silent = self.stay.as_ref().is_some_and(|stay| stay.is_silent(now));
+        self.view.rtt_ms = (trip * 1000.0) as f32;
+        self.view.bad_link = trip > BAD_TRIP || silent;
+        if now >= self.notice_until {
+            self.view.notice = None;
+        }
+    }
+
+    fn notify(&mut self, now: f64, text: &str) {
+        self.view.notice = Some(text.to_owned());
+        self.notice_until = now + NOTICE_TIME;
+    }
+
+    pub fn view(&self) -> &ViewState {
+        &self.view
+    }
+
+    pub fn bundle(&self) -> Option<&Arc<Bundle>> {
+        self.bundle.as_ref()
+    }
+
+    /// Where the player is. Only on `Screen::World`.
+    pub fn map(&self) -> Option<&Map> {
+        self.stay.as_ref()?.map(self.bundle.as_ref()?)
+    }
+
+    /// Where the player is as the last snapshot has it, and after which of their ticks. `None` until
+    /// there is one.
+    pub fn confirmed(&self) -> Option<(Tick, Vec2)> {
+        self.stay.as_ref()?.confirmed()
+    }
+
+    /// The character as it is on disk, with everything it has. Only on `Screen::World`.
+    pub fn character(&self) -> Option<&Character> {
+        self.stay.as_ref().map(Stay::character)
+    }
+
+    /// The request to do this with the things of the character that is in the world now.
+    pub fn handle(&self, action: InvAction) -> Option<ClientMsg> {
+        let you = self.stay.as_ref()?.you();
+        Some(ClientMsg::Inv { you, action })
+    }
+
+    /// What the last frame has predicted to hit the player, and on which tick. Every tick is
+    /// predicted here once, before the server has said anything about it.
+    pub fn hits(&self) -> &[(Tick, Hit)] {
+        &self.hits
+    }
+}

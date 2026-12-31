@@ -1,0 +1,1188 @@
+use std::fs;
+use std::path::Path;
+
+use content::{ContentError, load};
+use glam::vec2;
+use image::{Rgba, RgbaImage};
+use sim::defs::{Bundle, Sprite};
+use tempfile::TempDir;
+
+fn data_copy() -> TempDir {
+    let dir = TempDir::new().unwrap();
+    copy(Path::new("../data"), dir.path());
+    dir
+}
+
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+fn replace(dir: &Path, file: &str, from: &str, to: &str) {
+    let path = dir.join(file);
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains(from), "{file} has no {from:?}");
+    fs::write(path, text.replacen(from, to, 1)).unwrap();
+}
+
+fn load_with(file: &str, from: &str, to: &str) -> Result<Bundle, Vec<ContentError>> {
+    let dir = data_copy();
+    replace(dir.path(), file, from, to);
+    load(dir.path())
+}
+
+#[track_caller]
+fn assert_rejects(file: &str, from: &str, to: &str, field: &str) {
+    // Without the bundle, or a failure would print the pages of its sprites.
+    let loaded = load_with(file, from, to).map(drop);
+    let errors = loaded.expect_err("content should be rejected");
+    assert!(
+        errors.iter().any(|e| e.file == file && e.field == field),
+        "no error for {file} {field}: {errors:#?}"
+    );
+}
+
+#[test]
+fn shipped_content_is_valid() {
+    load(Path::new("../data")).unwrap();
+}
+
+#[test]
+fn error_names_file_field_and_reason() {
+    let e = load_with("patterns.ron", "speed: 4.0", "speed: \"fast\"").unwrap_err();
+    assert_eq!(e[0].file, "patterns.ron");
+    assert!(e[0].field.contains("speed"), "{}", e[0].field);
+    assert!(!e[0].reason.is_empty());
+}
+
+/// A wrong type is found while a file is read, a wrong number when everything is there.
+#[test]
+fn a_field_has_one_path_whoever_finds_the_error() {
+    let action = |action: &str, value: &str| format!("actions: [{},", action.replace('#', value));
+    type Edit<'a> = &'a dyn Fn(&str) -> String;
+    let cases: [(&str, &str, Edit, &str); 9] = [
+        (
+            "patterns.ron",
+            "life: 4.0",
+            &|bad| format!("life: {bad}"),
+            "mouse_ring.life",
+        ),
+        (
+            "items.ron",
+            "arc_deg: 40.0",
+            &|bad| format!("arc_deg: {bad}"),
+            "volley_t1.kind.shot.arc_deg",
+        ),
+        (
+            "enemies.ron",
+            "telegraph: 0.5",
+            &|bad| format!("telegraph: {bad}"),
+            "windup_mouse.phases[0].actions[2].telegraph",
+        ),
+        (
+            "enemies.ron",
+            "aim: AtPlayer",
+            &|bad| format!("aim: Fixed({bad})"),
+            "windup_mouse.phases[0].actions[2].aim",
+        ),
+        (
+            "enemies.ron",
+            "actions: [",
+            &|bad| action("Wait(#)", bad),
+            "windup_mouse.phases[0].actions[0]",
+        ),
+        (
+            "enemies.ron",
+            "actions: [",
+            &|bad| action("Teleport(Random(radius: #))", bad),
+            "windup_mouse.phases[0].actions[0].radius",
+        ),
+        (
+            "enemies.ron",
+            "actions: [",
+            &|bad| action("MoveTo(to: Random(radius: #), speed: 1.0, wait: true)", bad),
+            "windup_mouse.phases[0].actions[0].to.radius",
+        ),
+        (
+            "loot.ron",
+            "(T2, 0.4)",
+            &|bad| format!("(T2, {bad})"),
+            "windup_mouse.gear[1][1]",
+        ),
+        (
+            "loot.ron",
+            "unique: None",
+            &|bad| format!("unique: Some((\"musket_t1\", {bad}))"),
+            "windup_mouse.unique[1]",
+        ),
+    ];
+    for (file, from, edit, field) in cases {
+        assert_rejects(file, from, &edit("\"much\""), field);
+        assert_rejects(file, from, &edit("inf"), field);
+    }
+    // Where no field is to blame, none is named.
+    let errors = load_with("loot.ron", "{", "[").unwrap_err();
+    assert_eq!(errors[0].field, "", "{errors:#?}");
+}
+
+#[test]
+fn a_key_given_twice_is_an_error() {
+    for (file, key) in [
+        ("classes.ron", "soldier"),
+        ("items.ron", "musket_t1"),
+        ("patterns.ron", "mouse_ring"),
+        ("enemies.ron", "windup_mouse"),
+        ("loot.ron", "windup_mouse"),
+    ] {
+        let dir = data_copy();
+        let path = dir.path().join(file);
+        let once = fs::read_to_string(&path).unwrap();
+        load(dir.path()).unwrap();
+        let (_, entries) = once.trim_end().split_once('{').unwrap();
+        let entries = entries.strip_suffix('}').unwrap();
+        fs::write(&path, format!("{{{entries}{entries}}}")).unwrap();
+        let errors = load(dir.path()).err().unwrap_or_default();
+        assert_eq!(errors.len(), 1, "{file}: {errors:#?}");
+        assert_eq!((&*errors[0].file, &*errors[0].field), (file, key));
+        assert!(errors[0].reason.contains("twice"), "{errors:#?}");
+    }
+    // The same goes for a field. The path ends where it is, and the reason names it.
+    for (file, field, path, name) in [
+        ("patterns.ron", "speed: 4.0", "mouse_ring", "`speed`"),
+        ("rules.ron", "radius: 0.3", "player", "`radius`"),
+    ] {
+        let errors = load_with(file, field, &format!("{field}, {field}")).unwrap_err();
+        assert_eq!(errors.len(), 1, "{errors:#?}");
+        assert_eq!((&*errors[0].file, &*errors[0].field), (file, path));
+        assert!(errors[0].reason.contains(name), "{errors:#?}");
+    }
+}
+
+#[test]
+fn rejects_unknown_fields_and_trailing_text() {
+    assert!(load_with("patterns.ron", "speed: 4.0", "sped: 4.0").is_err());
+    assert!(load_with("loot.ron", "{", "{} {").is_err());
+}
+
+#[test]
+fn rejects_unknown_fields_inside_enum_variants() {
+    for (file, from, to) in [
+        ("items.ron", "shot: Some(", "shoot: Some("),
+        ("items.ron", "slot: Weapon,", "slot: Weapon, bogus: 1,"),
+        ("enemies.ron", "spin_deg: 0.0,", "spin_deg: 0.0, spin: 3.0,"),
+        (
+            "enemies.ron",
+            "actions: [",
+            "actions: [Teleport(Random(radius: 1.0, bogus: 1.0)),",
+        ),
+    ] {
+        let errors = load_with(file, from, to).expect_err(to);
+        assert_eq!(errors[0].file, file, "{errors:#?}");
+    }
+}
+
+#[test]
+fn rejects_bullet_that_would_outrun_the_view() {
+    load_with("patterns.ron", "speed: 4.0", "speed: 5.0").unwrap();
+    assert_rejects(
+        "patterns.ron",
+        "speed: 4.0",
+        "speed: 5.1",
+        "mouse_ring.speed",
+    );
+}
+
+#[test]
+fn rejects_bullet_that_would_outlive_its_event() {
+    // 15 ticks of notice, 579 of flight and 6 of lateness make the 600 an event is kept for.
+    load_with("patterns.ron", "life: 4.0", "life: 9.65").unwrap();
+    assert_rejects("patterns.ron", "life: 4.0", "life: 9.67", "mouse_ring.life");
+}
+
+#[test]
+fn rejects_short_telegraph() {
+    load_with("enemies.ron", "telegraph: 0.5", "telegraph: 0.4").unwrap();
+    assert_rejects(
+        "enemies.ron",
+        "telegraph: 0.5",
+        "telegraph: 0.39",
+        "windup_mouse.phases[0].actions[2].telegraph",
+    );
+}
+
+#[test]
+fn rejects_telegraph_that_would_outlive_its_event() {
+    // Together with the 15 ticks of notice, 9.75 s make the 600 that an event is kept for. Whoever
+    // came at the end of a longer one would not be told of it.
+    load_with("enemies.ron", "telegraph: 0.5", "telegraph: 9.75").unwrap();
+    assert_rejects(
+        "enemies.ron",
+        "telegraph: 0.5",
+        "telegraph: 9.77",
+        "windup_mouse.phases[0].actions[2].telegraph",
+    );
+}
+
+#[test]
+fn rejects_player_that_breaks_the_fairness_limits() {
+    assert_rejects("rules.ron", "radius: 0.3", "radius: 0.31", "player.radius");
+    assert_rejects(
+        "rules.ron",
+        "speed_max: 5.0",
+        "speed_max: 5.1",
+        "player.speed_max",
+    );
+}
+
+#[test]
+fn rejects_unknown_references() {
+    assert_rejects(
+        "enemies.ron",
+        "pattern: \"mouse_ring\"",
+        "pattern: \"nope\"",
+        "windup_mouse.phases[0].actions[2].pattern",
+    );
+    assert_rejects(
+        "rules.ron",
+        "rounds: [\"windup_mouse\"]",
+        "rounds: [\"nope\"]",
+        "arena.rounds[0]",
+    );
+    assert_rejects(
+        "enemies.ron",
+        "actions: [",
+        "actions: [Summon(enemy: \"nope\", count: 2, radius: 3.0),",
+        "windup_mouse.phases[0].actions[0].enemy",
+    );
+    assert_rejects(
+        "enemies.ron",
+        "loot: Some(\"windup_mouse\")",
+        "loot: Some(\"nope\")",
+        "windup_mouse.loot",
+    );
+    assert_rejects(
+        "classes.ron",
+        "\"volley_t1\"",
+        "\"nope\"",
+        "soldier.gear[1]",
+    );
+    assert_rejects(
+        "loot.ron",
+        "unique: None",
+        "unique: Some((\"nope\", 0.1))",
+        "windup_mouse.unique[0]",
+    );
+}
+
+/// What a table promises has to fall, or a boss would leave less than it should and nobody would know
+/// why.
+#[test]
+fn a_loot_table_keeps_its_promises() {
+    for (from, to, field) in [
+        ("(T1, 0.6)", "(T1, 0.5)", "windup_mouse.gear"),
+        ("(T1, 0.6)", "(T1, 0.7)", "windup_mouse.gear"),
+        (
+            "gear: [(T1, 0.6), (T2, 0.4)]",
+            "gear: []",
+            "windup_mouse.gear",
+        ),
+        (
+            "pot_chance: 0.5",
+            "pot_chance: 1.5",
+            "windup_mouse.pot_chance",
+        ),
+        ("0.04", "1.04", "jack_box.unique[1]"),
+    ] {
+        assert_rejects("loot.ron", from, to, field);
+    }
+    for (kind, other, field) in [
+        ("tier: T2", "tier: T1", "windup_mouse.gear[1][0]"),
+        ("StatPotion(", "HealPotion, // (", "windup_mouse.pots"),
+        (
+            "kind: HealPotion",
+            "kind: StatPotion(Hp)",
+            "windup_mouse.heals",
+        ),
+    ] {
+        let dir = data_copy();
+        let path = dir.path().join("items.ron");
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains(kind));
+        fs::write(path, text.replace(kind, other)).unwrap();
+        let errors = load(dir.path()).map(drop).expect_err(field);
+        let missing = |e: &ContentError| e.file == "loot.ron" && e.field == field;
+        assert!(
+            errors.iter().any(missing),
+            "no error for {field}: {errors:#?}"
+        );
+    }
+    // A potion that does nothing would be gone for nothing.
+    for (field, from) in [
+        ("pot_points", "pot_points: 1"),
+        ("pot_vitals", "pot_vitals: 5"),
+    ] {
+        let to = format!("{field}: 0");
+        assert_rejects("rules.ron", from, &to, &format!("player.{field}"));
+    }
+}
+
+#[test]
+fn rejects_unknown_sprites() {
+    assert_rejects(
+        "classes.ron",
+        "\"toy_soldier\"",
+        "\"nope\"",
+        "soldier.sprite",
+    );
+    assert_rejects(
+        "items.ron",
+        "\"shot_volley\"",
+        "\"nope\"",
+        "volley_t1.kind.shot.sprite",
+    );
+    assert_rejects(
+        "patterns.ron",
+        "\"bullet_enemy\"",
+        "\"nope\"",
+        "mouse_ring.sprite",
+    );
+    assert_rejects(
+        "enemies.ron",
+        "actions: [",
+        "actions: [Pose(\"nope\"),",
+        "windup_mouse.phases[0].actions[0]",
+    );
+    // The usual look has no name, and its picture is that of the enemy.
+    for known in ["still", ""] {
+        let pose = format!("actions: [Pose({known:?}),");
+        load_with("enemies.ron", "actions: [", &pose).unwrap();
+    }
+    let errors = load_with(
+        "maps/tiles.tsx",
+        "../sprites/floor_wood.png",
+        "../sprites/nope.png",
+    )
+    .unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.file == "maps/arena.tmx" && e.field == "floor"),
+        "{errors:#?}"
+    );
+}
+
+#[test]
+fn rejects_items_in_the_wrong_gear_slot() {
+    assert_rejects(
+        "classes.ron",
+        "\"volley_t1\"",
+        "\"musket_t1\"",
+        "soldier.gear[1]",
+    );
+}
+
+#[test]
+fn rejects_enemies_that_can_hurt_nobody() {
+    assert_rejects(
+        "rules.ron",
+        "hits_per_volley: 2",
+        "hits_per_volley: 0",
+        "player.hits_per_volley",
+    );
+}
+
+#[test]
+fn rejects_negative_and_non_finite_numbers() {
+    for bad in ["-1.0", "NaN", "inf"] {
+        assert_rejects(
+            "patterns.ron",
+            "life: 4.0",
+            &format!("life: {bad}"),
+            "mouse_ring.life",
+        );
+        assert_rejects(
+            "rules.ron",
+            "countdown: 5.0",
+            &format!("countdown: {bad}"),
+            "arena.countdown",
+        );
+        assert_rejects(
+            "items.ron",
+            "arc_deg: 40.0",
+            &format!("arc_deg: {bad}"),
+            "volley_t1.kind.shot.arc_deg",
+        );
+        assert_rejects(
+            "enemies.ron",
+            "actions: [",
+            &format!("actions: [MoveTo(to: Random(radius: {bad}), speed: 1.0, wait: true),"),
+            "windup_mouse.phases[0].actions[0].to.radius",
+        );
+    }
+    assert!(load_with("patterns.ron", "damage: 35", "damage: -35").is_err());
+}
+
+#[test]
+fn angles_may_be_negative() {
+    let angles = [
+        ("spin_deg: 0.0", "spin_deg: #", "spin_deg"),
+        ("aim: AtPlayer", "aim: Fixed(#)", "aim"),
+    ];
+    for (from, to, field) in angles {
+        for good in ["-360.0", "-11.0", "360.0"] {
+            load_with("enemies.ron", from, &to.replace('#', good)).unwrap();
+        }
+        let field = format!("windup_mouse.phases[0].actions[2].{field}");
+        for bad in ["-360.5", "360.5", "NaN", "inf", "-inf"] {
+            assert_rejects("enemies.ron", from, &to.replace('#', bad), &field);
+        }
+    }
+}
+
+#[test]
+fn rejects_shots_and_patterns_without_bullets() {
+    assert_rejects("patterns.ron", "count: 16", "count: 0", "mouse_ring.count");
+    assert_rejects(
+        "items.ron",
+        "count: 7",
+        "count: 0",
+        "volley_t1.kind.shot.count",
+    );
+}
+
+#[test]
+fn rejects_actions_that_never_end_or_do_nothing() {
+    assert_rejects(
+        "enemies.ron",
+        "actions: [",
+        "actions: [MoveTo(to: Center, speed: 0.0, wait: true),",
+        "windup_mouse.phases[0].actions[0].speed",
+    );
+    assert_rejects(
+        "enemies.ron",
+        "times: 1",
+        "times: 0",
+        "windup_mouse.phases[0].actions[2].times",
+    );
+}
+
+/// The server would drown in them.
+#[test]
+fn rejects_enemies_that_summon_their_own_kind() {
+    let summoned = |chain: &[(&str, &[&str])]| {
+        let enemies = chain.iter().map(|(id, summons)| {
+            let summons = summons
+                .iter()
+                .map(|enemy| format!("Summon(enemy: {enemy:?}, count: 1, radius: 1.0),"));
+            format!(
+                "{id:?}: (name: \"x\", sprite: \"windup_mouse\", radius: 0.5, hp: 1, loot: None, \
+                 phases: [(until_hp: 0.0, actions: [Wait(1.0), {}])]),",
+                String::from_iter(summons)
+            )
+        });
+        let dir = data_copy();
+        let text = format!("{{{}}}", String::from_iter(enemies));
+        fs::write(dir.path().join("enemies.ron"), text).unwrap();
+        let errors = load(dir.path()).err().unwrap_or_default();
+        assert!(
+            errors.iter().all(|e| e.file == "enemies.ron"),
+            "{errors:#?}"
+        );
+        errors.into_iter().map(|e| e.field).collect::<Vec<_>>()
+    };
+    let none = Vec::<String>::new();
+    assert_eq!(
+        summoned(&[("windup_mouse", &["windup_mouse"])]),
+        ["windup_mouse.phases[0].actions[1].enemy"]
+    );
+    // Through others. Whoever only calls one of them is not to blame.
+    assert_eq!(
+        summoned(&[
+            ("windup_mouse", &["a"]),
+            ("a", &["lump", "b"]),
+            ("b", &["c"]),
+            ("c", &["lump", "a"]),
+            ("lump", &[]),
+        ]),
+        [
+            "a.phases[0].actions[2].enemy",
+            "b.phases[0].actions[1].enemy",
+            "c.phases[0].actions[2].enemy",
+        ]
+    );
+    // The same one on two ways is no circle.
+    let tree: &[(&str, &[&str])] = &[
+        ("windup_mouse", &["a", "b", "lump"]),
+        ("a", &["lump"]),
+        ("b", &["lump", "a"]),
+        ("lump", &[]),
+    ];
+    assert_eq!(summoned(tree), none);
+}
+
+#[test]
+fn rejects_caps_below_base_stats() {
+    assert_rejects("classes.ron", "hp: 250", "hp: 199", "soldier.cap.hp");
+    assert_rejects("classes.ron", "wis: 20", "wis: 9", "soldier.cap.wis");
+}
+
+#[test]
+fn a_class_cannot_start_with_more_tea_than_fits() {
+    load_with("classes.ron", "heals: 2", "heals: 6").unwrap();
+    assert_rejects("classes.ron", "heals: 2", "heals: 7", "soldier.heals");
+}
+
+#[test]
+fn rejects_phases_out_of_order() {
+    assert_rejects(
+        "enemies.ron",
+        "until_hp: 0.0",
+        "until_hp: 0.4",
+        "windup_mouse.phases[1].until_hp",
+    );
+    assert_rejects(
+        "enemies.ron",
+        "phases: [",
+        "phases: [(until_hp: 0.0, actions: [Wait(1.0)]),",
+        "windup_mouse.phases[1].until_hp",
+    );
+}
+
+#[test]
+fn rejects_phases_that_take_no_time() {
+    let dir = data_copy();
+    fs::write(
+        dir.path().join("enemies.ron"),
+        r#"{"windup_mouse": (
+            name: "x", sprite: "windup_mouse", radius: 0.9, hp: 1, loot: None,
+            phases: [(until_hp: 0.0, actions: [
+                Invulnerable(true),
+                Pose("still"),
+                Teleport(Center),
+                Summon(enemy: "lump", count: 1, radius: 1.0),
+                Wait(0.0),
+                MoveTo(to: Player, speed: 1.0, wait: false),
+            ])],
+        ), "lump": (
+            name: "x", sprite: "windup_mouse", radius: 0.9, hp: 1, loot: None,
+            phases: [(until_hp: 0.0, actions: [Wait(1.0)])],
+        )}"#,
+    )
+    .unwrap();
+    let errors = load(dir.path()).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    assert_eq!(errors[0].field, "windup_mouse.phases[0].actions");
+
+    // Rounds to zero ticks.
+    replace(dir.path(), "enemies.ron", "Wait(0.0)", "Wait(0.005)");
+    let errors = load(dir.path()).expect_err("Wait(0.005) takes no tick");
+    assert_eq!(errors[0].field, "windup_mouse.phases[0].actions");
+    replace(dir.path(), "enemies.ron", "Wait(0.005)", "Wait(0.0)");
+
+    for timed in ["Wait(0.1)", "MoveTo(to: Center, speed: 1.0, wait: true)"] {
+        replace(dir.path(), "enemies.ron", "Wait(0.0)", timed);
+        load(dir.path()).unwrap();
+        replace(dir.path(), "enemies.ron", timed, "Wait(0.0)");
+    }
+}
+
+#[test]
+fn rejects_bad_map_numbers() {
+    let town = "maps/town.tmx";
+    let portal = r#"x="564" y="246" width="48""#;
+    for (to, field) in [
+        (r#"x="nan" y="246" width="48""#, "portal.x"),
+        (r#"x="564" y="-480" width="48""#, "portal.y"),
+        (r#"x="564" y="246" width="-48""#, "portal.radius"),
+    ] {
+        assert_rejects(town, portal, to, field);
+    }
+    let arena = "maps/arena.tmx";
+    let decal = r#"name="decal" x="480" y="480""#;
+    assert_rejects(
+        arena,
+        decal,
+        r#"name="decal" x="inf" y="480""#,
+        "decals[0].x",
+    );
+    assert_rejects(
+        arena,
+        decal,
+        r#"name="decal" x="480" y="-24""#,
+        "decals[0].y",
+    );
+}
+
+const PORTAL: &str = r#"  <object id="2" name="portal" x="564" y="246" width="48" height="48">
+   <ellipse/>
+  </object>
+"#;
+
+/// Without the circle the boss would walk off the rug, and without the portal nobody would get there.
+#[test]
+fn an_arena_needs_its_circle_and_a_town_its_portal() {
+    let circle = r#"  <property name="circle_radius" type="float" value="18"/>
+"#;
+    assert_rejects("maps/arena.tmx", circle, "", "circle_radius");
+    assert_rejects("maps/town.tmx", PORTAL, "", "portal");
+    for nothing in ["0", "-18", "nan"] {
+        let nothing = circle.replace("18", nothing);
+        assert_rejects("maps/arena.tmx", circle, &nothing, "circle_radius");
+    }
+    // Other maps can do without either.
+    let dir = data_copy();
+    let maps = dir.path().join("maps");
+    fs::copy(maps.join("arena.tmx"), maps.join("attic.tmx")).unwrap();
+    replace(dir.path(), "maps/attic.tmx", circle, "");
+    let attic = &load(dir.path()).unwrap().maps["attic"];
+    assert_eq!((attic.circle, attic.portal), (None, None));
+}
+
+#[test]
+fn a_map_has_one_spawn_and_one_portal_at_most() {
+    let spawn = r#"  <object id="1" name="spawn" x="588" y="606">
+   <point/>
+  </object>
+"#;
+    for (object, field) in [(spawn, "spawn"), (PORTAL, "portal")] {
+        assert_rejects("maps/town.tmx", object, &object.repeat(2), field);
+    }
+    assert_rejects("maps/town.tmx", spawn, "", "spawn");
+}
+
+/// The renderer lays it side by side over the whole view, and a speck would take thousands of them.
+#[test]
+fn a_backdrop_covers_at_least_a_tile() {
+    for (size, fits) in [
+        ((24, 24), true),
+        ((23, 24), false),
+        ((24, 23), false),
+        ((1, 1), false),
+    ] {
+        let dir = placeholders();
+        add_sprite(&dir, "moss.png", size, BLUE);
+        let town = "maps/town.tmx";
+        replace(dir.path(), town, "\"floor_lawn\"", "\"moss\"");
+        let errors = load(dir.path()).err().unwrap_or_default();
+        assert_eq!(errors.is_empty(), fits, "{size:?}: {errors:#?}");
+        if let Some(error) = errors.first() {
+            assert_eq!((&*error.file, &*error.field), (town, "backdrop"));
+        }
+    }
+    // It is the size on the screen that counts, not that of the file.
+    let dir = placeholders();
+    add_sprite(&dir, "moss.png", (12, 12), BLUE);
+    add_sprite(&dir, "moss@8x.png", (96, 96), BLUE);
+    replace(dir.path(), "maps/town.tmx", "\"floor_lawn\"", "\"moss\"");
+    let errors = load(dir.path()).err().unwrap_or_default();
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+}
+
+/// Nothing is drawn under it, so there would be a black hole.
+#[test]
+fn a_floor_is_not_see_through() {
+    let glass = Rgba([0, 0, 255, 254]);
+    let town = "maps/town.tmx";
+    for (file, size) in [
+        ("floor_tile.png", (24, 24)),
+        ("floor_tile@8x.png", (192, 192)),
+        ("wall_kitchen.png", (24, 24)),
+        ("wall_kitchen.top.png", (24, 24)),
+    ] {
+        let dir = placeholders();
+        add_sprite(&dir, file, size, glass);
+        let errors = load(dir.path()).map(drop).expect_err(file);
+        assert_eq!(errors.len(), 1, "{file}: {errors:#?}");
+        assert_eq!((&*errors[0].file, &*errors[0].field), (town, "floor"));
+        let name = file.split(['@']).next().unwrap().trim_end_matches(".png");
+        assert!(errors[0].reason.contains(name), "{errors:#?}");
+    }
+}
+
+#[test]
+fn a_backdrop_is_not_see_through() {
+    let dir = placeholders();
+    add_sprite(&dir, "moss.png", (24, 24), Rgba([0, 0, 255, 254]));
+    let town = "maps/town.tmx";
+    replace(dir.path(), town, "\"floor_lawn\"", "\"moss\"");
+    let errors = load(dir.path())
+        .map(drop)
+        .expect_err("the void shines through");
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    assert_eq!((&*errors[0].file, &*errors[0].field), (town, "backdrop"));
+}
+
+#[test]
+fn empty_floor_needs_a_backdrop() {
+    let arena = "maps/arena.tmx";
+    let dir = data_copy();
+    // The first tile of the floor.
+    let floor = "<data encoding=\"csv\">\n1,1,";
+    let hole = "<data encoding=\"csv\">\n1,0,";
+    replace(dir.path(), arena, floor, hole);
+    let backdrop = |sprite: &str| format!("<property name=\"backdrop\" value=\"{sprite}\"/>");
+    let none = "<!-- no backdrop -->";
+    replace(dir.path(), arena, &backdrop("floor_wood"), none);
+    let errors = load(dir.path()).expect_err("there is nothing to walk on");
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    assert_eq!(errors[0].file, arena);
+    assert_eq!(errors[0].field, "floor");
+    assert!(errors[0].reason.contains("tile (1, 0)"), "{errors:#?}");
+    assert!(errors[0].reason.contains("backdrop"), "{errors:#?}");
+
+    replace(dir.path(), arena, none, &backdrop("floor_tile"));
+    let map = &load(dir.path()).unwrap().maps["arena"];
+    assert_eq!(map.backdrop.as_deref(), Some("floor_tile"));
+    assert_eq!(map.floor[..3], ["floor_wood", "", "floor_wood"]);
+    assert!(!map.solid[1]);
+
+    let [from, to] = ["floor_tile", "no_such_floor"].map(backdrop);
+    replace(dir.path(), arena, &from, &to);
+    let errors = load(dir.path()).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    assert_eq!(errors[0].field, "backdrop");
+}
+
+/// The same floor on both sides, so there is nothing to see of where the map ends.
+#[test]
+fn the_floor_of_the_arena_goes_on_beyond_the_map() {
+    let map = &load(Path::new("../data")).unwrap().maps["arena"];
+    let backdrop = map.backdrop.as_ref().expect("the void is black");
+    assert!(map.floor.iter().all(|floor| floor == backdrop));
+}
+
+#[test]
+fn props_are_placed_like_decals() {
+    let arena = "maps/arena.tmx";
+    let decal = r#"name="decal" x="480" y="480""#;
+    // Unlike a decal, it may stand beyond the edge of the map.
+    let prop = r#"name="prop" x="60" y="-36""#;
+    let map = &load_with(arena, decal, prop).unwrap().maps["arena"];
+    assert_eq!(map.props, [(vec2(2.5, -1.5), "rug".to_owned())]);
+    assert_eq!(map.decals, []);
+
+    let nowhere = r#"name="prop" x="60" y="nan""#;
+    assert_rejects(arena, decal, nowhere, "props[0].y");
+    let nothing = r#"name="prop" x="60" y="60"><point/></object><object id="3" "#;
+    let nothing = &format!("{nothing}{decal}");
+    assert_rejects(arena, decal, nothing, "props[0]");
+    let dir = data_copy();
+    replace(dir.path(), arena, decal, prop);
+    replace(
+        dir.path(),
+        arena,
+        r#"value="rug""#,
+        r#"value="no_such_thing""#,
+    );
+    assert_eq!(load(dir.path()).unwrap_err()[0].field, "props[0]");
+}
+
+#[test]
+fn bundle_survives_the_wire() {
+    let bundle = load(Path::new("../data")).unwrap();
+    let bytes = postcard::to_stdvec(&bundle).unwrap();
+    assert_eq!(postcard::from_bytes::<Bundle>(&bytes).unwrap(), bundle);
+}
+
+#[test]
+fn reports_every_error_at_once() {
+    let dir = data_copy();
+    replace(dir.path(), "patterns.ron", "speed: 4.0", "speed: 9.0");
+    replace(dir.path(), "rules.ron", "radius: 0.3", "radius: 0.5");
+    let errors = load(dir.path()).unwrap_err();
+    assert_eq!(errors.len(), 2, "{errors:#?}");
+}
+
+#[test]
+fn map_circle_and_walls_block() {
+    let maps = load(Path::new("../data")).unwrap().maps;
+    let m = maps["arena"].clone();
+    let (c, r) = m.circle.unwrap();
+    assert_eq!(r, 18.0);
+    assert!(!m.blocked(c, 0.3));
+    assert!(m.blocked(c + vec2(17.8, 0.0), 0.3));
+    assert!(!m.blocked(m.spawn, 0.3));
+    assert_eq!(m.decals, [(c, "rug".to_owned())]);
+}
+
+// --- Sprites ---
+
+const RED: Rgba<u8> = Rgba([255, 0, 0, 255]);
+const BLUE: Rgba<u8> = Rgba([0, 0, 255, 255]);
+
+/// The shipped content without the detailed sprites.
+fn placeholders() -> TempDir {
+    let dir = data_copy();
+    for entry in fs::read_dir(dir.path().join("sprites")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.to_str().unwrap().contains('@') {
+            fs::remove_file(path).unwrap();
+        }
+    }
+    dir
+}
+
+fn add_sprite(dir: &TempDir, file: &str, (width, height): (u32, u32), colour: Rgba<u8>) {
+    let path = dir.path().join("sprites").join(file);
+    let sprite = RgbaImage::from_pixel(width, height, colour);
+    sprite.save(path).unwrap();
+}
+
+fn pages(bundle: &Bundle) -> Vec<RgbaImage> {
+    let pages = bundle.pages.iter();
+    pages
+        .map(|file| image::load_from_memory(file).unwrap().to_rgba8())
+        .collect()
+}
+
+/// The file that a sprite is taken from.
+fn source(name: &str, sprite: &Sprite) -> RgbaImage {
+    let file = match sprite.density {
+        1 => format!("{name}.png"),
+        density => format!("{name}@{density}x.png"),
+    };
+    let source = image::open(format!("../data/sprites/{file}")).unwrap();
+    source.to_rgba8()
+}
+
+/// How much the colours differ where they can be seen, on average and of 255.
+fn difference<'a>(pixels: impl Iterator<Item = (&'a Rgba<u8>, &'a Rgba<u8>)>) -> f64 {
+    let (mut sum, mut weight) = (0.0, 0.0);
+    for (a, b) in pixels {
+        let alpha = f64::from(a[3]) / 255.0;
+        let colours = (0..3).map(|i| f64::from(a[i].abs_diff(b[i])));
+        sum += colours.sum::<f64>() / 3.0 * alpha;
+        weight += alpha;
+    }
+    sum / f64::max(weight, 1.0)
+}
+
+#[test]
+fn pages_hold_every_sprite_with_its_edge_repeated() {
+    let bundle = load(Path::new("../data")).unwrap();
+    let pages = pages(&bundle);
+    let files = fs::read_dir("../data/sprites").unwrap();
+    let names = files.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+    let placeholders = names.filter(|name| name.ends_with(".png") && !name.contains('@'));
+    assert_eq!(bundle.sprites.len(), placeholders.count());
+    let items = bundle.content.items.values();
+    let icons: Vec<_> = items.map(|item| &item.sprite).collect();
+    for (name, sprite) in &bundle.sprites {
+        let padding = if sprite.density == 1 { 2 } else { 8 };
+        let source = source(name, sprite);
+        let [x, y, w, h] = sprite.rect.map(u32::from);
+        assert_eq!(source.dimensions(), (w, h), "{name}");
+        // Otherwise a pixel of a smaller level would be mixed from two sprites.
+        assert!(sprite.density == 1 || (x % 8, y % 8) == (0, 0), "{name}");
+        let places = (0..h + 2 * padding).flat_map(|j| (0..w + 2 * padding).map(move |i| (i, j)));
+        let both = places.map(|(i, j)| {
+            let inside = source.get_pixel(
+                i.saturating_sub(padding).min(w - 1),
+                j.saturating_sub(padding).min(h - 1),
+            );
+            let page = &pages[usize::from(sprite.page)];
+            (inside, page.get_pixel(x + i - padding, y + j - padding))
+        });
+        assert!(both.clone().all(|(a, b)| a[3] == b[3]), "{name}");
+        let lost = difference(both);
+        let most = match sprite.density {
+            1 => 0.0,
+            // Many thin lines in little room, which is drawn several times smaller.
+            _ if icons.contains(&name) => 5.0,
+            _ => 3.0,
+        };
+        assert!(lost <= most, "{name} differs by {lost}");
+    }
+}
+
+/// Icons are on the page of the floors, which loses a little of its colours and is much smaller for it.
+/// What is small and seen on the rug keeps every colour.
+#[test]
+fn only_icons_lose_a_little() {
+    let bundle = load(Path::new("../data")).unwrap();
+    let floor = bundle.sprites["floor_wood"].page;
+    let items = &bundle.content.items;
+    assert!(items.len() > 20);
+    for item in items.values() {
+        assert_eq!(bundle.sprites[&item.sprite].page, floor, "{}", item.sprite);
+    }
+    for figure in [
+        "loot_bag",
+        "loot_bag_rare",
+        "loot_bag_unique",
+        "shot_player",
+        "toy_soldier",
+    ] {
+        assert_ne!(bundle.sprites[figure].page, floor, "{figure}");
+    }
+
+    // An icon that someone also shoots with is not only an icon.
+    let dir = data_copy();
+    replace(dir.path(), "items.ron", "\"shot_volley\"", "\"heal\"");
+    let bundle = load(dir.path()).unwrap();
+    assert_ne!(bundle.sprites["heal"].page, floor);
+}
+
+/// They are what the player has to see at once, and no colour of them is lost.
+#[test]
+fn bags_and_bullets_are_exact() {
+    let bundle = load(Path::new("../data")).unwrap();
+    let pages = pages(&bundle);
+    for name in [
+        "loot_bag",
+        "loot_bag_rare",
+        "loot_bag_unique",
+        "bullet_enemy",
+        "shot_player",
+        "shot_volley",
+    ] {
+        let sprite = &bundle.sprites[name];
+        let source = source(name, sprite);
+        let [x, y, ..] = sprite.rect.map(u32::from);
+        let page = &pages[usize::from(sprite.page)];
+        for (i, j, wanted) in source.enumerate_pixels() {
+            let packed = page.get_pixel(x + i, y + j);
+            // What cannot be seen has no colour.
+            let same = packed == wanted || (packed[3], wanted[3]) == (0, 0);
+            assert!(same, "{name} at {i}, {j}: {packed:?} instead of {wanted:?}");
+        }
+    }
+}
+
+/// The bars are drawn with it.
+#[test]
+fn white_stays_white() {
+    let bundle = load(Path::new("../data")).unwrap();
+    let sprite = bundle.sprites["white"];
+    let [x, y, w, h] = sprite.rect.map(u32::from);
+    let page = &pages(&bundle)[usize::from(sprite.page)];
+    let pixels = (x..x + w).flat_map(|x| (y..y + h).map(move |y| page.get_pixel(x, y)));
+    assert!(pixels.clone().count() > 0);
+    assert!(pixels.clone().all(|pixel| *pixel == Rgba([255; 4])));
+}
+
+/// The colour of what cannot be seen is nobody's business, but a page that loses a little of its
+/// colours would mix it into the edges.
+#[test]
+fn figures_have_no_coloured_edge() {
+    let dir = placeholders();
+    let (red, blue) = (Rgba([200, 60, 50, 255]), Rgba([40, 70, 160, 255]));
+    let hidden = [
+        [0, 0, 0, 0],
+        [255, 255, 255, 0],
+        [0, 255, 0, 0],
+        [255, 0, 255, 0],
+    ];
+    let disc = |colour, hidden| {
+        RgbaImage::from_fn(480, 480, |x, y| {
+            let far = (f64::from(x) - 239.5).hypot(f64::from(y) - 239.5) - 200.0;
+            match far {
+                ..0.0 => colour,
+                0.0..1.0 => Rgba([colour[0], colour[1], colour[2], 128]),
+                _ => Rgba(hidden),
+            }
+        })
+    };
+    let mut discs = Vec::new();
+    for (i, hidden) in hidden.into_iter().enumerate() {
+        for (name, colour) in [("red", red), ("blue", blue)] {
+            let name = format!("{name}{i}");
+            add_sprite(&dir, &format!("{name}.png"), (60, 60), colour);
+            let file = dir.path().join(format!("sprites/{name}@8x.png"));
+            disc(colour, hidden).save(file).unwrap();
+            discs.push((name, colour));
+        }
+    }
+    let bundle = load(dir.path()).unwrap();
+    let pages = pages(&bundle);
+    for (name, colour) in discs {
+        let sprite = bundle.sprites[&name];
+        let [x, y, w, h] = sprite.rect.map(u32::from);
+        let page = &pages[usize::from(sprite.page)];
+        for (x, y) in (x..x + w).flat_map(|x| (y..y + h).map(move |y| (x, y))) {
+            let there = page.get_pixel(x, y);
+            let shift = (0..3).map(|i| there[i].abs_diff(colour[i])).max().unwrap();
+            assert!(
+                there[3] == 0 || shift <= 10,
+                "{name}: {there:?} at {x}, {y}"
+            );
+        }
+    }
+}
+
+#[test]
+fn detailed_file_replaces_the_placeholder() {
+    let dir = placeholders();
+    add_sprite(&dir, "toy_soldier@2x.png", (42, 48), RED);
+    add_sprite(&dir, "toy_soldier@8x.png", (168, 192), BLUE);
+    add_sprite(&dir, "wall_house.top@4x.png", (96, 96), RED);
+    let bundle = load(dir.path()).unwrap();
+    let pages = pages(&bundle);
+    for (name, density, size, colour) in [
+        ("toy_soldier", 8, vec2(21.0, 24.0), BLUE),
+        ("wall_house.top", 4, vec2(24.0, 24.0), RED),
+    ] {
+        let sprite = bundle.sprites[name];
+        assert_eq!((sprite.density, sprite.size()), (density, size));
+        let [x, y, ..] = sprite.rect.map(u32::from);
+        let there = pages[usize::from(sprite.page)].get_pixel(x, y);
+        assert!(
+            difference([(&colour, there)].into_iter()) <= 1.0,
+            "{there:?}"
+        );
+    }
+    assert_eq!(bundle.sprites["plush_king"].density, 1);
+    assert!(bundle.sprites.keys().all(|name| !name.contains('@')));
+}
+
+#[test]
+fn wrong_size_or_density_is_named() {
+    for (file, size, expected) in [
+        ("toy_soldier@3x.png", (63, 72), "168×192"),
+        ("toy_soldier@1x.png", (21, 24), "168×192"),
+        ("toy_soldier@.png", (168, 192), "168×192"),
+        ("toy_soldier@8x.png", (167, 192), "168×192"),
+        ("toy_soldier@2x.png", (168, 192), "42×48"),
+        ("toy_dog@8x.png", (168, 192), "21×24"),
+        ("toy_dog@3x.png", (168, 192), "@8x"),
+    ] {
+        let dir = placeholders();
+        // That there is a good one does not make a bad one good.
+        add_sprite(&dir, "toy_soldier@4x.png", (84, 96), BLUE);
+        add_sprite(&dir, file, size, RED);
+        let errors = load(dir.path()).map(drop).expect_err(file);
+        assert_eq!(errors.len(), 1, "{errors:#?}");
+        assert_eq!(errors[0].file, format!("sprites/{file}"));
+        assert!(errors[0].reason.contains(expected), "{}", errors[0].reason);
+    }
+}
+
+#[test]
+fn only_png_files_count() {
+    let dir = data_copy();
+    let clean = load(dir.path()).unwrap();
+    for file in [".DS_Store", "toy_soldier@8x.psd", "notes"] {
+        fs::write(dir.path().join("sprites").join(file), "no picture").unwrap();
+    }
+    assert!(load(dir.path()).unwrap() == clean);
+}
+
+/// Every client downloads the pages before it can walk.
+#[test]
+fn pages_are_smaller_than_the_files_they_are_made_from() {
+    let dir = Path::new("../data/sprites");
+    let bundle = load(Path::new("../data")).unwrap();
+    let sources = bundle.sprites.iter().map(|(name, sprite)| {
+        let file = match sprite.density {
+            1 => format!("{name}.png"),
+            density => format!("{name}@{density}x.png"),
+        };
+        fs::metadata(dir.join(file)).unwrap().len()
+    });
+    let sources: u64 = sources.sum();
+    let pages: usize = bundle.pages.iter().map(Vec::len).sum();
+    assert!(
+        pages as u64 <= sources * 2 / 5,
+        "{pages} bytes of pages from {sources} bytes of sprites"
+    );
+}
+
+/// With its padding, a larger one would not fit into the 4096 pixels that every browser has.
+#[test]
+fn a_sprite_that_is_too_large_for_a_texture_is_refused_by_name() {
+    for (size, fits) in [
+        ((4080, 8), true),
+        ((8, 4080), true),
+        ((4081, 8), false),
+        ((8, 4081), false),
+    ] {
+        let dir = placeholders();
+        add_sprite(&dir, "long.png", size, RED);
+        let errors = match load(dir.path()) {
+            Ok(bundle) => {
+                let sizes = pages(&bundle);
+                let sides = sizes.iter().map(|page| page.width().max(page.height()));
+                assert!(sides.max() <= Some(4096), "{size:?}");
+                Vec::new()
+            }
+            Err(errors) => errors,
+        };
+        assert_eq!(errors.is_empty(), fits, "{size:?}: {errors:#?}");
+        if let [error] = &errors[..] {
+            assert_eq!(error.file, "sprites/long.png");
+            assert!(error.reason.contains("4080"), "{}", error.reason);
+        }
+    }
+}
+
+#[test]
+fn sprites_that_would_fill_the_graphics_card_are_refused() {
+    let dir = placeholders();
+    for i in 0..4 {
+        let path = dir.path().join("sprites").join(format!("huge{i}.png"));
+        image::GrayImage::new(4080, 4080).save(path).unwrap();
+    }
+    let errors = load(dir.path()).err();
+    let errors = errors.expect("the sprites are accepted");
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    assert_eq!(errors[0].file, "sprites");
+    assert!(errors[0].reason.contains("pixels"), "{}", errors[0].reason);
+}
+
+#[test]
+fn a_huge_sprite_gets_its_own_page() {
+    let dir = data_copy();
+    add_sprite(&dir, "rug@4x.png", (3648, 3648), RED);
+    let bundle = load(dir.path()).unwrap();
+    let rug = bundle.sprites["rug"];
+    assert_eq!((rug.density, rug.rect), (4, [8, 8, 3648, 3648]));
+    let page = &pages(&bundle)[usize::from(rug.page)];
+    assert_eq!(page.dimensions(), (3664, 3664));
+    let others = bundle.sprites.iter().filter(|(name, _)| *name != "rug");
+    for (name, sprite) in others {
+        assert_ne!(sprite.page, rug.page, "{name}");
+    }
+}
+
+#[test]
+fn a_page_is_no_larger_than_it_must_be() {
+    let dir = placeholders();
+    // As wide as a texture may be that holds it.
+    let side = |dir: &TempDir| {
+        let bundle = load(dir.path()).unwrap();
+        assert_eq!(bundle.pages.len(), 1);
+        let (width, height) = pages(&bundle)[0].dimensions();
+        let ends = bundle.sprites.values().map(|sprite| {
+            let [x, y, w, h] = sprite.rect.map(u32::from);
+            (x + w, y + h)
+        });
+        let right = ends.clone().map(|end| end.0).max().unwrap();
+        let bottom = ends.map(|end| end.1).max().unwrap();
+        // With nothing but the padding of the last sprites.
+        assert!((right + 2..right + 18).contains(&width), "{width}");
+        assert!((bottom + 2..bottom + 18).contains(&height), "{height}");
+        width.max(height).next_power_of_two()
+    };
+    fs::remove_file(dir.path().join("sprites/rug.png")).unwrap();
+    replace(dir.path(), "maps/arena.tmx", "\"rug\"", "\"portal\"");
+    assert_eq!(side(&dir), 1024);
+    add_sprite(&dir, "a.png", (1024, 8), RED);
+    assert_eq!(side(&dir), 2048);
+    add_sprite(&dir, "b.png", (2048, 8), RED);
+    assert_eq!(side(&dir), 4096);
+
+    // Two of them fit neither beside nor below each other.
+    add_sprite(&dir, "c.png", (2048, 2048), RED);
+    add_sprite(&dir, "d.png", (2048, 2048), RED);
+    let errors = load(dir.path()).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    assert!(errors[0].reason.contains("4096×4096"), "{errors:#?}");
+}

@@ -1,0 +1,354 @@
+//! What the screens are made of, drawn from the pieces of `Skin`. Sizes are in points.
+//!
+//! egui draws a mesh where it is told to, even between two pixels. Here, all of them are put on
+//! whole ones, or they would be blurred.
+
+use egui::emath::GuiRounding;
+use egui::text::{LayoutJob, TextWrapping};
+use egui::{
+    Align, Align2, Area, Color32, FontId, Frame, Id, LayerId, Layout, Margin, Mesh, Pos2, Rect,
+    Response, Role, Sense, Shape, StrokeKind, TextStyle, TextureHandle, Ui, UiBuilder, Vec2,
+    WidgetInfo, pos2, vec2,
+};
+use sim::character::Item;
+use sim::defs::{Bundle, ItemKind, Slot, Tier};
+
+use super::skin::Skin;
+use super::{TEXT, TITLE, bold};
+
+const PANEL_ENDS: Vec2 = Vec2::splat(12.0);
+const PANEL_MARGIN: Margin = Margin::symmetric(10, 9);
+/// How far the edge of the frame lies over what is inside.
+const PANEL_EDGE: f32 = 2.0;
+const CARD_ENDS: Vec2 = Vec2::splat(10.0);
+const CARD_HEIGHT: f32 = 40.0;
+const CARD_MARGIN: f32 = 9.0;
+const BUTTON_ENDS: Vec2 = vec2(10.0, 0.0);
+const BUTTON_HEIGHT: f32 = 20.0;
+const BUTTON_MIN_WIDTH: f32 = 66.0;
+const BUTTON_MARGIN: f32 = 19.0;
+const BAR_ENDS: Vec2 = vec2(6.0, 0.0);
+const BAR_HEIGHT: f32 = 12.0;
+const BAR_EDGE: f32 = 3.0;
+const BAR_BACK: Color32 = Color32::from_rgb(0x12, 0x0a, 0x08);
+const KEY_ENDS: Vec2 = vec2(6.0, 0.0);
+const KEY_SIZE: f32 = 16.0;
+const KEY_MARGIN: f32 = 7.0;
+const KEY_FONT: f32 = 7.5;
+const KEY_TEXT: Color32 = Color32::from_rgb(0xf3, 0xe4, 0xc6);
+const DIVIDER_ENDS: Vec2 = vec2(8.0, 0.0);
+const DIVIDER_HEIGHT: f32 = 4.0;
+/// Above and below, besides the usual space between two things.
+const DIVIDER_MARGIN: f32 = 3.0;
+const DISABLED_TEXT: Color32 = Color32::from_rgb(0xa5, 0x9c, 0x96);
+pub(super) const SLOT_SIZE: f32 = 26.0;
+const ITEM_SIZE: f32 = 24.0;
+/// From the corner of a slot to the mark of the tier.
+const TIER_MARGIN: f32 = 1.5;
+
+/// A panel over everything else, with that side or corner of it at `pos`.
+pub(super) fn panel_at<R>(
+    ui: &Ui,
+    name: &str,
+    side: Align2,
+    pos: Pos2,
+    width: f32,
+    content: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let id = Id::unique(name);
+    let size = || ui.memory(|memory| memory.area_rect(id).map(|rect| rect.size()));
+    let before = size();
+    let area = Area::new(id).pivot(side).fixed_pos(pos);
+    let area = area.movable(false).constrain(false).fade_in(false);
+    let shown = area.show(ui.ctx(), |ui| panel(ui, width, content)).inner;
+    if size() != before {
+        // It has been put where its last size belongs.
+        ui.ctx().request_discard("a panel has another size");
+    }
+    shown
+}
+
+/// Of the panel that `panel_at` has shown last under this name.
+pub(super) fn height_of(ui: &Ui, name: &str) -> f32 {
+    let area = ui.memory(|memory| memory.area_rect(Id::unique(name)));
+    area.map_or(0.0, |area| area.height())
+}
+
+/// A frame around `content`, as high as it needs to be. Every panel has the same margins.
+pub(super) fn panel<R>(ui: &mut Ui, width: f32, content: impl FnOnce(&mut Ui) -> R) -> R {
+    let back = ui.painter().add(Shape::Noop);
+    let inside = Frame::new().inner_margin(PANEL_MARGIN).show(ui, |ui| {
+        ui.set_width(width - PANEL_MARGIN.sum().x);
+        content(ui)
+    });
+    let rect = snap(ui, inside.response.rect);
+    let fill = piece(ui, "panel_fill");
+    let inner = snap(ui, rect.shrink(PANEL_EDGE));
+    let repeats = inner.size() / size_of(ui, &fill);
+    let mut paper = Mesh::with_texture(fill.id());
+    let uv = Rect::from_min_size(Pos2::ZERO, repeats);
+    paper.add_rect_with_uv(inner, uv, Color32::WHITE);
+    let frame = stretched(ui, "panel", rect, PANEL_ENDS);
+    ui.painter()
+        .set(back, Shape::Vec(vec![paper.into(), frame]));
+    inside.inner
+}
+
+/// A row of a list, as wide as there is room.
+pub(super) fn card<R>(ui: &mut Ui, selected: bool, content: impl FnOnce(&mut Ui) -> R) -> R {
+    let size = vec2(ui.available_width(), CARD_HEIGHT);
+    let (_, rect) = ui.allocate_space(size);
+    let name = if selected { "card.selected" } else { "card" };
+    ui.painter().add(stretched(ui, name, rect, CARD_ENDS));
+    let builder = UiBuilder::new()
+        .max_rect(rect.shrink2(vec2(CARD_MARGIN, 0.0)))
+        .layout(Layout::left_to_right(Align::Center));
+    content(&mut ui.new_child(builder))
+}
+
+pub(super) fn button(ui: &mut Ui, text: &str) -> Response {
+    button_with_id(ui, ui.make_persistent_id(text), text)
+}
+
+/// For those who have to know what the button will be.
+pub(super) fn button_with_id(ui: &mut Ui, id: Id, text: &str) -> Response {
+    push_button(ui, id, text, false)
+}
+
+/// One of several that exclude each other. The one that is `chosen` stays down.
+pub(super) fn choice(ui: &mut Ui, text: &str, chosen: bool) -> Response {
+    push_button(ui, ui.make_persistent_id(text), text, chosen)
+}
+
+fn push_button(ui: &mut Ui, id: Id, text: &str, down: bool) -> Response {
+    let font = TextStyle::Button.resolve(ui.style());
+    let text = ui.painter().layout_no_wrap(text.to_owned(), font, TEXT);
+    let width = (text.size().x + 2.0 * BUTTON_MARGIN).max(BUTTON_MIN_WIDTH);
+    let (_, rect) = ui.allocate_space(vec2(width, BUTTON_HEIGHT));
+    let button = ui.interact(rect, id, Sense::click());
+    button.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), text.text()));
+    let (piece, colour) = if !ui.is_enabled() {
+        ("button.disabled", DISABLED_TEXT)
+    } else if down {
+        ("button.pressed", TITLE)
+    } else if button.is_pointer_button_down_on() {
+        ("button.pressed", TEXT)
+    } else if button.hovered() || button.has_focus() {
+        ("button.hover", TEXT)
+    } else {
+        ("button", TEXT)
+    };
+    ui.painter().add(stretched(ui, piece, rect, BUTTON_ENDS));
+    let corner = rect.center() - text.size() / 2.0;
+    ui.painter()
+        .galley_with_override_text_color(corner, text, colour);
+    button
+}
+
+/// A line of things beside each other, all of them in the middle of its height. What does not fit
+/// goes on in another line.
+pub(super) fn row<R>(ui: &mut Ui, height: f32, content: impl FnOnce(&mut Ui) -> R) -> R {
+    let size = vec2(ui.available_width(), height);
+    let layout = Layout::left_to_right(Align::Center).with_main_wrap(true);
+    ui.allocate_ui_with_layout(size, layout, content).inner
+}
+
+/// `share` of it is full, from 0 to 1.
+pub(super) fn bar(ui: &mut Ui, fill: &str, share: f32, width: f32) {
+    let (_, rect) = ui.allocate_space(vec2(width, BAR_HEIGHT));
+    let rect = snap(ui, rect);
+    let window = snap(ui, rect.shrink(BAR_EDGE));
+    ui.painter().rect_filled(window, 0.0, BAR_BACK);
+    // The last bit is not nothing.
+    let scale = ui.pixels_per_point();
+    let full = window.width() * share.max(0.0);
+    let full = full.round_to_pixels(scale).max(1.0 / scale);
+    if share > 0.0 {
+        let full = window.with_max_x((window.left() + full).min(window.right()));
+        ui.painter().add(stretched(ui, fill, full, Vec2::ZERO));
+    }
+    ui.painter().add(stretched(ui, "bar", rect, BAR_ENDS));
+}
+
+/// A place for `item`. If only one kind belongs there, a pale shape of it stands in for one that is
+/// not there or has no picture.
+pub(super) fn slot(
+    ui: &mut Ui,
+    kind: Option<Slot>,
+    item: Option<&Item>,
+    bundle: Option<&Bundle>,
+    sense: Sense,
+) -> Response {
+    let (id, rect) = ui.allocate_space(Vec2::splat(SLOT_SIZE));
+    let place = ui.interact(rect, id, sense);
+    let shown = item.zip(bundle).and_then(|(item, bundle)| {
+        let def = bundle.content.items.get(&item.def)?;
+        let room = Vec2::splat(ITEM_SIZE);
+        let picture = Skin::of(ui.ctx()).sprite(ui.ctx(), bundle, &def.sprite, room)?;
+        Some((def, picture))
+    });
+    let hot = sense.senses_click() && place.hovered();
+    let slot = piece(ui, if hot { "slot.hover" } else { "slot" });
+    draw_at(ui, &slot, Align2::CENTER_CENTER, rect);
+    let Some((def, picture)) = shown else {
+        if let Some(kind) = kind {
+            let shape = piece(ui, shape_of(kind));
+            draw_at(ui, &shape, Align2::CENTER_CENTER, rect);
+        }
+        if item.is_some() {
+            let font = TextStyle::Heading.resolve(ui.style());
+            let (middle, side) = (rect.center(), Align2::CENTER_CENTER);
+            ui.painter().text(middle, side, "?", font, TEXT);
+        }
+        return place;
+    };
+    draw_at(ui, &picture, Align2::CENTER_CENTER, rect);
+    if let ItemKind::Gear { tier, .. } = def.kind {
+        let mark = piece(ui, mark_of(tier));
+        draw_at(ui, &mark, Align2::RIGHT_BOTTOM, rect.shrink(TIER_MARGIN));
+    }
+    place
+}
+
+/// A line around a slot that has something to say.
+pub(super) fn frame_around(ui: &Ui, slot: Rect, colour: Color32) {
+    let scale = ui.pixels_per_point();
+    let width = 1.5f32.round_to_pixels(scale).max(1.0 / scale);
+    let slot = snap(ui, slot);
+    ui.painter()
+        .rect_stroke(slot, 2.0, (width, colour), StrokeKind::Inside);
+}
+
+fn shape_of(kind: Slot) -> &'static str {
+    match kind {
+        Slot::Weapon => "slot_weapon",
+        Slot::Ability => "slot_ability",
+        Slot::Armor => "slot_armor",
+        Slot::Ring => "slot_ring",
+    }
+}
+
+fn mark_of(tier: Tier) -> &'static str {
+    match tier {
+        Tier::T1 => "tier_1",
+        Tier::T2 => "tier_2",
+        Tier::T3 => "tier_3",
+        Tier::T4 => "tier_4",
+        Tier::Unique => "tier_unique",
+    }
+}
+
+/// A key of the keyboard. A name that is too long for the room is cut off.
+pub(super) fn key(ui: &mut Ui, text: &str) {
+    let font = FontId::new(KEY_FONT, bold());
+    let mut text = LayoutJob::simple_singleline(text.to_owned(), font, KEY_TEXT);
+    text.wrap = TextWrapping::truncate_at_width(ui.available_width() - 2.0 * KEY_MARGIN);
+    let text = ui.painter().layout_job(text);
+    let width = match text.size().x {
+        // One letter.
+        text if text <= KEY_SIZE - KEY_MARGIN => KEY_SIZE,
+        text => text + 2.0 * KEY_MARGIN,
+    };
+    let (_, rect) = ui.allocate_space(vec2(width, KEY_SIZE));
+    ui.painter().add(stretched(ui, "key", rect, KEY_ENDS));
+    let corner = rect.center() - text.size() / 2.0;
+    ui.painter().galley(corner, text, KEY_TEXT);
+}
+
+pub(super) fn divider(ui: &mut Ui) {
+    let height = DIVIDER_HEIGHT + 2.0 * DIVIDER_MARGIN;
+    let (_, rect) = ui.allocate_space(vec2(ui.available_width(), height));
+    let rect = rect.shrink2(vec2(0.0, DIVIDER_MARGIN));
+    ui.painter()
+        .add(stretched(ui, "divider", rect, DIVIDER_ENDS));
+}
+
+/// A small picture among text.
+pub(super) fn icon(ui: &mut Ui, name: &str) {
+    let texture = piece(ui, name);
+    picture(ui, &texture);
+}
+
+pub(super) fn picture(ui: &mut Ui, texture: &TextureHandle) {
+    let (_, rect) = ui.allocate_space(size_of(ui, texture));
+    draw_at(ui, texture, Align2::CENTER_CENTER, rect);
+}
+
+/// Fills the window behind everything else. What does not fit is cut off at the edges.
+pub(super) fn background(ui: &Ui, name: &str) {
+    let ctx = ui.ctx();
+    // That of `ctx` itself is rounded to parts of a point.
+    let window = ctx.input(|input| input.viewport_rect());
+    let pixels = (window.size() * ui.pixels_per_point()).round();
+    let Some((texture, seen)) = Skin::of(ctx).background(ctx, name, pixels) else {
+        return;
+    };
+    let mut mesh = Mesh::with_texture(texture.id());
+    mesh.add_rect_with_uv(window, seen, Color32::WHITE);
+    ctx.layer_painter(LayerId::background()).add(mesh);
+}
+
+pub(super) fn piece(ui: &Ui, name: &str) -> TextureHandle {
+    Skin::of(ui.ctx()).piece(ui.ctx(), name)
+}
+
+pub(super) fn size_of(ui: &Ui, texture: &TextureHandle) -> Vec2 {
+    texture.resolution_vec2() / ui.pixels_per_point()
+}
+
+/// Draws a picture as it is, at that side or corner of `rect`.
+pub(super) fn draw_at(ui: &Ui, texture: &TextureHandle, side: Align2, rect: Rect) {
+    let size = size_of(ui, texture);
+    let corner = side.align_size_within_rect(size, rect).min;
+    let corner = corner.round_to_pixels(ui.pixels_per_point());
+    let mut mesh = Mesh::with_texture(texture.id());
+    let whole = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
+    mesh.add_rect_with_uv(Rect::from_min_size(corner, size), whole, Color32::WHITE);
+    ui.painter().add(mesh);
+}
+
+/// A piece that fills `rect`: its corners stay as they are, and what is between them is stretched.
+/// `ends` is the size of a corner. Without a height, there are only the two ends of a row, and it
+/// keeps its own height.
+fn stretched(ui: &Ui, name: &str, rect: Rect, ends: Vec2) -> Shape {
+    let texture = piece(ui, name);
+    let (size, mut rect) = (size_of(ui, &texture), snap(ui, rect));
+    if ends.y == 0.0 {
+        rect.set_height(size.y);
+    }
+    let ends = ends.round_to_pixels(ui.pixels_per_point());
+    let cut = ends / size;
+    let columns = [
+        (rect.left(), 0.0),
+        (rect.left() + ends.x, cut.x),
+        (rect.right() - ends.x, 1.0 - cut.x),
+        (rect.right(), 1.0),
+    ];
+    let rows = [
+        (rect.top(), 0.0),
+        (rect.top() + ends.y, cut.y),
+        (rect.bottom() - ends.y, 1.0 - cut.y),
+        (rect.bottom(), 1.0),
+    ];
+    let mut mesh = Mesh::with_texture(texture.id());
+    for y in rows.windows(2) {
+        for x in columns.windows(2) {
+            let part = |corner: [(f32, f32); 2]| {
+                let [(x, u), (y, v)] = corner;
+                (pos2(x, y), pos2(u, v))
+            };
+            let (min, uv_min) = part([x[0], y[0]]);
+            let (max, uv_max) = part([x[1], y[1]]);
+            let quad = Rect::from_min_max(min, max);
+            if quad.is_positive() {
+                let uv = Rect::from_min_max(uv_min, uv_max);
+                mesh.add_rect_with_uv(quad, uv, Color32::WHITE);
+            }
+        }
+    }
+    mesh.into()
+}
+
+fn snap(ui: &Ui, rect: Rect) -> Rect {
+    rect.round_to_pixels(ui.pixels_per_point())
+}

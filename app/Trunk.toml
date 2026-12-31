@@ -1,0 +1,16 @@
+# The browser version: `trunk build --release` in this folder writes it to `dist/`, and the server
+# hands it out. `./play web` does both.
+
+[build]
+target = "index.html"
+dist = "dist"
+cargo_profile = "web"
+locked = true
+# Safari would download everything twice: it does not find what it has loaded ahead.
+pattern_preload = ""
+
+# The backgrounds of the menus come on their own, and only when they are needed.
+[[hooks]]
+stage = "post_build"
+command = "sh"
+command_arguments = ["-c", "cargo run --locked --release --quiet -p xtask -- backgrounds \"$TRUNK_STAGING_DIR\""]

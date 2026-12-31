@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<title>Интерфейс из готовых деталей</title>
+<!-- Экран 640×360 точек. Точка (--p) = ширина окна / 640: 2 пикселя в 1280×720, 4 пикселя в 2560×1440. Деталь @8x: 8 пикселей файла = 1 точка. -->
+<style>
+@font-face{font-family:Head;src:url(../fonts/YesevaOne-Regular.ttf)}
+@font-face{font-family:Text;src:url(../fonts/PTSansCaption-Regular.ttf)}
+@font-face{font-family:Text;font-weight:700;src:url(../fonts/PTSansCaption-Bold.ttf)}
+:root{--p:calc(100vw / 640)}
+*{box-sizing:border-box;margin:0}
+body{position:relative;width:100vw;height:calc(360*var(--p));overflow:hidden;background:#17131f url(bg_menu@4x.png) 50% 50%/cover;font:400 calc(7.25*var(--p))/1.25 Text;color:#ecdcc0}
+h1,h2{font:400 calc(12.5*var(--p))/1.1 Head;color:#e9cf9a}h2{font-size:calc(11.5*var(--p))}
+img,i{display:block;flex:none}.dim{color:#b9a287}.note{color:#f0c9a0;font-weight:700}.warn{color:#ff9a86}
+.at{position:absolute;left:calc(var(--x)*var(--p));top:calc(var(--y)*var(--p));width:calc(var(--w)*var(--p));height:calc(var(--h)*var(--p))}
+.row{display:flex;align-items:center;gap:calc(3*var(--p));margin-top:calc(var(--m,3)*var(--p))}.row>.end{margin-left:auto}.row>b{min-width:calc(29*var(--p));text-align:right}
+/* панель: материал внутри и рамка с углами 12 точек */
+.panel{isolation:isolate;padding:calc(9*var(--p)) calc(10*var(--p))}
+.panel:before{content:'';position:absolute;inset:calc(2*var(--p));z-index:-1;background:url(panel_fill@8x.png) 0 0/calc(64*var(--p))}
+.panel:after{content:'';position:absolute;inset:0;z-index:-1;border:calc(12*var(--p)) solid transparent;border-image:url(panel@8x.png) 96/calc(12*var(--p)) stretch}
+.line{height:calc(4*var(--p));margin:calc(5*var(--p)) 0;border:solid transparent;border-width:0 calc(8*var(--p));border-image:url(divider@8x.png) 0 64 fill/0 calc(8*var(--p)) stretch}
+/* строка персонажа: углы 10 точек */
+.card{position:relative;isolation:isolate;display:flex;align-items:center;gap:calc(7*var(--p));height:calc(40*var(--p));margin-top:calc(3*var(--p));padding:0 calc(9*var(--p))}
+.card:before{content:'';position:absolute;inset:0;z-index:-1;border:calc(10*var(--p)) solid transparent;border-image:url(card@8x.png) 80 fill/calc(10*var(--p)) stretch}
+.card.selected:before{border-image-source:url(card.selected@8x.png)}.card>img{height:calc(32*var(--p))}.card>div{flex:1}
+/* кнопка: концы 10 точек */
+.button{position:relative;isolation:isolate;display:block;width:calc(var(--w,84)*var(--p));height:calc(20*var(--p));text-align:center;font-weight:700;font-size:calc(8*var(--p));line-height:calc(19*var(--p))}
+.button:before{content:'';position:absolute;inset:0;z-index:-1;border:solid transparent;border-width:0 calc(10*var(--p));border-image:url(button@8x.png) 0 80 fill/0 calc(10*var(--p)) stretch}
+.button.hover:before{border-image-source:url(button.hover@8x.png)}.button.pressed:before{border-image-source:url(button.pressed@8x.png)}
+.button.disabled{color:#a59c96}.button.disabled:before{border-image-source:url(button.disabled@8x.png)}
+/* полоска: подложка, заливка, рамка сверху; концы 6 точек, окно в 3 точках от края */
+.bar{position:relative;flex:1;height:calc(12*var(--p));padding:calc(3*var(--p));background:linear-gradient(#120a08,#120a08) content-box}
+.bar i{height:100%;background-size:auto 100%}
+.bar:after{content:'';position:absolute;inset:0;border:solid transparent;border-width:0 calc(6*var(--p));border-image:url(bar@8x.png) 0 48 fill/0 calc(6*var(--p)) stretch}
+.grid{display:grid;grid-template-columns:repeat(4,calc(26*var(--p)));gap:calc(2*var(--p));margin-top:calc(4*var(--p));justify-content:center}
+.slot{position:relative;width:calc(26*var(--p));height:calc(26*var(--p));background:url(slot@8x.png) 0 0/100%}.slot.hover{background-image:url(slot.hover@8x.png)}
+.item,.ghost{position:absolute;left:calc(1*var(--p));top:calc(1*var(--p));width:calc(24*var(--p));height:calc(24*var(--p));object-fit:contain}
+.tier{position:absolute;right:calc(1.5*var(--p));bottom:calc(1.5*var(--p));width:calc(8*var(--p))}
+.icon{width:calc(12*var(--p))}.tea{width:calc(16*var(--p))}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:calc(1.5*var(--p)) calc(4*var(--p));font-weight:700;font-size:calc(7.75*var(--p))}.stats span{display:flex;align-items:center;gap:calc(4*var(--p));padding-left:calc(2*var(--p))}
+/* клавиша: концы 6 точек */
+kbd{position:relative;isolation:isolate;display:block;flex:none;width:calc(16*var(--p));height:calc(16*var(--p));text-align:center;font:700 calc(7.5*var(--p))/calc(15.5*var(--p)) Text;color:#f3e4c6}kbd.wide{width:calc(44*var(--p))}
+kbd:before{content:'';position:absolute;inset:0;z-index:-1;border:solid transparent;border-width:0 calc(6*var(--p));border-image:url(key@8x.png) 0 48 fill/0 calc(6*var(--p)) stretch}
+.mouse{width:calc(16*var(--p))}.mid{text-align:center}
+</style>
+<body>
+
+<!-- левая колонка -->
+<div class="at panel" style="--x:0;--y:0;--w:130;--h:274">
+<h1>Солдатик</h1>
+<div class="row" style="--m:2"><div class="bar"><i style="width:80%;background-image:url(bar_hp@8x.png)"></i></div><b>160/200</b></div>
+<div class="row" style="--m:2"><div class="bar"><i style="width:60%;background-image:url(bar_mp@8x.png)"></i></div><b>60/100</b></div>
+<div class="row"><img class="tea" src="../../data/sprites/heal@8x.png"><span>Чай × 2</span><span class="end"><kbd>F</kbd></span></div>
+<div class="grid"><i class="slot"><img class="item" src="../../data/sprites/musket@8x.png"><img class="tier" src="tier_1@8x.png"></i><i class="slot"><img class="item" src="../items/volley_t2@8x.png"><img class="tier" src="tier_2@8x.png"></i><i class="slot"><img class="item" src="../items/armor_t3@8x.png"><img class="tier" src="tier_3@8x.png"></i><i class="slot"><img class="item" src="../items/ring_t4@8x.png"><img class="tier" src="tier_4@8x.png"></i>
+<i class="slot"><img class="item" src="../items/king_pillow@8x.png"><img class="tier" src="tier_unique@8x.png"></i><i class="slot"><img class="item" src="../items/pot_hp@8x.png"></i><i class="slot hover"><img class="item" src="../items/pot_vit@8x.png"></i><i class="slot"><img class="item" src="../items/musket_t3@8x.png"><img class="tier" src="tier_3@8x.png"></i>
+<i class="slot"><img class="item" src="../items/ring_t2@8x.png"><img class="tier" src="tier_2@8x.png"></i><i class="slot"><img class="item" src="../items/pot_dex@8x.png"></i><i class="slot"></i><i class="slot"></i></div>
+<p class="dim" style="margin-top:calc(4*var(--p))">Мешок рядом:</p>
+<div class="grid" style="margin-top:calc(1*var(--p))"><i class="slot"><img class="item" src="../items/musket_spring@8x.png"><img class="tier" src="tier_unique@8x.png"></i><i class="slot"><img class="item" src="../items/pot_atk@8x.png"></i><i class="slot"></i><i class="slot"></i></div>
+<div class="line"></div>
+<div class="stats"><span><img class="icon" src="stat_hp@8x.png">200</span><span><img class="icon" src="stat_mp@8x.png">100</span><span><img class="icon" src="stat_atk@8x.png">12</span><span><img class="icon" src="stat_def@8x.png">10</span><span><img class="icon" src="stat_spd@8x.png">14</span><span><img class="icon" src="stat_dex@8x.png">12</span><span><img class="icon" src="stat_vit@8x.png">9</span><span><img class="icon" src="stat_wis@8x.png">11</span></div>
+</div>
+
+<!-- правая колонка -->
+<div class="at panel" style="--x:510;--y:0;--w:130;--h:190">
+<div class="row" style="--m:0"><img class="icon" src="icon_rug@8x.png"><h1>Ковёр</h1></div>
+<p>Круг II · заход 1</p>
+<p style="margin-top:calc(3*var(--p))"><b>Заводная мышь</b></p>
+<div class="row" style="--m:1"><div class="bar"><i style="width:60%;background-image:url(bar_boss@8x.png)"></i></div></div>
+<div class="line"></div>
+<p class="note">Рюкзак полон</p>
+<div class="line"></div>
+<div class="row" style="--m:0"><kbd>R</kbd><img class="icon" src="icon_home@8x.png"><span>домой</span></div>
+<div class="row" style="--m:2"><kbd>Q</kbd><kbd>E</kbd><span>поворот вида</span></div>
+<div class="row" style="--m:2"><kbd class=wide>Пробел</kbd><span>способность</span></div>
+<div class="row" style="--m:2"><img class="mouse" src="mouse_left@8x.png"><span>стрелять</span></div>
+<div class="row warn" style="--m:2"><img class="icon" src="icon_link@8x.png"><span>Плохая связь</span></div>
+</div>
+
+<!-- вывеска без названия: его ещё не выбрали -->
+<img class="at" src="title_board@8x.png" style="--x:200;--y:3;--w:240;--h:56">
+
+<!-- список персонажей -->
+<div class="at panel" style="--x:178;--y:64;--w:284;--h:190">
+<h1 class="mid">Персонажи</h1>
+<div class="card selected"><img src="../../data/sprites/toy_soldier@8x.png"><div><h2>Солдатик</h2><p>Пройдено кругов: 3</p></div><span class="button hover" style="--w:66" >Играть</span></div><div class="card "><img src="../../data/sprites/toy_soldier@8x.png"><div><h2>Солдатик</h2><p>Пройдено кругов: 12</p></div><span class="button " style="--w:66" >Играть</span></div><div class="card "><img src="../../data/sprites/toy_soldier@8x.png"><div><h2>Солдатик</h2></div><span class="button " style="--w:66" >Играть</span></div>
+<div class="row" style="--m:5;justify-content:center"><span class="button " style="--w:124" >Новый Солдатик</span></div>
+</div>
+
+<!-- кнопка в четырёх состояниях -->
+<div class="at row" style="--x:142;--y:260;--w:356;--h:20;margin:0"><span class="button ">Обычная</span><span class="button hover">Под курсором</span><span class="button pressed">Нажата</span><span class="button disabled">Недоступна</span></div>
+
+<!-- панели других размеров -->
+<div class="at panel" style="--x:142;--y:290;--w:132;--h:58"><p class="mid dim">Было надето:</p><div class="grid"><i class="slot"><img class="item" src="../items/musket_t2@8x.png"><img class="tier" src="tier_2@8x.png"></i><i class="slot"><img class="item" src="../../data/sprites/volley@8x.png"><img class="tier" src="tier_1@8x.png"></i><i class="slot"><img class="item" src="../items/armor_t2@8x.png"><img class="tier" src="tier_2@8x.png"></i><i class="slot"><img class="item" src="../items/ring_t1@8x.png"><img class="tier" src="tier_1@8x.png"></i></div></div>
+<div class="at panel" style="--x:280;--y:290;--w:132;--h:58"><p class="mid dim">Ничего не надето:</p><div class="grid"><i class="slot"><img class="ghost" src="slot_weapon@8x.png"></i><i class="slot"><img class="ghost" src="slot_ability@8x.png"></i><i class="slot"><img class="ghost" src="slot_armor@8x.png"></i><i class="slot"><img class="ghost" src="slot_ring@8x.png"></i></div></div>
+<div class="at panel" style="--x:418;--y:290;--w:80;--h:32"><div class="row" style="--m:1"><div class="bar"><i style="width:35%;background-image:url(bar_hp@8x.png)"></i></div></div></div>
+<div class="at panel" style="--x:418;--y:326;--w:24;--h:24"></div>
+<img class="at" src="crosshair@8x.png" style="--x:450;--y:326;--w:24;--h:24">
+<div class="at panel" style="--x:510;--y:200;--w:130;--h:56"><h2 class="mid">Нет сервера</h2><p class="mid" style="margin-top:calc(4*var(--p))">Пробую<br>подключиться…</p></div>
+<div class="at panel" style="--x:510;--y:266;--w:46;--h:74"><div style="display:grid;gap:calc(2*var(--p));justify-content:center"><i class="slot"><img class="item" src="../items/loot_bag_rare@8x.png"></i><i class="slot hover"><img class="item" src="../items/pot_wis@8x.png"></i></div></div>
+<div class="at panel mid" style="--x:562;--y:266;--w:78;--h:63"><span class="button hover" style="--w:58" >Да</span><div style="height:calc(5*var(--p))"></div><span class="button " style="--w:58" >Нет</span></div>
+<img class="at" src="pointer@8x.png" style="--x:436;--y:112;--w:16;--h:16">
+</body>
+</html>

@@ -1,0 +1,169 @@
+#!/bin/sh
+# Builds the game, starts its server if there is none and opens the app or the page in Safari.
+set -eu
+
+usage() {
+    cat <<'USAGE'
+./play [ключи приложения]        играть; ещё один игрок: ./play --profile друг
+./play dev [ключи приложения]    то же, и сервер сразу подхватывает правки в data/
+./play web                       играть в Safari
+./play stop                      остановить сервер
+PORT=7778 DATA_DIR=папка ./play  отдельный сервер со своими сохранениями и настройками
+USAGE
+}
+
+fail() {
+    echo "$1" >&2
+    exit 1
+}
+
+PORT="${PORT:-7777}"
+# The usual folder is the one that the server and the app would take by themselves.
+DATA_DIR="${DATA_DIR:-$HOME/Library/Application Support/forgotten-toys}"
+case "$DATA_DIR" in
+    /*) ;;
+    *) DATA_DIR="$PWD/$DATA_DIR" ;;
+esac
+cd "$(dirname "$0")"
+SERVER="$PWD/target/release/server"
+# Followed by the number of the process: a file for every server with the folder of its saves. With
+# one file for all of them, two ./play at the same moment would overwrite each other's.
+NOTE="target/play/server-$PORT."
+LOG="target/play/server-$PORT.log"
+
+port_answers() {
+    nc -z 127.0.0.1 "$PORT" >/dev/null 2>&1
+}
+
+# Sets `pid` to the process on the port if it is our server.
+find_server() {
+    pid=$(/usr/sbin/lsof -nP -t -iTCP@127.0.0.1:"$PORT" -sTCP:LISTEN 2>/dev/null) || return 1
+    [ "$(ps -ww -o comm= -p "$pid" 2>/dev/null)" = "$SERVER" ]
+}
+
+# A server takes the port first and may still give up after that, for example because of its folder.
+# It answers only when it is ready.
+server_answers() {
+    curl --silent --noproxy '*' --max-time 1 --output /dev/null "http://127.0.0.1:$PORT/"
+}
+
+# On other saves, the player would risk or lose the wrong characters. A server that has not told its
+# folder counts as another.
+check_saves() {
+    running=$(cat "$NOTE$pid" 2>/dev/null) || running=
+    [ "$running" = "$DATA_DIR" ] || fail "На порту $PORT уже работает сервер с другой папкой сохранений.
+Его папка: ${running:-неизвестна}
+Нужная папка: $DATA_DIR
+Остановите его: PORT=$PORT ./play stop
+Или возьмите другой порт, например PORT=$((PORT + 1))"
+}
+
+stop_server() {
+    kill "$pid" 2>/dev/null || true
+    tries=100
+    while kill -0 "$pid" 2>/dev/null; do
+        tries=$((tries - 1))
+        [ "$tries" -gt 0 ] || fail "Сервер (процесс $pid) не останавливается."
+        sleep 0.1
+    done
+    rm -f "$NOTE$pid"
+}
+
+start_server() {
+    for note in "$NOTE"[0-9]*; do
+        kill -0 "${note#"$NOTE"}" 2>/dev/null || rm -f "$note"
+    done
+    # In a process group of its own, because Ctrl+C in this terminal is meant for the app. And from
+    # a subshell that ends at once, or the server would stay a zombie of the app when it stops. It
+    # leaves its note before it becomes the server, so Ctrl+C cannot come in between.
+    started=$(
+        set -m
+        # shellcheck disable=SC2016
+        sh -c 'printf "%s\n" "$1" >"$2$$" && shift 2 && exec nohup "$@"' sh "$DATA_DIR" "$NOTE" \
+            "$SERVER" --port "$PORT" --exit-when-idle "$IDLE" --data-dir "$DATA_DIR" \
+            --web "$PWD/app/dist" \
+            ${DEV:+--dev} >"$LOG" 2>&1 </dev/null &
+        echo "$!"
+    )
+    tries=100
+    # Another ./play may be quicker, and then it is its server that answers.
+    until server_answers; do
+        tries=$((tries - 1))
+        if [ "$tries" -eq 0 ] || ! { kill -0 "$started" 2>/dev/null || port_answers; }; then
+            kill "$started" 2>/dev/null || true
+            cat "$LOG" >&2
+            fail "Сервер не запустился, его журнал выше."
+        fi
+        sleep 0.1
+    done
+}
+
+DEV=
+WEB=
+IDLE=60
+case "${1:-}" in
+    stop)
+        if find_server; then
+            stop_server
+            echo "Сервер остановлен."
+        else
+            echo "Сервер не запущен."
+        fi
+        exit
+        ;;
+    dev)
+        DEV=1
+        shift
+        ;;
+    web)
+        WEB=1
+        # A page may be hidden or closed for a while, and then it wants to find the server again.
+        IDLE=3600
+        ;;
+    help | -h | --help)
+        usage
+        exit
+        ;;
+esac
+
+if ! command -v cargo >/dev/null 2>&1; then
+    PATH="$(brew --prefix rustup)/bin:$PATH"
+fi
+if [ -n "$WEB" ] && ! command -v trunk >/dev/null 2>&1; then
+    fail "Для игры в браузере нужен Trunk. Поставьте его: brew install trunk"
+fi
+# Always by itself: built together with the app or the bot, it would get other features of the
+# libraries they share. That is another program, and a running server would be stopped for it.
+cargo build --locked --release -p server
+if [ -n "$WEB" ]; then
+    (cd app && trunk build --release)
+else
+    cargo build --locked --release -p app
+fi
+mkdir -p target/play
+
+DATA_DIR=$(mkdir -p "$DATA_DIR" && cd -P "$DATA_DIR" && pwd -P) ||
+    fail "Не получается открыть папку для сохранений."
+if find_server; then
+    check_saves
+    if [ -n "$(find "$SERVER" -newer "$NOTE$pid")" ]; then
+        echo "Сервер старее игры, запускаю новый."
+        stop_server
+    fi
+fi
+if ! port_answers; then
+    start_server
+elif [ -n "$DEV" ] && find_server; then
+    echo "Сервер уже работает. Если он запущен без dev, сначала: ./play stop"
+fi
+# Whoever has started it.
+if ! find_server; then
+    fail "Порт $PORT занят другой программой. Закройте её или возьмите другой порт: PORT=7778 ./play"
+fi
+check_saves
+
+if [ -n "$WEB" ]; then
+    echo "Игра открывается в Safari: http://127.0.0.1:$PORT"
+    exec open -a Safari "http://127.0.0.1:$PORT"
+fi
+exec target/release/app --url "ws://127.0.0.1:$PORT/ws" --settings-dir "$DATA_DIR" "$@"

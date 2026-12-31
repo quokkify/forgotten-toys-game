@@ -1,0 +1,45 @@
+[workspace]
+resolver = "3"
+members = ["sim", "content", "protocol", "server", "client", "bot", "render", "app", "xtask"]
+
+[workspace.package]
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+glam = { version = "0.34.4", features = ["serde"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "webp"] }
+libm = "0.2.16"
+postcard = { version = "1.2", features = ["use-std"] }
+ron = "0.12.3"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+# For the browser: everything of it is downloaded before the first step.
+[profile.web]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+
+# But the pictures should not take longer than they have to.
+[profile.web.package.image-webp]
+opt-level = 3
+[profile.web.package.zune-jpeg]
+opt-level = 3
+[profile.web.package.render]
+opt-level = 3
+
+# Packing, encoding and decoding the sprites takes seconds without optimisation.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev.package.content]
+opt-level = 3
+
+[profile.dev.package.render]
+opt-level = 3
+
+[profile.dev.package.app]
+opt-level = 3

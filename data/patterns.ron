@@ -1,0 +1,29 @@
+{
+    "mouse_ring": (
+        count: 16,
+        arc_deg: 360.0,
+        speed: 4.0,
+        life: 4.0,
+        damage: 35,
+        radius: 0.2,
+        sprite: "bullet_enemy",
+    ),
+    "mouse_big_ring": (
+        count: 22,
+        arc_deg: 360.0,
+        speed: 4.0,
+        life: 4.0,
+        damage: 35,
+        radius: 0.2,
+        sprite: "bullet_enemy",
+    ),
+    "mouse_fan": (
+        count: 5,
+        arc_deg: 40.0,
+        speed: 5.0,
+        life: 4.0,
+        damage: 45,
+        radius: 0.2,
+        sprite: "bullet_enemy",
+    ),
+}

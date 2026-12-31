@@ -1,0 +1,552 @@
+//! What tells the player how the fight stands: signs, numbers, the mark and the arrow.
+
+mod common;
+
+use client::{EnemyView, NumberView, OtherView, Sight, ViewState};
+use common::{HALF, ODD_ANGLES, alone, bundle, camera, camera_of, feet, map, mouse, quads};
+use glam::{Vec2, uvec2, vec2};
+use render::{Bars, DrawItem, Field, Layer, Shape, build_scene};
+use sim::EntityId;
+use sim::arena::ArenaPhase;
+use sim::character::Item;
+use sim::defs::{ClassId, EnemyDefId, ItemDefId};
+use sim::loot::LootBag;
+use sim::map::Map;
+
+/// The player is in the middle of it.
+fn rug() -> (Map, Vec2) {
+    let map = map(uvec2(80, 80), "floor_wood", &[]);
+    let middle = map.spawn;
+    (map, middle)
+}
+
+/// Where the middle of a sprite is and how large it is drawn.
+fn placed(item: &DrawItem) -> (Vec2, Vec2) {
+    match item.shape {
+        Shape::Quad([a, b, c, _])
+        | Shape::Part {
+            corners: [a, b, c, _],
+            ..
+        } => ((a + c) / 2.0, vec2(a.distance(b), b.distance(c))),
+        Shape::Level { at, from, to } => (at + (from + to) / 2.0, to - from),
+        Shape::Upright(foot) => {
+            let size = bundle().sprites[item.sprite].size();
+            (foot - vec2(0.0, size.y / 2.0), size)
+        }
+    }
+}
+
+fn scene<'a>(
+    view: &'a ViewState,
+    map: &'a Map,
+    degrees: f32,
+    field: impl Into<Field>,
+) -> Vec<DrawItem<'a>> {
+    build_scene(view, map, bundle(), &camera(view.me.pos, degrees), field)
+}
+
+fn all<'a>(scene: &[DrawItem<'a>], sprite: &str) -> Vec<DrawItem<'a>> {
+    let items = scene.iter().filter(|item| item.sprite == sprite);
+    items.copied().collect()
+}
+
+/// `half` of the narrowest window, of the usual one, of the one of the owner and of the widest.
+const FIELDS: [Vec2; 4] = [
+    vec2(320.0, 240.0),
+    HALF,
+    vec2(334.88, 180.0),
+    vec2(432.0, 180.0),
+];
+
+/// The columns of the app in all of these: as high as they may be, short ones, and none.
+fn fields() -> impl Iterator<Item = Field> {
+    let columns = [
+        [180.0, 180.0],
+        [100.0, 150.0],
+        [180.0, 0.0],
+        [0.0, 60.0],
+        // The things of the player reach down below the middle.
+        [234.0, 177.0],
+        // As high as with all that can be told at once.
+        [325.0, 315.0],
+    ];
+    let fields = FIELDS.into_iter();
+    fields.flat_map(move |half| {
+        columns.map(|columns| Field {
+            columns,
+            ..half.into()
+        })
+    })
+}
+
+/// How far down the column beside `at` reaches.
+fn below_column(at: Vec2, field: Field) -> f32 {
+    field.columns[usize::from(at.x > 0.0)] - field.half.y
+}
+
+/// How far from the middle to the side it is free at `at`. The columns are 130 points wide.
+fn free(at: Vec2, field: Field) -> f32 {
+    let beside_a_column = at.y < below_column(at, field);
+    field.half.x - if beside_a_column { 130.0 } else { 0.0 }
+}
+
+fn assert_not_covered(item: &DrawItem, field: Field) {
+    let (at, size) = placed(item);
+    let reach = size.max_element() / 2.0;
+    // Where it only touches a column, the last digit may say otherwise.
+    let free = free(at - vec2(0.0, reach - 1e-3), field) + 1e-3;
+    assert!(at.x.abs() + reach <= free, "{item:?} on {field:?}");
+    let half = field.half.y + 1e-3;
+    assert!(at.y.abs() + reach <= half, "{item:?} on {field:?}");
+}
+
+#[test]
+fn an_enemy_wears_its_pose() {
+    let (map, middle) = rug();
+    let camera = camera(middle, 0.0);
+    for (pose, sprite) in [
+        ("", "windup_mouse"),
+        ("still", "windup_mouse.still"),
+        // The content check has let nothing like that through.
+        ("nope", "windup_mouse"),
+    ] {
+        let view = ViewState {
+            enemies: vec![EnemyView {
+                pose: pose.to_owned(),
+                ..mouse(middle + vec2(3.0, 0.0))
+            }],
+            ..alone(middle)
+        };
+        let scene = build_scene(&view, &map, bundle(), &camera, HALF);
+        assert_eq!(feet(&scene, sprite), [vec2(72.0, 10.0)], "{pose}");
+    }
+}
+
+#[test]
+fn the_bag_on_the_rug_tells_what_is_in_it() {
+    let (map, middle) = rug();
+    let camera = camera(middle, 0.0);
+    for (items, sprite) in [
+        (&["tea", "pot_hp", "musket_t2"][..], "loot_bag"),
+        (&["musket_t1", "ring_t3", "tea"], "loot_bag_rare"),
+        (&["armor_t4"], "loot_bag_rare"),
+        (&["armor_t4", "king_pillow", "tea"], "loot_bag_unique"),
+        // Of a content that this client does not know yet.
+        (&["nope"], "loot_bag"),
+    ] {
+        let items = items.iter().enumerate().map(|(i, def)| Item {
+            uid: i as u64 + 1,
+            def: ItemDefId((*def).to_owned()),
+        });
+        let view = ViewState {
+            loot: Some(LootBag {
+                pos: middle + vec2(3.0, 0.0),
+                // Something has been taken out already.
+                items: std::iter::once(None).chain(items.map(Some)).collect(),
+            }),
+            ..alone(middle)
+        };
+        let scene = build_scene(&view, &map, bundle(), &camera, HALF);
+        let bags = scene
+            .iter()
+            .filter(|item| item.sprite.starts_with("loot_bag"));
+        let bags: Vec<_> = bags.map(|item| (item.sprite, item.layer)).collect();
+        assert_eq!(bags, [(sprite, Layer::Standing)]);
+        // It stands on its place like a prop.
+        assert_eq!(feet(&scene, sprite), [vec2(72.0, 6.0)]);
+    }
+}
+
+#[test]
+fn a_warning_stands_above_the_head_and_never_leaves_the_field() {
+    let (map, middle) = rug();
+    for half in FIELDS {
+        let sign = |way: Vec2, degrees| {
+            let view = ViewState {
+                enemies: vec![EnemyView {
+                    warning: Some(0.5),
+                    ..mouse(middle + way)
+                }],
+                ..alone(middle)
+            };
+            let scene = scene(&view, &map, degrees, half);
+            let [sign] = all(&scene, "telegraph")[..] else {
+                panic!("one sign expected");
+            };
+            assert_not_covered(&sign, half.into());
+            let enemy = camera(middle, degrees).to_view(middle + way);
+            (placed(&sign).0, enemy)
+        };
+        let (at, enemy) = sign(vec2(2.0, -1.0), 37.0);
+        assert_eq!(at.x, enemy.x);
+        // The mouse is 42 points high and stands 10 below its point, the sign is 28 high.
+        assert!((at.y - (enemy.y - 32.0 - 14.0)).abs() <= 2.0);
+        // With its head at the upper edge.
+        let (at, enemy) = sign(vec2(1.0, 1.5 - half.y / 24.0), 0.0);
+        assert!((enemy.y - 46.0..enemy.y).contains(&at.y), "{at}, {enemy}");
+        assert!(at.y < 20.0 - half.y, "{at} is not at the edge of {half}");
+    }
+}
+
+/// Wherever it is, and whatever the window and the columns are.
+fn arrows_lead_to_the_boss(sight: Sight) {
+    let (map, middle) = rug();
+    let with = |boss: EnemyView| ViewState {
+        enemies: vec![boss],
+        ..alone(middle)
+    };
+    let ways = fields().flat_map(|field| {
+        let angles = ODD_ANGLES.into_iter();
+        angles.flat_map(move |degrees| (0..24).map(move |step| (field, degrees, step)))
+    });
+    for (field, degrees, step) in ways {
+        let way = Vec2::from_angle(step as f32 * 0.27) * 22.0;
+        let boss = mouse(middle + way);
+        let camera = camera_of(sight, middle, degrees);
+        let on_screen = (camera.to_view(boss.pos) - camera.player).normalize();
+        let view = with(boss.clone());
+        let shown = build_scene(&view, &map, bundle(), &camera, field);
+        let [arrow] = all(&shown, "arrow")[..] else {
+            panic!("one arrow expected towards {way}");
+        };
+        assert_eq!(all(&shown, "telegraph"), []);
+        assert_not_covered(&arrow, field);
+        // It lies between the player and the boss, points there and is close to an edge.
+        let (at, size) = placed(&arrow);
+        let from_player = (at - camera.player).normalize();
+        assert!(from_player.distance(on_screen) < 1e-3, "{at} to {way}");
+        let Shape::Quad([left, right, _, below]) = arrow.shape else {
+            panic!("{arrow:?}");
+        };
+        let up = (left - below).normalize();
+        assert!(up.distance(on_screen) < 1e-3);
+        assert!((right - left).perp_dot(below - left) > 0.0, "mirrored");
+        // That of the field or that of a column, from the side or from below.
+        let beside = free(at - vec2(0.0, 20.0), field) - at.x.abs();
+        let mut gap = beside.min(field.half.y - at.y.abs());
+        if at.x.abs() > field.half.x - 130.0 {
+            gap = gap.min(at.y - below_column(at, field));
+        }
+        assert!(
+            gap < 30.0,
+            "{at} is {gap} points from the edge of {field:?}"
+        );
+
+        // An attack is on its way: larger, and with the same sign as above the head.
+        let view = with(EnemyView {
+            warning: Some(0.5),
+            ..boss
+        });
+        let shown = build_scene(&view, &map, bundle(), &camera, field);
+        let ([arrow], [sign]) = (&all(&shown, "arrow")[..], &all(&shown, "telegraph")[..]) else {
+            panic!("an arrow and a sign expected towards {way}");
+        };
+        assert_not_covered(arrow, field);
+        assert_not_covered(sign, field);
+        let (large, sign) = (placed(arrow), placed(sign));
+        assert!(large.1.x > size.x * 1.2);
+        let apart = large.0.distance(sign.0);
+        assert!((20.0..50.0).contains(&apart), "{apart} points apart");
+    }
+}
+
+#[test]
+fn offscreen_boss_has_an_arrow() {
+    let (map, middle) = rug();
+    let with = |boss: EnemyView| ViewState {
+        enemies: vec![boss],
+        ..alone(middle)
+    };
+    // In sight, it needs none.
+    for way in [
+        vec2(3.0, 0.0),
+        vec2(0.0, -6.0),
+        vec2(-12.0, 3.0),
+        vec2(9.0, 6.5),
+    ] {
+        let view = with(mouse(middle + way));
+        for half in FIELDS {
+            assert_eq!(all(&scene(&view, &map, 0.0, half), "arrow"), [], "{way}");
+        }
+    }
+    arrows_lead_to_the_boss(Sight::Centered);
+    // Those whom it has summoned get none.
+    let view = with(EnemyView {
+        boss: false,
+        warning: Some(0.5),
+        ..mouse(middle + vec2(20.0, 0.0))
+    });
+    let shown = scene(&view, &map, 0.0, HALF);
+    assert_eq!(all(&shown, "arrow"), []);
+    assert_eq!(all(&shown, "telegraph"), []);
+}
+
+#[test]
+fn the_arrow_points_from_the_player() {
+    arrows_lead_to_the_boss(Sight::Ahead);
+    // Straight to the side it is as high as the player, not as the middle of the screen.
+    let (map, middle) = rug();
+    let view = ViewState {
+        enemies: vec![mouse(middle + vec2(20.0, 0.0))],
+        ..alone(middle)
+    };
+    let camera = camera_of(Sight::Ahead, middle, 0.0);
+    let scene = build_scene(&view, &map, bundle(), &camera, HALF);
+    let [arrow] = all(&scene, "arrow")[..] else {
+        panic!("one arrow expected");
+    };
+    let (at, _) = placed(&arrow);
+    assert!((at.y - 60.0).abs() < 1e-3 && at.x > 280.0, "{at}");
+}
+
+/// Under a column of the app, it is as good as gone. Each window has them somewhere else.
+///
+/// Regression guard: all of them counted as 180 points high, so an arrow lay on a boss that was in
+/// plain sight below a shorter one.
+#[test]
+fn a_boss_under_a_column_has_an_arrow() {
+    let (map, middle) = rug();
+    let arrows = |on_screen: Vec2, field: Field| {
+        let view = ViewState {
+            enemies: vec![mouse(middle + on_screen / 24.0)],
+            ..alone(middle)
+        };
+        all(&scene(&view, &map, 0.0, field), "arrow").len()
+    };
+    for field in fields() {
+        for (side, height) in [-1.0, 1.0].into_iter().zip(field.columns) {
+            let (half, inner) = (field.half, field.half.x - 130.0);
+            // The middle of the mouse is 11 points above its point.
+            let at =
+                |x: f32, from_top: f32| arrows(vec2(x * side, from_top + 11.0 - half.y), field);
+            assert_eq!(at(inner - 10.0, 40.0), 0, "{field:?}");
+            assert_eq!(at(inner + 10.0, height + 10.0), 0, "{field:?}");
+            assert_eq!(at(half.x - 10.0, 2.0 * half.y - 30.0), 0, "{field:?}");
+            if height > 0.0 {
+                assert_eq!(at(inner + 10.0, height - 10.0), 1, "{field:?}");
+                assert_eq!(at(inner + 10.0, 10.0), 1, "{field:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_mark_shows_where_the_boss_appears() {
+    let (mut map, middle) = rug();
+    map.decals = vec![(middle, "rug".to_owned())];
+    let boss_at = middle + vec2(2.0, 1.0);
+    let phase = ArenaPhase::Countdown {
+        round: 1,
+        boss_at,
+        until: 400,
+    };
+    let shown = |tick: f64, phase, center: Vec2, degrees| {
+        let view = ViewState {
+            tick,
+            phase,
+            ..alone(center)
+        };
+        let scene = build_scene(&view, &map, bundle(), &camera(center, degrees), HALF);
+        // It is part of the drawing below, so the order counts.
+        let order = scene.iter().map(|item| item.sprite.to_owned());
+        let marks = all(&scene, "boss_mark")
+            .iter()
+            .map(placed)
+            .collect::<Vec<_>>();
+        let digits = scene
+            .iter()
+            .filter(|item| item.sprite.starts_with("digit_"));
+        let digits = digits.map(|item| (item.sprite.to_owned(), placed(item).0));
+        (order.collect::<Vec<_>>(), marks, digits.collect::<Vec<_>>())
+    };
+    for degrees in ODD_ANGLES {
+        for (tick, left) in [(100.0, "digit_5"), (161.0, "digit_4"), (399.5, "digit_1")] {
+            let (order, marks, digits) = shown(tick, phase, middle, degrees);
+            let there = camera(middle, degrees).to_view(boss_at);
+            let [(at, size)] = marks[..] else {
+                panic!("one mark expected on {tick}");
+            };
+            assert!(at.abs_diff_eq(there, 1e-2) && size.abs_diff_eq(vec2(72.0, 72.0), 1e-2));
+            let place = |name: &str| order.iter().position(|sprite| sprite == name).unwrap();
+            assert!(place("rug") < place("boss_mark"));
+            assert!(place("boss_mark") < place("shadow"));
+            let [(digit, at)] = &digits[..] else {
+                panic!("one digit expected on {tick}");
+            };
+            assert_eq!(digit, left);
+            assert!(at.distance(there) < 60.0, "the digit is not at the mark");
+        }
+    }
+    // The boss is there, and so is the news of it a little later.
+    let fight = ArenaPhase::Fight {
+        round: 1,
+        boss: sim::EntityId(900),
+    };
+    for (tick, phase) in [(400.0, phase), (410.0, phase), (420.0, fight)] {
+        let (order, marks, digits) = shown(tick, phase, middle, 0.0);
+        assert_eq!((marks, digits), (vec![], vec![]));
+        assert!(!order.contains(&"arrow".to_owned()));
+    }
+    // Too far away to be seen, an arrow leads there.
+    let (order, _, digits) = shown(100.0, phase, middle + vec2(16.0, 0.0), 0.0);
+    assert!(order.contains(&"arrow".to_owned()));
+    let [(_, at)] = &digits[..] else {
+        panic!("one digit expected");
+    };
+    assert!(at.x < -200.0 && at.x > -320.0, "{at}");
+}
+
+#[test]
+fn numbers_begin_above_the_head() {
+    let (map, middle) = rug();
+    let boss = middle + vec2(3.0, 0.0);
+    let number = |text: &str, enemy: Option<&str>, pos| NumberView {
+        text: text.to_owned(),
+        enemy: enemy.map(|kind| EnemyDefId(kind.to_owned())),
+        pos,
+        age: 0.0,
+    };
+    let view = ViewState {
+        enemies: vec![EnemyView {
+            warning: Some(0.5),
+            ..mouse(boss)
+        }],
+        numbers: vec![
+            number("210", Some("windup_mouse"), boss),
+            number("45", None, middle),
+        ],
+        ..alone(middle)
+    };
+    let scene = build_scene(&view, &map, bundle(), &camera(middle, 0.0), HALF);
+    let top = |sprite: &str| {
+        let (at, size) = placed(&all(&scene, sprite)[0]);
+        at.y - size.y / 2.0
+    };
+    for digit in ["digit_2", "digit_1", "digit_0"] {
+        assert!(feet(&scene, digit)[0].y <= top("windup_mouse"));
+        // And beside the sign, which must not be covered.
+        let gap = feet(&scene, digit)[0].x - feet(&scene, "telegraph")[0].x;
+        assert!(gap.abs() >= 14.0 + 3.5, "{digit} covers the sign");
+    }
+    for digit in ["digit_4", "digit_5"] {
+        assert!(feet(&scene, digit)[0].y <= top("toy_soldier"));
+    }
+    // What hurts the player has another colour than what it deals.
+    let tint = |sprite| all(&scene, sprite)[0].tint;
+    assert_ne!(tint("digit_4"), tint("digit_2"));
+    // They are on top of everything but bullets.
+    let overlay = scene.iter().filter(|item| item.layer == Layer::Overlay);
+    let last: Vec<&str> = overlay.rev().take(5).map(|item| item.sprite).collect();
+    assert!(
+        last.iter().all(|name| name.starts_with("digit_")),
+        "{last:?}"
+    );
+    assert!(!quads(&scene, Layer::Overlay).is_empty());
+
+    // Two blows in a row can both be read.
+    let after = |age| NumberView {
+        age,
+        ..number("7", Some("windup_mouse"), boss)
+    };
+    let view = ViewState {
+        numbers: vec![after(client::BLOW as f32), after(0.0)],
+        ..view
+    };
+    let scene = build_scene(&view, &map, bundle(), &camera(middle, 0.0), HALF);
+    let [first, second] = feet(&scene, "digit_7")[..] else {
+        panic!("two digits expected");
+    };
+    assert!(second.y - first.y >= 8.9, "{first} covers {second}");
+}
+
+#[test]
+fn numbers_rise_up_to_the_edge_of_the_field_at_most() {
+    let (map, middle) = rug();
+    for half in FIELDS {
+        // The head of the boss is right at the edge.
+        let boss = middle + vec2(0.0, (32.0 - half.y) / 24.0);
+        for age in [0.0, 0.4, 0.8] {
+            let view = ViewState {
+                numbers: vec![NumberView {
+                    text: "7".to_owned(),
+                    enemy: Some(EnemyDefId("windup_mouse".to_owned())),
+                    pos: boss,
+                    age,
+                }],
+                ..alone(middle)
+            };
+            let scene = scene(&view, &map, 0.0, half);
+            let [digit] = feet(&scene, "digit_7")[..] else {
+                panic!("one digit expected");
+            };
+            let from_edge = digit.y - 9.0 + half.y;
+            let expected = 24.0 - 30.0 * age;
+            assert!((from_edge - expected).abs() < 1e-2, "{from_edge} on {half}");
+        }
+    }
+}
+
+/// The dash of the boss ends where the player stands.
+#[test]
+fn the_player_is_not_lost_behind_a_boss_in_the_same_place() {
+    let (map, middle) = rug();
+    let view = ViewState {
+        enemies: vec![mouse(middle)],
+        ..alone(middle)
+    };
+    for degrees in ODD_ANGLES {
+        let scene = build_scene(&view, &map, bundle(), &camera(middle, degrees), HALF);
+        let place = |name: &str| scene.iter().position(|item| item.sprite == name).unwrap();
+        assert!(place("windup_mouse") < place("toy_soldier"));
+        // Nor are its health and mana, even if the boss is a little nearer.
+        let nearer = ViewState {
+            enemies: vec![mouse(camera(middle, degrees).to_world(vec2(0.0, 7.0)))],
+            ..view.clone()
+        };
+        let scene = build_scene(&nearer, &map, bundle(), &camera(middle, degrees), HALF);
+        let bars = all(&scene, "white");
+        let widths: Vec<f32> = bars.iter().map(|bar| placed(bar).1.x.round()).collect();
+        let [of_boss, _, of_health, _, of_mana, _] = widths[..] else {
+            panic!("three bars expected, each with its back: {widths:?}");
+        };
+        assert_eq!([of_boss, of_health, of_mana], [48.0, 28.0, 28.0]);
+    }
+}
+
+#[test]
+fn bars_follow_the_setting() {
+    let (map, middle) = rug();
+    let view = ViewState {
+        enemies: vec![mouse(middle + vec2(3.0, 0.0))],
+        others: vec![OtherView {
+            id: EntityId(2),
+            class: ClassId("soldier".to_owned()),
+            pos: middle + vec2(-3.0, 0.0),
+            hp: 0.5,
+        }],
+        ..alone(middle)
+    };
+    let of_the_player = |item: &DrawItem| match item.shape {
+        Shape::Level { at, .. } => at == Vec2::ZERO,
+        _ => false,
+    };
+    let [both, health, hidden] = [Bars::HealthAndMana, Bars::Health, Bars::Hidden].map(|bars| {
+        let field = Field {
+            bars,
+            ..HALF.into()
+        };
+        let scene = scene(&view, &map, 0.0, field);
+        scene
+            .into_iter()
+            .partition::<Vec<DrawItem>, _>(of_the_player)
+    });
+    // Each has its back.
+    assert_eq!(both.0.len(), 4);
+    // The one that is left stays where it was.
+    assert_eq!(health.0, both.0[..2]);
+    assert_eq!(hidden.0, []);
+    // Nothing else changes, and there is something else: the enemy and the other player.
+    assert_eq!(all(&both.1, "white").len(), 4);
+    assert_eq!(health.1, both.1);
+    assert_eq!(hidden.1, both.1);
+}

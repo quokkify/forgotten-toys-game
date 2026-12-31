@@ -1,0 +1,20 @@
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation libs.q4j.config
+    implementation libs.q4j.testng
+    implementation(libs.q4j.selenide) {
+        // q4j publishes Selenide for the runtime only, but the page objects compile against it.
+        attributes {
+            attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
+        }
+    }
+    implementation libs.q4j.awaitility
+    implementation libs.q4j.jackson.json
+    testImplementation libs.testng
+    testImplementation platform(libs.archgate.bom)
+    testImplementation 'dev.quokkify.archgate:archgate-rules-archunit'
+    checkstyle libs.checkstyle
+}

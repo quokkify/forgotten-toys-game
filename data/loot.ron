@@ -1,0 +1,24 @@
+{
+    "windup_mouse": (
+        pot_chance: 0.5,
+        pots: 1,
+        heals: 1,
+        gear: [(T1, 0.6), (T2, 0.4)],
+        unique: None,
+    ),
+    // For the bosses of the second and the third round, who are not there yet.
+    "jack_box": (
+        pot_chance: 1.0,
+        pots: 1,
+        heals: 1,
+        gear: [(T2, 0.65), (T3, 0.35)],
+        unique: Some(("musket_spring", 0.04)),
+    ),
+    "plush_king": (
+        pot_chance: 1.0,
+        pots: 2,
+        heals: 1,
+        gear: [(T3, 0.7), (T4, 0.3)],
+        unique: Some(("king_pillow", 0.08)),
+    ),
+}

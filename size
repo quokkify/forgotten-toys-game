@@ -1,0 +1,42 @@
+#!/bin/sh
+# What a player of a browser downloads: every file of the page, compressed as a web server would,
+# and the content as the server sends it. Fails if that is more than the limit. `./check` runs it.
+set -eu
+cd "$(dirname "$0")"
+
+LIMIT=10000000
+# Not `app/dist`: a server that is running hands that one out.
+PAGE="$PWD/target/page"
+PACKED="$PWD/target/page.gz"
+
+if ! command -v cargo >/dev/null 2>&1; then
+    PATH="$(brew --prefix rustup)/bin:$PATH"
+fi
+if ! command -v trunk >/dev/null 2>&1; then
+    echo "size: Trunk builds the page. Install it with: brew install trunk" >&2
+    exit 1
+fi
+
+(cd app && trunk build --quiet --release --dist "$PAGE")
+content=$(cargo run --locked --release --quiet -p xtask -- content-size)
+
+# Without one of them there is no game, however little the rest weighs.
+for name in index.html '*.js' '*.wasm' '*.jpg'; do
+    if [ -z "$(find "$PAGE" -type f -name "$name" -size +0)" ]; then
+        echo "size: the page has no $name" >&2
+        exit 1
+    fi
+done
+# Not through a pipe: nobody would notice there that gzip has failed.
+if ! find "$PAGE" -type f ! -name '.*' -exec gzip -9 -c {} + >"$PACKED"; then
+    echo "size: gzip has failed" >&2
+    exit 1
+fi
+page=$(wc -c <"$PACKED")
+total=$((page + content))
+
+echo "download: $total of $LIMIT bytes (page $((page)), content $content)"
+if [ "$total" -gt "$LIMIT" ]; then
+    echo "size: the download is $((total - LIMIT)) bytes too large" >&2
+    exit 1
+fi

@@ -1,0 +1,33 @@
+tasks.withType(Test).configureEach {
+    useTestNG()
+    systemProperty 'file.encoding', 'UTF-8'
+    // Forward these explicit overrides to the separate test JVM.
+    ['TOYS_TEST_PAGE_URI', 'TOYS_GAME_PAGE_URI', 'TOYS_HERO_SPRITE'].each { key ->
+        def value = System.getProperty(key)
+        if (value != null) {
+            systemProperty key, value
+        }
+    }
+    testLogging {
+        events 'passed', 'skipped', 'failed'
+        exceptionFormat = 'full'
+    }
+}
+
+// The split is by package: q4j SuiteListener rebuilds the suite and drops TestNG groups.
+tasks.named('test', Test) {
+    exclude '**/test/ui/**'
+    // The pictures that the tests read lie outside of this project.
+    inputs.files('../data/sprites/toy_soldier@8x.png', '../art/heroes/pullback_racer@8x.png').withPathSensitivity(PathSensitivity.NONE)
+}
+
+tasks.register('uiTest', Test) {
+    description = 'Plays the game in a browser. ../e2e starts what it needs.'
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    include '**/test/ui/**'
+    // Gradle cannot see the running game as an input.
+    outputs.upToDateWhen { false }
+    shouldRunAfter tasks.named('test')
+}

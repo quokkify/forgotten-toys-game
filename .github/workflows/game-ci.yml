@@ -1,0 +1,149 @@
+# Builds and checks the game. The checks that every repository of the organization has come from
+# ci-kit, in the other workflows.
+name: Game CI
+
+on:
+  # Without a filter: a pull request waits for its required checks forever if they never start. A job
+  # that is skipped counts as passed.
+  pull_request:
+    branches: [stage-1]
+  # Also leaves the caches that every pull request starts with.
+  push:
+    branches: [stage-1]
+    paths-ignore: ["docs/**", "**/*.md"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: game-ci-${{ github.event.pull_request.number || github.ref }}
+  # On stage-1 the next merge would cancel the run before it has checked or kept anything.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.files.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The merge of the pull request, and stage-1 before it.
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Look for anything but documents
+        id: files
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          docs_only=false
+          if [ "$EVENT" = pull_request ]; then
+            files=$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD)
+            rest=$(printf '%s\n' "$files" | grep -vE '^docs/|\.md$' || true)
+            if [ -n "$files" ] && [ -z "$rest" ]; then docs_only=true; fi
+          fi
+          echo "docs_only=$docs_only" | tee -a "$GITHUB_OUTPUT"
+
+  check:
+    needs: changes
+    # If nobody knows what has changed, everything is checked.
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-24.04
+    # A quarter of that with a cache.
+    timeout-minutes: 60
+    env:
+      # Nobody debugs here, and without it there is less to build and to keep.
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The tests of `render` draw, and the runner has no graphics card.
+      - name: Install a graphics card made of software
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers vulkan-tools
+          vulkaninfo --summary
+      - name: Install Rust
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # What Trunk downloads: wasm-bindgen and wasm-opt.
+          cache-directories: ~/.cache/trunk
+          # A failed test says nothing about what has been built.
+          cache-on-failure: true
+      # `./check` ends with the size of the page.
+      - uses: ./.github/actions/install-trunk
+      - name: Check
+        run: ./check
+
+  e2e:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      BROWSER_REMOTE_URL: http://127.0.0.1:4444/wd/hub
+      # There is no graphics card, so the two processors draw: 3 to 6 frames a second in this window and
+      # 1 in a large one. That is why nothing here depends on how smoothly the game goes.
+      BROWSER_SIZE: 800x560
+      # They are faster to draw. The painted pictures are drawn by the tests of `render`, in the other job.
+      TOYS_SIMPLE_PICTURES: 1
+      TOYS_CHROME_ARGUMENTS: --use-angle=swiftshader,--enable-unsafe-swiftshader
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # It has the network of the runner, so the address of the game is the same for both, and the
+      # server needs no exception for it.
+      - name: Start Chromium
+        run: |
+          docker run -d --name browser --network host --shm-size 2g \
+            selenium/standalone-chromium:4.55.0-20261212@sha256:d0e779c70b1a656007100111274aebef9e40075a24bb6c138de2025de092e1b3
+      - name: Install Rust
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # What Trunk downloads: wasm-bindgen and wasm-opt.
+          cache-directories: ~/.cache/trunk
+          # A failed test says nothing about what has been built.
+          cache-on-failure: true
+      - uses: ./.github/actions/install-trunk
+      - uses: quokkify/ci-kit/actions/setup-java-gradle@f557d376e7e346f887ef7dc229064fea56adb20b # v5.2.0
+        id: java
+        with:
+          java-version: "21"
+          working-directory: test-automation
+          # A cache of its own: the shared one is saved by the Java job of Validate, which needs fewer
+          # libraries, and the rest came from the network in every run.
+          dependency-cache-mode: warm
+          dependency-cache-save: always
+      # Before the game is built, and again if Maven Central does not answer.
+      - name: Download the libraries of the test
+        uses: quokkify/ci-kit/actions/gradle-retry@f557d376e7e346f887ef7dc229064fea56adb20b # v5.2.0
+        with:
+          command: ${{ steps.java.outputs.resolve-dependencies-command }}
+      - name: Wait for Chromium
+        run: |
+          timeout 60 sh -c \
+            'until curl -fsS http://127.0.0.1:4444/status | grep -Eq "\"ready\": *true"; do sleep 1; done'
+      - name: Play
+        run: ./e2e
+      - name: Tell how smoothly it went
+        if: always()
+        run: |
+          pace=test-automation/build/e2e/pace.txt
+          if [ -f "$pace" ]; then cat "$pace" >>"$GITHUB_STEP_SUMMARY"; fi
+      - name: Show the log of Chromium
+        if: failure()
+        run: docker logs browser
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: e2e
+          path: |
+            test-automation/build/e2e
+            test-automation/build/allure-results
+            target/e2e/*.log
+          retention-days: 3

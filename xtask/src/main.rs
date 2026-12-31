@@ -1,0 +1,62 @@
+mod backgrounds;
+mod changed;
+mod pen;
+mod shot;
+mod sprites;
+mod town;
+
+use std::io::read_to_string;
+use std::path::Path;
+
+use anyhow::{Context, anyhow, bail};
+use protocol::{ContentPart, ServerMsg, encode};
+
+const USAGE: &str = "usage: cargo run -p xtask -- sprites
+       cargo run -p xtask -- backgrounds <folder>
+       cargo run -p xtask -- changed-crates < <list of files>
+       cargo run -p xtask -- content-size
+       cargo run -p xtask -- shot [--map town] [--at 24.5,30] [--angle 0] [--size 1920x1080] <out.png>";
+
+fn main() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../data");
+    match args.first().map(String::as_str) {
+        Some("sprites") => {
+            for (name, image) in sprites::all() {
+                let path = data.join(format!("sprites/{name}.png"));
+                image.save(path).with_context(|| name)?;
+            }
+            Ok(())
+        }
+        Some("backgrounds") => {
+            let to = args.get(1).context(USAGE)?;
+            let art = Path::new(env!("CARGO_MANIFEST_DIR")).join("../art/ui");
+            backgrounds::make(&art, Path::new(to))
+        }
+        // For `./check quick`.
+        Some("changed-crates") => {
+            let mut members = Vec::new();
+            for entry in std::fs::read_dir(data.join(".."))? {
+                let entry = entry?;
+                if entry.path().join("Cargo.toml").is_file() {
+                    members.push(entry.file_name().to_string_lossy().into_owned());
+                }
+            }
+            let members: Vec<_> = members.iter().map(String::as_str).collect();
+            let files = read_to_string(std::io::stdin())?;
+            println!("{}", changed::tests(&members, files.lines()));
+            Ok(())
+        }
+        // The bytes of all messages with the content, for `./size`.
+        Some("content-size") => {
+            let bundle =
+                content::load(&data).map_err(|errors| anyhow!("invalid content: {errors:?}"))?;
+            let whole = encode(&ServerMsg::Content(Box::new(bundle)));
+            let parts = ContentPart::split(&whole).map(|part| encode(&ServerMsg::Part(part)).len());
+            println!("{}", parts.sum::<usize>());
+            Ok(())
+        }
+        Some("shot") => shot::run(&data, &args[1..]),
+        _ => bail!(USAGE),
+    }
+}

@@ -1,0 +1,149 @@
+//! What comes from where on the pages with the sprites.
+
+mod common;
+
+use common::{HALF, ODD_ANGLES, PLAIN, alone, bundle, camera, floor_of, map, on_page, webp};
+use glam::{uvec2, vec2};
+use image::{Rgba, RgbaImage};
+use render::{DrawItem, Layer, Shape, build_scene, draw_offscreen};
+use sim::defs::{Bundle, Sprite};
+
+/// Regression guard: at the edge of a turned sprite, a pixel of the screen may be sampled a little
+/// outside of it.
+#[test]
+fn a_bright_neighbour_is_never_touched() {
+    // The green sprite has neither a border of its own nor any distance to what is around it.
+    let mut page = RgbaImage::from_pixel(72, 72, Rgba([255, 0, 255, 255]));
+    for (x, y) in (24..48).flat_map(|x| (24..48).map(move |y| (x, y))) {
+        page.put_pixel(x, y, Rgba([0, 255, 0, 255]));
+    }
+    let bundle = Bundle {
+        pages: vec![webp(&page)],
+        sprites: [("tile".to_owned(), on_page(0, [24; 4]))].into(),
+        ..bundle().clone()
+    };
+
+    let map = map(uvec2(4, 4), "tile", &[]);
+    let view = alone(vec2(2.0, 2.0));
+    for degrees in ODD_ANGLES.into_iter().chain([0.0]) {
+        let camera = camera(view.me.pos, degrees);
+        let mut scene = floor_of(&build_scene(&view, &map, &bundle, &camera, HALF));
+        scene.push(DrawItem {
+            sprite: "tile",
+            shape: Shape::Upright(vec2(100.3, 50.7)),
+            layer: Layer::Standing,
+            sort: 0.0,
+            tint: PLAIN,
+        });
+        for size in [uvec2(1280, 720), uvec2(1920, 1080)] {
+            let picture = draw_offscreen(size, &scene, &bundle).unwrap();
+            let background = *picture.get_pixel(0, 0);
+            assert_eq!(
+                *picture.get_pixel(size.x / 2 - 5, size.y / 2 - 5),
+                Rgba([0, 255, 0, 255])
+            );
+            for (x, y, colour) in picture.enumerate_pixels() {
+                assert!(
+                    colour.0[0] <= background.0[0] && colour.0[2] <= background.0[2],
+                    "{colour:?} at {x}, {y} and {degrees} degrees"
+                );
+            }
+        }
+    }
+}
+
+fn plain(colour: Rgba<u8>) -> Vec<u8> {
+    webp(&RgbaImage::from_pixel(32, 32, colour))
+}
+
+#[test]
+fn pages_keep_the_order_of_the_scene() {
+    let [red, green, blue] = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]].map(Rgba);
+    let names = ["rug", "figure", "bullet"];
+    let sprites = names
+        .iter()
+        .zip(0..)
+        .map(|(name, page)| ((*name).to_owned(), on_page(page, [4, 4, 24, 24])));
+    let bundle = Bundle {
+        pages: [red, green, blue].map(plain).into(),
+        sprites: sprites.collect(),
+        ..bundle().clone()
+    };
+    // Each covers the left half of the one before it.
+    let draw = |order: &[&'static str]| {
+        let items = order.iter().zip(0..).map(|(sprite, i)| DrawItem {
+            sprite,
+            shape: Shape::Upright(vec2(-12.0 * i as f32, 12.0)),
+            layer: Layer::Standing,
+            sort: 0.0,
+            tint: PLAIN,
+        });
+        let scene: Vec<_> = items.collect();
+        let picture = draw_offscreen(uvec2(640, 360), &scene, &bundle).unwrap();
+        let seen = (0..order.len() as u32).map(|i| *picture.get_pixel(326 - 12 * i, 180));
+        seen.collect::<Vec<_>>()
+    };
+    assert_eq!(draw(&names), [red, green, blue]);
+    assert_eq!(draw(&["bullet", "figure", "rug"]), [blue, green, red]);
+    let mixed = ["rug", "rug", "bullet", "rug", "figure", "figure", "bullet"];
+    let expected = [red, red, blue, red, green, green, blue];
+    assert_eq!(draw(&mixed), expected);
+}
+
+#[test]
+fn pages_that_cannot_be_drawn_are_an_error() {
+    type Change = fn(&mut Bundle);
+    let error = |change: Change| {
+        let mut bundle = Bundle {
+            pages: vec![plain(Rgba([255; 4])); 2],
+            sprites: [("tile".to_owned(), on_page(1, [4, 4, 24, 24]))].into(),
+            ..bundle().clone()
+        };
+        change(&mut bundle);
+        let picture = draw_offscreen(uvec2(640, 360), &[], &bundle);
+        picture.map_or_else(|e| format!("{e:#}"), |_| "no error".to_owned())
+    };
+    fn tile(bundle: &mut Bundle) -> &mut Sprite {
+        bundle.sprites.get_mut("tile").unwrap()
+    }
+    assert_eq!(error(|_| {}), "no error");
+    let cases: [(Change, &str); 7] = [
+        (|b| b.pages[1] = b"no picture".to_vec(), "page 1"),
+        (|b| b.pages[1].truncate(60), "page 1"),
+        (|b| b.pages[0] = Vec::new(), "page 0"),
+        (|b| b.pages[1] = webp(&RgbaImage::new(28, 27)), "tile"),
+        (|b| b.pages.clear(), "tile"),
+        (|b| tile(b).page = 2, "tile"),
+        (|b| tile(b).density = 3, "tile"),
+    ];
+    for (change, name) in cases {
+        let error = error(change);
+        assert!(error.contains(name), "{name}: {error}");
+    }
+}
+
+#[test]
+fn a_page_may_be_too_small_for_all_its_levels() {
+    for (width, height) in [(1, 1), (3, 5), (16, 1)] {
+        let sprite = Sprite {
+            density: 8,
+            ..on_page(0, [0, 0, width, height])
+        };
+        let page = RgbaImage::from_pixel(width.into(), height.into(), Rgba([255; 4]));
+        let bundle = Bundle {
+            pages: vec![webp(&page)],
+            sprites: [("tiny".to_owned(), sprite)].into(),
+            ..bundle().clone()
+        };
+        let corners = [(-9.0, -9.0), (9.0, -9.0), (9.0, 9.0), (-9.0, 9.0)];
+        let scene = [DrawItem {
+            sprite: "tiny",
+            shape: Shape::Quad(corners.map(|(x, y)| vec2(x, y))),
+            layer: Layer::Floor,
+            sort: 0.0,
+            tint: PLAIN,
+        }];
+        let picture = draw_offscreen(uvec2(640, 360), &scene, &bundle).unwrap();
+        assert_eq!(*picture.get_pixel(320, 180), Rgba([255; 4]));
+    }
+}

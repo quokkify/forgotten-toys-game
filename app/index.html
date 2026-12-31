@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <title>Забытые игрушки</title>
+    <link rel="icon" href="data:,">
+    <link data-trunk rel="rust" data-bin="app" data-wasm-opt="z">
+    <style>
+        html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0910; }
+        #game { display: block; width: 100vw; height: 100vh; outline: none; touch-action: none; }
+        #message {
+            position: fixed; inset: 0; display: flex; flex-direction: column;
+            align-items: center; justify-content: center; gap: 20px; padding: 40px;
+            background: #0b0910e0; color: #ecdcc0; font: 20px/1.5 system-ui, sans-serif;
+            text-align: center; white-space: pre-line;
+        }
+        #message[hidden], #again[hidden] { display: none; }
+        #words { max-width: 34em; margin: 0; }
+        #again {
+            padding: 10px 22px; border: 1px solid #e9cf9a; border-radius: 6px;
+            background: #3a2418; color: inherit; font: inherit; cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="game"></canvas>
+    <div id="message">
+        <p id="words">Загрузка…</p>
+        <button id="again" onclick="location.reload()" hidden>Перезагрузить</button>
+    </div>
+    <script>
+        // As long as the game has not begun, it cannot tell by itself what is wrong.
+        for (const kind of ["error", "unhandledrejection"]) {
+            addEventListener(kind, () => {
+                const again = document.getElementById("again");
+                if (again.hidden) {
+                    document.getElementById("words").textContent =
+                        "Игра не загрузилась. Проверьте, что сервер работает, и обновите браузер, если он старый.";
+                    again.hidden = false;
+                }
+            });
+        }
+    </script>
+</body>
+</html>

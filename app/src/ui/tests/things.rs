@@ -1,0 +1,810 @@
+//! The things of the player and what is told of them.
+
+use sim::character::effective_stats;
+use sim::defs::{ItemKind, Slot, Stat};
+use sim::loot::BAG_REACH;
+use sim::player::damage_to_enemy;
+
+use super::*;
+use crate::hands::Spot::{Backpack, Bag, Worn};
+
+pub(super) fn item(uid: u64, def: &str) -> Option<Item> {
+    let def = ItemDefId(def.to_owned());
+    Some(Item { uid, def })
+}
+
+/// With something in every place.
+pub(super) fn rich() -> Character {
+    let bundle = bundle();
+    let (class, def) = bundle.content.classes.first_key_value().unwrap();
+    let mut character = Character::new(class.clone(), def, || 1);
+    character.gear = [
+        item(1, "musket_t2"),
+        item(2, "volley_t2"),
+        item(3, "armor_t2"),
+        item(4, "ring_t2"),
+    ];
+    character.bag = [
+        item(10, "musket_spring"),
+        item(11, "king_pillow"),
+        item(12, "armor_t4"),
+        item(13, "ring_t3"),
+        item(14, "pot_wis"),
+        item(15, "pot_hp"),
+        item(16, "lost_long_ago"),
+        item(17, "ring_t1"),
+    ];
+    character
+}
+
+/// A bag at `pos` with more than there is room to show.
+pub(super) fn heap(pos: Vec2) -> LootBag {
+    let things = [
+        "musket_t4",
+        "pot_atk",
+        "pot_def",
+        "pot_spd",
+        "pot_dex",
+        "pot_vit",
+        "pot_mp",
+        "tea",
+        "volley_t4",
+        "armor_t3",
+        "ring_t4",
+    ];
+    let items = (100..).zip(things).map(|(uid, def)| item(uid, def));
+    LootBag {
+        pos,
+        items: items.collect(),
+    }
+}
+
+/// In the town, with the backpack of `rich` and nothing on the ground.
+fn stage() -> Stage {
+    let mut stage = Stage::new(world(WorldKind::Town, vec2(20.0, 15.0)));
+    stage.character = rich();
+    stage
+}
+
+/// What is in the slots of the left column, from the first to the last.
+fn slots(painted: &Painted) -> Vec<Vec<&str>> {
+    let mut slots: Vec<Vec<&str>> = Vec::new();
+    for quad in &painted.quads {
+        match (&*quad.texture, slots.last_mut()) {
+            ("slot" | "slot.hover", _) => slots.push(Vec::new()),
+            ("divider", Some(_)) => break,
+            ("key" | "button", _) | (_, None) => {}
+            (name, Some(slot)) => slot.push(name),
+        }
+    }
+    slots
+}
+
+/// Every text is in its column, and none is written over another.
+#[track_caller]
+fn assert_tidy(stage: &Stage, painted: &Painted) {
+    let field = stage.field();
+    for (number, (text, rect)) in painted.texts.iter().enumerate() {
+        assert!(field.contains_rect(*rect), "{text:?} at {rect}");
+        let left = rect.right() <= field.left() + 121.0;
+        let right = rect.left() >= field.right() - 121.0 && rect.right() <= field.right() - 9.0;
+        assert!(left || right, "{text:?} at {rect} leaves its column");
+        for (other, place) in &painted.texts[..number] {
+            let shared = rect.shrink(1.0).intersect(place.shrink(1.0));
+            assert!(!shared.is_positive(), "{text:?} over {other:?}");
+        }
+    }
+}
+
+/// What the right column says while the mouse is on the last picture of that name.
+fn hint(stage: &Stage, picture: &str) -> (Painted, Vec<String>) {
+    let painted = stage.point_at(picture);
+    (painted, right(stage))
+}
+
+#[test]
+fn the_slots_show_what_is_worn_and_carried() {
+    let mut stage = stage();
+    let painted = stage.settled();
+    let expected = [
+        vec!["musket_t2", "tier_2"],
+        vec!["volley_t2", "tier_2"],
+        vec!["armor_t2", "tier_2"],
+        vec!["ring_t2", "tier_2"],
+        vec!["musket_spring", "tier_unique"],
+        vec!["king_pillow", "tier_unique"],
+        vec!["armor_t4", "tier_4"],
+        vec!["ring_t3", "tier_3"],
+        vec!["pot_wis"],
+        vec!["pot_hp"],
+        vec![],
+        vec!["ring_t1", "tier_1"],
+    ];
+    assert_eq!(slots(&painted)[..12], expected);
+    // A thing without a picture is there all the same.
+    painted.find("?");
+
+    // Whoever has nothing sees what belongs where.
+    stage.character.gear = Default::default();
+    stage.character.bag = Default::default();
+    let painted = stage.settled();
+    let shapes = ["slot_weapon", "slot_ability", "slot_armor", "slot_ring"];
+    let slots = slots(&painted);
+    assert_eq!(slots[..4], shapes.map(|shape| vec![shape]));
+    assert_eq!(slots.len(), 12);
+    assert!(slots[4..].iter().all(Vec::is_empty));
+    assert!(!painted.text().contains('?'));
+}
+
+#[test]
+fn the_bag_is_shown_only_near_it() {
+    let mut stage = stage();
+    let me = stage.view.me.pos;
+    let far = "Взять всё";
+    assert!(!stage.settled().text().contains(far));
+    for (distance, near) in [(0.0, true), (0.99, true), (1.01, false), (5.0, false)] {
+        let pos = me + vec2(0.6, 0.8) * BAG_REACH * distance;
+        stage.view.loot = Some(heap(pos));
+        let painted = stage.settled();
+        assert_eq!(slots(&painted).len(), if near { 20 } else { 12 });
+        for told in ["Взять всё", "Мешок", "ещё 3", "G"] {
+            let there = painted.texts.iter().any(|(text, _)| text.contains(told));
+            assert_eq!(there, near, "{told} at {distance}");
+        }
+    }
+    // Neither is one that is empty.
+    let mut bag = heap(me);
+    bag.items.fill(None);
+    stage.view.loot = Some(bag);
+    assert_eq!(slots(&stage.settled()).len(), 12);
+}
+
+/// A bag at the feet of the player, with the numbers from 0 on.
+fn at_the_feet(stage: &mut Stage, things: &[&str]) {
+    let items = (0..).zip(things).map(|(uid, def)| item(uid, def));
+    stage.view.loot = Some(LootBag {
+        pos: stage.view.me.pos,
+        items: items.collect(),
+    });
+}
+
+/// What is in the eight cells of the bag, and how much more there is.
+fn cells(stage: &Stage) -> (Vec<String>, Option<String>) {
+    let painted = stage.settled();
+    let slots = slots(&painted);
+    let bag = slots[12..].iter().map(|slot| slot.first().copied());
+    let names: Vec<_> = bag.map(|name| name.unwrap_or("").to_owned()).collect();
+    assert_eq!(names.len(), 8);
+    let more = painted.texts.iter().find(|(text, _)| text.contains("ещё"));
+    (names, more.map(|(text, _)| text.clone()))
+}
+
+/// In the order of `sim::loot::roll`: the best one is the last.
+const ELEVEN: [&str; 11] = [
+    "pot_atk",
+    "pot_def",
+    "pot_spd",
+    "pot_dex",
+    "pot_vit",
+    "pot_wis",
+    "heal",
+    "ring_t1",
+    "musket_t4",
+    "armor_t3",
+    "king_pillow",
+];
+
+#[test]
+fn the_best_of_a_full_bag_is_seen_first() {
+    let mut stage = stage();
+    at_the_feet(&mut stage, &ELEVEN.map(id_of));
+    let (names, more) = cells(&stage);
+    let best = [
+        "king_pillow",
+        "musket_t4",
+        "armor_t3",
+        "ring_t1",
+        "pot_atk",
+        "pot_def",
+        "pot_spd",
+        "pot_dex",
+    ];
+    assert_eq!(names, best);
+    assert_eq!(more.as_deref(), Some("ещё 3"));
+
+    // Another bag has nothing to do with it, and if all of it fits, it lies there as it fell.
+    at_the_feet(&mut stage, &["pot_def", "tea", "armor_t3", "king_pillow"]);
+    let (names, more) = cells(&stage);
+    let all = ["pot_def", "heal", "armor_t3", "king_pillow", "", "", "", ""];
+    assert_eq!(names, all);
+    assert_eq!(more, None);
+    // What is taken leaves its place empty.
+    stage.view.loot.as_mut().unwrap().items[1] = None;
+    let all = ["pot_def", "", "armor_t3", "king_pillow", "", "", "", ""];
+    assert_eq!(cells(&stage), (all.map(str::to_owned).into(), None));
+}
+
+/// The tea has the picture of something else.
+fn id_of(picture: &str) -> &str {
+    if picture == "heal" { "tea" } else { picture }
+}
+
+/// Whichever is taken, the next one comes to its place, and the others stay where they are.
+#[test]
+fn every_thing_in_the_bag_is_seen_and_none_moves() {
+    for first in 0..8 {
+        let mut stage = stage();
+        at_the_feet(&mut stage, &ELEVEN.map(id_of));
+        let (mut names, _) = cells(&stage);
+        let mut seen: Vec<String> = names.clone();
+        for left in (0..ELEVEN.len()).rev() {
+            // Not always from the same place.
+            let there = (0..8).map(|n| (first + n * 3 + left) % 8);
+            let cell = there.clone().find(|cell| !names[*cell].is_empty());
+            let cell = cell.unwrap();
+            let place = ELEVEN.iter().position(|name| *name == names[cell]);
+            stage.view.loot.as_mut().unwrap().items[place.unwrap()] = None;
+            if left == 0 {
+                break;
+            }
+            let (next, more) = cells(&stage);
+            for other in (0..8).filter(|other| *other != cell) {
+                assert_eq!(next[other], names[other], "{left} left");
+            }
+            let shown = next.iter().filter(|name| !name.is_empty()).count();
+            assert_eq!(shown, left.min(8), "{next:?}");
+            let hidden = (left > 8).then(|| format!("ещё {}", left - 8));
+            assert_eq!(more, hidden);
+            seen.push(next[cell].clone());
+            names = next;
+        }
+        seen.retain(|name| !name.is_empty());
+        seen.sort();
+        let mut all = ELEVEN.map(str::to_owned);
+        all.sort();
+        // Each of them once: what has gone does not come back.
+        assert_eq!(seen, all);
+        assert_eq!(slots(&stage.settled()).len(), 12);
+    }
+}
+
+#[test]
+fn a_click_tells_which_place_it_was() {
+    let mut stage = stage();
+    stage.view.loot = Some(heap(stage.view.me.pos));
+    let pos = |picture: &str| {
+        let place = stage.settled().picture(picture);
+        (place / viewport(stage.window).scale).center()
+    };
+    let button = |pos, button, pressed| Event::PointerButton {
+        pos,
+        button,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    for (picture, spot) in [
+        ("musket_t2", Worn(Slot::Weapon)),
+        ("volley_t2", Worn(Slot::Ability)),
+        ("armor_t2", Worn(Slot::Armor)),
+        ("ring_t2", Worn(Slot::Ring)),
+        ("musket_spring", Backpack(0)),
+        ("ring_t3", Backpack(3)),
+        ("pot_wis", Backpack(4)),
+        ("ring_t1", Backpack(7)),
+        ("musket_t4", Bag(0)),
+        ("pot_dex", Bag(4)),
+        // The place in the bag, wherever it is shown.
+        ("ring_t4", Bag(10)),
+    ] {
+        let pos = pos(picture);
+        let clicked = stage.click_at(pos);
+        assert_eq!(clicked.press, Some(Press::Left(spot)), "{picture}");
+        assert_eq!((clicked.asked, clicked.change), (None, None));
+        stage.wait();
+        let down = stage.pass(vec![button(pos, PointerButton::Secondary, true)]);
+        assert_eq!(down.press, None);
+        let up = stage.pass(vec![button(pos, PointerButton::Secondary, false)]);
+        assert_eq!(up.press, Some(Press::Right(spot)), "{picture}");
+        assert!(stage.covers(pos));
+    }
+    let take_all = stage.settled().find("Взять всё").center();
+    assert_eq!(stage.click_at(take_all).press, Some(Press::TakeAll));
+    // Neither Space nor Enter does anything there, whatever was clicked last.
+    for pressed in [Key::Tab, Key::Space, Key::Tab, Key::Enter, Key::Space] {
+        for down in [true, false] {
+            assert_eq!(stage.pass(vec![key(pressed, down)]).press, None);
+        }
+    }
+
+    // An empty place takes no click, and nothing does while the settings are open.
+    stage.character.gear[3] = None;
+    let ring = stage.settled().picture("slot_ring") / viewport(stage.window).scale;
+    assert_eq!(stage.click_at(ring.center()).press, None);
+    stage.open = settings(Place::Town, None).open;
+    for picture in ["musket_t2", "musket_spring", "musket_t4"] {
+        let place = stage.settled().picture(picture) / viewport(stage.window).scale;
+        assert_eq!(stage.click_at(place.center()).press, None, "{picture}");
+    }
+    let take_all = stage.settled().find("Взять всё").center();
+    assert_eq!(stage.click_at(take_all).press, None);
+}
+
+#[test]
+fn the_hint_compares_with_what_is_worn() {
+    let mut stage = stage();
+    stage.view.loot = Some(heap(stage.view.me.pos));
+    let content = stage.bundle.content.clone();
+    let shot = |id: &str| match &content.items[&ItemDefId(id.to_owned())].kind {
+        ItemKind::Gear {
+            shot: Some(shot), ..
+        } => shot.clone(),
+        _ => panic!("{id} does not shoot"),
+    };
+    let atk = effective_stats(&stage.character.base, &stage.character.gear, &content).atk;
+    let real = |id: &str| damage_to_enemy(shot(id).damage, atk) as i64;
+    let signed = |difference: i64| match difference {
+        0.. => format!("+{difference}"),
+        _ => format!("−{}", -difference),
+    };
+
+    // A better weapon: the damage is that of a real hit, not the one of the thing.
+    let (painted, said) = hint(&stage, "musket_t4");
+    let more = signed(real("musket_t4") - real("musket_t2"));
+    assert!(more.starts_with('+'));
+    for text in ["Гвардейский мушкет", "Надето: Жестяной мушкет", &more]
+    {
+        assert!(
+            said.iter().any(|said| said == text),
+            "no {text} in {said:?}"
+        );
+    }
+    assert!(said.contains(&real("musket_t4").to_string()), "{said:?}");
+    assert_ne!(real("musket_t4"), i64::from(shot("musket_t4").damage));
+    assert_eq!(painted.colour(&more), GOOD);
+    // What is the same is not worth a word.
+    assert!(
+        !said
+            .iter()
+            .any(|said| ["+0", "−0"].contains(&said.as_str()))
+    );
+
+    // More bullets, and each of them hurts less.
+    let (painted, said) = hint(&stage, "musket_spring");
+    let less = signed(real("musket_spring") - real("musket_t2"));
+    let bullets = signed(i64::from(shot("musket_spring").count) - 1);
+    assert!(said.contains(&less) && said.contains(&bullets), "{said:?}");
+    assert!(less.starts_with('−'));
+    assert_eq!(painted.colour(&less), WARNING);
+    assert_eq!(painted.colour(&bullets), GOOD);
+    assert!(said.contains(&"Оружие, уникальное".to_owned()), "{said:?}");
+
+    // What the clothes and the ring add.
+    for (picture, name, worn, stat, more) in [
+        (
+            "armor_t4",
+            "Парадный мундир",
+            "Суконный мундир",
+            "Защита",
+            "+4",
+        ),
+        (
+            "ring_t3",
+            "Колечко с бусиной",
+            "Медное колечко",
+            "Здоровье",
+            "+10",
+        ),
+        (
+            "ring_t1",
+            "Колечко из бечёвки",
+            "Медное колечко",
+            "Здоровье",
+            "−10",
+        ),
+    ] {
+        let (painted, said) = hint(&stage, picture);
+        for text in [name, &format!("Надето: {worn}"), stat, more] {
+            assert!(
+                said.iter().any(|said| said == text),
+                "no {text} in {said:?}"
+            );
+        }
+        let colour = if more.starts_with('+') { GOOD } else { WARNING };
+        assert_eq!(painted.colour(more), colour);
+    }
+
+    // What is worn is compared with nothing.
+    let (_, said) = hint(&stage, "musket_t2");
+    assert!(said.contains(&"Жестяной мушкет".to_owned()), "{said:?}");
+    assert!(said.contains(&real("musket_t2").to_string()), "{said:?}");
+    let compared = |said: &str| said.starts_with(['+', '−']) || said.contains("Надето");
+    assert!(!said.iter().any(|said| compared(said)), "{said:?}");
+
+    // So its numbers need no room beside them.
+    let edge = |painted: &Painted, number: String| {
+        let place = painted.texts.iter().rfind(|(text, _)| *text == number);
+        stage.field().right() - place.unwrap().1.right()
+    };
+    let (alone, _) = hint(&stage, "musket_t2");
+    assert!(edge(&alone, real("musket_t2").to_string()) < 12.0);
+    let (beside, _) = hint(&stage, "musket_t4");
+    assert!(edge(&beside, real("musket_t4").to_string()) > 30.0);
+
+    // Without anything there, all of it is a gain.
+    stage.character.gear[2] = None;
+    let (_, said) = hint(&stage, "armor_t4");
+    assert!(said.contains(&"+8".to_owned()), "{said:?}");
+    assert!(
+        !said.iter().any(|said| said.contains("Надето:")),
+        "{said:?}"
+    );
+}
+
+/// Less of it is better.
+#[test]
+fn a_volley_that_costs_less_mana_is_better() {
+    let mut stage = stage();
+    let id = ItemDefId("king_pillow".to_owned());
+    let pillow = stage.bundle.content.items.get_mut(&id).unwrap();
+    let ItemKind::Gear {
+        shot: Some(shot), ..
+    } = &mut pillow.kind
+    else {
+        panic!("it does not shoot");
+    };
+    (shot.mana, shot.life, shot.speed) = (25, 0.5, 14.0);
+    let (painted, said) = hint(&stage, "king_pillow");
+    assert_eq!(painted.colour("−15"), GOOD, "{said:?}");
+    assert!(said.contains(&"25".to_owned()), "{said:?}");
+    // 7 tiles instead of 8.4, and 2 more in a second.
+    assert_eq!(painted.colour("−1.4"), WARNING);
+    assert_eq!(painted.colour("+2"), GOOD);
+}
+
+#[test]
+fn a_potion_tells_what_it_does_and_how_far_it_goes() {
+    let mut stage = stage();
+    let (painted, said) = hint(&stage, "pot_wis");
+    for text in [
+        "Пузырёк мудрости",
+        "Мудрость",
+        "10 из 20",
+        "+1",
+        "Щелчок – выпить",
+    ] {
+        assert!(
+            said.iter().any(|said| said == text),
+            "no {text} in {said:?}"
+        );
+    }
+    assert_eq!(painted.colour("+1"), GOOD);
+    let (_, said) = hint(&stage, "pot_hp");
+    for text in ["200 из 250", "+5"] {
+        assert!(
+            said.iter().any(|said| said == text),
+            "no {text} in {said:?}"
+        );
+    }
+    // The last one gives only what is left, and after it there is nothing to gain.
+    stage.character.base.hp = 248;
+    let (_, said) = hint(&stage, "pot_hp");
+    assert!(said.contains(&"+2".to_owned()), "{said:?}");
+    stage.character.base.hp = 250;
+    let (_, said) = hint(&stage, "pot_hp");
+    assert!(said.contains(&"250 из 250".to_owned()), "{said:?}");
+    assert!(said.contains(&"Выше уже не поднять".to_owned()), "{said:?}");
+    assert!(!said.iter().any(|said| said.starts_with('+')), "{said:?}");
+    assert!(!said.contains(&"Щелчок – выпить".to_owned()), "{said:?}");
+
+    // Tea goes to the tea.
+    stage.view.loot = Some(LootBag {
+        pos: stage.view.me.pos,
+        items: vec![item(5, "tea")],
+    });
+    stage.character.heals = 2;
+    let (_, said) = hint(&stage, "heal");
+    let all = said.join("\n");
+    for text in ["Кукольный чай", "80", "2 из 6", "Щелчок – взять"] {
+        assert!(all.contains(text), "no {text} in {said:?}");
+    }
+    // No more than the player can carry.
+    stage.character.heals = 6;
+    let (_, said) = hint(&stage, "heal");
+    let all = said.join("\n");
+    for text in ["6 из 6", "Больше чая не унести"] {
+        assert!(all.contains(text), "no {text} in {said:?}");
+    }
+    assert!(!all.contains("Щелчок"), "{said:?}");
+}
+
+#[test]
+fn an_unknown_item_has_a_name() {
+    let mut stage = stage();
+    stage.view.loot = Some(LootBag {
+        pos: stage.view.me.pos,
+        items: vec![item(5, "lost_long_ago")],
+    });
+    stage.character.gear[3] = item(4, "lost_too");
+    let painted = stage.settled();
+    let marks = painted.texts.iter().filter(|(text, _)| text == "?");
+    let places: Vec<Rect> = marks.map(|(_, rect)| *rect).collect();
+    // On the finger, in the backpack and in the bag.
+    assert_eq!(places.len(), 3);
+    for (place, click) in places.iter().zip([
+        "Щелчок – снять",
+        "Правая кнопка дважды – выбросить",
+        "Щелчок – взять",
+    ]) {
+        stage.pass(vec![Event::PointerMoved(place.center())]);
+        let said = right(&stage);
+        assert_eq!(said[0], "Неизвестная вещь");
+        assert!(said.iter().any(|said| said == click), "{said:?}");
+        // It can be neither worn nor drunk.
+        for wrong in ["надеть", "выпить", "lost"] {
+            assert!(!said.iter().any(|said| said.contains(wrong)), "{said:?}");
+        }
+    }
+    // What it is compared with may be unknown, too.
+    let (_, said) = hint(&stage, "ring_t3");
+    assert!(
+        said.contains(&"Надето: Неизвестная вещь".to_owned()),
+        "{said:?}"
+    );
+}
+
+#[test]
+fn a_hint_belongs_to_the_mouse() {
+    for kind in [WorldKind::Town, WorldKind::Arena] {
+        for hints in [true, false] {
+            let mut stage = Stage::new(world(kind, vec2(20.0, 20.0)));
+            stage.character = rich();
+            stage.settings.hints = hints;
+            stage.view.notice = Some("Подойдите ближе к мешку".to_owned());
+            stage.view.bad_link = true;
+            let before = right(&stage);
+            let trouble = ["Подойдите ближе к мешку", "Плохая связь"];
+            assert!(before.ends_with(&trouble.map(str::to_owned)));
+
+            // At once, in the place of the list, and trouble is still told of.
+            let place = stage.settled().picture("armor_t4") / viewport(stage.window).scale;
+            let painted = stage.pass(vec![Event::PointerMoved(place.center())]);
+            let name = painted.find("Парадный мундир");
+            let right_side = stage.field().right() - 130.5;
+            assert!(name.left() >= right_side && name.top() < 40.0, "{name}");
+            let said = right(&stage);
+            assert!(said.ends_with(&trouble.map(str::to_owned)), "{said:?}");
+            assert!(
+                !said
+                    .iter()
+                    .any(|said| ["ходить", "подсказки"].contains(&&**said))
+            );
+
+            // An empty place has nothing to tell.
+            stage.character.bag[7] = None;
+            let last = place.translate(egui::vec2(28.0, 28.0)).center();
+            stage.pass(vec![Event::PointerMoved(last)]);
+            assert_eq!(right(&stage), before);
+            stage.pass(vec![Event::PointerMoved(place.center())]);
+            assert_eq!(right(&stage), said);
+            stage.pass(vec![Event::PointerGone]);
+            assert_eq!(right(&stage), before);
+        }
+    }
+    // The settings are a menu of their own.
+    let mut stage = stage();
+    stage.open = settings(Place::Town, None).open;
+    let painted = stage.point_at("armor_t4");
+    assert!(!painted.text().contains("Парадный мундир"));
+}
+
+#[test]
+fn the_right_button_marks_a_thing_before_it_is_gone() {
+    let mut stage = stage();
+    let (painted, _) = hint(&stage, "armor_t4");
+    let calm = painted.rects.len();
+    painted.find("Правая кнопка дважды – выбросить");
+    let things = Things {
+        character: &stage.character,
+        bag: None,
+        content: &stage.bundle.content,
+    };
+    let pressed = stage
+        .hands
+        .borrow_mut()
+        .press(Press::Right(Backpack(2)), things);
+    assert_eq!(pressed, None);
+    let painted = stage.settled();
+    let more = "Ещё раз – выбросить насовсем";
+    assert_eq!(painted.colour(more), WARNING);
+    // It is marked itself, too.
+    assert!(painted.rects.len() > calm);
+    // Nothing worn or lying on the rug can be thrown away.
+    stage.view.loot = Some(heap(stage.view.me.pos));
+    for picture in ["armor_t2", "musket_t4"] {
+        let (_, said) = hint(&stage, picture);
+        assert!(
+            !said.iter().any(|said| said.contains("выбросить")),
+            "{said:?}"
+        );
+    }
+}
+
+/// What the player sees while the answer is on its way.
+#[test]
+fn a_thing_fades_until_the_server_has_answered() {
+    let stage = stage();
+    let opacity = |stage: &Stage, picture: &str| {
+        let mut seen = None;
+        let textures = stage.ctx.tex_manager();
+        let window = viewport(stage.window);
+        let things = Things {
+            character: &stage.character,
+            bag: None,
+            content: &stage.bundle.content,
+        };
+        let shown = Shown {
+            view: &stage.view,
+            bundle: Some(&stage.bundle),
+            map: None,
+            things: Some(things),
+            hands: &stage.hands.borrow(),
+            settings: &stage.settings,
+            trouble: None,
+            unsaved: None,
+            open: None,
+            pace: None,
+            report: None,
+        };
+        let output = stage.ctx.run_ui(RawInput::default(), |ui| {
+            show(ui, field(window), &shown);
+        });
+        for clipped in &output.shapes {
+            if let Shape::Mesh(mesh) = &clipped.shape
+                && textures.read().meta(mesh.texture_id).unwrap().name == picture
+            {
+                seen = Some(mesh.vertices[0].color.a());
+            }
+        }
+        output.drop_without_applying_deltas();
+        seen.expect("no such picture")
+    };
+    assert_eq!(opacity(&stage, "armor_t4"), 255);
+    let things = Things {
+        character: &stage.character,
+        bag: None,
+        content: &stage.bundle.content,
+    };
+    stage
+        .hands
+        .borrow_mut()
+        .press(Press::Left(Backpack(2)), things);
+    assert!(opacity(&stage, "armor_t4") < 160);
+    assert_eq!(opacity(&stage, "ring_t3"), 255);
+}
+
+#[test]
+fn the_name_and_the_bars_tell_of_the_stats() {
+    let mut stage = stage();
+    stage.character.base.def = 20;
+    let cap = stage.bundle.content.classes[&stage.character.class].cap;
+    let painted = stage.settled();
+    let scale = viewport(stage.window).scale;
+    let places = [
+        painted.find("Солдатик"),
+        painted.find("131/200"),
+        painted.find("80/100"),
+        painted.picture("bar_hp") / scale,
+        painted.picture("bar_mp") / scale,
+    ];
+    for place in places {
+        stage.pass(vec![Event::PointerGone]);
+        assert!(!stage.settled().text().contains("Ловкость"));
+        stage.pass(vec![Event::PointerMoved(place.center())]);
+        let painted = stage.settled();
+        let said = right(&stage);
+        for (name, stat) in [
+            ("Здоровье", Stat::Hp),
+            ("Мана", Stat::Mp),
+            ("Атака", Stat::Atk),
+            ("Защита", Stat::Def),
+            ("Скорость", Stat::Spd),
+            ("Ловкость", Stat::Dex),
+            ("Живучесть", Stat::Vit),
+            ("Мудрость", Stat::Wis),
+        ] {
+            assert!(
+                said.iter().any(|said| said == name),
+                "no {name} in {said:?}"
+            );
+            let number = format!("{}/{}", stage.character.base.get(stat), cap.get(stat));
+            assert!(said.contains(&number), "no {number} in {said:?}");
+        }
+        for icon in ["stat_hp", "stat_wis"] {
+            painted.picture(icon);
+        }
+        // Only one is as high as it can be. The clothes come on top of that.
+        assert_eq!(painted.colour("20/20"), ACCENT);
+        assert_ne!(painted.colour("10/20"), ACCENT);
+        assert_tidy(&stage, &painted);
+        assert!(said.contains(&"+4".to_owned()), "{said:?}");
+        assert!(said.contains(&"+20".to_owned()), "{said:?}");
+    }
+    // The tea below them is something else.
+    let tea = stage.settled().find("Чай × 2").center();
+    stage.pass(vec![Event::PointerMoved(tea)]);
+    assert!(!stage.settled().text().contains("Ловкость"));
+}
+
+/// All the things there are, in every place where they can be. Nothing may be cut off or be written
+/// over something else.
+#[test]
+fn every_thing_has_a_hint_that_fits() {
+    let all: Vec<String> = bundle()
+        .content
+        .items
+        .keys()
+        .map(|id| id.0.clone())
+        .collect();
+    assert!(all.len() > 20);
+    for kind in [WorldKind::Town, WorldKind::Arena] {
+        let mut stage = full(kind);
+        stage.report = None;
+        for id in &all {
+            let slot = match &stage.bundle.content.items[&ItemDefId(id.clone())].kind {
+                ItemKind::Gear { slot, .. } => Some(*slot),
+                _ => None,
+            };
+            let (gear, bag) = (stage.character.gear.clone(), stage.character.bag.clone());
+            let backpack = stage.settled().quads;
+            let slots: Vec<Rect> = backpack
+                .iter()
+                .filter(|quad| quad.texture.starts_with("slot"))
+                .filter(|quad| ["slot", "slot.hover"].contains(&&*quad.texture))
+                .map(|quad| quad.to / viewport(stage.window).scale)
+                .collect();
+            let mut places = vec![4, 12];
+            stage.character.bag[0] = item(50, id);
+            stage.view.loot.as_mut().unwrap().items = vec![item(51, id)];
+            if let Some(slot) = slot {
+                stage.character.gear[slot as usize] = item(52, id);
+                places.push(slot as usize);
+            }
+            for place in places {
+                stage.pass(vec![Event::PointerMoved(slots[place].center())]);
+                let painted = stage.pass(Vec::new());
+                let name = &stage.bundle.content.items[&ItemDefId(id.clone())].name;
+                let height = painted.columns[1];
+                assert!(height <= 360.0, "{id} is {height} high");
+                assert_tidy(&stage, &painted);
+                let said = right_of(&stage, painted);
+                assert_eq!(&said[0], name);
+                assert!(said.len() > 3, "{said:?}");
+            }
+            (stage.character.gear, stage.character.bag) = (gear, bag);
+        }
+    }
+}
+
+/// In the smallest field there is, whatever goes wrong. Only the debug numbers may hang over.
+#[test]
+fn the_columns_always_fit() {
+    let measure = |what: &str, mut stage: Stage| {
+        stage.character = rich();
+        stage.view.notice = Some(protocol::Notice::SaveFailed.text().to_owned());
+        stage.view.bad_link = true;
+        let columns = stage.settled().columns;
+        let fits = columns.iter().all(|height| *height <= 360.0);
+        assert!(fits, "{what}: {columns:?}");
+    };
+    for bag in [false, true] {
+        for (what, pos) in [("town", vec2(20.0, 15.0)), ("portal", vec2(23.9, 11.75))] {
+            let mut view = world(WorldKind::Town, pos);
+            view.loot = bag.then(|| heap(pos));
+            measure(&format!("{what}, bag {bag}"), Stage::new(view));
+        }
+        for (mut view, texts) in phases() {
+            view.loot = bag.then(|| heap(view.me.pos));
+            measure(&format!("{texts:?}, bag {bag}"), Stage::new(view));
+        }
+    }
+}

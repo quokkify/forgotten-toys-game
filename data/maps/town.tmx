@@ -1,0 +1,4049 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<map version="1.10" orientation="orthogonal" renderorder="right-down" width="48" height="39" tilewidth="24" tileheight="24" infinite="0" nextlayerid="10" nextobjectid="659">
+ <properties>
+  <property name="backdrop" value="floor_lawn"/>
+ </properties>
+ <tileset firstgid="1" source="tiles.tsx"/>
+ <layer id="1" name="floor" width="48" height="39">
+  <data encoding="csv">
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,5,1,1,1,5,1,1,5,1,1,1,1,1,1,6,1,1,1,6,1,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,6,1,1,1,1,1,1,6,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,5,1,1,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,5,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,5,1,1,1,1,1,6,1,1,1,1,1,1,1,1,1,1,1,1,5,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,3,3,3,3,3,9,3,3,3,3,0,0,1,1,1,1,1,5,1,1,1,0,0,2,2,2,2,2,2,2,2,2,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,3,3,9,3,3,3,3,3,3,3,0,0,5,1,1,1,1,1,1,1,1,0,0,2,7,2,2,2,2,2,8,2,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,3,3,3,3,3,3,3,3,3,3,1,1,1,1,1,1,1,1,1,1,1,0,0,2,2,2,2,8,2,2,2,2,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,3,3,3,3,3,3,3,3,3,3,1,1,1,1,1,5,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,2,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,3,3,3,3,3,3,3,3,3,9,1,1,1,1,1,1,1,1,1,1,1,6,1,2,2,2,2,2,2,2,2,2,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,1,1,2,2,2,7,2,2,2,2,7,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,0,0,2,2,2,2,2,2,2,2,2,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,2,2,2,2,2,2,2,1,1,1,1,1,1,1,6,1,1,6,0,0,2,2,2,2,2,2,2,2,2,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,2,2,8,2,2,2,2,1,1,1,6,1,1,1,1,1,1,1,0,0,7,2,2,2,7,2,2,2,2,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,2,2,2,2,2,8,2,1,1,1,1,1,1,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,2,2,2,2,2,2,2,0,0,0,0,1,1,1,1,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,2,2,2,2,2,2,2,0,0,0,0,6,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,2,2,8,2,2,2,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+</data>
+ </layer>
+ <layer id="2" name="walls" width="48" height="39">
+  <data encoding="csv">
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,14,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,14,11,11,11,11,11,11,11,11,11,11,11,11,11,11,11,11,11,11,11,11,11,11,11,14,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,14,11,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,11,14,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,14,11,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,11,14,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,14,11,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,11,14,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,14,11,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,11,14,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,14,11,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,11,14,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,14,11,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,11,14,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,14,11,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,11,14,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,14,11,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,11,14,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,14,14,14,14,14,14,14,11,11,11,11,11,11,11,11,11,11,0,0,0,11,11,11,11,11,11,11,11,11,11,14,14,14,14,14,14,0,0,0,0,0,0,
+0,0,0,0,0,0,14,10,10,10,10,10,10,10,10,10,10,10,10,4,4,4,4,0,0,0,4,4,4,4,13,13,13,13,13,13,13,13,13,13,13,14,0,0,0,0,0,0,
+0,0,0,0,0,0,14,10,0,0,0,0,0,0,0,0,0,0,10,4,0,0,0,0,0,0,0,0,0,4,13,0,0,0,0,0,0,0,0,0,13,14,0,0,0,0,0,0,
+0,0,0,0,0,0,14,10,0,0,0,0,0,0,0,0,0,0,10,4,0,0,0,0,0,0,0,0,0,4,13,0,0,0,0,0,0,0,0,0,13,14,0,0,0,0,0,0,
+0,0,0,0,0,0,14,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,4,13,0,0,0,0,0,0,0,0,0,13,14,0,0,0,0,0,0,
+0,0,0,0,0,0,14,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,13,14,0,0,0,0,0,0,
+0,0,0,0,0,0,14,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,13,14,0,0,0,0,0,0,
+0,0,0,0,0,0,14,10,10,10,10,10,10,10,10,10,10,10,10,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,13,14,0,0,0,0,0,0,
+0,0,0,0,0,0,14,14,14,14,12,12,12,12,12,12,12,12,12,4,0,0,0,0,0,0,0,0,0,4,13,0,0,0,0,0,0,0,0,0,13,14,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,14,12,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,4,13,0,0,0,0,0,0,0,0,0,13,14,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,14,12,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,4,13,0,0,0,0,0,0,0,0,0,13,14,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,14,12,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,4,13,13,13,13,13,13,13,13,13,13,13,14,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,14,12,0,0,0,0,0,0,0,12,4,4,4,0,0,0,0,0,4,4,4,14,14,14,14,14,14,14,14,14,14,14,14,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,14,12,0,0,0,0,0,0,0,12,14,14,14,0,0,0,0,0,14,14,14,14,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,14,12,0,0,0,0,0,0,0,12,14,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,14,12,12,12,12,12,12,12,12,12,14,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,14,14,14,14,14,14,14,14,14,14,14,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+</data>
+ </layer>
+ <objectgroup id="3" name="places">
+  <object id="1" name="spawn" x="588" y="606">
+   <point/>
+  </object>
+  <object id="2" name="portal" x="564" y="246" width="48" height="48">
+   <ellipse/>
+  </object>
+ </objectgroup>
+ <objectgroup id="4" name="ground">
+  <object id="3" name="decal" x="120" y="120">
+   <properties>
+    <property name="sprite" value="floor_lawn_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="4" name="decal" x="1080" y="360">
+   <properties>
+    <property name="sprite" value="floor_lawn_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="5" name="decal" x="120" y="840">
+   <properties>
+    <property name="sprite" value="floor_lawn_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6" name="decal" x="840" y="840">
+   <properties>
+    <property name="sprite" value="floor_lawn_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="7" name="decal" x="588" y="324">
+   <properties>
+    <property name="sprite" value="runner"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="8" name="decal" x="588" y="396">
+   <properties>
+    <property name="sprite" value="runner"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="9" name="decal" x="588" y="468">
+   <properties>
+    <property name="sprite" value="runner"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="10" name="decal" x="588" y="540">
+   <properties>
+    <property name="sprite" value="runner"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="11" name="decal" x="588" y="286.75">
+   <properties>
+    <property name="sprite" value="mat_portal"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="12" name="decal" x="588" y="606">
+   <properties>
+    <property name="sprite" value="mat_round"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="13" name="decal" x="578.5" y="741.25">
+   <properties>
+    <property name="sprite" value="button"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="14" name="decal" x="597.25" y="778.75">
+   <properties>
+    <property name="sprite" value="button"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="15" name="decal" x="582.75" y="815.75">
+   <properties>
+    <property name="sprite" value="button"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="16" name="decal" x="606.75" y="852.75">
+   <properties>
+    <property name="sprite" value="button"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="17" name="decal" x="596" y="889.75">
+   <properties>
+    <property name="sprite" value="button"/>
+   </properties>
+   <point/>
+  </object>
+ </objectgroup>
+ <objectgroup id="5" name="light">
+  <object id="18" name="decal" x="360" y="233.25">
+   <properties>
+    <property name="sprite" value="lamp_glow"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="19" name="decal" x="816" y="233.25">
+   <properties>
+    <property name="sprite" value="lamp_glow"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="20" name="decal" x="537" y="339">
+   <properties>
+    <property name="sprite" value="lamp_glow"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="21" name="decal" x="639" y="339">
+   <properties>
+    <property name="sprite" value="lamp_glow"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="22" name="decal" x="225.25" y="477.5">
+   <properties>
+    <property name="sprite" value="lamp_glow"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="23" name="decal" x="907.25" y="477.5">
+   <properties>
+    <property name="sprite" value="lamp_glow"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="24" name="decal" x="777.5" y="607.25">
+   <properties>
+    <property name="sprite" value="lamp_glow"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="25" name="decal" x="402.75" y="710.5">
+   <properties>
+    <property name="sprite" value="lamp_glow"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="26" name="decal" x="520.75" y="633.5">
+   <properties>
+    <property name="sprite" value="lamp_glow"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="27" name="decal" x="655.25" y="633.5">
+   <properties>
+    <property name="sprite" value="lamp_glow"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="28" name="decal" x="597.5" y="734.5">
+   <properties>
+    <property name="sprite" value="lamp_glow"/>
+   </properties>
+   <point/>
+  </object>
+ </objectgroup>
+ <objectgroup id="6" name="furniture">
+  <object id="29" name="prop" x="360" y="233.25">
+   <properties>
+    <property name="sprite" value="floor_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="30" name="prop" x="816" y="233.25">
+   <properties>
+    <property name="sprite" value="floor_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="31" name="prop" x="537" y="339">
+   <properties>
+    <property name="sprite" value="floor_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="32" name="prop" x="639" y="339">
+   <properties>
+    <property name="sprite" value="floor_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="33" name="prop" x="225.25" y="477.5">
+   <properties>
+    <property name="sprite" value="floor_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="34" name="prop" x="907.25" y="477.5">
+   <properties>
+    <property name="sprite" value="floor_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="35" name="prop" x="777.5" y="607.25">
+   <properties>
+    <property name="sprite" value="floor_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="36" name="prop" x="402.75" y="710.5">
+   <properties>
+    <property name="sprite" value="floor_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="37" name="prop" x="520.75" y="633.5">
+   <properties>
+    <property name="sprite" value="floor_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="38" name="prop" x="655.25" y="633.5">
+   <properties>
+    <property name="sprite" value="floor_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="39" name="prop" x="393.5" y="276">
+   <properties>
+    <property name="sprite" value="tea_table"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="40" name="prop" x="484.75" y="272.5">
+   <properties>
+    <property name="sprite" value="sheet_big"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="41" name="prop" x="690" y="270">
+   <properties>
+    <property name="sprite" value="sheet_small"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="42" name="prop" x="782.5" y="282">
+   <properties>
+    <property name="sprite" value="sheet_big"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="43" name="prop" x="297.5" y="492">
+   <properties>
+    <property name="sprite" value="tea_table"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="44" name="prop" x="374.5" y="477.5">
+   <properties>
+    <property name="sprite" value="sheet_small"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="45" name="prop" x="249.5" y="513.5">
+   <properties>
+    <property name="sprite" value="stool"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="46" name="prop" x="345.5" y="517.25">
+   <properties>
+    <property name="sprite" value="stool"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="47" name="prop" x="522" y="466.75">
+   <properties>
+    <property name="sprite" value="sheet_big"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="48" name="prop" x="652.75" y="470.5">
+   <properties>
+    <property name="sprite" value="sheet_small"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="49" name="prop" x="660" y="546">
+   <properties>
+    <property name="sprite" value="flower_pot"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="50" name="prop" x="806.5" y="487.25">
+   <properties>
+    <property name="sprite" value="sheet_small"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="51" name="prop" x="859.25" y="512.5">
+   <properties>
+    <property name="sprite" value="stool"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="52" name="prop" x="888" y="567.5">
+   <properties>
+    <property name="sprite" value="sheet_big"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="53" name="prop" x="832.75" y="602.5">
+   <properties>
+    <property name="sprite" value="yarn_ball"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="54" name="prop" x="367.25" y="650.5">
+   <properties>
+    <property name="sprite" value="sheet_small"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="55" name="prop" x="314.5" y="708">
+   <properties>
+    <property name="sprite" value="sheet_big"/>
+   </properties>
+   <point/>
+  </object>
+ </objectgroup>
+ <objectgroup id="7" name="garden">
+  <object id="56" name="prop" x="126.25" y="100">
+   <properties>
+    <property name="sprite" value="yard_tree"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="57" name="prop" x="85.5" y="70.5">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="58" name="prop" x="244.25" y="50.25">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="59" name="prop" x="209.75" y="82.25">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="60" name="prop" x="257.5" y="83.25">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="61" name="prop" x="301.5" y="81.25">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="62" name="prop" x="55.5" y="135.25">
+   <properties>
+    <property name="sprite" value="yard_tree"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="63" name="prop" x="168" y="180.75">
+   <properties>
+    <property name="sprite" value="yard_tree_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="64" name="prop" x="215.25" y="130.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="65" name="prop" x="211.5" y="163.25">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="66" name="prop" x="90.5" y="248.25">
+   <properties>
+    <property name="sprite" value="yard_tree"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="67" name="prop" x="150.5" y="278.25">
+   <properties>
+    <property name="sprite" value="yard_tree_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="68" name="prop" x="202.5" y="246.25">
+   <properties>
+    <property name="sprite" value="hedgehog"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="69" name="prop" x="50.25" y="320.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="70" name="prop" x="177.25" y="328.75">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="71" name="prop" x="91.5" y="347">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="72" name="prop" x="143" y="352.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="73" name="prop" x="66.75" y="415">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="74" name="prop" x="102.75" y="514">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="75" name="prop" x="67.5" y="556.25">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="76" name="prop" x="108" y="668.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="77" name="prop" x="141.75" y="679">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="78" name="prop" x="192.75" y="671">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="79" name="prop" x="185.25" y="709">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="80" name="prop" x="112.5" y="721.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="81" name="prop" x="81.75" y="779.25">
+   <properties>
+    <property name="sprite" value="yard_tree"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="82" name="prop" x="160.5" y="803.75">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="83" name="prop" x="95.25" y="878.25">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="84" name="prop" x="161.25" y="910">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="85" name="prop" x="201.75" y="871.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="86" name="prop" x="249" y="884.75">
+   <properties>
+    <property name="sprite" value="yard_tree_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="87" name="prop" x="287.5" y="838">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="88" name="prop" x="331.5" y="840.75">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="89" name="prop" x="308.5" y="915.75">
+   <properties>
+    <property name="sprite" value="yard_tree"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="90" name="prop" x="213.5" y="923.25">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="91" name="prop" x="356" y="927.5">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="92" name="prop" x="409.75" y="30.25">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="93" name="prop" x="516.75" y="38.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="94" name="prop" x="622.75" y="57">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="95" name="prop" x="535" y="102.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="96" name="prop" x="573" y="117.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="97" name="prop" x="753" y="107.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="98" name="prop" x="959.25" y="50.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="99" name="prop" x="996.25" y="85">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="100" name="prop" x="1084.5" y="77.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="101" name="prop" x="1055.75" y="101.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="102" name="prop" x="929.25" y="123">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="103" name="prop" x="987.75" y="136.5">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="104" name="prop" x="1040.25" y="235">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="105" name="prop" x="950.75" y="197.5">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="106" name="prop" x="977.5" y="173.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="107" name="prop" x="1114" y="148.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="108" name="prop" x="1030" y="307.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="109" name="prop" x="1116.75" y="315.75">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="110" name="prop" x="1072.75" y="329.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="111" name="prop" x="1110.25" y="360.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="112" name="prop" x="1065.25" y="372.5">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="113" name="prop" x="1107.75" y="427.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="114" name="prop" x="1068.5" y="442.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="115" name="prop" x="1029" y="448.25">
+   <properties>
+    <property name="sprite" value="felt_bird"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="116" name="prop" x="1107" y="602.5">
+   <properties>
+    <property name="sprite" value="yard_tree_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="117" name="prop" x="1052.5" y="640.5">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="118" name="prop" x="1065.75" y="728.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="119" name="prop" x="797.5" y="728.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="120" name="prop" x="669.5" y="760">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="121" name="prop" x="691" y="785">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="122" name="prop" x="639" y="761.5">
+   <properties>
+    <property name="sprite" value="yarn_snail"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="123" name="prop" x="854.25" y="758.75">
+   <properties>
+    <property name="sprite" value="felt_bird"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="124" name="prop" x="734.75" y="795.25">
+   <properties>
+    <property name="sprite" value="hedgehog"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="125" name="prop" x="771.25" y="847.75">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="126" name="prop" x="827" y="810.25">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="127" name="prop" x="888" y="843.5">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="128" name="prop" x="936.25" y="834.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="129" name="prop" x="988.25" y="820">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="130" name="prop" x="1014.5" y="865">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="131" name="prop" x="933.5" y="883">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="132" name="prop" x="686.5" y="865.5">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="133" name="prop" x="719.75" y="877.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="134" name="prop" x="801.25" y="875.5">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="135" name="prop" x="866.5" y="896.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="136" name="prop" x="1088.25" y="788.25">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="137" name="prop" x="508.75" y="761.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="138" name="prop" x="494.75" y="824.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="139" name="prop" x="471.75" y="928.75">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="140" name="prop" x="533" y="923.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+ </objectgroup>
+ <objectgroup id="8" name="hedge">
+  <object id="141" name="prop" x="-18.5" y="-22">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="142" name="prop" x="10.75" y="-19.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="143" name="prop" x="40.25" y="-18">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="144" name="prop" x="76" y="-16">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="145" name="prop" x="100.25" y="-17.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="146" name="prop" x="128.25" y="-18.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="147" name="prop" x="162.5" y="-25.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="148" name="prop" x="192.25" y="-25.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="149" name="prop" x="225.5" y="-24.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="150" name="prop" x="246.25" y="-24.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="151" name="prop" x="275.25" y="-26">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="152" name="prop" x="301" y="-23.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="153" name="prop" x="332.5" y="-26.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="154" name="prop" x="360.5" y="-29.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="155" name="prop" x="387" y="-33.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="156" name="prop" x="409.75" y="-30.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="157" name="prop" x="436.75" y="-25.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="158" name="prop" x="472" y="-23.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="159" name="prop" x="505.5" y="-18.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="160" name="prop" x="530.5" y="-19">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="161" name="prop" x="559.75" y="-16.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="162" name="prop" x="584.75" y="-17.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="163" name="prop" x="615.5" y="-20.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="164" name="prop" x="637.5" y="-24">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="165" name="prop" x="666.25" y="-24.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="166" name="prop" x="697.75" y="-28.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="167" name="prop" x="723" y="-29.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="168" name="prop" x="747.5" y="-27">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="169" name="prop" x="784.75" y="-23.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="170" name="prop" x="814" y="-22.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="171" name="prop" x="841.25" y="-27.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="172" name="prop" x="875" y="-24.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="173" name="prop" x="906.5" y="-26.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="174" name="prop" x="936" y="-24.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="175" name="prop" x="958" y="-21.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="176" name="prop" x="994" y="-18.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="177" name="prop" x="1023.5" y="-14">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="178" name="prop" x="1056" y="-14">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="179" name="prop" x="1089" y="-14.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="180" name="prop" x="1117.25" y="-21.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="181" name="prop" x="1146.75" y="-25.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="182" name="prop" x="1179.75" y="-28">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="183" name="prop" x="1183" y="5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="184" name="prop" x="1182.25" y="25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="185" name="prop" x="1179.25" y="53.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="186" name="prop" x="1172.25" y="81.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="187" name="prop" x="1173.25" y="107.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="188" name="prop" x="1173.25" y="138.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="189" name="prop" x="1173.5" y="164.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="190" name="prop" x="1174.75" y="191.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="191" name="prop" x="1169" y="227.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="192" name="prop" x="1166" y="251">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="193" name="prop" x="1169" y="279.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="194" name="prop" x="1173" y="306">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="195" name="prop" x="1178.75" y="340.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="196" name="prop" x="1181.75" y="362.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="197" name="prop" x="1185.25" y="399.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="198" name="prop" x="1179.25" y="423.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="199" name="prop" x="1176" y="454">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="200" name="prop" x="1172.75" y="487">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="201" name="prop" x="1169.75" y="510.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="202" name="prop" x="1174" y="540.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="203" name="prop" x="1174.25" y="567">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="204" name="prop" x="1173.25" y="597.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="205" name="prop" x="1171.25" y="621.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="206" name="prop" x="1167.25" y="646.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="207" name="prop" x="1170.5" y="672">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="208" name="prop" x="1176.25" y="704.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="209" name="prop" x="1179.25" y="729.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="210" name="prop" x="1187.75" y="763.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="211" name="prop" x="1181.25" y="796.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="212" name="prop" x="1179.25" y="829.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="213" name="prop" x="1167.75" y="853.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="214" name="prop" x="1169.5" y="885">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="215" name="prop" x="1170" y="910">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="216" name="prop" x="1172.25" y="939.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="217" name="prop" x="1173.5" y="956.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="218" name="prop" x="1141" y="952.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="219" name="prop" x="1112.25" y="953.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="220" name="prop" x="1078.5" y="953.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="221" name="prop" x="1056.75" y="955">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="222" name="prop" x="1020.25" y="956.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="223" name="prop" x="998.5" y="962">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="224" name="prop" x="969.25" y="967.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="225" name="prop" x="938.25" y="968.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="226" name="prop" x="907.75" y="970.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="227" name="prop" x="882.5" y="966.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="228" name="prop" x="848" y="959">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="229" name="prop" x="816.75" y="957.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="230" name="prop" x="791.25" y="951.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="231" name="prop" x="766.25" y="953">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="232" name="prop" x="736.5" y="955.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="233" name="prop" x="711.25" y="956.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="234" name="prop" x="685.75" y="954.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="235" name="prop" x="656" y="958.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="236" name="prop" x="626.75" y="953">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="237" name="prop" x="598.5" y="954.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="238" name="prop" x="571.5" y="952">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="239" name="prop" x="541.5" y="954.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="240" name="prop" x="509.25" y="963.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="241" name="prop" x="485.25" y="963">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="242" name="prop" x="456.25" y="967">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="243" name="prop" x="426.5" y="970.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="244" name="prop" x="397.25" y="967">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="245" name="prop" x="368" y="964.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="246" name="prop" x="338.75" y="959.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="247" name="prop" x="315.25" y="953.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="248" name="prop" x="283.25" y="952.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="249" name="prop" x="254.75" y="951">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="250" name="prop" x="226" y="955">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="251" name="prop" x="196.5" y="957.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="252" name="prop" x="171" y="956.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="253" name="prop" x="139.5" y="959">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="254" name="prop" x="105.25" y="956.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="255" name="prop" x="79.5" y="960">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="256" name="prop" x="43.75" y="957">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="257" name="prop" x="19.5" y="958.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="258" name="prop" x="-11" y="960.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="259" name="prop" x="-30" y="966.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="260" name="prop" x="-29.5" y="927.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="261" name="prop" x="-30.75" y="902.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="262" name="prop" x="-27.25" y="872.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="263" name="prop" x="-17" y="836.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="264" name="prop" x="-19.5" y="807">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="265" name="prop" x="-16" y="773">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="266" name="prop" x="-17.25" y="745.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="267" name="prop" x="-26.75" y="714.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="268" name="prop" x="-29.5" y="687.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="269" name="prop" x="-28" y="654.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="270" name="prop" x="-22.25" y="629.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="271" name="prop" x="-23.5" y="599.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="272" name="prop" x="-29.25" y="577.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="273" name="prop" x="-29.25" y="545.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="274" name="prop" x="-25.25" y="515.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="275" name="prop" x="-19.75" y="481.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="276" name="prop" x="-19.25" y="449.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="277" name="prop" x="-16.75" y="424.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="278" name="prop" x="-18.25" y="394.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="279" name="prop" x="-18.75" y="367.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="280" name="prop" x="-21.75" y="342">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="281" name="prop" x="-31.75" y="310.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="282" name="prop" x="-28.5" y="277.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="283" name="prop" x="-24.75" y="250.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="284" name="prop" x="-22.25" y="219.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="285" name="prop" x="-26.5" y="189.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="286" name="prop" x="-25.25" y="160.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="287" name="prop" x="-24.5" y="126.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="288" name="prop" x="-18.75" y="96">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="289" name="prop" x="-17" y="71.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="290" name="prop" x="-16.5" y="36.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="291" name="prop" x="-19.25" y="13.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="292" name="prop" x="-49" y="-53.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="293" name="prop" x="-3.5" y="-44.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="294" name="prop" x="24.75" y="-43">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="295" name="prop" x="59.5" y="-37.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="296" name="prop" x="83.25" y="-33.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="297" name="prop" x="121" y="-41.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="298" name="prop" x="140.5" y="-45">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="299" name="prop" x="183.25" y="-42.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="300" name="prop" x="214.75" y="-50.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="301" name="prop" x="243.25" y="-41.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="302" name="prop" x="275" y="-46.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="303" name="prop" x="314" y="-46.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="304" name="prop" x="345" y="-46">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="305" name="prop" x="369.75" y="-54">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="306" name="prop" x="400" y="-56.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="307" name="prop" x="433.5" y="-48.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="308" name="prop" x="469" y="-52.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="309" name="prop" x="499.75" y="-40">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="310" name="prop" x="532.25" y="-37.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="311" name="prop" x="568" y="-39.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="312" name="prop" x="602.5" y="-40.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="313" name="prop" x="641.75" y="-45.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="314" name="prop" x="680" y="-46.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="315" name="prop" x="720" y="-52.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="316" name="prop" x="752.25" y="-46.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="317" name="prop" x="793" y="-52.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="318" name="prop" x="829.75" y="-42.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="319" name="prop" x="865" y="-43.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="320" name="prop" x="909.75" y="-44">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="321" name="prop" x="950.5" y="-46.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="322" name="prop" x="987.5" y="-49.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="323" name="prop" x="1011.5" y="-40.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="324" name="prop" x="1056" y="-42.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="325" name="prop" x="1090.5" y="-35">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="326" name="prop" x="1120.5" y="-36.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="327" name="prop" x="1144.5" y="-38.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="328" name="prop" x="1176.5" y="-50">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="329" name="prop" x="1202.75" y="-49.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="330" name="prop" x="1203" y="-11.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="331" name="prop" x="1201.75" y="19.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="332" name="prop" x="1194" y="48">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="333" name="prop" x="1194.25" y="90">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="334" name="prop" x="1196.5" y="132">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="335" name="prop" x="1198.75" y="150.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="336" name="prop" x="1199.25" y="186.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="337" name="prop" x="1187.25" y="211.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="338" name="prop" x="1188.25" y="246">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="339" name="prop" x="1194" y="289">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="340" name="prop" x="1200" y="325.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="341" name="prop" x="1207.75" y="358.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="342" name="prop" x="1204.75" y="391.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="343" name="prop" x="1195" y="433.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="344" name="prop" x="1192.25" y="457.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="345" name="prop" x="1195.25" y="490.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="346" name="prop" x="1192.5" y="517.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="347" name="prop" x="1189.25" y="560">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="348" name="prop" x="1191.25" y="591.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="349" name="prop" x="1191.5" y="639.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="350" name="prop" x="1196.75" y="659.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="351" name="prop" x="1196.75" y="702.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="352" name="prop" x="1200.75" y="729.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="353" name="prop" x="1208.25" y="770.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="354" name="prop" x="1200.5" y="796">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="355" name="prop" x="1189.75" y="845">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="356" name="prop" x="1189.75" y="882">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="357" name="prop" x="1187.75" y="909.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="358" name="prop" x="1197.75" y="944.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="359" name="prop" x="1200.5" y="978.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="360" name="prop" x="1166.5" y="982.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="361" name="prop" x="1124.5" y="980">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="362" name="prop" x="1098" y="970">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="363" name="prop" x="1054.25" y="973.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="364" name="prop" x="1012.25" y="975">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="365" name="prop" x="977" y="983.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="366" name="prop" x="940.75" y="991.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="367" name="prop" x="897" y="990.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="368" name="prop" x="876.75" y="994.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="369" name="prop" x="834.75" y="987">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="370" name="prop" x="804.5" y="979.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="371" name="prop" x="770.75" y="971.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="372" name="prop" x="734.25" y="970">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="373" name="prop" x="704.75" y="972">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="374" name="prop" x="668.25" y="976.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="375" name="prop" x="634" y="974.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="376" name="prop" x="588.5" y="972.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="377" name="prop" x="556" y="974.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="378" name="prop" x="527.25" y="976">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="379" name="prop" x="499" y="985">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="380" name="prop" x="462.25" y="985.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="381" name="prop" x="431.5" y="986.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="382" name="prop" x="398" y="986.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="383" name="prop" x="352.75" y="985">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="384" name="prop" x="326.75" y="983.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="385" name="prop" x="297.25" y="971.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="386" name="prop" x="258" y="973.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="387" name="prop" x="224" y="975">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="388" name="prop" x="181" y="977.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="389" name="prop" x="146" y="978.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="390" name="prop" x="107.25" y="985.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="391" name="prop" x="76.75" y="978">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="392" name="prop" x="38.5" y="984">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="393" name="prop" x="4" y="976.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="394" name="prop" x="-53" y="987">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="395" name="prop" x="-48.75" y="959">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="396" name="prop" x="-49.5" y="918.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="397" name="prop" x="-52.5" y="888">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="398" name="prop" x="-37.75" y="856">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="399" name="prop" x="-43" y="810.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="400" name="prop" x="-40" y="780.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="401" name="prop" x="-46.75" y="742.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="402" name="prop" x="-45.25" y="715.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="403" name="prop" x="-50.5" y="670.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="404" name="prop" x="-47.5" y="636.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="405" name="prop" x="-50.5" y="596.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="406" name="prop" x="-46" y="563.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="407" name="prop" x="-48.25" y="531">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="408" name="prop" x="-43.25" y="493.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="409" name="prop" x="-36.25" y="465.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="410" name="prop" x="-43.5" y="427">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="411" name="prop" x="-39.25" y="398">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="412" name="prop" x="-43.75" y="361.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="413" name="prop" x="-46.5" y="328.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="414" name="prop" x="-50" y="305.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="415" name="prop" x="-54.25" y="274.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="416" name="prop" x="-44.5" y="243.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="417" name="prop" x="-43" y="200">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="418" name="prop" x="-50.5" y="169.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="419" name="prop" x="-45.75" y="131.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="420" name="prop" x="-35" y="90">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="421" name="prop" x="-38.75" y="48.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="422" name="prop" x="-33.75" y="9.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="423" name="prop" x="-48.5" y="-33.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="424" name="prop" x="-58.5" y="-64.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="425" name="prop" x="64.75" y="-72">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="426" name="prop" x="160" y="-63.75">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="427" name="prop" x="259.25" y="-61.75">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="428" name="prop" x="358.5" y="-57.25">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="429" name="prop" x="432" y="-70.25">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="430" name="prop" x="495.25" y="-64.25">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="431" name="prop" x="631" y="-62">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="432" name="prop" x="693" y="-68.75">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="433" name="prop" x="786" y="-59.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="434" name="prop" x="908.25" y="-64.5">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="435" name="prop" x="991.5" y="-62.5">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="436" name="prop" x="1044.5" y="-59.5">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="437" name="prop" x="1126.75" y="-68">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="438" name="prop" x="1217.25" y="-65.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="439" name="prop" x="1220.5" y="23.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="440" name="prop" x="1222.75" y="151.75">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="441" name="prop" x="1216.25" y="229.5">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="442" name="prop" x="1211" y="292.75">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="443" name="prop" x="1226.75" y="368.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="444" name="prop" x="1227.5" y="454.25">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="445" name="prop" x="1220.75" y="536.75">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="446" name="prop" x="1220.25" y="616.75">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="447" name="prop" x="1223.75" y="712">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="448" name="prop" x="1219.5" y="776.5">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="449" name="prop" x="1221.75" y="867.75">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="450" name="prop" x="1210.75" y="991.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="451" name="prop" x="1219.5" y="1003">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="452" name="prop" x="1133.75" y="1003.5">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="453" name="prop" x="1013.5" y="1000.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="454" name="prop" x="951" y="1001.75">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="455" name="prop" x="838.25" y="1007.75">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="456" name="prop" x="736.5" y="1007.5">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="457" name="prop" x="663" y="1003">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="458" name="prop" x="607.75" y="1009.25">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="459" name="prop" x="485.5" y="1008.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="460" name="prop" x="417.75" y="1000.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="461" name="prop" x="302.25" y="1000.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="462" name="prop" x="237" y="1008.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="463" name="prop" x="122" y="1005.75">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="464" name="prop" x="30.25" y="1007.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="465" name="prop" x="-50.5" y="1003.75">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="466" name="prop" x="-57" y="1007.25">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="467" name="prop" x="-57" y="895.75">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="468" name="prop" x="-62.75" y="827.25">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="469" name="prop" x="-68.25" y="710.75">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="470" name="prop" x="-63.25" y="592.75">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="471" name="prop" x="-63" y="509.5">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="472" name="prop" x="-57.75" y="430">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="473" name="prop" x="-69.75" y="356.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="474" name="prop" x="-65" y="221.5">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="475" name="prop" x="-60.5" y="139.25">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="476" name="prop" x="-65.5" y="69.25">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="477" name="prop" x="-74.5" y="11">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="478" name="prop" x="-73.5" y="-37.25">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+ </objectgroup>
+ <objectgroup id="9" name="beyond the hedge">
+  <object id="479" name="prop" x="-313.5" y="957">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="480" name="prop" x="-349.25" y="924.5">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="481" name="prop" x="-264.5" y="953.75">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="482" name="prop" x="-326.25" y="977">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="483" name="prop" x="331.5" y="-212.25">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="484" name="prop" x="324.25" y="-265">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="485" name="prop" x="-49.25" y="1218.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="486" name="prop" x="-19.25" y="1258.5">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="487" name="prop" x="-45.25" y="1183.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="488" name="prop" x="-69" y="1174.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="489" name="prop" x="1357" y="953.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="490" name="prop" x="1352.5" y="906.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="491" name="prop" x="1356.75" y="985">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="492" name="prop" x="1325.25" y="989">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="493" name="prop" x="-110" y="189">
+   <properties>
+    <property name="sprite" value="yard_tree"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="494" name="prop" x="-153" y="154.75">
+   <properties>
+    <property name="sprite" value="yard_tree"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="495" name="prop" x="1004" y="1187">
+   <properties>
+    <property name="sprite" value="yard_tree"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="496" name="prop" x="428.25" y="1196.25">
+   <properties>
+    <property name="sprite" value="yard_tree"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="497" name="prop" x="-270.5" y="1167.25">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="498" name="prop" x="-317.25" y="1188">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="499" name="prop" x="-336" y="1155.5">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="500" name="prop" x="810" y="-175.75">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="501" name="prop" x="858.25" y="-133">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="502" name="prop" x="-89.25" y="965.25">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="503" name="prop" x="-139.25" y="960.25">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="504" name="prop" x="-101.75" y="933.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="505" name="prop" x="1388.75" y="-284.75">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="506" name="prop" x="1392.5" y="-262">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="507" name="prop" x="-299.25" y="-158">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="508" name="prop" x="103.75" y="-251.75">
+   <properties>
+    <property name="sprite" value="yard_tree"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="509" name="prop" x="75" y="-205">
+   <properties>
+    <property name="sprite" value="yard_tree"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="510" name="prop" x="153.75" y="-263.5">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="511" name="prop" x="-178.25" y="442.25">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="512" name="prop" x="-209" y="49.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="513" name="prop" x="-210.75" y="1.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="514" name="prop" x="192.75" y="-112.25">
+   <properties>
+    <property name="sprite" value="yard_tree"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="515" name="prop" x="167" y="-155.5">
+   <properties>
+    <property name="sprite" value="yard_tree"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="516" name="prop" x="251.25" y="-133.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="517" name="prop" x="809.75" y="-325.5">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="518" name="prop" x="874" y="-296.75">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="519" name="prop" x="1473" y="312.5">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="520" name="prop" x="1445.25" y="292.75">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="521" name="prop" x="1470.5" y="358">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="522" name="prop" x="1448.25" y="323.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="523" name="prop" x="1496.25" y="176.25">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="524" name="prop" x="1118" y="1064">
+   <properties>
+    <property name="sprite" value="yard_tree_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="525" name="prop" x="-239" y="346">
+   <properties>
+    <property name="sprite" value="yard_tree_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="526" name="prop" x="1259.75" y="822.75">
+   <properties>
+    <property name="sprite" value="yard_tree_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="527" name="prop" x="1303.25" y="819.75">
+   <properties>
+    <property name="sprite" value="yard_tree_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="528" name="prop" x="1459.5" y="21.25">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="529" name="prop" x="1387" y="31.75">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="530" name="prop" x="536.25" y="-165.5">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="531" name="prop" x="572.5" y="-137">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="532" name="prop" x="492.25" y="-177.5">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="533" name="prop" x="549" y="-136.25">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="534" name="prop" x="-196" y="-200.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="535" name="prop" x="-226.5" y="-232.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="536" name="prop" x="-161.5" y="-239.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="537" name="prop" x="-346.25" y="434.75">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="538" name="prop" x="-317.25" y="434.25">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="539" name="prop" x="1306.75" y="597.5">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="540" name="prop" x="1362.25" y="616.75">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="541" name="prop" x="1256" y="591.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="542" name="prop" x="1316.5" y="1131.75">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="543" name="prop" x="1350.5" y="1093.5">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="544" name="prop" x="1302" y="1179">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="545" name="prop" x="1287.5" y="1162.25">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="546" name="prop" x="-147.25" y="1293">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="547" name="prop" x="-110.75" y="1285.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="548" name="prop" x="1306.25" y="-170.75">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="549" name="prop" x="1349.25" y="-175.25">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="550" name="prop" x="379.75" y="-93.5">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="551" name="prop" x="372.5" y="-128.5">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="552" name="prop" x="393.25" y="-137.5">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="553" name="prop" x="1225.25" y="1280">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="554" name="prop" x="1203.75" y="1258.5">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="555" name="prop" x="1040" y="-194.75">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="556" name="prop" x="1036.75" y="-223.25">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="557" name="prop" x="777.25" y="1146.25">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="558" name="prop" x="773.5" y="1180.5">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="559" name="prop" x="638" y="1188.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="560" name="prop" x="610" y="1233.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="561" name="prop" x="627.75" y="1165.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="562" name="prop" x="330" y="1267.5">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="563" name="prop" x="-270.25" y="-357.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="564" name="prop" x="-238.75" y="-341">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="565" name="prop" x="-317" y="-350">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="566" name="prop" x="504" y="-317.5">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="567" name="prop" x="519.75" y="-273.25">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="568" name="prop" x="-126.5" y="619.25">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="569" name="prop" x="-115.25" y="657.75">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="570" name="prop" x="1467.75" y="791.75">
+   <properties>
+    <property name="sprite" value="yard_tree_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="571" name="prop" x="1491.5" y="719">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="572" name="prop" x="462.75" y="1044.5">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="573" name="prop" x="391.75" y="1060.75">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="574" name="prop" x="457.5" y="1088.5">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="575" name="prop" x="768.5" y="1294.75">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="576" name="prop" x="736.75" y="1272.25">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="577" name="prop" x="818.75" y="1278.75">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="578" name="prop" x="795.5" y="1288.75">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="579" name="prop" x="868.75" y="1076.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="580" name="prop" x="842.5" y="1069.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="581" name="prop" x="1284.25" y="257.25">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="582" name="prop" x="1284.75" y="286.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="583" name="prop" x="-357.5" y="128">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="584" name="prop" x="-328.25" y="174">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="585" name="prop" x="-343.5" y="196.5">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="586" name="prop" x="1259.25" y="13.75">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="587" name="prop" x="1242" y="58.75">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="588" name="prop" x="1281" y="13.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="589" name="prop" x="285.5" y="1112.25">
+   <properties>
+    <property name="sprite" value="yard_tree"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="590" name="prop" x="229.25" y="1094.5">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="591" name="prop" x="62" y="1119.5">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="592" name="prop" x="31.5" y="1111">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="593" name="prop" x="49.75" y="1092.25">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="594" name="prop" x="27" y="1149.5">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="595" name="prop" x="1284.75" y="-339.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="596" name="prop" x="1285.5" y="-305.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="597" name="prop" x="1411.75" y="1276.5">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="598" name="prop" x="1400.5" y="1231">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="599" name="prop" x="-281.5" y="628.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="600" name="prop" x="-313.75" y="652.5">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="601" name="prop" x="-245.25" y="654">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="602" name="prop" x="6.5" y="-110">
+   <properties>
+    <property name="sprite" value="yard_tree_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="603" name="prop" x="-60.25" y="-132.75">
+   <properties>
+    <property name="sprite" value="yard_tree_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="604" name="prop" x="1496.5" y="1073.25">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="605" name="prop" x="1484.75" y="1121.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="606" name="prop" x="1479.5" y="1091">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="607" name="prop" x="1511.75" y="1042.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="608" name="prop" x="1298.5" y="482.75">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="609" name="prop" x="1333" y="462.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="610" name="prop" x="686.75" y="-290.25">
+   <properties>
+    <property name="sprite" value="yard_tree_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="611" name="prop" x="619.25" y="-316">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="612" name="prop" x="221" y="1220">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="613" name="prop" x="169" y="1217.75">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="614" name="prop" x="197.75" y="1199">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="615" name="prop" x="214.5" y="1186.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="616" name="prop" x="683.25" y="1067">
+   <properties>
+    <property name="sprite" value="yard_tree"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="617" name="prop" x="735.75" y="1045.5">
+   <properties>
+    <property name="sprite" value="yard_tree"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="618" name="prop" x="-191.25" y="751.25">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="619" name="prop" x="-223" y="717.5">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="620" name="prop" x="-165.5" y="819.25">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="621" name="prop" x="-137.5" y="1072.25">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="622" name="prop" x="-103.75" y="1049.75">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="623" name="prop" x="-140.5" y="1120.5">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="624" name="prop" x="-349" y="773.25">
+   <properties>
+    <property name="sprite" value="yard_tree"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="625" name="prop" x="-332.25" y="828.5">
+   <properties>
+    <property name="sprite" value="yard_tree"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="626" name="prop" x="1477.75" y="-112.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="627" name="prop" x="1443.25" y="-83.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="628" name="prop" x="1500.75" y="-145.75">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="629" name="prop" x="1461.75" y="-149.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="630" name="prop" x="1141.5" y="-353.25">
+   <properties>
+    <property name="sprite" value="yard_tree_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="631" name="prop" x="1510.25" y="-295.75">
+   <properties>
+    <property name="sprite" value="yard_tree_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="632" name="prop" x="1448.5" y="-293.75">
+   <properties>
+    <property name="sprite" value="yard_tree_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="633" name="prop" x="1498" y="-359">
+   <properties>
+    <property name="sprite" value="yard_tree_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="634" name="prop" x="981" y="-326.5">
+   <properties>
+    <property name="sprite" value="yard_tree_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="635" name="prop" x="1366.75" y="164.75">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="636" name="prop" x="1382" y="216.25">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="637" name="prop" x="1326.25" y="143.5">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="638" name="prop" x="1172.25" y="-105.75">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="639" name="prop" x="1109.75" y="-131.5">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="640" name="prop" x="-57.25" y="-312.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="641" name="prop" x="-33.75" y="-327.5">
+   <properties>
+    <property name="sprite" value="yard_bush"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="642" name="prop" x="1455.75" y="535.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="643" name="prop" x="1466" y="576">
+   <properties>
+    <property name="sprite" value="yard_flower"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="644" name="prop" x="1481.75" y="517.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="645" name="prop" x="698.5" y="-175.25">
+   <properties>
+    <property name="sprite" value="yard_tree"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="646" name="prop" x="733.25" y="-139.5">
+   <properties>
+    <property name="sprite" value="yard_tree"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="647" name="prop" x="-347" y="-6.25">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="648" name="prop" x="-306.5" y="-3.75">
+   <properties>
+    <property name="sprite" value="yard_flower_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="649" name="prop" x="975.5" y="1031.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="650" name="prop" x="939" y="1039.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="651" name="prop" x="1171.75" y="-236.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="652" name="prop" x="1190.25" y="-258.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="653" name="prop" x="492.75" y="1292.25">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="654" name="prop" x="462" y="1283.5">
+   <properties>
+    <property name="sprite" value="yard_bush_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="655" name="prop" x="1257.25" y="703.75">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="656" name="prop" x="1294" y="664.25">
+   <properties>
+    <property name="sprite" value="yard_fir"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="657" name="prop" x="1480.5" y="924.5">
+   <properties>
+    <property name="sprite" value="yard_tree_b"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="658" name="prop" x="1508.25" y="885.25">
+   <properties>
+    <property name="sprite" value="yard_tree_b"/>
+   </properties>
+   <point/>
+  </object>
+ </objectgroup>
+</map>

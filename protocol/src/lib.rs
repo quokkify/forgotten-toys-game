@@ -1,0 +1,936 @@
+//! The messages between the client and the server. Both sides are built from this crate, and
+//! `PROTOCOL_VERSION` tells apart builds that would not understand each other.
+
+mod parts;
+
+use glam::Vec2;
+use serde::de::{DeserializeOwned, Error as _};
+use serde::{Deserialize, Deserializer, Serialize};
+use sim::character::{Character, CharacterId, CharacterSummary, Item};
+use sim::defs::{Bundle, ClassId, MAX_PAGE_PIXELS, MAX_PAGE_SIDE, MAX_PAGES};
+use sim::inventory::{InvAction, InvReject};
+use sim::loot::LootBag;
+use sim::map::Map;
+use sim::player::{InputFrame, PlayerState};
+use sim::world::{CombatEvent, World, WorldKind};
+use sim::{EntityId, Tick};
+
+pub use parts::{ContentPart, ContentParts, MAX_CONTENT, MAX_PART, PartError};
+
+pub const PROTOCOL_VERSION: u32 = 10;
+/// The most frames that one `ClientMsg::Inputs` may carry: about a second of them.
+pub const MAX_FRAMES: usize = 64;
+/// The most living characters a profile may have.
+pub const MAX_CHARACTERS: u32 = 4;
+/// The most bytes of one message to a client. None comes near it since the content goes in parts.
+pub const MAX_SERVER_MESSAGE: usize = 1 << 20;
+const MAX_PROFILE_NAME: usize = 32;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ClientMsg {
+    /// The first message of every connection.
+    Hello {
+        version: u32,
+        profile: String,
+    },
+    Create {
+        class: ClassId,
+    },
+    Play {
+        id: CharacterId,
+    },
+    Inputs {
+        /// From the last `Enter`. What is meant for any other stay is ignored.
+        you: EntityId,
+        #[serde(deserialize_with = "few_frames")]
+        frames: Vec<InputFrame>,
+    },
+    /// What the player does with its things.
+    Inv {
+        /// As in `Inputs`.
+        you: EntityId,
+        action: InvAction,
+    },
+    EnterPortal,
+    Escape,
+    /// The window or the tab cannot be seen any more.
+    Hidden,
+    ToMenu,
+    Ping(u32),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ServerMsg {
+    /// The connection is at the list of characters.
+    Welcome {
+        characters: Vec<CharacterSummary>,
+    },
+    /// Too large for one message. It is sent as `Part`s.
+    Content(#[serde(deserialize_with = "sound_bundle")] Box<Bundle>),
+    /// Clients of every version have to understand `Refusal::Version`, so its number stays.
+    Refused(Refusal),
+    Enter {
+        world: WorldKind,
+        /// A key of `Bundle::maps`.
+        map: String,
+        tick: Tick,
+        you: EntityId,
+        state: PlayerState,
+        character: Character,
+        /// What `World::recap` tells instead of everything up to event number `seen_event`, which is
+        /// the first that the inputs carry.
+        events: Vec<CombatEvent>,
+        seen_event: u32,
+    },
+    Snapshot(Snapshot),
+    /// The bag that is waiting for this player on the rug, whenever it has changed. There is none on
+    /// entering a world. Nobody else is told of it.
+    Loot(Option<LootBag>),
+    /// The character as it is on disk now.
+    Character(Character),
+    Died(DeathReport),
+    Notice(Notice),
+    Pong(u32),
+    Part(ContentPart),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub tick: Tick,
+    pub me: PlayerState,
+    pub frozen: bool,
+    /// How many ticks before its time the least timely input since the previous snapshot came.
+    /// Negative is late.
+    pub slack: i16,
+    /// What the player wears, if that has changed since the previous snapshot. The ticks after that
+    /// of `me` are played with it.
+    pub gear: Option<[Option<Item>; 4]>,
+    pub others: Vec<OtherPlayer>,
+    /// What has happened since the previous snapshot.
+    pub events: Vec<(u32, CombatEvent)>,
+}
+
+impl Snapshot {
+    /// What `world` looks like to player `id`, who has been told of the events up to `after`. `None`
+    /// if there is no such player. Only a `Feed` knows whether its gear is news.
+    pub fn of(world: &World, id: EntityId, slack: i16, after: u32) -> Option<Self> {
+        let others = world.players().filter(|(other, ..)| *other != id);
+        Some(Self {
+            tick: world.tick(),
+            me: world.player(id)?.clone(),
+            frozen: world.frozen(id),
+            slack,
+            gear: None,
+            others: others
+                .map(|(id, state, character)| OtherPlayer {
+                    id,
+                    class: character.class.clone(),
+                    tick: state.tick,
+                    pos: state.pos,
+                    hp: state.hp / state.stats.hp as f32,
+                })
+                .collect(),
+            events: world.events_since(after).to_vec(),
+        })
+    }
+}
+
+/// What a player has been told about the world it is in, to tell it only the news.
+pub struct Feed {
+    player: EntityId,
+    /// The number of the last event sent.
+    told: u32,
+    /// The smallest since the last snapshot, `None` if no input has come.
+    slack: Option<i16>,
+    /// The slack in the last snapshot.
+    last_slack: i16,
+    gear: [Option<Item>; 4],
+    loot: Option<LootBag>,
+}
+
+impl Feed {
+    /// Begins with the `Enter` to send. `map` is a key of `Bundle::maps`. `None` if there is no such
+    /// player.
+    pub fn start(world: &World, player: EntityId, map: &str) -> Option<(Self, ServerMsg)> {
+        let character = world.character(player)?.clone();
+        let feed = Self {
+            player,
+            told: world.last_event(),
+            slack: None,
+            last_slack: 0,
+            gear: character.gear.clone(),
+            loot: None,
+        };
+        let enter = ServerMsg::Enter {
+            world: world.kind(),
+            map: map.to_owned(),
+            tick: world.tick(),
+            you: player,
+            state: world.player(player)?.clone(),
+            character,
+            events: world.recap(),
+            seen_event: feed.told,
+        };
+        Some((feed, enter))
+    }
+
+    /// Takes note of an input for `tick` that has just come. Returns its slack.
+    pub fn hear_input(&mut self, world: &World, tick: Tick) -> i16 {
+        let next = i64::from(world.tick()) + 1;
+        let slack = (i64::from(tick) - next).clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16;
+        self.slack = Some(self.slack.map_or(slack, |least| least.min(slack)));
+        slack
+    }
+
+    /// The news about the bag of the player, if there is any.
+    pub fn loot(&mut self, world: &World) -> Option<ServerMsg> {
+        let loot = world.loot(self.player);
+        if loot == self.loot.as_ref() {
+            return None;
+        }
+        self.loot = loot.cloned();
+        Some(ServerMsg::Loot(self.loot.clone()))
+    }
+
+    /// `None` if the player is not in the world any more.
+    pub fn snapshot(&mut self, world: &World) -> Option<Snapshot> {
+        self.last_slack = self.slack.take().unwrap_or(self.last_slack);
+        let mut snapshot = Snapshot::of(world, self.player, self.last_slack, self.told)?;
+        let gear = &world.character(self.player)?.gear;
+        if *gear != self.gear {
+            self.gear = gear.clone();
+            snapshot.gear = Some(gear.clone());
+        }
+        if let Some((number, _)) = snapshot.events.last() {
+            self.told = *number;
+        }
+        Some(snapshot)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OtherPlayer {
+    pub id: EntityId,
+    pub class: ClassId,
+    /// The player's own clock: `pos` belongs to this tick, not to the one of the snapshot.
+    pub tick: Tick,
+    pub pos: Vec2,
+    /// The share of health left.
+    pub hp: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeathReport {
+    /// As the player knows it.
+    pub killer: String,
+    pub rounds: u32,
+    pub gear: [Option<Item>; 4],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Refusal {
+    Version { server: u32 },
+    InUse,
+    Limit,
+    NoSuchCharacter,
+    ArenaLocked,
+    Malformed,
+}
+
+impl Refusal {
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Version { .. } => "Версии игры и сервера не совпали. Обновите игру",
+            Self::InUse => "Персонаж уже в игре",
+            Self::Limit => "Больше персонажей создать нельзя",
+            Self::NoSuchCharacter => "Такого персонажа нет",
+            Self::ArenaLocked => "На ковре ещё идёт бой, из которого вы ушли. Дождитесь нового",
+            Self::Malformed => "Сервер не понял запрос",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Notice {
+    PortalTooFar,
+    NoPortal,
+    SaveFailed,
+    Inv(InvReject),
+    /// More actions with things than anyone clicks. Those that are too many do nothing.
+    TooFast,
+}
+
+impl Notice {
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::PortalTooFar => "Подойдите ближе к порталу",
+            Self::NoPortal => "Здесь нет портала",
+            Self::SaveFailed => {
+                "Не удалось сохранить персонажа, сервер остановлен. \
+                 Последние изменения могли пропасть"
+            }
+            Self::Inv(InvReject::BagFull) => {
+                "Больше не помещается. Используйте или выбросьте лишнее"
+            }
+            Self::Inv(InvReject::StatAtCap) => "Выше уже не поднять. Этот пузырёк можно выбросить",
+            Self::Inv(InvReject::WrongSlot) => "Так не получится: вещи надевают, а зелья пьют",
+            Self::Inv(InvReject::Nothing) => "Здесь уже пусто. Выберите другую вещь",
+            Self::Inv(InvReject::TooFar) => "Подойдите ближе к мешку",
+            Self::TooFast => "Слишком много действий сразу. Подождите секунду",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DecodeError {
+    #[error("the message is malformed")]
+    Malformed(#[from] postcard::Error),
+    #[error("the message goes on after its end")]
+    TrailingBytes,
+    #[error("a part of the content does not fit: {0}")]
+    Part(#[from] PartError),
+}
+
+impl DecodeError {
+    /// For the player, who sees the connection end because of it.
+    pub fn text(&self) -> &'static str {
+        match self {
+            Self::Part(_) => {
+                "Картинки и правила игры пришли с ошибкой. Игра подключится и загрузит их заново"
+            }
+            Self::Malformed(_) | Self::TrailingBytes => {
+                "Игра не поняла сообщение сервера и подключится заново"
+            }
+        }
+    }
+}
+
+pub fn encode<T: Serialize>(m: &T) -> Vec<u8> {
+    postcard::to_stdvec(m).expect("messages hold only types that postcard can encode")
+}
+
+pub fn decode<T: DeserializeOwned>(b: &[u8]) -> Result<T, DecodeError> {
+    let (message, rest) = postcard::take_from_bytes(b)?;
+    if rest.is_empty() {
+        Ok(message)
+    } else {
+        Err(DecodeError::TrailingBytes)
+    }
+}
+
+/// Whether the server lets in a `Hello` with this profile.
+pub fn is_profile_name(name: &str) -> bool {
+    (1..=MAX_PROFILE_NAME).contains(&name.chars().count())
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+}
+
+fn few_frames<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<InputFrame>, D::Error> {
+    let frames = Vec::deserialize(d)?;
+    if frames.len() <= MAX_FRAMES {
+        Ok(frames)
+    } else {
+        Err(D::Error::custom("too many frames"))
+    }
+}
+
+/// Part of decoding, so that no client can forget it: `sim` indexes maps without checking, and the
+/// renderer looks for every sprite on its page.
+fn sound_bundle<'de, D: Deserializer<'de>>(d: D) -> Result<Box<Bundle>, D::Error> {
+    let bundle = Box::<Bundle>::deserialize(d)?;
+    if !bundle.maps.values().all(has_all_tiles) {
+        return Err(D::Error::custom("a map has the wrong number of tiles"));
+    }
+    if bundle.pages.len() > MAX_PAGES {
+        return Err(D::Error::custom("too many pages"));
+    }
+    let sizes: Option<Vec<_>> = bundle.pages.iter().map(|page| webp_size(page)).collect();
+    let sizes = sizes.ok_or_else(|| D::Error::custom("a page is no WebP file"))?;
+    if sizes
+        .as_flattened()
+        .iter()
+        .any(|side| *side > MAX_PAGE_SIDE)
+    {
+        return Err(D::Error::custom("a page is too large"));
+    }
+    let pixels = sizes.iter().map(|[w, h]| u64::from(*w) * u64::from(*h));
+    if pixels.sum::<u64>() > MAX_PAGE_PIXELS {
+        return Err(D::Error::custom("the pages are too large together"));
+    }
+    if !bundle
+        .sprites
+        .values()
+        .all(|sprite| sprite.is_sound(&sizes))
+    {
+        return Err(D::Error::custom("a sprite is not on its page"));
+    }
+    Ok(bundle)
+}
+
+/// From the headers. There is one with the size before the pixels, `VP8L` if they are exact and
+/// `VP8 ` if not. With alpha, the latter has another one at the start of the file, `VP8X`, that must
+/// say the same. The decoder believes the first of those, so there may be no second.
+fn webp_size(file: &[u8]) -> Option<[u32; 2]> {
+    let mut rest = file.strip_prefix(b"RIFF")?.get(4..)?;
+    rest = rest.strip_prefix(b"WEBP")?;
+    let mut said = None;
+    let mut first = true;
+    let size = loop {
+        let (name, after) = rest.split_first_chunk()?;
+        let (length, data) = after.split_first_chunk()?;
+        match name {
+            // 14 bits for one less than each side.
+            b"VP8L" => {
+                let bits = u32::from_le_bytes(*data.strip_prefix(b"\x2f")?.first_chunk()?);
+                break [bits, bits >> 14].map(|side| (side & 0x3fff) + 1);
+            }
+            // 14 bits for each side, with two others after them.
+            b"VP8 " => {
+                let start = data.get(3..)?.strip_prefix(b"\x9d\x01\x2a")?;
+                let bits = u32::from_le_bytes(*start.first_chunk()?);
+                break [bits, bits >> 16].map(|side| side & 0x3fff);
+            }
+            // 24 bits for one less than each side.
+            b"VP8X" if first => {
+                let [w0, w1, w2, h0, h1, h2] = *data.get(4..)?.first_chunk()?;
+                let sides = [[w0, w1, w2, 0], [h0, h1, h2, 0]];
+                said = Some(sides.map(|side| u32::from_le_bytes(side) + 1));
+            }
+            b"ALPH" => {}
+            _ => return None,
+        }
+        first = false;
+        let length = u32::from_le_bytes(*length) as usize;
+        rest = data.get(length.checked_next_multiple_of(2)?..)?;
+    };
+    said.is_none_or(|said| said == size).then_some(size)
+}
+
+fn has_all_tiles(map: &Map) -> bool {
+    let tiles = u64::from(map.size.x) * u64::from(map.size.y);
+    tiles > 0 && [map.floor.len(), map.solid.len()].map(|len| len as u64) == [tiles, tiles]
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use glam::{UVec2, uvec2, vec2};
+    use sim::arena::ArenaPhase;
+    use sim::bullets::Emission;
+    use sim::defs::{
+        ArenaRules, Content, EnemyDefId, ItemDefId, PatternId, PlayerRules, Rules, Slot, Sprite,
+        Stats,
+    };
+    use sim::math::Angle;
+
+    use super::*;
+
+    fn stats() -> Stats {
+        Stats {
+            hp: 200,
+            mp: 100,
+            atk: 10,
+            def: 11,
+            spd: 12,
+            dex: 13,
+            vit: 14,
+            wis: 15,
+        }
+    }
+
+    fn musket() -> Option<Item> {
+        Some(Item {
+            uid: u64::MAX,
+            def: ItemDefId("musket".to_owned()),
+        })
+    }
+
+    fn state() -> PlayerState {
+        PlayerState {
+            tick: 70_000,
+            pos: vec2(1.5, -2.25),
+            hp: 180.5,
+            mp: 0.1,
+            stats: stats(),
+            heals: 2,
+            next_shot: 70_000.25,
+            next_ability: 70_030,
+            next_heal: 0,
+            shot_seq: 9,
+            taken: vec![(3, 15)],
+            resumed_event: 3,
+        }
+    }
+
+    fn events() -> Vec<(u32, CombatEvent)> {
+        let fire = Emission {
+            seq: 4,
+            enemy: EntityId(900),
+            tick: 70_015,
+            origin: vec2(3.0, 4.0),
+            angle: Angle(16384),
+            pattern: PatternId("ring".to_owned()),
+            speed_mul: 1.08,
+        };
+        let enemy = EntityId(1 << 31 | 1);
+        let pattern = PatternId("ring".to_owned());
+        let events = [
+            CombatEvent::Fire(fire),
+            CombatEvent::Spawn {
+                enemy,
+                def: EnemyDefId("mouse".to_owned()),
+                tick: 70_016,
+                pos: vec2(5.0, 6.0),
+                hp: 4200,
+                max_hp: 5100,
+            },
+            CombatEvent::Move {
+                enemy,
+                from_tick: 70_020,
+                to_tick: 70_050,
+                from: vec2(5.0, 6.0),
+                to: vec2(-7.5, 8.0),
+            },
+            CombatEvent::Telegraph {
+                enemy,
+                from_tick: 70_050,
+                to_tick: 70_080,
+                pattern,
+                angle: Angle(u16::MAX),
+            },
+            CombatEvent::State {
+                enemy,
+                tick: 70_081,
+                invulnerable: true,
+                pose: "still".to_owned(),
+            },
+            CombatEvent::EnemyHit {
+                enemy,
+                by: EntityId(5),
+                damage: 26,
+                tick: 69_998,
+            },
+            CombatEvent::EnemyDied {
+                enemy,
+                tick: 69_999,
+            },
+            CombatEvent::Arena {
+                phase: ArenaPhase::Countdown {
+                    round: 2,
+                    boss_at: vec2(9.5, 10.0),
+                    until: 70_300,
+                },
+                lap: 1,
+            },
+        ];
+        (4..).zip(events).collect()
+    }
+
+    fn inputs(frames: usize) -> ClientMsg {
+        let frame = InputFrame {
+            tick: 70_003,
+            seen_event: 4,
+            mv: Some(Angle(1)),
+            aim: Angle(u16::MAX),
+            buttons: 5,
+        };
+        ClientMsg::Inputs {
+            you: EntityId(5),
+            frames: vec![frame; frames],
+        }
+    }
+
+    /// As much of a WebP file as tells its size.
+    pub(crate) fn webp(width: u32, height: u32) -> Vec<u8> {
+        let size = (width - 1) | (height - 1) << 14;
+        [b"RIFF\0\0\0\0WEBPVP8L\0\0\0\0\x2f", &size.to_le_bytes()[..]].concat()
+    }
+
+    pub(crate) fn bundle(size: UVec2, floor: usize, solid: usize) -> ServerMsg {
+        let map = Map {
+            size,
+            floor: vec!["wood".to_owned(); floor],
+            solid: vec![false; solid],
+            circle: Some((vec2(1.0, 1.0), 1.0)),
+            spawn: vec2(1.0, 1.0),
+            portal: None,
+            decals: Vec::new(),
+            props: Vec::new(),
+            backdrop: None,
+        };
+        let content = Content {
+            rules: Rules {
+                player: PlayerRules {
+                    radius: 0.3,
+                    stat_origin: 10,
+                    speed_base: 4.0,
+                    speed_per_point: 0.1,
+                    speed_max: 5.0,
+                    shots_base: 2.5,
+                    shots_per_dex: 0.05,
+                    hp_regen_base: 0.5,
+                    hp_regen_per_vit: 0.05,
+                    mp_regen_base: 2.0,
+                    mp_regen_per_wis: 0.1,
+                    min_damage_share: 0.15,
+                    heal_amount: 80,
+                    heal_max: 6,
+                    heal_cooldown: 0.5,
+                    ability_cooldown: 0.5,
+                    hits_per_volley: 2,
+                    pot_points: 1,
+                    pot_vitals: 5,
+                },
+                arena: ArenaRules {
+                    rounds: vec![EnemyDefId("mouse".to_owned())],
+                    countdown: 5.0,
+                    boss_distance: 6.0,
+                    loot_pause: 15.0,
+                    hp_per_lap: 1.4,
+                    bullet_speed_per_lap: 1.08,
+                    bullet_speed_cap: 1.4,
+                    hp_per_extra_player: 0.7,
+                    unique_per_lap: 1.25,
+                    pots_per_lap: 1,
+                    loot_share: 0.05,
+                },
+            },
+            classes: BTreeMap::new(),
+            items: BTreeMap::new(),
+            patterns: BTreeMap::new(),
+            enemies: BTreeMap::new(),
+            loot: BTreeMap::new(),
+        };
+        let sprite = Sprite {
+            page: 1,
+            rect: [8, 8, 24, 48],
+            density: 8,
+        };
+        ServerMsg::Content(Box::new(Bundle {
+            content,
+            pages: vec![webp(64, 64), webp(32, 56)],
+            sprites: BTreeMap::from([("wood".to_owned(), sprite)]),
+            maps: BTreeMap::from([("town".to_owned(), map)]),
+        }))
+    }
+
+    fn character() -> Character {
+        Character {
+            id: 7,
+            class: ClassId("soldier".to_owned()),
+            base: stats(),
+            gear: [musket(), None, None, None],
+            bag: Default::default(),
+            heals: 2,
+            rounds_cleared: 1,
+        }
+    }
+
+    #[test]
+    fn a_snapshot_shows_the_world_to_one_of_its_players() {
+        let ServerMsg::Content(bundle) = bundle(uvec2(2, 3), 6, 6) else {
+            unreachable!();
+        };
+        let map = bundle.maps["town"].clone();
+        let mut world = World::new(WorldKind::Town, map.into(), bundle.content.into(), 1);
+        let (before, me, after) = (EntityId(4), EntityId(5), EntityId(6));
+        for id in [before, me, after] {
+            world.join(id, character()).unwrap();
+        }
+        let ClientMsg::Inputs { frames, .. } = inputs(1) else {
+            unreachable!();
+        };
+        let input = InputFrame {
+            tick: 1,
+            ..frames[0]
+        };
+        for id in [before, me] {
+            world.push_input(id, input).unwrap();
+        }
+        world.step();
+
+        let other = |id| {
+            let state = world.player(id).unwrap();
+            OtherPlayer {
+                id,
+                class: ClassId("soldier".to_owned()),
+                tick: state.tick,
+                pos: state.pos,
+                hp: 1.0,
+            }
+        };
+        assert_eq!((other(before).tick, other(after).tick), (1, 0));
+        // The first of the two events is that `before` has come to play.
+        let resumed = CombatEvent::Resumed {
+            player: me,
+            tick: 1,
+        };
+        let expected = Snapshot {
+            tick: 1,
+            me: world.player(me).unwrap().clone(),
+            frozen: false,
+            slack: -3,
+            gear: None,
+            others: vec![other(before), other(after)],
+            events: vec![(2, resumed)],
+        };
+        assert_eq!(Snapshot::of(&world, me, -3, 1), Some(expected));
+        assert!(Snapshot::of(&world, after, 0, 0).unwrap().frozen);
+        assert_eq!(Snapshot::of(&world, EntityId(7), 0, 0), None);
+    }
+
+    #[test]
+    fn messages_survive_the_trip() {
+        let enter = ServerMsg::Enter {
+            world: WorldKind::Arena,
+            map: "arena".to_owned(),
+            tick: 70_001,
+            you: EntityId(5),
+            state: state(),
+            character: character(),
+            events: events().into_iter().map(|(_, event)| event).collect(),
+            seen_event: 12,
+        };
+        let snapshot = ServerMsg::Snapshot(Snapshot {
+            tick: 70_002,
+            me: state(),
+            frozen: true,
+            slack: -3,
+            gear: Some([None, musket(), None, None]),
+            others: vec![OtherPlayer {
+                id: EntityId(6),
+                class: ClassId("soldier".to_owned()),
+                tick: 69_999,
+                pos: vec2(0.5, 0.5),
+                hp: 0.25,
+            }],
+            events: events(),
+        });
+        let loot = ServerMsg::Loot(Some(LootBag {
+            pos: vec2(20.0, 21.5),
+            items: vec![None, musket()],
+        }));
+        let notice = ServerMsg::Notice(Notice::Inv(InvReject::TooFar));
+        for message in [enter, snapshot, loot, notice, bundle(uvec2(2, 3), 6, 6)] {
+            assert_eq!(decode(&encode(&message)), Ok(message));
+        }
+
+        let take = ClientMsg::Inv {
+            you: EntityId(5),
+            action: InvAction::Take(3),
+        };
+        for message in [inputs(1), take] {
+            assert_eq!(decode(&encode(&message)), Ok(message));
+        }
+    }
+
+    /// Or an old game would connect again and again instead of telling the player to update it.
+    #[test]
+    fn the_refusal_of_a_version_never_changes() {
+        let refusal = ServerMsg::Refused(Refusal::Version { server: 9 });
+        assert_eq!(encode(&refusal), [2, 0, 9]);
+        let hello = ClientMsg::Hello {
+            version: 10,
+            profile: "a".to_owned(),
+        };
+        assert_eq!(encode(&hello), [0, 10, 1, b'a']);
+    }
+
+    #[test]
+    fn a_feed_tells_of_things_once() {
+        let ServerMsg::Content(bundle) = bundle(uvec2(2, 3), 6, 6) else {
+            unreachable!();
+        };
+        let map = bundle.maps["town"].clone();
+        let mut world = World::new(WorldKind::Town, map.into(), bundle.content.into(), 1);
+        let me = EntityId(5);
+        world.join(me, character()).unwrap();
+        let (mut feed, _) = Feed::start(&world, me, "town").unwrap();
+        let mut told = |world: &World| (feed.snapshot(world).unwrap().gear, feed.loot(world));
+        // What it wears on entering is in `Enter`.
+        assert_eq!(told(&world), (None, None));
+        world
+            .inventory(me, InvAction::Unequip(Slot::Weapon))
+            .unwrap();
+        assert_eq!(told(&world), (Some([None, None, None, None]), None));
+        assert_eq!(told(&world), (None, None));
+        // What is in the backpack is none of its business.
+        let musket = musket().unwrap().uid;
+        world.inventory(me, InvAction::Discard(musket)).unwrap();
+        assert_eq!(told(&world), (None, None));
+    }
+
+    /// Every one of them is seen for a few seconds in the middle of a fight.
+    #[test]
+    fn refusals_of_things_are_short_and_differ() {
+        let texts = [
+            Notice::Inv(InvReject::BagFull),
+            Notice::Inv(InvReject::StatAtCap),
+            Notice::Inv(InvReject::WrongSlot),
+            Notice::Inv(InvReject::Nothing),
+            Notice::Inv(InvReject::TooFar),
+            Notice::TooFast,
+        ]
+        .map(Notice::text);
+        for (i, text) in texts.iter().enumerate() {
+            assert!(text.chars().count() <= 60, "{text}");
+            assert!(!texts[..i].contains(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn profile_names_are_letters_digits_and_dashes() {
+        for name in ["a", "Владелец-1_a", &"я".repeat(32)] {
+            assert!(is_profile_name(name), "{name}");
+        }
+        for name in ["", " ", "a b", "../a", "a\n", "a\0", &"я".repeat(33)] {
+            assert!(!is_profile_name(name), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn too_many_frames_are_refused() {
+        let most = inputs(MAX_FRAMES);
+        assert_eq!(decode(&encode(&most)), Ok(most));
+        let more = decode::<ClientMsg>(&encode(&inputs(MAX_FRAMES + 1)));
+        assert!(matches!(more, Err(DecodeError::Malformed(_))));
+    }
+
+    #[test]
+    fn anything_but_a_whole_message_is_an_error() {
+        let bytes = encode(&ClientMsg::Hello {
+            version: PROTOCOL_VERSION,
+            profile: "owner".to_owned(),
+        });
+        for cut in 0..bytes.len() {
+            assert!(decode::<ClientMsg>(&bytes[..cut]).is_err(), "cut at {cut}");
+        }
+        let longer = [&bytes[..], &[0]].concat();
+        assert_eq!(
+            decode::<ClientMsg>(&longer),
+            Err(DecodeError::TrailingBytes)
+        );
+        assert!(decode::<ClientMsg>(&[200, 1, 2, 3]).is_err());
+    }
+
+    #[test]
+    fn content_with_a_map_of_the_wrong_shape_is_refused() {
+        for (size, floor, solid) in [
+            (uvec2(2, 3), 6, 5),
+            (uvec2(2, 3), 7, 6),
+            (uvec2(0, 3), 0, 0),
+            (uvec2(2, 0), 0, 0),
+            // 2^32 tiles, which is 0 in 32 bits.
+            (uvec2(1 << 16, 1 << 16), 0, 0),
+        ] {
+            let bytes = encode(&bundle(size, floor, solid));
+            assert!(
+                decode::<ServerMsg>(&bytes).is_err(),
+                "{size}, {floor} floor tiles, {solid} solid flags"
+            );
+        }
+    }
+
+    #[test]
+    fn content_with_sprites_that_cannot_be_drawn_is_refused() {
+        let accepts = |change: fn(&mut Bundle)| {
+            let ServerMsg::Content(mut bundle) = bundle(uvec2(2, 3), 6, 6) else {
+                unreachable!();
+            };
+            change(&mut bundle);
+            decode::<ServerMsg>(&encode(&ServerMsg::Content(bundle))).is_ok()
+        };
+        fn wood(bundle: &mut Bundle) -> &mut Sprite {
+            bundle.sprites.get_mut("wood").unwrap()
+        }
+        let sound: [fn(&mut Bundle); 5] = [
+            |_| {},
+            |b| b.pages.resize(MAX_PAGES, webp(1, 1)),
+            |b| wood(b).density = 1,
+            |b| wood(b).density = 2,
+            |b| wood(b).density = 4,
+        ];
+        for (i, change) in sound.into_iter().enumerate() {
+            assert!(accepts(change), "change {i}");
+        }
+        let unsound: [fn(&mut Bundle); 11] = [
+            |b| b.pages.resize(MAX_PAGES + 1, webp(1, 1)),
+            |b| wood(b).density = 0,
+            |b| wood(b).density = 3,
+            |b| wood(b).density = 16,
+            |b| wood(b).page = 2,
+            |b| wood(b).rect = [9, 8, 24, 48],
+            |b| wood(b).rect = [8, 9, 24, 48],
+            // More than 16 bits together.
+            |b| wood(b).rect = [u16::MAX, 0, 1, 1],
+            |b| b.pages[0] = Vec::new(),
+            |b| b.pages[0].truncate(23),
+            |b| b.pages[1][1] = b'J',
+        ];
+        for (i, change) in unsound.into_iter().enumerate() {
+            assert!(!accepts(change), "change {i}");
+        }
+    }
+
+    /// The header of a page says how much memory it takes, and that is not in the message.
+    #[test]
+    fn a_small_message_cannot_ask_for_gigabytes() {
+        let accepts = |pages: Vec<Vec<u8>>| {
+            let ServerMsg::Content(mut bundle) = bundle(uvec2(2, 3), 6, 6) else {
+                unreachable!();
+            };
+            // To those that are there, which are small.
+            bundle.pages.extend(pages);
+            decode::<ServerMsg>(&encode(&ServerMsg::Content(bundle))).is_ok()
+        };
+        assert!(accepts(vec![webp(4096, 4096)]));
+        assert!(accepts(vec![webp(4096, 4096); 3]));
+        assert!(!accepts(vec![webp(4096, 4096); 4]));
+        assert!(!accepts(vec![webp(4097, 1)]));
+        assert!(!accepts(vec![webp(1, 4097)]));
+        assert!(!accepts(vec![webp(16384, 16384); 2]));
+
+        // Those that lose a little of their colours tell it in another way.
+        assert!(accepts(vec![lossy(4096, 4096)]));
+        assert!(accepts(vec![
+            with_alpha((4096, 4096), lossy(4096, 4096));
+            3
+        ]));
+        assert!(!accepts(vec![
+            with_alpha((4096, 4096), lossy(4096, 4096));
+            4
+        ]));
+        assert!(!accepts(vec![lossy(4097, 1)]));
+        assert!(!accepts(vec![with_alpha((1, 4097), lossy(1, 4097))]));
+        // Whoever believes one of the two sizes is surprised by the other.
+        assert!(!accepts(vec![with_alpha((8, 8), lossy(16383, 16383))]));
+        assert!(!accepts(vec![with_alpha((16384, 16384), lossy(8, 8))]));
+        let nothing = with_alpha((8, 8), b"RIFF\0\0\0\0WEBP".to_vec());
+        assert!(!accepts(vec![nothing]));
+        // Regression guard: the decoder believes the first such header, and the last one counted.
+        let small = with_alpha((8, 8), lossy(8, 8));
+        assert!(accepts(vec![small.clone()]));
+        assert!(!accepts(vec![with_alpha((16384, 16384), small.clone())]));
+        assert!(!accepts(vec![with_alpha((8, 8), small.clone())]));
+        // It is the first of all or none.
+        let late = [&small[..12], b"ALPH\0\0\0\0", &small[12..]].concat();
+        assert!(!accepts(vec![late]));
+    }
+
+    /// The same as `webp` for a file without alpha that is not exact.
+    fn lossy(width: u16, height: u16) -> Vec<u8> {
+        let size = [width.to_le_bytes(), height.to_le_bytes()];
+        let start = b"RIFF\0\0\0\0WEBPVP8 \0\0\0\0\0\0\0\x9d\x01\x2a";
+        [start, size.as_flattened()].concat()
+    }
+
+    /// `file` behind the header that alpha needs, and behind five bytes of alpha.
+    fn with_alpha(size: (u32, u32), file: Vec<u8>) -> Vec<u8> {
+        let [w, h] = [size.0, size.1].map(|side| (side - 1).to_le_bytes());
+        let head = b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0\x10\0\0\0";
+        let alpha = b"ALPH\x05\0\0\0alpha\0";
+        [&head[..], &w[..3], &h[..3], alpha, &file[12..]].concat()
+    }
+}

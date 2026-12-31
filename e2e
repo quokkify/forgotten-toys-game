@@ -1,0 +1,140 @@
+#!/bin/sh
+# Plays the game in a real browser, with the Java tests in test-automation/: builds the server and
+# two pages, starts a server for each and stops both at the end. The same on a Mac and in CI.
+set -eu
+
+usage() {
+    cat <<'USAGE'
+./e2e [ключи Gradle]             проверить игру в Chrome
+./e2e --tests '*TownUiTest*'     только один набор
+BROWSER_SIZE=1400x900 ./e2e      размер окна браузера
+BROWSER_REMOTE_URL=адрес ./e2e   браузер в Selenium, а не свой
+TOYS_SIMPLE_PICTURES=1 ./e2e     простые картинки вместо нарисованных: легче без видеокарты
+USAGE
+}
+
+fail() {
+    echo "$1" >&2
+    exit 1
+}
+
+case "${1:-}" in
+    help | -h | --help)
+        usage
+        exit
+        ;;
+esac
+
+cd "$(dirname "$0")"
+ROOT=$PWD
+# The addresses are also in test-automation/src/main/resources/toys.properties.
+TEST_PORT=7790
+GAME_PORT=7791
+OUT="$ROOT/target/e2e"
+BROWSER_SIZE="${BROWSER_SIZE:-1400x900}"
+export BROWSER_SIZE
+
+if ! command -v cargo >/dev/null 2>&1 && command -v brew >/dev/null 2>&1; then
+    PATH="$(brew --prefix rustup)/bin:$PATH"
+fi
+command -v cargo >/dev/null 2>&1 ||
+    fail "Нужен Rust. Как его поставить, написано в README.md, «Запуск на новом Mac»."
+command -v trunk >/dev/null 2>&1 ||
+    fail "Нужен Trunk, он собирает страницу. Поставьте его: brew install trunk"
+if [ "$(uname)" = Darwin ]; then
+    if [ -z "${JAVA_HOME:-}" ]; then
+        JAVA_HOME=$(/usr/libexec/java_home -v 21 2>/dev/null) ||
+            fail "Нужен JDK 21. Поставьте его: brew install --cask corretto@21"
+        export JAVA_HOME
+    fi
+    if [ -z "${BROWSER_REMOTE_URL:-}" ]; then
+        [ -d "/Applications/Google Chrome.app" ] || [ -d "$HOME/Applications/Google Chrome.app" ] ||
+            fail "Нужен Chrome. Поставьте его: brew install --cask google-chrome"
+    fi
+fi
+
+# Another server there would be tested instead of ours.
+for port in "$TEST_PORT" "$GAME_PORT"; do
+    if nc -z 127.0.0.1 "$port" >/dev/null 2>&1; then
+        fail "Порт $port занят. Закройте программу, которая его держит, и повторите."
+    fi
+done
+
+# The saves of the servers and whatever else goes away at the end.
+SCRATCH=
+SERVERS=
+clean_up() {
+    code=$?
+    trap - EXIT INT TERM
+    for pid in $SERVERS; do
+        kill "$pid" 2>/dev/null || true
+    done
+    for pid in $SERVERS; do
+        wait "$pid" 2>/dev/null || true
+    done
+    # First, for there may be nobody left to print the logs to.
+    [ -z "$SCRATCH" ] || rm -rf "$SCRATCH"
+    if [ "$code" -ne 0 ] && [ -n "$SERVERS" ]; then
+        for log in "$OUT"/server-*.log; do
+            echo "== $log" >&2
+            cat "$log" >&2
+        done
+    fi
+    exit "$code"
+}
+trap clean_up EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# By itself, as in ./play: with others, it would get other features of the libraries they share.
+cargo build --locked --release -p server
+mkdir -p "$OUT"
+rm -f "$OUT"/server-*.log
+(cd app && trunk build --release --dist "$OUT/game-page")
+(cd app && trunk build --release --features e2e --dist "$OUT/test-page")
+
+# The first half proves that the second one looks for the right thing.
+grep -rqa __toys "$OUT/test-page" ||
+    fail "В тестовой странице нет __toys: она собрана без feature e2e, или поиск сломан."
+if grep -rqa __toys "$OUT/game-page"; then
+    fail "В странице для игрока есть тестовый код (__toys)."
+fi
+
+SCRATCH=$(mktemp -d)
+CONTENT="$ROOT/data"
+if [ -n "${TOYS_SIMPLE_PICTURES:-}" ]; then
+    # The game takes the simple picture of a sprite if there is no painted one beside it.
+    CONTENT="$SCRATCH/data"
+    cp -R "$ROOT/data" "$CONTENT"
+    find "$CONTENT" -name '*@*x.png' -exec rm {} +
+    export TOYS_HERO_SPRITE="${TOYS_HERO_SPRITE:-$CONTENT/sprites/toy_soldier.png}"
+fi
+
+# $1 is the port, $2 the page, $3 the content.
+start_server() {
+    log="$OUT/server-$1.log"
+    RUST_LOG=info "$ROOT/target/release/server" --port "$1" --data-dir "$SCRATCH/$1" --web "$OUT/$2" \
+        --content "$3" --exit-when-idle 600 >"$log" 2>&1 &
+    pid=$!
+    SERVERS="$SERVERS $pid"
+    tries=100
+    # While we were building, another server may have taken the port, and it would answer as well.
+    # Ours says that it is listening only if it has got the port.
+    until grep -q listening "$log" &&
+        curl --silent --noproxy '*' --max-time 1 --output /dev/null "http://127.0.0.1:$1/"; do
+        tries=$((tries - 1))
+        if [ "$tries" -eq 0 ] || ! kill -0 "$pid" 2>/dev/null; then
+            fail "Сервер на порту $1 не запустился, его журнал ниже."
+        fi
+        sleep 0.1
+    done
+}
+
+start_server "$TEST_PORT" test-page "$CONTENT"
+start_server "$GAME_PORT" game-page "$ROOT/data"
+
+[ -x test-automation/gradlew ] || fail "Нет папки test-automation с Java-тестами."
+cd test-automation
+# What an earlier run has left would look like results of this one.
+rm -rf build/e2e build/allure-results
+./gradlew test uiTest --console=plain "$@"

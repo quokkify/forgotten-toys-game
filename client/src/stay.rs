@@ -1,0 +1,355 @@
+//! The character's stay in a world, from one `Enter` to the next: ties the clock, the prediction
+//! and everything else that is shown together.
+
+use glam::Vec2;
+use protocol::{MAX_FRAMES, Snapshot};
+use sim::arena::ArenaPhase;
+use sim::bullets::bullet_pos;
+use sim::character::Character;
+use sim::defs::Bundle;
+use sim::loot::LootBag;
+use sim::map::Map;
+use sim::math::{Angle, secs};
+use sim::player::{Hit, InputFrame, PlayerShot, PlayerState, shot_def, shot_pos};
+use sim::timeline::Timeline;
+use sim::world::{CombatEvent, WorldKind};
+use sim::{EntityId, Tick};
+
+use crate::Intent;
+use crate::clock::{Clock, MAX_BREAK};
+use crate::numbers::Numbers;
+use crate::others::Others;
+use crate::predict::Prediction;
+use crate::view::{BulletView, EnemyView, MeView, ViewState};
+
+/// The most ticks one frame makes up for. After a longer hitch, the older ones are skipped.
+const MAX_CATCH_UP: Tick = 6;
+const _: () = assert!(MAX_CATCH_UP as usize <= MAX_FRAMES);
+/// How many seconds a correction by the server takes on the screen.
+const FADE: f64 = 0.1;
+/// Seconds without a snapshot that make a bad link.
+const MAX_SILENCE: f64 = 0.25;
+
+pub(crate) struct Stay {
+    world: WorldKind,
+    /// A key of `Bundle::maps`.
+    map: String,
+    /// As it is on disk. What it wears in the world is in the prediction.
+    character: Character,
+    loot: Option<LootBag>,
+    clock: Clock,
+    prediction: Prediction,
+    /// The enemies and their bullets.
+    timeline: Timeline,
+    phase: ArenaPhase,
+    lap: u32,
+    numbers: Numbers,
+    /// Of all players. The own ones come from the first prediction of their tick: neither the server
+    /// nor a replay adds them again, unless they were guessed with other gear or stats.
+    shots: Vec<PlayerShot>,
+    others: Others,
+    /// The number of the last event that has come.
+    seen_event: u32,
+    /// The last one that the client knows all about. Inputs carry it, and what comes after it cannot
+    /// hurt the player yet.
+    confirmed_event: u32,
+    /// The last tick of the player that is over on the server, as far as the client has heard.
+    settled: Tick,
+    /// The last tick that is over for the client: its input is sent, or never will be.
+    last_tick: Tick,
+    /// How far the character is still drawn from where it is, and since when that fades.
+    offset: (Vec2, f64),
+    heard_at: f64,
+    /// From the last snapshot.
+    slack: i16,
+    confirmed: Option<(Tick, Vec2)>,
+}
+
+/// What `ServerMsg::Enter` tells.
+pub(crate) struct Entry {
+    pub world: WorldKind,
+    pub map: String,
+    pub tick: Tick,
+    pub you: EntityId,
+    pub state: PlayerState,
+    pub character: Character,
+    pub events: Vec<CombatEvent>,
+    pub seen_event: u32,
+}
+
+impl Stay {
+    /// `trip` is how many seconds a message takes to the server and back.
+    pub fn new(now: f64, entry: Entry, trip: f64) -> Self {
+        let gear = entry.character.gear.clone();
+        let safe = entry.world == WorldKind::Town;
+        let clock = Clock::new(now, entry.tick, trip);
+        let mut stay = Self {
+            world: entry.world,
+            map: entry.map,
+            character: entry.character,
+            loot: None,
+            settled: entry.state.tick,
+            last_tick: clock.tick() as Tick,
+            clock,
+            prediction: Prediction::new(entry.you, gear, safe, entry.state),
+            timeline: Timeline::default(),
+            phase: ArenaPhase::Empty,
+            lap: 0,
+            numbers: Numbers::default(),
+            shots: Vec::new(),
+            others: Others::default(),
+            seen_event: entry.seen_event,
+            confirmed_event: entry.seen_event,
+            offset: (Vec2::ZERO, now),
+            heard_at: now,
+            slack: 0,
+            confirmed: None,
+        };
+        for event in entry.events {
+            stay.hear_event(now, event);
+        }
+        stay
+    }
+
+    pub fn you(&self) -> EntityId {
+        self.prediction.you
+    }
+
+    pub fn confirmed(&self) -> Option<(Tick, Vec2)> {
+        self.confirmed
+    }
+
+    pub fn map<'a>(&self, bundle: &'a Bundle) -> Option<&'a Map> {
+        bundle.maps.get(&self.map)
+    }
+
+    pub fn character(&self) -> &Character {
+        &self.character
+    }
+
+    /// The client has the content for everything it has heard of.
+    pub fn confirm_events(&mut self) {
+        self.confirmed_event = self.seen_event;
+    }
+
+    pub fn hear_character(&mut self, character: Character) {
+        self.character = character;
+    }
+
+    pub fn hear_loot(&mut self, loot: Option<LootBag>) {
+        self.loot = loot;
+    }
+
+    pub fn hear(&mut self, now: f64, snapshot: Snapshot, trip: f64, bundle: &Bundle) {
+        self.clock.advance(now);
+        if self.is_silent(now) {
+            self.clock.excuse_late();
+        }
+        self.heard_at = now;
+        self.slack = snapshot.slack;
+        self.confirmed = Some((snapshot.me.tick, snapshot.me.pos));
+        self.clock.hear_time(snapshot.tick, trip);
+        self.clock
+            .hear_slack(snapshot.slack, snapshot.tick, snapshot.me.tick);
+        self.others.advance(now);
+        self.others.hear(snapshot.tick, snapshot.others);
+        let old = &self.prediction.state.stats;
+        let guessed_wrong = snapshot.gear.is_some() || snapshot.me.stats != *old;
+        if guessed_wrong {
+            self.take_back_shots(&snapshot.events);
+        }
+        if let Some(gear) = snapshot.gear {
+            self.prediction.gear = gear;
+        }
+        self.settled = snapshot.me.tick;
+        for (number, event) in snapshot.events {
+            self.seen_event = number;
+            self.hear_event(now, event);
+        }
+        if let Some(map) = self.map(bundle) {
+            let before = self.prediction.state.pos;
+            let (timeline, content) = (&mut self.timeline, &bundle.content);
+            let shots =
+                self.prediction
+                    .correct(snapshot.me, snapshot.frozen, timeline, map, content);
+            if guessed_wrong {
+                self.shots.extend(shots);
+            }
+            let after = self.prediction.state.pos;
+            if after != before {
+                self.offset = (before + self.offset_at(now) - after, now);
+            }
+        }
+    }
+
+    /// The gear or the stats have changed on the server at some tick after `settled`. Those shots of
+    /// the player that were guessed since then make way for what it has really fired.
+    fn take_back_shots(&mut self, news: &[(u32, CombatEvent)]) {
+        let (you, settled) = (self.you(), self.settled);
+        self.shots
+            .retain(|shot| shot.owner != you || shot.tick <= settled);
+        let fired = news.iter().filter_map(|(_, event)| match event {
+            CombatEvent::PlayerFired(shot) if shot.owner == you => Some(shot.clone()),
+            _ => None,
+        });
+        self.shots.extend(fired);
+    }
+
+    fn hear_event(&mut self, now: f64, event: CombatEvent) {
+        self.timeline.apply(&event);
+        match event {
+            CombatEvent::PlayerFired(shot) if shot.owner != self.you() => self.shots.push(shot),
+            CombatEvent::EnemyHit {
+                enemy, by, damage, ..
+            } if by == self.you() => {
+                let mut enemies = self.timeline.enemies(self.clock.tick());
+                if let Some(hurt) = enemies.find(|seen| seen.id == enemy) {
+                    self.numbers.add(now, Some(&hurt), damage);
+                }
+            }
+            CombatEvent::Arena { phase, lap } => {
+                self.phase = phase;
+                self.lap = lap;
+            }
+            // What the rest means is in the timeline or in the state of this player.
+            _ => {}
+        }
+    }
+
+    /// The inputs for the ticks that have passed since the last frame. `hits` gets what they do to
+    /// the player.
+    pub fn frame(
+        &mut self,
+        now: f64,
+        intent: &Intent,
+        bundle: &Bundle,
+        hits: &mut Vec<(Tick, Hit)>,
+    ) -> Vec<InputFrame> {
+        self.others.advance(now);
+        self.clock.advance(now);
+        if now - self.heard_at > MAX_BREAK {
+            // Or the client would run away from a world that stands still.
+            self.clock.stop();
+        }
+        let tick = self.clock.tick();
+        self.numbers.follow(now, &self.timeline, tick);
+        let Some(map) = self.map(bundle).filter(|_| self.clock.start()) else {
+            return Vec::new();
+        };
+        let tick = self.clock.tick() as Tick;
+        let first = (self.last_tick + 1).max((tick + 1).saturating_sub(MAX_CATCH_UP));
+        self.last_tick = tick;
+        let mut inputs = Vec::new();
+        for tick in first..=tick {
+            let input = InputFrame {
+                tick,
+                seen_event: self.confirmed_event,
+                mv: intent.mv.map(Angle::from_radians),
+                aim: Angle::from_radians(intent.aim),
+                buttons: intent.buttons,
+            };
+            let step = self
+                .prediction
+                .play(input, &self.timeline, map, &bundle.content);
+            for hit in step.hits {
+                self.numbers.add(now, None, hit.damage);
+                hits.push((tick, hit));
+            }
+            self.shots.extend(step.shots);
+            inputs.push(input);
+        }
+        self.shots.retain(|shot| {
+            let def = shot_def(&shot.item, &bundle.content);
+            def.is_some_and(|def| tick <= shot.tick + secs(def.life))
+        });
+        inputs
+    }
+
+    pub fn show(&self, now: f64, intent: &Intent, bundle: &Bundle, view: &mut ViewState) {
+        let Some(map) = self.map(bundle) else {
+            return;
+        };
+        let content = &bundle.content;
+        let tick = self.clock.tick();
+        let p = &self.prediction.state;
+        // Drawn from the key that is down now, although its tick is not over: no press waits.
+        let mv = intent.mv.map(Angle::from_radians);
+        let part = tick.fract() as f32;
+        view.world = self.world;
+        view.tick = tick;
+        view.slack = self.slack;
+        view.me = MeView {
+            class: self.character.class.clone(),
+            pos: self.prediction.glimpse(part, mv, map, content) + self.offset_at(now),
+            hp: p.hp,
+            max_hp: p.stats.hp as f32,
+            mp: p.mp,
+            max_mp: p.stats.mp as f32,
+            heals: p.heals,
+        };
+        view.phase = self.phase;
+        view.lap = self.lap;
+        view.enemies.clear();
+        view.enemies.extend(self.enemies(tick));
+        view.loot.clone_from(&self.loot);
+        view.numbers.clear();
+        view.numbers.extend(self.numbers.show(now, view.me.pos));
+        self.others.show(&mut view.others);
+        view.bullets.clear();
+        for shot in &self.shots {
+            let Some(def) = shot_def(&shot.item, content) else {
+                continue;
+            };
+            view.bullets
+                .extend(shot_pos(shot, def, tick).map(|pos| BulletView {
+                    sprite: def.sprite.clone(),
+                    pos,
+                    hostile: false,
+                    mine: shot.owner == self.you(),
+                }));
+        }
+        for e in self.timeline.live_emissions(tick as Tick) {
+            let Some(pattern) = content.patterns.get(&e.pattern) else {
+                continue;
+            };
+            // A bullet that has hit the player is gone for it, though not for the others.
+            let flying = (0..pattern.count).filter(|&index| !p.taken.contains(&(e.seq, index)));
+            view.bullets.extend(
+                flying
+                    .filter_map(|index| bullet_pos(e, pattern, index, tick))
+                    .map(|pos| BulletView {
+                        sprite: pattern.sprite.clone(),
+                        pos,
+                        hostile: true,
+                        mine: false,
+                    }),
+            );
+        }
+    }
+
+    fn enemies(&self, tick: f64) -> impl Iterator<Item = EnemyView> {
+        let phase = self.phase;
+        self.timeline.enemies(tick).map(move |enemy| EnemyView {
+            kind: enemy.def.clone(),
+            pos: enemy.pos,
+            pose: enemy.pose.to_owned(),
+            hp: enemy.hp as f32 / enemy.max_hp as f32,
+            boss: match phase {
+                ArenaPhase::Fight { boss, .. } => enemy.id == boss,
+                // It is there a little sooner than the news of the fight, and nobody else can be.
+                ArenaPhase::Countdown { .. } => true,
+                ArenaPhase::Empty | ArenaPhase::Loot { .. } => false,
+            },
+            warning: enemy.warning,
+        })
+    }
+
+    pub fn is_silent(&self, now: f64) -> bool {
+        now - self.heard_at > MAX_SILENCE
+    }
+
+    fn offset_at(&self, now: f64) -> Vec2 {
+        let (offset, since) = self.offset;
+        offset * (1.0 - (now - since) / FADE).max(0.0) as f32
+    }
+}

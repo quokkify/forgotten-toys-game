@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Забытые игрушки: карта игрушек</title><style>
+:root{color-scheme:dark;--bg:#17131d;--card:#231d2c;--line:#3a3146;--ink:#f1e8d8;--dim:#b3a7ae;--brass:#e8b83a;--rug:#33507f}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:7.5rem}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main,header{max-width:1120px;margin:auto;padding:0 20px}header{padding-top:40px}
+h1,h2,h3{font-family:Georgia,"Times New Roman",serif;line-height:1.2;margin:0;text-wrap:balance}
+h1{font-size:2.4rem}h2{font-size:1.7rem}h3{font-size:1.2rem}p{margin:.4rem 0}
+.intro{max-width:68ch;color:var(--dim)}.intro b{color:var(--ink)}
+.bar{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line)}
+.bar>div{max-width:1120px;margin:auto;padding:10px 20px;display:flex;flex-wrap:wrap;gap:6px 14px}
+.bar a{color:var(--ink);text-decoration:none;font-size:.9rem;border-bottom:1px solid transparent}.bar a:hover{border-color:var(--brass)}
+.bar label{font-size:.9rem;cursor:pointer;color:var(--dim)}.bar input{accent-color:var(--brass);vertical-align:-1px}
+.filters{padding-top:0!important}
+section{margin:48px 0}.lead{color:var(--dim);max-width:68ch}
+.cols,article{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,8fr);gap:14px}
+.cols{margin:18px 0 8px;color:var(--brass);font-size:.9rem;font-weight:600}
+article{margin-bottom:12px}article[hidden]{display:none}
+.role{border:1px solid var(--line);border-radius:10px;padding:14px 16px}.role p:first-child{margin-top:0}
+.toy{background:var(--card);border-radius:10px;padding:14px;display:grid;grid-template-columns:112px minmax(0,1fr);gap:16px}
+.toy svg{width:112px;height:112px;background:var(--rug);border-radius:8px}
+.toy p{color:var(--ink)}dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:.6rem 0 0;font-size:.9rem}
+dt{color:var(--dim)}dd{margin:0;overflow-wrap:anywhere}
+.sw{display:flex;flex-wrap:wrap;align-items:center;gap:4px}.sw i{width:18px;height:18px;border-radius:4px;border:1px solid #0006;outline:1px solid #fff3}.sw span{color:var(--dim);font-size:.8rem;margin-left:4px}
+code{font:.82rem ui-monospace,Menlo,monospace;padding:1px 6px;border-radius:5px;display:inline-block;margin:1px 0}
+.ok{background:#2f4a3a}.prop{border:1px dashed #8a7c96}
+.st{display:inline-block;padding:0 8px;border-radius:9px;color:#17131d;font-size:.85rem}
+.s1{background:#e8b83a}.s2{background:#8ad8cc}.s3{background:#e3a0b4}.s4{background:#b9a6d8}.s5{background:#c8ccd8}
+.ask{border-left:3px solid #e07a4a;padding-left:10px;font-size:.92rem;color:#f0c7ae;max-width:68ch}
+#ask ul{padding-left:1.2rem;max-width:76ch}#ask li{margin:.5rem 0}
+@media(max-width:760px){.cols{display:none}article{grid-template-columns:minmax(0,1fr);gap:0}.role{border-radius:10px 10px 0 0;border-bottom:0}.toy{border-radius:0 0 10px 10px;grid-template-columns:80px minmax(0,1fr)}.toy svg{width:80px;height:80px}h1{font-size:1.9rem}html{scroll-padding-top:12rem}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+@media print{.bar{display:none}}
+</style></head><body>
+<header><h1>Карта игрушек</h1>
+<div class="intro"><p>Какую роль играет персонаж, вещь или место и какая забытая игрушка её займёт.</p>
+<p><b>Силуэты</b> – наброски для узнаваемости, не готовая графика. <b>Файл</b> на зелёном уже назван в проекте, в пунктирной рамке – предложенное имя. <b>Этап</b> – из дизайна игры; для вещей этапа 1 указана задача плана.</p></div></header>
+<nav class="bar" aria-label="Разделы"><div><a href="#heroes">Герои</a><a href="#enemies">Враги</a><a href="#bosses">Боссы по рангам</a><a href="#bullets">Пули</a><a href="#town">Город</a><a href="#arena">Арена</a><a href="#mine">Шахта</a><a href="#items">Оружие и вещи</a><a href="#potions">Зелья</a><a href="#amulet">Амулет</a><a href="#fame">Слава</a><a href="#auction">Аукцион</a><a href="#ask">Вопросы</a></div><div class="filters"><label><input type="checkbox" value="1" checked> Этап 1</label><label><input type="checkbox" value="2" checked> Этап 2</label><label><input type="checkbox" value="3" checked> Этап 3</label><label><input type="checkbox" value="4" checked> Этап 4</label><label><input type="checkbox" value="5" checked> Этап 5</label></div></nav>
+<main>
+<section id="heroes"><h2>Герои</h2>
+<p class="lead">Восемнадцать ролей, каждой по игрушке. Первым нужен только Солдатик.</p>
+<p class="ask"><b>Уточнить у владельца.</b> Сколько классов нужно и какие роли главные?</p>
+<div class="cols" aria-hidden="true"><span>Роль</span><span>Наша игрушка</span></div>
+<article data-stage="1">
+<div class="role"><p>Стрелок средней дальности. Бьёт ровно туда, куда целится, способность – сильный выстрел сразу по многим.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Высокий кивер, большая голова, мушкет вдоль тела"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><rect x="21" y="5" width="22" height="17" rx="3" fill="#1c2440"/><rect x="20" y="20" width="24" height="4" rx="0" fill="#e8b83a"/><rect x="23" y="24" width="18" height="11" rx="3" fill="#f0c9a0"/><rect x="18" y="34" width="28" height="16" rx="3" fill="#c8332f"/><rect x="22" y="50" width="8" height="10" rx="0" fill="#1c2440"/><rect x="34" y="50" width="8" height="10" rx="0" fill="#1c2440"/><rect x="47" y="14" width="4" height="38" rx="0" fill="#7a4f2a"/><g stroke="none"><circle cx="28" cy="29" r="2" fill="#0d0b14"/><circle cx="36" cy="29" r="2" fill="#0d0b14"/></g><rect x="28" y="38" width="8" height="3" rx="0" fill="#e8b83a"/></g></svg>
+<div><h3>Солдатик</h3><p>Храбрый, облупленный, без одной пуговицы. Мушкет и «Залп» из 7 дробин.</p>
+<dl><dt>Силуэт</dt><dd>Высокий кивер, большая голова, мушкет вдоль тела</dd><dt>Цвета</dt><dd class="sw"><i style="background:#c8332f" title="#c8332f"></i><i style="background:#1c2440" title="#1c2440"></i><i style="background:#e8b83a" title="#e8b83a"></i><i style="background:#f0c9a0" title="#f0c9a0"></i><span>#c8332f #1c2440 #e8b83a #f0c9a0</span></dd><dt>Файл</dt><dd><code class="ok">toy_soldier@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> первая картинка</dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Лекарь. Слабый выстрел по прямой, зато лечит всех рядом.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Широкая юбка колоколом, круглая голова, две косы"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M18 16C10 24 12 32 9 38" fill="none" stroke="#9a86b8" stroke-width="6" stroke-linecap="round"/><path d="M46 16c8 8 6 16 9 22" fill="none" stroke="#9a86b8" stroke-width="6" stroke-linecap="round"/><path d="M32 28l20 30H12z" fill="#d0a040"/><circle cx="32" cy="20" r="13" fill="#f0d8b0"/><path d="M19 18c0-16 26-16 26 0-8-5-18-5-26 0z" fill="#9a86b8"/><g stroke="none"><circle cx="27" cy="22" r="2" fill="#0d0b14"/><circle cx="37" cy="22" r="2" fill="#0d0b14"/></g><path d="M22 46h20" fill="none" stroke="#e8d8b0" stroke-width="3" stroke-linecap="round"/></g></svg>
+<div><h3>Тряпичная кукла</h3><p>Штопает друзей: способность «Штопка». Волосы сиреневые, платье горчичное, чтобы не походить на известных тряпичных кукол.</p>
+<dl><dt>Силуэт</dt><dd>Широкая юбка колоколом, круглая голова, две косы</dd><dt>Цвета</dt><dd class="sw"><i style="background:#d0a040" title="#d0a040"></i><i style="background:#9a86b8" title="#9a86b8"></i><i style="background:#f0d8b0" title="#f0d8b0"></i><i style="background:#e8d8b0" title="#e8d8b0"></i><span>#d0a040 #9a86b8 #f0d8b0 #e8d8b0</span></dd><dt>Файл</dt><dd><code class="prop">rag_doll@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Рукопашный боец, который разгоняется: на время бьёт чаще и бегает быстрее.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Квадратная голова на квадратном теле, ключ за плечом"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><rect x="48" y="24" width="10" height="6" rx="0" fill="#e8b83a"/><circle cx="56" cy="20" r="5" fill="#e8b83a"/><circle cx="56" cy="34" r="5" fill="#e8b83a"/><rect x="20" y="6" width="24" height="18" rx="2" fill="#8ad8cc"/><rect x="16" y="26" width="32" height="24" rx="2" fill="#58b0a8"/><rect x="19" y="50" width="9" height="9" rx="0" fill="#5a7a8a"/><rect x="36" y="50" width="9" height="9" rx="0" fill="#5a7a8a"/><g stroke="none"><circle cx="27" cy="14" r="3" fill="#ffe36b"/><circle cx="37" cy="14" r="3" fill="#ffe36b"/></g><rect x="25" y="32" width="14" height="9" rx="0" fill="#5a7a8a"/></g></svg>
+<div><h3>Заводной робот</h3><p>Сам себе подкручивает ключ: способность «Подзавод». Бьёт гаечным ключом.</p>
+<dl><dt>Силуэт</dt><dd>Квадратная голова на квадратном теле, ключ за плечом</dd><dt>Цвета</dt><dd class="sw"><i style="background:#58b0a8" title="#58b0a8"></i><i style="background:#8ad8cc" title="#8ad8cc"></i><i style="background:#5a7a8a" title="#5a7a8a"></i><i style="background:#ffe36b" title="#ffe36b"></i><span>#58b0a8 #8ad8cc #5a7a8a #ffe36b</span></dd><dt>Файл</dt><dd><code class="prop">windup_robot@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Самый крепкий боец. Стоит впереди, щитом оглушает врага.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Два шара, снизу тяжёлый. Ног нет"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><circle cx="32" cy="42" r="19" fill="#d8605a"/><circle cx="32" cy="17" r="12" fill="#d8605a"/><ellipse cx="32" cy="19" rx="8" ry="8" fill="#f7e3c4"/><g stroke="none"><circle cx="29" cy="18" r="2" fill="#0d0b14"/><circle cx="35" cy="18" r="2" fill="#0d0b14"/></g><circle cx="32" cy="38" r="2.5" fill="#f7e3c4"/><circle cx="32" cy="47" r="2.5" fill="#f7e3c4"/></g></svg>
+<div><h3>Неваляшка</h3><p>Её нельзя опрокинуть. Способность «Качнуться»: удар телом, враг оглушён.</p>
+<dl><dt>Силуэт</dt><dd>Два шара, снизу тяжёлый. Ног нет</dd><dt>Цвета</dt><dd class="sw"><i style="background:#cc3328" title="#cc3328"></i><i style="background:#f7e3c4" title="#f7e3c4"></i><i style="background:#8c2420" title="#8c2420"></i><span>#cc3328 #f7e3c4 #8c2420</span></dd><dt>Файл</dt><dd><code class="prop">roly_poly@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Боец поддержки. Усиливает удары соседей и немного лечит.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Конус платья, два крыла, кольцо над головой"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M30 32C14 14 6 24 8 40c8 2 16 0 22-4z" fill="#e8e4f0"/><path d="M34 32c16-18 24-8 22 8-8 2-16 0-22-4z" fill="#e8e4f0"/><path d="M32 24l15 35H17z" fill="#f3ead2"/><circle cx="32" cy="20" r="8" fill="#f0c9a0"/><ellipse cx="32" cy="8" rx="9" ry="3" fill="none" stroke="#e8b83a" stroke-width="3"/><g stroke="none"><circle cx="29" cy="20" r="1.6" fill="#0d0b14"/><circle cx="35" cy="20" r="1.6" fill="#0d0b14"/></g><path d="M22 50h20" fill="none" stroke="#e8b83a" stroke-width="3" stroke-linecap="round"/></g></svg>
+<div><h3>Ангел с ёлки</h3><p>Его забыли убрать в коробку. Способность «Тепло»: светлый круг, в котором все сильнее.</p>
+<dl><dt>Силуэт</dt><dd>Конус платья, два крыла, кольцо над головой</dd><dt>Цвета</dt><dd class="sw"><i style="background:#f3ead2" title="#f3ead2"></i><i style="background:#e8e4f0" title="#e8e4f0"></i><i style="background:#e8b83a" title="#e8b83a"></i><i style="background:#f0c9a0" title="#f0c9a0"></i><span>#f3ead2 #e8e4f0 #e8b83a #f0c9a0</span></dd><dt>Файл</dt><dd><code class="prop">tree_angel@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Скрытный боец ближней дистанции. Становится невидимым и заходит за спину.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Плоский тёмный профиль на палочке, светлая кромка"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M32 40v20" fill="none" stroke="#c99257" stroke-width="4" stroke-linecap="round"/><g stroke="#e8d8b0" stroke-width="2.5"><path d="M24 8l14 2 4 8-3 5 9 8-6 3-3 14H22l2-14-6-2 7-10z" fill="#2a2438"/></g><circle cx="34" cy="16" r="1.8" fill="#ffd23f"/></g></svg>
+<div><h3>Тень на палочке</h3><p>Кукла театра теней. Поворачивается ребром, и её не видно.</p>
+<dl><dt>Силуэт</dt><dd>Плоский тёмный профиль на палочке, светлая кромка</dd><dt>Цвета</dt><dd class="sw"><i style="background:#2a2438" title="#2a2438"></i><i style="background:#e8d8b0" title="#e8d8b0"></i><i style="background:#c99257" title="#c99257"></i><i style="background:#ffd23f" title="#ffd23f"></i><span>#2a2438 #e8d8b0 #c99257 #ffd23f</span></dd><dt>Файл</dt><dd><code class="prop">shadow_puppet@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Отравитель. Бросает склянку, и враги в пятне теряют здоровье со временем.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Овальная голова без лица, шарниры, большая кисть"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><ellipse cx="30" cy="13" rx="8" ry="10" fill="#d8b27a"/><ellipse cx="30" cy="34" rx="10" ry="12" fill="#d8b27a"/><path d="M22 48l-4 11M38 48l4 11" fill="none" stroke="#d8b27a" stroke-width="6" stroke-linecap="round"/><path d="M50 14v34" fill="none" stroke="#7a4f2a" stroke-width="4" stroke-linecap="round"/><path d="M45 4h10v13H45z" fill="#7fbf3f"/><rect x="8" y="36" width="12" height="12" rx="0" fill="#8a8fa0"/><rect x="8" y="36" width="12" height="4" rx="0" fill="#7fbf3f"/><circle cx="20" cy="28" r="3" fill="#7a4f2a"/><circle cx="40" cy="28" r="3" fill="#7a4f2a"/></g></svg>
+<div><h3>Деревянный маляр</h3><p>Шарнирный человечек с едкой краской: способность «Банка краски».</p>
+<dl><dt>Силуэт</dt><dd>Овальная голова без лица, шарниры, большая кисть</dd><dt>Цвета</dt><dd class="sw"><i style="background:#d8b27a" title="#d8b27a"></i><i style="background:#7a4f2a" title="#7a4f2a"></i><i style="background:#7fbf3f" title="#7fbf3f"></i><i style="background:#8a8fa0" title="#8a8fa0"></i><span>#d8b27a #7a4f2a #7fbf3f #8a8fa0</span></dd><dt>Файл</dt><dd><code class="prop">wooden_painter@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Хрупкий маг с самой большой дальностью. Способность – взрыв из точки прицела.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Высокий конус с кистью наверху, искра в руке"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M32 6l16 52H16z" fill="#2e3a78"/><circle cx="32" cy="6" r="4" fill="#e8b83a"/><ellipse cx="32" cy="32" rx="7" ry="6" fill="#f3ead2"/><g stroke="none"><circle cx="29" cy="32" r="1.6" fill="#0d0b14"/><circle cx="35" cy="32" r="1.6" fill="#0d0b14"/></g><path d="M22 48h20" fill="none" stroke="#e8b83a" stroke-width="3" stroke-linecap="round"/><path d="M46 40l8-14" fill="none" stroke="#8a8fa0" stroke-width="2" stroke-linecap="round"/><polygon points="55.0,14.0 57.1,19.9 63.0,22.0 57.1,24.1 55.0,30.0 52.9,24.1 47.0,22.0 52.9,19.9" fill="#ffd23f"/><polygon points="26.0,51.0 26.9,53.1 29.0,54.0 26.9,54.9 26.0,57.0 25.1,54.9 23.0,54.0 25.1,53.1" fill="#e8b83a"/><polygon points="38.0,50.0 38.9,52.1 41.0,53.0 38.9,53.9 38.0,56.0 37.1,53.9 35.0,53.0 37.1,52.1" fill="#e8b83a"/></g></svg>
+<div><h3>Хлопушечник</h3><p>Склеен из праздничной хлопушки и карты звёзд. Способность «Хлопок»: кольцо искр вокруг прицела.</p>
+<dl><dt>Силуэт</dt><dd>Высокий конус с кистью наверху, искра в руке</dd><dt>Цвета</dt><dd class="sw"><i style="background:#2e3a78" title="#2e3a78"></i><i style="background:#e8b83a" title="#e8b83a"></i><i style="background:#f3ead2" title="#f3ead2"></i><i style="background:#ffd23f" title="#ffd23f"></i><span>#2e3a78 #e8b83a #f3ead2 #ffd23f</span></dd><dt>Файл</dt><dd><code class="prop">cracker_mage@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Маг, который вытягивает здоровье из врагов в круге и забирает себе.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Круглый бок, пятачок, прорезь сверху"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><rect x="18" y="46" width="8" height="12" rx="2" fill="#c97f96"/><rect x="38" y="46" width="8" height="12" rx="2" fill="#c97f96"/><path d="M15 16l10 4-8 9zM49 16l-10 4 8 9z" fill="#c97f96"/><ellipse cx="32" cy="34" rx="22" ry="18" fill="#e3a0b4"/><rect x="25" y="18" width="14" height="4" rx="2" fill="#0d0b14"/><ellipse cx="32" cy="38" rx="8" ry="6" fill="#c97f96"/><g stroke="none"><circle cx="29" cy="38" r="1.5" fill="#0d0b14"/><circle cx="35" cy="38" r="1.5" fill="#0d0b14"/></g><g stroke="none"><circle cx="22" cy="30" r="2" fill="#0d0b14"/><circle cx="42" cy="30" r="2" fill="#0d0b14"/></g><path d="M46 40l4-5-1-5" fill="none" stroke="#7d4557" stroke-width="2" stroke-linecap="round"/></g></svg>
+<div><h3>Копилка</h3><p>Пустая, с трещиной. Способность «Взнос»: здоровье врагов летит в прорезь.</p>
+<dl><dt>Силуэт</dt><dd>Круглый бок, пятачок, прорезь сверху</dd><dt>Цвета</dt><dd class="sw"><i style="background:#e3a0b4" title="#e3a0b4"></i><i style="background:#c97f96" title="#c97f96"></i><i style="background:#7d4557" title="#7d4557"></i><span>#e3a0b4 #c97f96 #7d4557</span></dd><dt>Файл</dt><dd><code class="prop">piggy_bank@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Охотник. Ставит ловушки, они замедляют тех, кто наступил.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Огромные уши, внизу широкий рукав"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M18 34h28l5 25H13z" fill="#4f7a5a"/><path d="M14 6l12 10h12L50 6l-2 22-16 14-16-14z" fill="#d8752f"/><path d="M20 28l12 14 12-14-12 4z" fill="#f3ead2"/><g stroke="none"><circle cx="26" cy="24" r="2" fill="#0d0b14"/><circle cx="38" cy="24" r="2" fill="#0d0b14"/></g><circle cx="32" cy="39" r="2.5" fill="#0d0b14"/><path d="M15 52h34" fill="none" stroke="#e8d8b0" stroke-width="3" stroke-linecap="round"/></g></svg>
+<div><h3>Лиса-варежка</h3><p>Кукла на руку, а руки давно нет. Ловушки – бельевые прищепки.</p>
+<dl><dt>Силуэт</dt><dd>Огромные уши, внизу широкий рукав</dd><dt>Цвета</dt><dd class="sw"><i style="background:#d8752f" title="#d8752f"></i><i style="background:#f3ead2" title="#f3ead2"></i><i style="background:#4f7a5a" title="#4f7a5a"></i><i style="background:#e8d8b0" title="#e8d8b0"></i><span>#d8752f #f3ead2 #4f7a5a #e8d8b0</span></dd><dt>Файл</dt><dd><code class="prop">fox_mitten@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Маг контроля. Замораживает группу врагов: они не ходят, но и ранить их нельзя.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Стеклянный шар на ножках-подставке"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M16 46h32l5 13H11z" fill="#7a4f2a"/><circle cx="32" cy="27" r="21" fill="#bfe0ee"/><path d="M14 36c10-6 26-6 36 0-3 8-10 12-18 12s-15-4-18-12z" fill="#ffffff"/><path d="M32 16l7 14H25z" fill="#4f7a5a"/><g stroke="none"><circle cx="27" cy="38" r="2" fill="#0d0b14"/><circle cx="37" cy="38" r="2" fill="#0d0b14"/></g><g stroke="none"><circle cx="20" cy="22" r="2" fill="#fff"/><circle cx="44" cy="20" r="2" fill="#fff"/><circle cx="40" cy="30" r="1.6" fill="#fff"/></g></g></svg>
+<div><h3>Снежный шар</h3><p>Внутри всё ещё идёт снег. Способность «Встряхнуть».</p>
+<dl><dt>Силуэт</dt><dd>Стеклянный шар на ножках-подставке</dd><dt>Цвета</dt><dd class="sw"><i style="background:#bfe0ee" title="#bfe0ee"></i><i style="background:#ffffff" title="#ffffff"></i><i style="background:#7a4f2a" title="#7a4f2a"></i><i style="background:#4f7a5a" title="#4f7a5a"></i><span>#bfe0ee #ffffff #7a4f2a #4f7a5a</span></dd><dt>Файл</dt><dd><code class="prop">snow_globe@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Обманщик. Оставляет ложную цель, а сам оказывается в другом месте.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Плавная груша без рук, платок"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M32 5c12 0 15 9 13 17 9 8 10 26 4 36H15c-6-10-5-28 4-36-2-8 1-17 13-17z" fill="#7d3f8a"/><circle cx="32" cy="19" r="8.5" fill="#f7dcb8"/><g stroke="none"><circle cx="29" cy="19" r="1.6" fill="#0d0b14"/><circle cx="35" cy="19" r="1.6" fill="#0d0b14"/></g><path d="M14 38h36" fill="none" stroke="#0d0b14" stroke-width="2" stroke-linecap="round"/><polygon points="32.0,42.0 33.8,46.6 38.7,46.8 34.9,49.9 36.1,54.7 32.0,52.0 27.9,54.7 29.1,49.9 25.3,46.8 30.2,46.6" fill="#e8b83a"/></g></svg>
+<div><h3>Матрёшка</h3><p>Скидывает верхнюю скорлупу, враги бьют по ней. Способность «Ещё одна».</p>
+<dl><dt>Силуэт</dt><dd>Плавная груша без рук, платок</dd><dt>Цвета</dt><dd class="sw"><i style="background:#7d3f8a" title="#7d3f8a"></i><i style="background:#f7dcb8" title="#f7dcb8"></i><i style="background:#e8b83a" title="#e8b83a"></i><i style="background:#4f2a5c" title="#4f2a5c"></i><span>#7d3f8a #f7dcb8 #e8b83a #4f2a5c</span></dd><dt>Файл</dt><dd><code class="prop">nesting_doll@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Маг молний. Разряд перескакивает с врага на врага.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Капля остриём вверх, резьба внизу, провод-хвост"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M32 3c14 12 17 20 17 27 0 9-8 14-17 14s-17-5-17-14c0-7 3-15 17-27z" fill="#ffcf5a"/><rect x="23" y="44" width="18" height="11" rx="2" fill="#4f7a5a"/><path d="M23 49h18" fill="none" stroke="#0d0b14" stroke-width="2" stroke-linecap="round"/><g stroke="none"><circle cx="27" cy="29" r="2" fill="#0d0b14"/><circle cx="37" cy="29" r="2" fill="#0d0b14"/></g><path d="M41 53c10 2 6 8 15 6" fill="none" stroke="#4f7a5a" stroke-width="3" stroke-linecap="round"/></g></svg>
+<div><h3>Лампочка</h3><p>Отстала от гирлянды и ещё мигает. Способность «Замыкание».</p>
+<dl><dt>Силуэт</dt><dd>Капля остриём вверх, резьба внизу, провод-хвост</dd><dt>Цвета</dt><dd class="sw"><i style="background:#ffcf5a" title="#ffcf5a"></i><i style="background:#fff0b0" title="#fff0b0"></i><i style="background:#4f7a5a" title="#4f7a5a"></i><i style="background:#a8741f" title="#a8741f"></i><span>#ffcf5a #fff0b0 #4f7a5a #a8741f</span></dd><dt>Файл</dt><dd><code class="prop">string_bulb@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Быстрый боец. Пока держит способность, ускоряется, отпустил – бросает снаряд.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Сплюснутый ромб на острие, ручка сверху"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><rect x="29" y="3" width="6" height="16" rx="2" fill="#c99257"/><path d="M6 30C10 18 54 18 58 30L34 60h-4z" fill="#3f8f9a"/><path d="M6 30c12 7 40 7 52 0l-6 8c-12 5-28 5-40 0z" fill="#e8d8b0"/><g stroke="none"><circle cx="26" cy="27" r="2" fill="#0d0b14"/><circle cx="38" cy="27" r="2" fill="#0d0b14"/></g></g></svg>
+<div><h3>Волчок</h3><p>Крутится всё быстрее, пока держишь пробел, потом срывается.</p>
+<dl><dt>Силуэт</dt><dd>Сплюснутый ромб на острие, ручка сверху</dd><dt>Цвета</dt><dd class="sw"><i style="background:#3f8f9a" title="#3f8f9a"></i><i style="background:#e8d8b0" title="#e8d8b0"></i><i style="background:#c99257" title="#c99257"></i><span>#3f8f9a #e8d8b0 #c99257</span></dd><dt>Файл</dt><dd><code class="prop">spinning_top@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Мечник. Широкий взмах, после него враг получает больше урона.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Огромная челюсть, усы, белая борода, высокая шапка"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><rect x="20" y="4" width="24" height="9" rx="2" fill="#3f6b4a"/><rect x="20" y="13" width="24" height="24" rx="2" fill="#f0c9a0"/><rect x="24" y="25" width="16" height="9" rx="0" fill="#ffffff"/><path d="M28 25v9M32 25v9M36 25v9" fill="none" stroke="#0d0b14" stroke-width="2" stroke-linecap="round"/><path d="M22 36h20l-10 10z" fill="#ffffff"/><rect x="17" y="38" width="30" height="14" rx="2" fill="#3f6b4a"/><rect x="21" y="52" width="9" height="8" rx="0" fill="#2a2438"/><rect x="34" y="52" width="9" height="8" rx="0" fill="#2a2438"/><g stroke="none"><circle cx="27" cy="18" r="2" fill="#0d0b14"/><circle cx="37" cy="18" r="2" fill="#0d0b14"/></g><path d="M24 23c4 2 12 2 16 0" fill="none" stroke="#7a4f2a" stroke-width="3" stroke-linecap="round"/></g></svg>
+<div><h3>Щелкунчик</h3><p>Способность «Раскусить»: трескается броня врага. Мундир зелёный, чтобы не путать с Солдатиком.</p>
+<dl><dt>Силуэт</dt><dd>Огромная челюсть, усы, белая борода, высокая шапка</dd><dt>Цвета</dt><dd class="sw"><i style="background:#3f6b4a" title="#3f6b4a"></i><i style="background:#ffffff" title="#ffffff"></i><i style="background:#f0c9a0" title="#f0c9a0"></i><i style="background:#e8b83a" title="#e8b83a"></i><span>#3f6b4a #ffffff #f0c9a0 #e8b83a</span></dd><dt>Файл</dt><dd><code class="prop">nutcracker@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Музыкант. Мелодия делает соседей сильнее и дальнобойнее.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Одна нога, пачка диском, руки кольцом"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><circle cx="32" cy="14" r="11" fill="none" stroke="#f0c9a0" stroke-width="4"/><circle cx="32" cy="17" r="6" fill="#f0c9a0"/><circle cx="32" cy="9" r="3.5" fill="#5a3b28"/><rect x="28" y="23" width="8" height="10" rx="0" fill="#e6b8c8"/><ellipse cx="32" cy="36" rx="22" ry="6" fill="#f4dbe4"/><path d="M32 41v14" fill="none" stroke="#f0c9a0" stroke-width="4" stroke-linecap="round"/><rect x="20" y="54" width="24" height="6" rx="2" fill="#7a4f2a"/></g></svg>
+<div><h3>Балерина из шкатулки</h3><p>Шкатулка заедает на одной ноте. Способность «Мелодия».</p>
+<dl><dt>Силуэт</dt><dd>Одна нога, пачка диском, руки кольцом</dd><dt>Цвета</dt><dd class="sw"><i style="background:#e6b8c8" title="#e6b8c8"></i><i style="background:#f4dbe4" title="#f4dbe4"></i><i style="background:#f0c9a0" title="#f0c9a0"></i><i style="background:#7a4f2a" title="#7a4f2a"></i><span>#e6b8c8 #f4dbe4 #f0c9a0 #7a4f2a</span></dd><dt>Файл</dt><dd><code class="prop">music_box_dancer@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Призыватель. Дерутся его помощники, сам держится сзади.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Утка на двух колёсах, за ней утёнок"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M12 22c0-14 20-14 20 0v4c10-2 18-2 24-6-1 16-8 26-24 26-14 0-20-8-20-16z" fill="#e8c24a"/><path d="M12 20l-9 4 9 4z" fill="#d8752f"/><circle cx="20" cy="18" r="2" fill="#0d0b14"/><path d="M30 32c6 4 12 3 16-1" fill="none" stroke="#a8741f" stroke-width="3" stroke-linecap="round"/><circle cx="22" cy="52" r="7" fill="#a83a3f"/><circle cx="42" cy="52" r="7" fill="#a83a3f"/><circle cx="22" cy="52" r="2" fill="#e8d8b0"/><circle cx="42" cy="52" r="2" fill="#e8d8b0"/></g></svg>
+<div><h3>Утка на верёвочке</h3><p>Зовёт деревянных утят на колёсиках. Способность «За мной».</p>
+<dl><dt>Силуэт</dt><dd>Утка на двух колёсах, за ней утёнок</dd><dt>Цвета</dt><dd class="sw"><i style="background:#e8c24a" title="#e8c24a"></i><i style="background:#d8752f" title="#d8752f"></i><i style="background:#a83a3f" title="#a83a3f"></i><i style="background:#e8d8b0" title="#e8d8b0"></i><span>#e8c24a #d8752f #a83a3f #e8d8b0</span></dd><dt>Файл</dt><dd><code class="prop">pull_duck@8x.png</code> <code class="prop">pull_duckling@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Мечник рывка. Быстро проносится сквозь врагов.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Низкий кузов, большие колёса, голова гонщика"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><circle cx="32" cy="17" r="10" fill="#f0c9a0"/><path d="M22 16c0-14 20-14 20 0z" fill="#e8d8b0"/><path d="M4 44c2-12 14-16 28-16s26 4 28 16v6H4z" fill="#4a78b8"/><circle cx="17" cy="50" r="9" fill="#2a2438"/><circle cx="47" cy="50" r="9" fill="#2a2438"/><circle cx="17" cy="50" r="3.5" fill="#e8b83a"/><circle cx="47" cy="50" r="3.5" fill="#e8b83a"/><rect x="27" y="33" width="10" height="9" rx="5" fill="#e8d8b0"/><g stroke="none"><circle cx="28" cy="19" r="1.7" fill="#0d0b14"/><circle cx="36" cy="19" r="1.7" fill="#0d0b14"/></g></g></svg>
+<div><h3>Инерционная машинка</h3><p>Откатывается назад и срывается вперёд. Способность «Разгон».</p>
+<dl><dt>Силуэт</dt><dd>Низкий кузов, большие колёса, голова гонщика</dd><dt>Цвета</dt><dd class="sw"><i style="background:#4a78b8" title="#4a78b8"></i><i style="background:#e8d8b0" title="#e8d8b0"></i><i style="background:#2a2438" title="#2a2438"></i><i style="background:#e8b83a" title="#e8b83a"></i><span>#4a78b8 #e8d8b0 #2a2438 #e8b83a</span></dd><dt>Файл</dt><dd><code class="prop">pullback_racer@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+</section>
+<section id="enemies"><h2>Враги</h2>
+<p class="lead">Обитатели стартовых локаций. На этапе 1 из них нужен один Комок ваты.</p>
+<div class="cols" aria-hidden="true"><span>Роль</span><span>Наша игрушка</span></div>
+<article data-stage="2">
+<div class="role"><p>Мелочь на старте. Идёт толпой, гибнет с пары попаданий.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Лохматый шарик с двумя глазами"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><polygon points="32.0,11.0 36.8,19.7 45.5,15.0 44.8,24.9 54.7,25.6 48.8,33.6 56.7,39.6 47.5,43.1 50.9,52.4 41.2,50.3 39.0,60.0 32.0,53.0 25.0,60.0 22.8,50.3 13.1,52.4 16.5,43.1 7.3,39.6 15.2,33.6 9.3,25.6 19.2,24.9 18.5,15.0 27.2,19.7" fill="#8a8494"/><g stroke="none"><circle cx="25" cy="34" r="4" fill="#ffe9b0"/><circle cx="39" cy="34" r="4" fill="#ffe9b0"/></g><g stroke="none"><circle cx="25" cy="34" r="1.8" fill="#0d0b14"/><circle cx="39" cy="34" r="1.8" fill="#0d0b14"/></g><path d="M14 24c6-10 14-6 12 2" fill="none" stroke="#a83a3f" stroke-width="2" stroke-linecap="round"/></g></svg>
+<div><h3>Пыльный комок</h3><p>Скатался под шкафом из пыли, ниток и волос.</p>
+<dl><dt>Силуэт</dt><dd>Лохматый шарик с двумя глазами</dd><dt>Цвета</dt><dd class="sw"><i style="background:#8a8494" title="#8a8494"></i><i style="background:#5d586a" title="#5d586a"></i><i style="background:#ffe9b0" title="#ffe9b0"></i><i style="background:#a83a3f" title="#a83a3f"></i><span>#8a8494 #5d586a #ffe9b0 #a83a3f</span></dd><dt>Файл</dt><dd><code class="prop">dust_ball@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Отряд с вожаком. Держит строй, без вожака разбегается.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Шар на конусе, вожак выше и с ободком"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M12 28l8 28H4z" fill="#4a8a68"/><circle cx="12" cy="26" r="6" fill="#4a8a68"/><path d="M52 28l8 28H44z" fill="#4a8a68"/><circle cx="52" cy="26" r="6" fill="#4a8a68"/><path d="M32 20l13 39H19z" fill="#d0a040"/><circle cx="32" cy="16" r="10" fill="#d0a040"/><path d="M22 24h20" fill="none" stroke="#e8d8b0" stroke-width="3" stroke-linecap="round"/><g stroke="none"><circle cx="29" cy="15" r="1.7" fill="#0d0b14"/><circle cx="35" cy="15" r="1.7" fill="#0d0b14"/></g></g></svg>
+<div><h3>Отряд фишек</h3><p>Фишки потерянной настольной игры ходят по старым правилам.</p>
+<dl><dt>Силуэт</dt><dd>Шар на конусе, вожак выше и с ободком</dd><dt>Цвета</dt><dd class="sw"><i style="background:#4a8a68" title="#4a8a68"></i><i style="background:#d0a040" title="#d0a040"></i><i style="background:#e8d8b0" title="#e8d8b0"></i><span>#4a8a68 #d0a040 #e8d8b0</span></dd><dt>Файл</dt><dd><code class="prop">pawn@8x.png</code> <code class="prop">pawn_leader@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="1">
+<div class="role"><p>Неподвижная турель. Стоит на месте и стреляет сама, часто её ставит босс.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Рваное облачко, торчит нитка"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><circle cx="20" cy="38" r="13" fill="#f4efe2"/><circle cx="44" cy="38" r="13" fill="#f4efe2"/><circle cx="32" cy="28" r="15" fill="#f4efe2"/><g stroke="none"><ellipse cx="32" cy="40" rx="20" ry="10" fill="#f4efe2"/></g><g stroke="none"><circle cx="26" cy="33" r="2.5" fill="#0d0b14"/><circle cx="38" cy="33" r="2.5" fill="#0d0b14"/></g><path d="M44 22c8-4 6-12 12-12" fill="none" stroke="#e05a4a" stroke-width="3" stroke-linecap="round"/><path d="M26 42h12" fill="none" stroke="#8a8494" stroke-width="3" stroke-linecap="round"/></g></svg>
+<div><h3>Комок ваты</h3><p>Выпадает из Плюшевого короля и огрызается.</p>
+<dl><dt>Силуэт</dt><dd>Рваное облачко, торчит нитка</dd><dt>Цвета</dt><dd class="sw"><i style="background:#f4efe2" title="#f4efe2"></i><i style="background:#cfc6b4" title="#cfc6b4"></i><i style="background:#e05a4a" title="#e05a4a"></i><span>#f4efe2 #cfc6b4 #e05a4a</span></dd><dt>Файл</dt><dd><code class="ok">cotton_lump@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> задача 15</dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Живая бомба. Подбегает и взрывается кольцом пуль.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Капля узлом вниз, хвост-нитка"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M32 4c14 0 20 11 20 21S42 46 34 48l3 5H27l3-5C22 46 12 35 12 25S18 4 32 4z" fill="#e07a4a"/><g stroke="none"><circle cx="26" cy="24" r="2.6" fill="#0d0b14"/><circle cx="38" cy="24" r="2.6" fill="#0d0b14"/></g><path d="M25 34c4-4 10-4 14 0" fill="none" stroke="#0d0b14" stroke-width="2" stroke-linecap="round"/><path d="M32 53c-6 4 6 5 0 9" fill="none" stroke="#e8d8b0" stroke-width="2" stroke-linecap="round"/></g></svg>
+<div><h3>Надутый шарик</h3><p>Раздувается всё сильнее, перед хлопком краснеет.</p>
+<dl><dt>Силуэт</dt><dd>Капля узлом вниз, хвост-нитка</dd><dt>Цвета</dt><dd class="sw"><i style="background:#e07a4a" title="#e07a4a"></i><i style="background:#ffb27a" title="#ffb27a"></i><i style="background:#8f3a24" title="#8f3a24"></i><span>#e07a4a #ffb27a #8f3a24</span></dd><dt>Файл</dt><dd><code class="prop">balloon@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Дальний стрелок. Держит дистанцию и отходит, если приблизиться.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Длинный столбик, острый верх, обломанный низ"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M32 3l10 16v36l-5-4-5 6-5-6-5 4V19z" fill="#5a8f5a"/><path d="M32 3l10 16H22z" fill="#e8c9a0"/><path d="M32 3l4 6h-8z" fill="#2a2438"/><g stroke="none"><circle cx="28" cy="28" r="2" fill="#0d0b14"/><circle cx="36" cy="28" r="2" fill="#0d0b14"/></g><path d="M28 36h8" fill="none" stroke="#0d0b14" stroke-width="2" stroke-linecap="round"/></g></svg>
+<div><h3>Сломанный карандаш</h3><p>Стреляет кусочками грифеля, потом точится.</p>
+<dl><dt>Силуэт</dt><dd>Длинный столбик, острый верх, обломанный низ</dd><dt>Цвета</dt><dd class="sw"><i style="background:#5a8f5a" title="#5a8f5a"></i><i style="background:#e8c9a0" title="#e8c9a0"></i><i style="background:#2a2438" title="#2a2438"></i><span>#5a8f5a #e8c9a0 #2a2438</span></dd><dt>Файл</dt><dd><code class="prop">pencil@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Медленный толстяк. Много здоровья, по очереди меняет атаки.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Квадрат с крупным значком"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><rect x="8" y="12" width="48" height="46" rx="3" fill="#b0803a"/><rect x="14" y="18" width="36" height="34" rx="2" fill="#f3e3c0"/><polygon points="32.0,21.0 34.9,29.0 43.4,29.3 36.8,34.5 39.1,42.7 32.0,38.0 24.9,42.7 27.2,34.5 20.6,29.3 29.1,29.0" fill="#c8332f"/><g stroke="none"><circle cx="26" cy="45" r="2" fill="#0d0b14"/><circle cx="38" cy="45" r="2" fill="#0d0b14"/></g></g></svg>
+<div><h3>Кубик</h3><p>Переваливается с грани на грань. Верхняя картинка подсказывает атаку.</p>
+<dl><dt>Силуэт</dt><dd>Квадрат с крупным значком</dd><dt>Цвета</dt><dd class="sw"><i style="background:#b0803a" title="#b0803a"></i><i style="background:#f3e3c0" title="#f3e3c0"></i><i style="background:#c8332f" title="#c8332f"></i><i style="background:#4a8ad8" title="#4a8ad8"></i><span>#b0803a #f3e3c0 #c8332f #4a8ad8</span></dd><dt>Файл</dt><dd><code class="prop">toy_block@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Помощник врагов. Лечит их, сам почти не опасен. Цель номер один.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Две полки и намотка между ними"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><rect x="12" y="8" width="40" height="9" rx="3" fill="#c99257"/><rect x="12" y="48" width="40" height="9" rx="3" fill="#c99257"/><rect x="18" y="17" width="28" height="31" rx="0" fill="#b8485a"/><path d="M18 24h28M18 41h28" fill="none" stroke="#7d2c3c" stroke-width="2" stroke-linecap="round"/><g stroke="none"><circle cx="27" cy="32" r="2.4" fill="#fff3d6"/><circle cx="37" cy="32" r="2.4" fill="#fff3d6"/></g><path d="M46 38c12 0 8 12 14 16" fill="none" stroke="#b8485a" stroke-width="3" stroke-linecap="round"/></g></svg>
+<div><h3>Катушка</h3><p>Пришивает оторванное обратно, от неё тянется нитка к раненому.</p>
+<dl><dt>Силуэт</dt><dd>Две полки и намотка между ними</dd><dt>Цвета</dt><dd class="sw"><i style="background:#c99257" title="#c99257"></i><i style="background:#b8485a" title="#b8485a"></i><i style="background:#7d2c3c" title="#7d2c3c"></i><span>#c99257 #b8485a #7d2c3c</span></dd><dt>Файл</dt><dd><code class="prop">spool@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Летун. Быстро проносится через экран и разворачивается.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Острый треугольник с перегибом"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M4 30L60 8 40 56 30 38z" fill="#f3ead2"/><path d="M60 8L30 38v16l8-9z" fill="#cdbf9c"/><path d="M24 27l18-7M28 32l12-6" fill="none" stroke="#8a8fa0" stroke-width="2" stroke-linecap="round"/></g></svg>
+<div><h3>Бумажный самолётик</h3><p>Сложен из старого письма.</p>
+<dl><dt>Силуэт</dt><dd>Острый треугольник с перегибом</dd><dt>Цвета</dt><dd class="sw"><i style="background:#f3ead2" title="#f3ead2"></i><i style="background:#cdbf9c" title="#cdbf9c"></i><i style="background:#8a8fa0" title="#8a8fa0"></i><span>#f3ead2 #cdbf9c #8a8fa0</span></dd><dt>Файл</dt><dd><code class="prop">paper_plane@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Пакостник. Почти не ранит, но замедляет, оглушает или мешает стрелять.</p><p class="ask"><b>Уточнить у владельца.</b> Какие эффекты нужны и какие из них любимые?</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Буква «Л» с пружиной посередине"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M26 6l8 24-8 28H14l6-28z" fill="#d8b27a"/><path d="M38 6l-8 24 8 28h12l-6-28z" fill="#c99257"/><rect x="20" y="26" width="24" height="8" rx="4" fill="#8a8fa0"/><g stroke="none"><circle cx="24" cy="18" r="2" fill="#0d0b14"/><circle cx="40" cy="18" r="2" fill="#0d0b14"/></g></g></svg>
+<div><h3>Прищепка</h3><p>Вцепляется в ноги.</p>
+<dl><dt>Силуэт</dt><dd>Буква «Л» с пружиной посередине</dd><dt>Цвета</dt><dd class="sw"><i style="background:#d8b27a" title="#d8b27a"></i><i style="background:#c99257" title="#c99257"></i><i style="background:#8a8fa0" title="#8a8fa0"></i><span>#d8b27a #c99257 #8a8fa0</span></dd><dt>Файл</dt><dd><code class="prop">clothespin@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Редкая цель-сокровище. Не нападает, убегает, роняет хорошее.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Птица с длинным хвостом и монетой в клюве"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M34 40l26 14-6 5-26-10z" fill="#2f4a6a"/><ellipse cx="28" cy="34" rx="17" ry="15" fill="#2a2438"/><ellipse cx="26" cy="39" rx="11" ry="9" fill="#f3ead2"/><circle cx="20" cy="18" r="10" fill="#2a2438"/><path d="M12 17L2 20l10 4z" fill="#8a8fa0"/><circle cx="6" cy="26" r="5" fill="#e8b83a"/><circle cx="20" cy="17" r="2.2" fill="#ffe9b0"/><path d="M24 48v10M32 48v10" fill="none" stroke="#8a8fa0" stroke-width="3" stroke-linecap="round"/><rect x="38" y="18" width="4" height="9" rx="0" fill="#e8b83a"/><circle cx="40" cy="15" r="4" fill="#e8b83a"/></g></svg>
+<div><h3>Заводная сорока</h3><p>Тащит всё блестящее. Ключ в спине крутится, пока бежит.</p>
+<dl><dt>Силуэт</dt><dd>Птица с длинным хвостом и монетой в клюве</dd><dt>Цвета</dt><dd class="sw"><i style="background:#2a2438" title="#2a2438"></i><i style="background:#f3ead2" title="#f3ead2"></i><i style="background:#2f4a6a" title="#2f4a6a"></i><i style="background:#e8b83a" title="#e8b83a"></i><span>#2a2438 #f3ead2 #2f4a6a #e8b83a</span></dd><dt>Файл</dt><dd><code class="prop">windup_magpie@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+</section>
+<section id="bosses"><h2>Боссы по рангам</h2>
+<p class="lead">От первого круга арены до самых трудных боёв.</p>
+<div class="cols" aria-hidden="true"><span>Роль</span><span>Наша игрушка</span></div>
+<article data-stage="1">
+<div class="role"><p><b>Арена, круг I.</b> Первая проверка: простой узор, видимая передышка.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Два круглых уха, ключ сбоку, хвост"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M50 46c10-2 4-14 9-18" fill="none" stroke="#e08a92" stroke-width="4" stroke-linecap="round"/><circle cx="16" cy="17" r="12" fill="#8a8fa0"/><circle cx="48" cy="17" r="12" fill="#8a8fa0"/><circle cx="16" cy="17" r="6" fill="#e08a92"/><circle cx="48" cy="17" r="6" fill="#e08a92"/><ellipse cx="32" cy="38" rx="22" ry="20" fill="#8a8fa0"/><ellipse cx="32" cy="46" rx="12" ry="9" fill="#b4b9c8"/><g stroke="none"><circle cx="25" cy="31" r="3" fill="#0d0b14"/><circle cx="39" cy="31" r="3" fill="#0d0b14"/></g><circle cx="32" cy="37" r="3" fill="#e08a92"/><rect x="4" y="38" width="10" height="4" rx="0" fill="#e8b83a"/><circle cx="5" cy="34" r="4" fill="#e8b83a"/><circle cx="5" cy="46" r="4" fill="#e8b83a"/></g></svg>
+<div><h3>Заводная мышь</h3><p>Бегает рывками, кольца пуль. Кончился завод – замирает.</p>
+<dl><dt>Силуэт</dt><dd>Два круглых уха, ключ сбоку, хвост</dd><dt>Цвета</dt><dd class="sw"><i style="background:#8a8fa0" title="#8a8fa0"></i><i style="background:#b4b9c8" title="#b4b9c8"></i><i style="background:#5c6072" title="#5c6072"></i><i style="background:#e08a92" title="#e08a92"></i><span>#8a8fa0 #b4b9c8 #5c6072 #e08a92</span></dd><dt>Файл</dt><dd><code class="ok">windup_mouse@8x.png</code> <code class="ok">windup_mouse.still@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> задача 13</dd></dl></div></div>
+</article>
+<article data-stage="1">
+<div class="role"><p><b>Арена, круг II.</b> Прячется и становится неуязвимым, появляется в новом месте.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Куб, над ним пружина и голова с рожками"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><rect x="14" y="38" width="36" height="22" rx="2" fill="#5a3f8a"/><path d="M24 38c16-2 16-5 0-7 16-2 16-5 2-7" fill="none" stroke="#c8ccd8" stroke-width="3" stroke-linecap="round"/><circle cx="32" cy="15" r="11" fill="#d8503a"/><path d="M23 9L17 1l10 4zM41 9l6-8-10 4z" fill="#e8b83a"/><g stroke="none"><circle cx="28" cy="14" r="2.2" fill="#ffe36b"/><circle cx="36" cy="14" r="2.2" fill="#ffe36b"/></g><path d="M26 19c4 4 8 4 12 0" fill="none" stroke="#0d0b14" stroke-width="2" stroke-linecap="round"/><polygon points="32.0,42.0 34.1,46.9 39.0,49.0 34.1,51.1 32.0,56.0 29.9,51.1 25.0,49.0 29.9,46.9" fill="#e8b83a"/></g></svg>
+<div><h3>Чёртик из табакерки</h3><p>Выскакивает с хохотом, спирали пуль. Две позы: в коробке и снаружи.</p>
+<dl><dt>Силуэт</dt><dd>Куб, над ним пружина и голова с рожками</dd><dt>Цвета</dt><dd class="sw"><i style="background:#5a3f8a" title="#5a3f8a"></i><i style="background:#d8503a" title="#d8503a"></i><i style="background:#e8b83a" title="#e8b83a"></i><i style="background:#c8ccd8" title="#c8ccd8"></i><span>#5a3f8a #d8503a #e8b83a #c8ccd8</span></dd><dt>Файл</dt><dd><code class="ok">jack_box@8x.png</code> <code class="ok">jack_box.box@8x.png</code> <code class="ok">jack_box.out@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> задача 15</dd></dl></div></div>
+</article>
+<article data-stage="1">
+<div class="role"><p><b>Арена, круг III.</b> Долгий бой в три фазы, зовёт помощников.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Широкий мишка, зубчатая корона"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><circle cx="16" cy="18" r="7" fill="#a8733f"/><circle cx="48" cy="18" r="7" fill="#a8733f"/><ellipse cx="32" cy="48" rx="22" ry="14" fill="#a8733f"/><ellipse cx="32" cy="50" rx="11" ry="9" fill="#e2bd86"/><ellipse cx="32" cy="27" rx="19" ry="15" fill="#a8733f"/><ellipse cx="32" cy="33" rx="9" ry="6" fill="#e2bd86"/><path d="M20 13V2l6 5 6-6 6 6 6-5v11z" fill="#e8b83a"/><circle cx="24" cy="25" r="4" fill="#2a1810"/><path d="M36 21l8 8M44 21l-8 8" fill="none" stroke="#0d0b14" stroke-width="2" stroke-linecap="round"/><path d="M32 42v15" fill="none" stroke="#e05a4a" stroke-width="2" stroke-linecap="round"/><circle cx="44" cy="45" r="4" fill="#f4efe2"/></g></svg>
+<div><h3>Плюшевый король</h3><p>Мишка с глазом-пуговицей, шов на животе разошёлся. Роняет комки ваты.</p>
+<dl><dt>Силуэт</dt><dd>Широкий мишка, зубчатая корона</dd><dt>Цвета</dt><dd class="sw"><i style="background:#a8733f" title="#a8733f"></i><i style="background:#c99257" title="#c99257"></i><i style="background:#e2bd86" title="#e2bd86"></i><i style="background:#e8b83a" title="#e8b83a"></i><span>#a8733f #c99257 #e2bd86 #e8b83a</span></dd><dt>Файл</dt><dd><code class="ok">plush_king@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> задача 15</dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p><b>Арена, следующие круги.</b> Тир добычи растёт вместе с кругом.</p><p class="ask"><b>Уточнить у владельца.</b> Сколько кругов на арене, какой тир даёт каждый круг и какими должны быть боссы?</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Домик с крышей, циферблат, гири на цепочках"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M32 2l27 20H5z" fill="#5a3b28"/><rect x="12" y="20" width="40" height="28" rx="0" fill="#8a5a38"/><circle cx="32" cy="33" r="11" fill="#f3ead2"/><path d="M32 33v-8M32 33l6 4" fill="none" stroke="#0d0b14" stroke-width="2" stroke-linecap="round"/><path d="M22 48v8M42 48v5" fill="none" stroke="#e8b83a" stroke-width="2" stroke-linecap="round"/><ellipse cx="22" cy="58" rx="4" ry="5" fill="#e8b83a"/><ellipse cx="42" cy="56" rx="4" ry="5" fill="#e8b83a"/><rect x="28" y="9" width="8" height="8" rx="0" fill="#2a1810"/><g stroke="none"><circle cx="30" cy="13" r="1" fill="#ffd23f"/><circle cx="34" cy="13" r="1" fill="#ffd23f"/></g></g></svg>
+<div><h3>Часы с кукушкой</h3><p>Бьют раз в минуту, и каждый удар опаснее. Стрелки показывают, куда пойдёт луч.</p>
+<dl><dt>Силуэт</dt><dd>Домик с крышей, циферблат, гири на цепочках</dd><dt>Цвета</dt><dd class="sw"><i style="background:#8a5a38" title="#8a5a38"></i><i style="background:#5a3b28" title="#5a3b28"></i><i style="background:#f3ead2" title="#f3ead2"></i><i style="background:#e8b83a" title="#e8b83a"></i><span>#8a5a38 #5a3b28 #f3ead2 #e8b83a</span></dd><dt>Файл</dt><dd><code class="prop">cuckoo_clock@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b> этап уточнить</dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p><b>Хозяин подземелья.</b> Отдельная локация, свита, редкая вещь только с него.</p><p class="ask"><b>Уточнить у владельца.</b> Какие подземелья хочется видеть первыми?</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Крест сверху, под ним нити и две куклы"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M14 16v24M50 16v24M26 14v34M38 14v34" fill="none" stroke="#e8d8b0" stroke-width="1.5" stroke-linecap="round"/><rect x="6" y="10" width="52" height="8" rx="3" fill="#7a4f2a"/><rect x="28" y="3" width="8" height="24" rx="3" fill="#7a4f2a"/><g stroke="none"><circle cx="29.5" cy="13" r="1.6" fill="#ffd23f"/><circle cx="34.5" cy="13" r="1.6" fill="#ffd23f"/></g><circle cx="20" cy="42" r="6" fill="#c99257"/><path d="M20 47l7 13H13z" fill="#a83a3f"/><circle cx="44" cy="42" r="6" fill="#c99257"/><path d="M44 47l7 13H37z" fill="#33507f"/></g></svg>
+<div><h3>Вага</h3><p>Крестовина от марионеток. Никто не держит, а куклы на нитях всё равно пляшут.</p>
+<dl><dt>Силуэт</dt><dd>Крест сверху, под ним нити и две куклы</dd><dt>Цвета</dt><dd class="sw"><i style="background:#7a4f2a" title="#7a4f2a"></i><i style="background:#e8d8b0" title="#e8d8b0"></i><i style="background:#a83a3f" title="#a83a3f"></i><i style="background:#33507f" title="#33507f"></i><span>#7a4f2a #e8d8b0 #a83a3f #33507f</span></dd><dt>Файл</dt><dd><code class="prop">puppet_crossbar@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p><b>Событие мира.</b> Появляется в открытой локации, собирает много игроков, почти не двигается.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Стоячая труба с глазом-линзой"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><rect x="17" y="22" width="30" height="36" rx="3" fill="#33507f"/><rect x="14" y="52" width="36" height="8" rx="3" fill="#e8b83a"/><circle cx="32" cy="20" r="18" fill="#e8b83a"/><circle cx="32" cy="20" r="13" fill="#2a2438"/><g stroke="none"><polygon points="32.0,8.0 35.0,14.8 42.4,14.0 38.0,20.0 42.4,26.0 35.0,25.2 32.0,32.0 29.0,25.2 21.6,26.0 26.0,20.0 21.6,14.0 29.0,14.8" fill="#d8605a"/><polygon points="32.0,12.5 34.0,16.5 38.5,16.2 36.0,20.0 38.5,23.8 34.0,23.5 32.0,27.5 30.0,23.5 25.5,23.8 28.0,20.0 25.5,16.2 30.0,16.5" fill="#8ad8cc"/><circle cx="32" cy="20" r="2.5" fill="#ffe36b"/></g></g></svg>
+<div><h3>Калейдоскоп</h3><p>Смотрит на тебя, и узор пуль складывается симметрично.</p>
+<dl><dt>Силуэт</dt><dd>Стоячая труба с глазом-линзой</dd><dt>Цвета</dt><dd class="sw"><i style="background:#33507f" title="#33507f"></i><i style="background:#e8b83a" title="#e8b83a"></i><i style="background:#d8605a" title="#d8605a"></i><i style="background:#8ad8cc" title="#8ad8cc"></i><span>#33507f #e8b83a #d8605a #8ad8cc</span></dd><dt>Файл</dt><dd><code class="prop">kaleidoscope@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="4">
+<div class="role"><p><b>Финал мира.</b> Долгий бой в несколько обликов, туда зовут всех.</p><p class="ask"><b>Уточнить у владельца.</b> Кто последний босс и что происходит перед ним?</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Огромная голова коня на дуге-полозьях"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M4 50c14 13 42 13 56 0l-3 9c-14 6-36 6-50 0z" fill="#7a4f2a"/><path d="M16 52l4-22c-8 2-14 2-15-4L20 8l4-6 4 6c14 4 14 16 14 22h10l4 22h-9l-3-10H26l-2 10z" fill="#d8cdb8"/><path d="M27 7c12 3 16 12 15 23l-7-2c1-9-2-14-8-17z" fill="#5a3b28"/><circle cx="19" cy="16" r="2.4" fill="#0d0b14"/><rect x="28" y="29" width="14" height="8" rx="2" fill="#a83a3f"/></g></svg>
+<div><h3>Конь-качалка</h3><p>Самая старая игрушка на чердаке, её забыли первой. Раскачивается, и волны пуль идут от полозьев.</p>
+<dl><dt>Силуэт</dt><dd>Огромная голова коня на дуге-полозьях</dd><dt>Цвета</dt><dd class="sw"><i style="background:#d8cdb8" title="#d8cdb8"></i><i style="background:#5a3b28" title="#5a3b28"></i><i style="background:#a83a3f" title="#a83a3f"></i><i style="background:#7a4f2a" title="#7a4f2a"></i><span>#d8cdb8 #5a3b28 #a83a3f #7a4f2a</span></dd><dt>Файл</dt><dd><code class="prop">rocking_horse@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s4">Этап 4</b> этап уточнить</dd></dl></div></div>
+</article>
+<article data-stage="4">
+<div class="role"><p><b>Усиленная территория.</b> Самые сильные бои, отсюда статы выше предела.</p><p class="ask"><b>Уточнить у владельца.</b> Как называется и как открывается усиленная территория?</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Разные руки, разные глаза, заплаты"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><rect x="22" y="50" width="8" height="10" rx="0" fill="#58b0a8"/><path d="M36 50h9l3 10H34z" fill="#c99257"/><rect x="16" y="26" width="34" height="26" rx="4" fill="#6a4a7a"/><rect x="18" y="30" width="12" height="12" rx="0" fill="#d0a040"/><path d="M50 32c10 2 8 12 6 18" fill="none" stroke="#8a8fa0" stroke-width="5" stroke-linecap="round"/><path d="M16 32C6 34 6 42 8 48" fill="none" stroke="#a8733f" stroke-width="7" stroke-linecap="round"/><path d="M18 26V10l14-6 14 8v14z" fill="#e3a0b4"/><path d="M32 4v22" fill="none" stroke="#0d0b14" stroke-width="2" stroke-linecap="round"/><circle cx="25" cy="16" r="4" fill="#2a1810"/><circle cx="39" cy="17" r="5" fill="#ffe36b"/><circle cx="39" cy="17" r="2" fill="#0d0b14"/><path d="M22 22h20" fill="none" stroke="#e8d8b0" stroke-width="2" stroke-linecap="round"/></g></svg>
+<div><h3>Собранный из чужих</h3><p>Живёт под кроватью. Берёт у забытых игрушек недостающие детали.</p>
+<dl><dt>Силуэт</dt><dd>Разные руки, разные глаза, заплаты</dd><dt>Цвета</dt><dd class="sw"><i style="background:#6a4a7a" title="#6a4a7a"></i><i style="background:#e3a0b4" title="#e3a0b4"></i><i style="background:#58b0a8" title="#58b0a8"></i><i style="background:#d0a040" title="#d0a040"></i><span>#6a4a7a #e3a0b4 #58b0a8 #d0a040</span></dd><dt>Файл</dt><dd><code class="prop">patchwork@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s4">Этап 4</b></dd></dl></div></div>
+</article>
+</section>
+<section id="bullets"><h2>Пули</h2>
+<p class="lead">Враг – тёплое и круглое, игрок – холодное и острое. Это правило без исключений.</p>
+<div class="cols" aria-hidden="true"><span>Роль</span><span>Наша игрушка</span></div>
+<article data-stage="1">
+<div class="role"><p>Обычная пуля врага: летит кольцами и веерами, их на экране сотни.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Круг с тёмным краем"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><circle cx="32" cy="32" r="22" fill="#7a3f08"/><circle cx="32" cy="32" r="16.28" fill="#ffc21f"/><circle cx="32" cy="32" r="9.24" fill="#fffde0"/></g></svg>
+<div><h3>Жёлтое кольцо</h3><p>Тёплая, круглая, светится изнутри.</p>
+<dl><dt>Силуэт</dt><dd>Круг с тёмным краем</dd><dt>Цвета</dt><dd class="sw"><i style="background:#fffde0" title="#fffde0"></i><i style="background:#ffc21f" title="#ffc21f"></i><i style="background:#7a3f08" title="#7a3f08"></i><span>#fffde0 #ffc21f #7a3f08</span></dd><dt>Файл</dt><dd><code class="ok">bullet_enemy@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> третьей очередью</dd></dl></div></div>
+</article>
+<article data-stage="1">
+<div class="role"><p>Прицельная пуля врага: летит прямо в игрока.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Круг поменьше, край темнее"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><circle cx="32" cy="32" r="18" fill="#6a0f1a"/><circle cx="32" cy="32" r="13.32" fill="#ff5a5a"/><circle cx="32" cy="32" r="7.56" fill="#ffffff"/></g></svg>
+<div><h3>Красное кольцо</h3><p>Цвета уже есть в наброске арены.</p>
+<dl><dt>Силуэт</dt><dd>Круг поменьше, край темнее</dd><dt>Цвета</dt><dd class="sw"><i style="background:#ffffff" title="#ffffff"></i><i style="background:#ff5a5a" title="#ff5a5a"></i><i style="background:#6a0f1a" title="#6a0f1a"></i><span>#ffffff #ff5a5a #6a0f1a</span></dd><dt>Файл</dt><dd><code class="prop">bullet_aimed@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> задача 15, если понадобится</dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Тяжёлая пуля: медленная, крупная, очень больно.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Крупный круг, два кольца"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><circle cx="32" cy="32" r="28" fill="#7a2a08"/><circle cx="32" cy="32" r="23" fill="#ff8a2a"/><circle cx="32" cy="32" r="16" fill="#7a2a08"/><circle cx="32" cy="32" r="12" fill="#ffd98a"/></g></svg>
+<div><h3>Раскалённая бусина</h3><p>Большая, с двойным ободком.</p>
+<dl><dt>Силуэт</dt><dd>Крупный круг, два кольца</dd><dt>Цвета</dt><dd class="sw"><i style="background:#ffd98a" title="#ffd98a"></i><i style="background:#ff8a2a" title="#ff8a2a"></i><i style="background:#7a2a08" title="#7a2a08"></i><span>#ffd98a #ff8a2a #7a2a08</span></dd><dt>Файл</dt><dd><code class="prop">bullet_heavy@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Пуля с эффектом: замедляет, оглушает, мешает.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Круг со знаком внутри"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><circle cx="32" cy="32" r="22" fill="#7a3f08"/><circle cx="32" cy="32" r="17" fill="#ffc21f"/><circle cx="32" cy="32" r="12" fill="#fffde0"/><path d="M26 26l12 12M38 26L26 38" fill="none" stroke="#7a3f08" stroke-width="4" stroke-linecap="round"/></g></svg>
+<div><h3>Пуля с меткой</h3><p>Та же тёплая круглая, внутри тёмный знак эффекта.</p>
+<dl><dt>Силуэт</dt><dd>Круг со знаком внутри</dd><dt>Цвета</dt><dd class="sw"><i style="background:#fffde0" title="#fffde0"></i><i style="background:#ffc21f" title="#ffc21f"></i><i style="background:#7a3f08" title="#7a3f08"></i><span>#fffde0 #ffc21f #7a3f08</span></dd><dt>Файл</dt><dd><code class="prop">bullet_mark@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Пуля, которую не держит броня.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Круг с зубчиками"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><polygon points="32.0,6.0 37.2,12.7 45.0,9.5 46.1,17.9 54.5,19.0 51.3,26.8 58.0,32.0 51.3,37.2 54.5,45.0 46.1,46.1 45.0,54.5 37.2,51.3 32.0,58.0 26.8,51.3 19.0,54.5 17.9,46.1 9.5,45.0 12.7,37.2 6.0,32.0 12.7,26.8 9.5,19.0 17.9,17.9 19.0,9.5 26.8,12.7" fill="#7a3f08"/><circle cx="32" cy="32" r="15" fill="#ff9a3a"/><circle cx="32" cy="32" r="8" fill="#fffde0"/></g></svg>
+<div><h3>Зубчатая бусина</h3><p>Круглая по-прежнему, но край в мелких зубцах.</p>
+<dl><dt>Силуэт</dt><dd>Круг с зубчиками</dd><dt>Цвета</dt><dd class="sw"><i style="background:#fffde0" title="#fffde0"></i><i style="background:#ff9a3a" title="#ff9a3a"></i><i style="background:#7a3f08" title="#7a3f08"></i><span>#fffde0 #ff9a3a #7a3f08</span></dd><dt>Файл</dt><dd><code class="prop">bullet_piercing@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="1">
+<div class="role"><p>Обычный выстрел игрока. Не должен спорить с пулями врага.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Четыре острых луча"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><polygon points="32.0,4.0 38.4,25.6 60.0,32.0 38.4,38.4 32.0,60.0 25.6,38.4 4.0,32.0 25.6,25.6" fill="#1f5a9a"/><polygon points="32.0,11.0 36.9,27.1 53.0,32.0 36.9,36.9 32.0,53.0 27.1,36.9 11.0,32.0 27.1,27.1" fill="#9be8ff"/><polygon points="32.0,21.0 34.8,29.2 43.0,32.0 34.8,34.8 32.0,43.0 29.2,34.8 21.0,32.0 29.2,29.2" fill="#ffffff"/></g></svg>
+<div><h3>Голубая звезда</h3><p>Холодная и острая, полная противоположность пуле врага.</p>
+<dl><dt>Силуэт</dt><dd>Четыре острых луча</dd><dt>Цвета</dt><dd class="sw"><i style="background:#ffffff" title="#ffffff"></i><i style="background:#9be8ff" title="#9be8ff"></i><i style="background:#1f5a9a" title="#1f5a9a"></i><span>#ffffff #9be8ff #1f5a9a</span></dd><dt>Файл</dt><dd><code class="ok">shot_player@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> третьей очередью</dd></dl></div></div>
+</article>
+<article data-stage="1">
+<div class="role"><p>Выстрел способности: заметнее обычного.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Четыре луча, толще"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><polygon points="32.0,2.0 40.5,23.5 62.0,32.0 40.5,40.5 32.0,62.0 23.5,40.5 2.0,32.0 23.5,23.5" fill="#1f6a5a"/><polygon points="32.0,9.0 38.4,25.6 55.0,32.0 38.4,38.4 32.0,55.0 25.6,38.4 9.0,32.0 25.6,25.6" fill="#8ad8cc"/><polygon points="32.0,20.0 35.5,28.5 44.0,32.0 35.5,35.5 32.0,44.0 28.5,35.5 20.0,32.0 28.5,28.5" fill="#ffffff"/></g></svg>
+<div><h3>Бирюзовая звезда</h3><p>Дробина «Залпа», чуть крупнее.</p>
+<dl><dt>Силуэт</dt><dd>Четыре луча, толще</dd><dt>Цвета</dt><dd class="sw"><i style="background:#ffffff" title="#ffffff"></i><i style="background:#8ad8cc" title="#8ad8cc"></i><i style="background:#1f6a5a" title="#1f6a5a"></i><span>#ffffff #8ad8cc #1f6a5a</span></dd><dt>Файл</dt><dd><code class="ok">shot_volley@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> третьей очередью</dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Выстрелы остальных классов: у каждого оружия свой след.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Полоска, зигзаг, дуга"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M10 58L16 6l6 52z" fill="#9be8ff"/><path d="M34 6l-6 24h7l-5 28 14-34h-8l6-18z" fill="#c9b8ff"/><path d="M48 6c14 16 14 36 0 52 6-16 6-36 0-52z" fill="#8af0d8"/></g></svg>
+<div><h3>Игла, искра, взмах</h3><p>Все холодных цветов и с острыми концами.</p>
+<dl><dt>Силуэт</dt><dd>Полоска, зигзаг, дуга</dd><dt>Цвета</dt><dd class="sw"><i style="background:#9be8ff" title="#9be8ff"></i><i style="background:#c9b8ff" title="#c9b8ff"></i><i style="background:#8af0d8" title="#8af0d8"></i><i style="background:#1f5a9a" title="#1f5a9a"></i><span>#9be8ff #c9b8ff #8af0d8 #1f5a9a</span></dd><dt>Файл</dt><dd><code class="prop">shot_needle@8x.png</code> <code class="prop">shot_spark@8x.png</code> <code class="prop">shot_slash@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+</section>
+<section id="town"><h2>Город: кукольный дом</h2>
+<p class="lead">Комнаты, двери и всё, чем пользуются между боями.</p>
+<div class="cols" aria-hidden="true"><span>Роль</span><span>Наша игрушка</span></div>
+<article data-stage="1">
+<div class="role"><p>Безопасный город, где все встречаются. Здесь нет урона.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Спокойные клетки, темнее фигурок"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><rect x="3" y="3" width="28" height="28" rx="0" fill="#7a5238"/><path d="M3 17h28M17 3v14M10 17v14" fill="none" stroke="#4f3322" stroke-width="2" stroke-linecap="round"/><rect x="33" y="3" width="28" height="28" rx="0" fill="#8a93a8"/><g stroke="none"><rect x="34" y="4" width="13" height="13" rx="0" fill="#5c6478"/><rect x="47" y="17" width="13" height="13" rx="0" fill="#5c6478"/></g><rect x="3" y="33" width="58" height="28" rx="0" fill="#5a3b28"/><path d="M17 33v28M32 33v28M46 33v28" fill="none" stroke="#38241a" stroke-width="2" stroke-linecap="round"/></g></svg>
+<div><h3>Кукольный дом: полы</h3><p>Комнаты без передней стены: паркет, плитка и доски чердака.</p>
+<dl><dt>Силуэт</dt><dd>Спокойные клетки, темнее фигурок</dd><dt>Цвета</dt><dd class="sw"><i style="background:#5a3b28" title="#5a3b28"></i><i style="background:#64432e" title="#64432e"></i><i style="background:#38241a" title="#38241a"></i><i style="background:#5c6478" title="#5c6478"></i><span>#5a3b28 #64432e #38241a #5c6478</span></dd><dt>Файл</dt><dd><code class="ok">floor_house@8x.png</code> <code class="ok">floor_tile@8x.png</code> <code class="ok">floor_wood@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> floor_wood первой, остальные четвёртой очередью</dd></dl></div></div>
+</article>
+<article data-stage="1">
+<div class="role"><p>Стены города.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Вертикальные полосы"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><rect x="6" y="6" width="52" height="52" rx="0" fill="#b89a72"/><path d="M16 6v44M29 6v44M42 6v44" fill="none" stroke="#8f4a48" stroke-width="5" stroke-linecap="round"/><rect x="6" y="48" width="52" height="10" rx="0" fill="#38241a"/></g></svg>
+<div><h3>Кукольный дом: обои</h3><p>Выцветшие полоски и тёмный плинтус. Верх стены – отдельная гладкая картинка.</p>
+<dl><dt>Силуэт</dt><dd>Вертикальные полосы</dd><dt>Цвета</dt><dd class="sw"><i style="background:#b89a72" title="#b89a72"></i><i style="background:#8f4a48" title="#8f4a48"></i><i style="background:#38241a" title="#38241a"></i><span>#b89a72 #8f4a48 #38241a</span></dd><dt>Файл</dt><dd><code class="ok">wall_house@8x.png</code> <code class="ok">wall_house.top@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> четвёртой очередью</dd></dl></div></div>
+</article>
+<article data-stage="1">
+<div class="role"><p>Вход в другой мир. Подошёл, нажал – и ты там.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Арка со светом и створка сбоку"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M12 60V26C12 2 44 2 44 26v34z" fill="#7a4f2a"/><path d="M18 60V27c0-16 20-16 20 0v33z" fill="#ffe7a0"/><path d="M44 20l14 6v36l-14-2z" fill="#a8733f"/><circle cx="54" cy="42" r="2" fill="#e8b83a"/></g></svg>
+<div><h3>Открытая дверца</h3><p>Дверца кукольного дома, за ней тёплый свет.</p>
+<dl><dt>Силуэт</dt><dd>Арка со светом и створка сбоку</dd><dt>Цвета</dt><dd class="sw"><i style="background:#7a4f2a" title="#7a4f2a"></i><i style="background:#a8733f" title="#a8733f"></i><i style="background:#ffe7a0" title="#ffe7a0"></i><i style="background:#ffd23f" title="#ffd23f"></i><span>#7a4f2a #a8733f #ffe7a0 #ffd23f</span></dd><dt>Файл</dt><dd><code class="ok">portal@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> четвёртой очередью</dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Личное хранилище. Вещи лежат там и переживают смерть персонажа.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Низкая коробка с крышкой набок"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><rect x="8" y="28" width="48" height="30" rx="2" fill="#b98a5a"/><path d="M4 18l52-8 3 12-52 8z" fill="#d8b27a"/><rect x="22" y="38" width="20" height="10" rx="0" fill="#f3ead2"/><path d="M26 43h12" fill="none" stroke="#8a8fa0" stroke-width="2" stroke-linecap="round"/></g></svg>
+<div><h3>Коробка из-под обуви</h3><p>Сюда прячут самое важное.</p>
+<dl><dt>Силуэт</dt><dd>Низкая коробка с крышкой набок</dd><dt>Цвета</dt><dd class="sw"><i style="background:#b98a5a" title="#b98a5a"></i><i style="background:#d8b27a" title="#d8b27a"></i><i style="background:#f3ead2" title="#f3ead2"></i><span>#b98a5a #d8b27a #f3ead2</span></dd><dt>Файл</dt><dd><code class="prop">shoebox@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Место, где лечатся между боями.</p><p class="ask"><b>Уточнить у владельца.</b> Нужно ли в городе место для лечения? В дизайне его пока нет.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Круглый стол, чайник, пар"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><ellipse cx="32" cy="40" rx="27" ry="8" fill="#c99257"/><rect x="28" y="46" width="8" height="14" rx="0" fill="#7a4f2a"/><ellipse cx="32" cy="28" rx="13" ry="10" fill="#e8e4f0"/><path d="M45 26l11-6-6 12z" fill="#e8e4f0"/><path d="M19 24c-9 0-8 10 1 9" fill="none" stroke="#e8e4f0" stroke-width="3" stroke-linecap="round"/><rect x="29" y="14" width="6" height="5" rx="2" fill="#8f4a48"/><path d="M52 14c-3-4 3-5 0-9" fill="none" stroke="#e8e4f0" stroke-width="2" stroke-linecap="round"/></g></svg>
+<div><h3>Чайный столик</h3><p>Кукольный сервиз, чай всё ещё горячий.</p>
+<dl><dt>Силуэт</dt><dd>Круглый стол, чайник, пар</dd><dt>Цвета</dt><dd class="sw"><i style="background:#e8e4f0" title="#e8e4f0"></i><i style="background:#c99257" title="#c99257"></i><i style="background:#8f4a48" title="#8f4a48"></i><span>#e8e4f0 #c99257 #8f4a48</span></dd><dt>Файл</dt><dd><code class="prop">tea_table@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="3">
+<div class="role"><p>Место, где вещь делают сильнее.</p><p class="ask"><b>Уточнить у владельца.</b> Как усиливаются вещи: что тратится, может ли предмет сломаться, какой предел?</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Рукав буквой «Г», колесо, игла"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><rect x="6" y="50" width="52" height="9" rx="2" fill="#7a4f2a"/><path d="M12 14h38v36H38V28H22v10H12z" fill="#2a2438"/><circle cx="54" cy="22" r="7" fill="#e8b83a"/><path d="M17 38v11" fill="none" stroke="#c8ccd8" stroke-width="2" stroke-linecap="round"/><path d="M20 20h20" fill="none" stroke="#e8b83a" stroke-width="2" stroke-linecap="round"/></g></svg>
+<div><h3>Швейная машинка</h3><p>Пришивает пуговицы из шахты к вещам.</p>
+<dl><dt>Силуэт</dt><dd>Рукав буквой «Г», колесо, игла</dd><dt>Цвета</dt><dd class="sw"><i style="background:#2a2438" title="#2a2438"></i><i style="background:#e8b83a" title="#e8b83a"></i><i style="background:#7a4f2a" title="#7a4f2a"></i><i style="background:#c8ccd8" title="#c8ccd8"></i><span>#2a2438 #e8b83a #7a4f2a #c8ccd8</span></dd><dt>Файл</dt><dd><code class="prop">sewing_machine@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s3">Этап 3</b></dd></dl></div></div>
+</article>
+<article data-stage="3">
+<div class="role"><p>Лавка, где платят славой, а не деньгами.</p><p class="ask"><b>Уточнить у владельца.</b> Что можно купить за славу?</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Ступенька с кнопками и окошком"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><rect x="8" y="40" width="48" height="19" rx="2" fill="#a83a3f"/><path d="M14 40l4-16h28l4 16z" fill="#c8605a"/><rect x="20" y="8" width="24" height="14" rx="2" fill="#e8d8b0"/><g stroke="none"><circle cx="25" cy="32" r="2.5" fill="#f3ead2"/><circle cx="32" cy="32" r="2.5" fill="#f3ead2"/><circle cx="39" cy="32" r="2.5" fill="#f3ead2"/></g><rect x="27" y="48" width="10" height="4" rx="0" fill="#e8b83a"/></g></svg>
+<div><h3>Игрушечная касса</h3><p>Звенит, хотя монет давно нет. Берёт «узелки на память».</p>
+<dl><dt>Силуэт</dt><dd>Ступенька с кнопками и окошком</dd><dt>Цвета</dt><dd class="sw"><i style="background:#a83a3f" title="#a83a3f"></i><i style="background:#c8605a" title="#c8605a"></i><i style="background:#e8d8b0" title="#e8d8b0"></i><i style="background:#e8b83a" title="#e8b83a"></i><span>#a83a3f #c8605a #e8d8b0 #e8b83a</span></dd><dt>Файл</dt><dd><code class="prop">toy_till@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s3">Этап 3</b></dd></dl></div></div>
+</article>
+<article data-stage="4">
+<div class="role"><p>Дерево навыков: постоянные улучшения персонажа.</p><p class="ask"><b>Уточнить у владельца.</b> Нужно ли дерево навыков?</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Три яруса, подставка крестом"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M32 4l14 18H18zM32 14l19 20H13zM32 26l23 24H9z" fill="#3f6b4a"/><rect x="28" y="50" width="8" height="8" rx="0" fill="#7a4f2a"/><g stroke="none"><circle cx="26" cy="30" r="3" fill="#e8b83a"/><circle cx="40" cy="40" r="3" fill="#d8605a"/><circle cx="22" cy="44" r="3" fill="#8ad8cc"/><circle cx="34" cy="18" r="2.5" fill="#d8605a"/></g></g></svg>
+<div><h3>Ёлка из коробки</h3><p>Искусственная, складная. Каждый навык – игрушка на ветке.</p>
+<dl><dt>Силуэт</dt><dd>Три яруса, подставка крестом</dd><dt>Цвета</dt><dd class="sw"><i style="background:#3f6b4a" title="#3f6b4a"></i><i style="background:#d8605a" title="#d8605a"></i><i style="background:#e8b83a" title="#e8b83a"></i><i style="background:#8ad8cc" title="#8ad8cc"></i><span>#3f6b4a #d8605a #e8b83a #8ad8cc</span></dd><dt>Файл</dt><dd><code class="prop">skill_tree@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s4">Этап 4</b></dd></dl></div></div>
+</article>
+<article data-stage="5">
+<div class="role"><p>Общий дом гильдии.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Доска на кронштейнах, на ней фигурки"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><circle cx="16" cy="28" r="6" fill="#d8605a"/><path d="M16 32l7 12H9z" fill="#d8605a"/><circle cx="32" cy="24" r="6" fill="#e8b83a"/><path d="M32 28l8 16H24z" fill="#e8b83a"/><circle cx="48" cy="28" r="6" fill="#58b0a8"/><path d="M48 32l7 12H41z" fill="#58b0a8"/><rect x="4" y="44" width="56" height="7" rx="0" fill="#7a4f2a"/><path d="M12 51l6 9M52 51l-6 9" fill="none" stroke="#8a8fa0" stroke-width="3" stroke-linecap="round"/></g></svg>
+<div><h3>Общая полка</h3><p>Полка, где стоят только свои.</p>
+<dl><dt>Силуэт</dt><dd>Доска на кронштейнах, на ней фигурки</dd><dt>Цвета</dt><dd class="sw"><i style="background:#7a4f2a" title="#7a4f2a"></i><i style="background:#d8605a" title="#d8605a"></i><i style="background:#e8b83a" title="#e8b83a"></i><i style="background:#58b0a8" title="#58b0a8"></i><span>#7a4f2a #d8605a #e8b83a #58b0a8</span></dd><dt>Файл</dt><dd><code class="prop">guild_shelf@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s5">Этап 5</b></dd></dl></div></div>
+</article>
+</section>
+<section id="arena"><h2>Арена: круглый ковёр</h2>
+<p class="lead">Поле боя и подсказки на нём.</p>
+<div class="cols" aria-hidden="true"><span>Роль</span><span>Наша игрушка</span></div>
+<article data-stage="1">
+<div class="role"><p>Круглая площадка, где идут круги боссов.</p><p class="ask"><b>Уточнить у владельца.</b> Что ещё есть на арене: зрители, ставки, таблица рекордов?</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Круг: красная кайма, синее поле"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><circle cx="32" cy="32" r="29" fill="#e8d8b0"/><circle cx="32" cy="32" r="26" fill="#a83a3f"/><circle cx="32" cy="32" r="22" fill="#e8d8b0"/><circle cx="32" cy="32" r="20" fill="#3d5a8a"/><circle cx="32" cy="32" r="12" fill="none" stroke="#d8a83f" stroke-width="2.5"/></g></svg>
+<div><h3>Ковёр</h3><p>Круглый детский ковёр с бахромой, 18 клеток от центра до края.</p>
+<dl><dt>Силуэт</dt><dd>Круг: красная кайма, синее поле</dd><dt>Цвета</dt><dd class="sw"><i style="background:#a83a3f" title="#a83a3f"></i><i style="background:#e8d8b0" title="#e8d8b0"></i><i style="background:#33507f" title="#33507f"></i><i style="background:#3d5a8a" title="#3d5a8a"></i><i style="background:#d8a83f" title="#d8a83f"></i><span>#a83a3f #e8d8b0 #33507f #3d5a8a #d8a83f</span></dd><dt>Файл</dt><dd><code class="ok">rug@4x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> второй очередью, пока вне data/sprites</dd></dl></div></div>
+</article>
+<article data-stage="1">
+<div class="role"><p>Предупреждение: сейчас будет опасная атака.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Круг со знаком «!»"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><circle cx="32" cy="32" r="27" fill="#a8332a"/><circle cx="32" cy="32" r="22" fill="#ffd23f"/><rect x="28" y="14" width="8" height="22" rx="3" fill="#0d0b14"/><circle cx="32" cy="45" r="4.5" fill="#0d0b14"/></g></svg>
+<div><h3>Восклицательный знак</h3><p>Горит над боссом не меньше 0,4 секунды.</p>
+<dl><dt>Силуэт</dt><dd>Круг со знаком «!»</dd><dt>Цвета</dt><dd class="sw"><i style="background:#ffd23f" title="#ffd23f"></i><i style="background:#a8332a" title="#a8332a"></i><i style="background:#0d0b14" title="#0d0b14"></i><span>#ffd23f #a8332a #0d0b14</span></dd><dt>Файл</dt><dd><code class="ok">telegraph@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> пятой очередью</dd></dl></div></div>
+</article>
+<article data-stage="1">
+<div class="role"><p>Подсказка, где босс, если он за краем экрана.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Широкая стрелка вверх"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M32 6l26 30H42v22H22V36H6z" fill="#ffd23f"/></g></svg>
+<div><h3>Стрелка</h3><p>Рисуется остриём вверх, поворачивает её игра.</p>
+<dl><dt>Силуэт</dt><dd>Широкая стрелка вверх</dd><dt>Цвета</dt><dd class="sw"><i style="background:#ffd23f" title="#ffd23f"></i><i style="background:#a8741f" title="#a8741f"></i><span>#ffd23f #a8741f</span></dd><dt>Файл</dt><dd><code class="ok">arrow@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> пятой очередью</dd></dl></div></div>
+</article>
+<article data-stage="1">
+<div class="role"><p>Тень под фигуркой, чтобы та стояла на полу.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Плоский полупрозрачный овал"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><g stroke="none"><ellipse cx="32" cy="36" rx="27" ry="10" fill="#000" opacity=".45"/></g></g></svg>
+<div><h3>Тень</h3><p>Одна на всех, фигурки рисуются без тени.</p>
+<dl><dt>Силуэт</dt><dd>Плоский полупрозрачный овал</dd><dt>Цвета</dt><dd class="sw"><i style="background:#000000" title="#000000"></i><span>#000000</span></dd><dt>Файл</dt><dd><code class="ok">shadow@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> пятой очередью</dd></dl></div></div>
+</article>
+<article data-stage="1">
+<div class="role"><p>Цифры урона и отсчёта.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Крупные цифры"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><g fill="#fff" stroke-width="5" paint-order="stroke" font-family="system-ui,sans-serif" font-weight="800" font-size="30" text-anchor="middle"><text x="32" y="29">12</text><text x="32" y="57">85</text></g></g></svg>
+<div><h3>Цифры</h3><p>Белые, с тёмным контуром, без засечек.</p>
+<dl><dt>Силуэт</dt><dd>Крупные цифры</dd><dt>Цвета</dt><dd class="sw"><i style="background:#ffffff" title="#ffffff"></i><i style="background:#0d0b14" title="#0d0b14"></i><span>#ffffff #0d0b14</span></dd><dt>Файл</dt><dd><code class="ok">digit_0@8x.png … digit_9@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> пятой очередью</dd></dl></div></div>
+</article>
+</section>
+<section id="mine"><h2>Шахта: коробка пуговиц</h2>
+<p class="lead">Источник материала для усиления вещей.</p>
+<div class="cols" aria-hidden="true"><span>Роль</span><span>Наша игрушка</span></div>
+<article data-stage="3">
+<div class="role"><p>Шахта: сюда ходят за материалом для усиления.</p><p class="ask"><b>Уточнить у владельца.</b> Как устроена шахта: как туда попасть, опасно ли там, что и чем копают?</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Круглая жестянка, полная пуговиц"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><rect x="6" y="28" width="52" height="30" rx="4" fill="#5a7a8a"/><ellipse cx="32" cy="28" rx="26" ry="9" fill="#2a2438"/><circle cx="20" cy="26" r="6" fill="#4a9ae0"/><circle cx="33" cy="24" r="7" fill="#d8605a"/><circle cx="45" cy="27" r="6" fill="#e8d8b0"/><path d="M12 44h40" fill="none" stroke="#e8b83a" stroke-width="3" stroke-linecap="round"/></g></svg>
+<div><h3>Коробка пуговиц</h3><p>Огромная жестяная коробка. На дне войлок, стены из картона.</p>
+<dl><dt>Силуэт</dt><dd>Круглая жестянка, полная пуговиц</dd><dt>Цвета</dt><dd class="sw"><i style="background:#5a7a8a" title="#5a7a8a"></i><i style="background:#2a2438" title="#2a2438"></i><i style="background:#c99257" title="#c99257"></i><i style="background:#e8b83a" title="#e8b83a"></i><span>#5a7a8a #2a2438 #c99257 #e8b83a</span></dd><dt>Файл</dt><dd><code class="prop">floor_buttonbox@8x.png</code> <code class="prop">wall_buttonbox@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s3">Этап 3</b></dd></dl></div></div>
+</article>
+<article data-stage="3">
+<div class="role"><p>Жила: её разбивают, чтобы получить материал.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Холмик из кружков"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><circle cx="14" cy="50" r="9" fill="#c99257"/><circle cx="32" cy="51" r="9" fill="#4a9ae0"/><circle cx="50" cy="50" r="9" fill="#d8605a"/><circle cx="22" cy="36" r="9" fill="#e8d8b0"/><circle cx="41" cy="36" r="9" fill="#7d3f8a"/><circle cx="32" cy="22" r="9" fill="#e8b83a"/></g></svg>
+<div><h3>Горка пуговиц</h3><p>Слежалась за годы, рассыпается от ударов.</p>
+<dl><dt>Силуэт</dt><dd>Холмик из кружков</dd><dt>Цвета</dt><dd class="sw"><i style="background:#c99257" title="#c99257"></i><i style="background:#4a9ae0" title="#4a9ae0"></i><i style="background:#d8605a" title="#d8605a"></i><i style="background:#e8d8b0" title="#e8d8b0"></i><span>#c99257 #4a9ae0 #d8605a #e8d8b0</span></dd><dt>Файл</dt><dd><code class="prop">button_pile@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s3">Этап 3</b></dd></dl></div></div>
+</article>
+<article data-stage="3">
+<div class="role"><p>Обычный материал для усиления.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Круг с четырьмя дырками"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><circle cx="32" cy="32" r="25" fill="#1f5a9a"/><circle cx="32" cy="32" r="20" fill="#4a9ae0"/><circle cx="32" cy="32" r="15" fill="#2f78c0"/><circle cx="26" cy="26" r="2.6" fill="#0f2a4a"/><circle cx="26" cy="38" r="2.6" fill="#0f2a4a"/><circle cx="38" cy="26" r="2.6" fill="#0f2a4a"/><circle cx="38" cy="38" r="2.6" fill="#0f2a4a"/><path d="M26 26l12 12" fill="none" stroke="#e8d8b0" stroke-width="3" stroke-linecap="round"/></g></svg>
+<div><h3>Синяя пуговица</h3><p>Есть в наброске арены. Четыре дырки и нитка.</p>
+<dl><dt>Силуэт</dt><dd>Круг с четырьмя дырками</dd><dt>Цвета</dt><dd class="sw"><i style="background:#1f5a9a" title="#1f5a9a"></i><i style="background:#4a9ae0" title="#4a9ae0"></i><i style="background:#2f78c0" title="#2f78c0"></i><i style="background:#e8d8b0" title="#e8d8b0"></i><span>#1f5a9a #4a9ae0 #2f78c0 #e8d8b0</span></dd><dt>Файл</dt><dd><code class="prop">button_blue@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s3">Этап 3</b></dd></dl></div></div>
+</article>
+<article data-stage="3">
+<div class="role"><p>Редкий материал для последних ступеней.</p><p class="ask"><b>Уточнить у владельца.</b> Сколько ступеней у материала?</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Круг с лепестками и двумя дырками"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><polygon points="32.0,4.0 40.4,11.7 51.8,12.2 52.3,23.6 60.0,32.0 52.3,40.4 51.8,51.8 40.4,52.3 32.0,60.0 23.6,52.3 12.2,51.8 11.7,40.4 4.0,32.0 11.7,23.6 12.2,12.2 23.6,11.7" fill="#b9a6d8"/><circle cx="32" cy="32" r="17" fill="#efe6ff"/><g stroke="none"><ellipse cx="27" cy="24" rx="7" ry="3.5" fill="#a8e0dc"/></g><circle cx="27" cy="34" r="2.8" fill="#4a3a66"/><circle cx="37" cy="34" r="2.8" fill="#4a3a66"/></g></svg>
+<div><h3>Перламутровая пуговица</h3><p>Переливается на свету, таких в коробке единицы.</p>
+<dl><dt>Силуэт</dt><dd>Круг с лепестками и двумя дырками</dd><dt>Цвета</dt><dd class="sw"><i style="background:#efe6ff" title="#efe6ff"></i><i style="background:#b9a6d8" title="#b9a6d8"></i><i style="background:#a8e0dc" title="#a8e0dc"></i><span>#efe6ff #b9a6d8 #a8e0dc</span></dd><dt>Файл</dt><dd><code class="prop">button_pearl@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s3">Этап 3</b></dd></dl></div></div>
+</article>
+<article data-stage="3">
+<div class="role"><p>Инструмент для добычи.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Длинная палочка с загнутым концом"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M14 56L44 16" fill="none" stroke="#0d0b14" stroke-width="9" stroke-linecap="round"/><path d="M14 56L44 16" fill="none" stroke="#c8ccd8" stroke-width="5" stroke-linecap="round"/><path d="M44 16c4-8 12-2 7 4" fill="none" stroke="#0d0b14" stroke-width="7" stroke-linecap="round"/><path d="M44 16c4-8 12-2 7 4" fill="none" stroke="#c8ccd8" stroke-width="3" stroke-linecap="round"/><path d="M14 56l9-12" fill="none" stroke="#a83a3f" stroke-width="7" stroke-linecap="round"/></g></svg>
+<div><h3>Вязальный крючок</h3><p>Поддевает пуговицы вместо кирки.</p>
+<dl><dt>Силуэт</dt><dd>Длинная палочка с загнутым концом</dd><dt>Цвета</dt><dd class="sw"><i style="background:#c8ccd8" title="#c8ccd8"></i><i style="background:#a83a3f" title="#a83a3f"></i><span>#c8ccd8 #a83a3f</span></dd><dt>Файл</dt><dd><code class="prop">crochet_hook@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s3">Этап 3</b></dd></dl></div></div>
+</article>
+<article data-stage="3">
+<div class="role"><p>Обитатель шахты, мешает копать.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Подушечка, утыканная булавками"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M14 30L6 14M24 24l-4-16M40 24l4-16M50 30l8-16M32 22V5" fill="none" stroke="#c8ccd8" stroke-width="2" stroke-linecap="round"/><circle cx="6" cy="13" r="3.5" fill="#e8b83a"/><circle cx="20" cy="7" r="3.5" fill="#4a9ae0"/><circle cx="32" cy="5" r="3.5" fill="#f3ead2"/><circle cx="44" cy="7" r="3.5" fill="#8ad8cc"/><circle cx="58" cy="13" r="3.5" fill="#e8b83a"/><ellipse cx="32" cy="42" rx="26" ry="18" fill="#b8485a"/><g stroke="none"><circle cx="24" cy="40" r="3" fill="#0d0b14"/><circle cx="40" cy="40" r="3" fill="#0d0b14"/></g><path d="M27 49h10" fill="none" stroke="#0d0b14" stroke-width="2" stroke-linecap="round"/></g></svg>
+<div><h3>Игольница</h3><p>Мягкая с виду, стреляет булавками во все стороны.</p>
+<dl><dt>Силуэт</dt><dd>Подушечка, утыканная булавками</dd><dt>Цвета</dt><dd class="sw"><i style="background:#b8485a" title="#b8485a"></i><i style="background:#c8ccd8" title="#c8ccd8"></i><i style="background:#e8b83a" title="#e8b83a"></i><i style="background:#4a9ae0" title="#4a9ae0"></i><span>#b8485a #c8ccd8 #e8b83a #4a9ae0</span></dd><dt>Файл</dt><dd><code class="prop">pincushion@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s3">Этап 3</b></dd></dl></div></div>
+</article>
+</section>
+<section id="items"><h2>Оружие и вещи</h2>
+<p class="lead">Четыре слота: оружие, способность, броня, кольцо. Плюс добыча и усиление.</p>
+<div class="cols" aria-hidden="true"><span>Роль</span><span>Наша игрушка</span></div>
+<article data-stage="1">
+<div class="role"><p>Оружие класса. Чем выше тир, тем больше урон.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Длинный ствол по диагонали, приклад"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M12 54L54 10" fill="none" stroke="#0d0b14" stroke-width="10" stroke-linecap="round"/><path d="M24 42L54 10" fill="none" stroke="#c8ccd8" stroke-width="5" stroke-linecap="round"/><path d="M11 55l15-15" fill="none" stroke="#7a4f2a" stroke-width="8" stroke-linecap="round"/><circle cx="28" cy="40" r="3" fill="#e8b83a"/></g></svg>
+<div><h3>Мушкет T1–T4</h3><p>T1 щербатое дерево, T2 жесть, T3 латунь, T4 воронёная сталь с узором.</p>
+<dl><dt>Силуэт</dt><dd>Длинный ствол по диагонали, приклад</dd><dt>Цвета</dt><dd class="sw"><i style="background:#7a4f2a" title="#7a4f2a"></i><i style="background:#c8ccd8" title="#c8ccd8"></i><i style="background:#e8b83a" title="#e8b83a"></i><i style="background:#2f3a50" title="#2f3a50"></i><span>#7a4f2a #c8ccd8 #e8b83a #2f3a50</span></dd><dt>Файл</dt><dd><code class="ok">musket@8x.png</code> <code class="prop">musket_t2@8x.png</code> <code class="prop">musket_t3@8x.png</code> <code class="prop">musket_t4@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> T1 – пятой очередью, T2–T4 – задача 14</dd></dl></div></div>
+</article>
+<article data-stage="1">
+<div class="role"><p>Предмет способности класса.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Семь капель веером из одной точки"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><g transform="rotate(-54 32 56)"><path d="M32 8l4 12-4 5-4-5z" fill="#5fe0cf"/></g><g transform="rotate(-36 32 56)"><path d="M32 8l4 12-4 5-4-5z" fill="#5fe0cf"/></g><g transform="rotate(-18 32 56)"><path d="M32 8l4 12-4 5-4-5z" fill="#5fe0cf"/></g><g transform="rotate(0 32 56)"><path d="M32 8l4 12-4 5-4-5z" fill="#5fe0cf"/></g><g transform="rotate(18 32 56)"><path d="M32 8l4 12-4 5-4-5z" fill="#5fe0cf"/></g><g transform="rotate(36 32 56)"><path d="M32 8l4 12-4 5-4-5z" fill="#5fe0cf"/></g><g transform="rotate(54 32 56)"><path d="M32 8l4 12-4 5-4-5z" fill="#5fe0cf"/></g><rect x="25" y="48" width="14" height="12" rx="3" fill="#e8b83a"/></g></svg>
+<div><h3>Залп T1–T4</h3><p>Веер из 7 дробин. С тиром растут блеск и число колец на гильзе.</p>
+<dl><dt>Силуэт</dt><dd>Семь капель веером из одной точки</dd><dt>Цвета</dt><dd class="sw"><i style="background:#5fe0cf" title="#5fe0cf"></i><i style="background:#ffffff" title="#ffffff"></i><i style="background:#e8b83a" title="#e8b83a"></i><span>#5fe0cf #ffffff #e8b83a</span></dd><dt>Файл</dt><dd><code class="ok">volley@8x.png</code> <code class="prop">volley_t2@8x.png</code> <code class="prop">volley_t3@8x.png</code> <code class="prop">volley_t4@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> T1 – пятой очередью, T2–T4 – задача 14</dd></dl></div></div>
+</article>
+<article data-stage="1">
+<div class="role"><p>Броня. Снижает урон от пуль.</p><p class="ask"><b>Уточнить у владельца.</b> Сколько видов брони нужно: одна на всех или лёгкая, средняя и тяжёлая?</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Жилет с широкими плечами"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M20 8l12 7 12-7 14 9-6 14-6-3v30H18V28l-6 3-6-14z" fill="#b98a5a"/><path d="M32 15v43" fill="none" stroke="#0d0b14" stroke-width="2" stroke-linecap="round"/><g><circle cx="27" cy="28" r="2" fill="#e8b83a"/><circle cx="27" cy="38" r="2" fill="#e8b83a"/><circle cx="27" cy="48" r="2" fill="#e8b83a"/></g><path d="M40 34l8 8M48 34l-8 8" fill="none" stroke="#e8d8b0" stroke-width="2" stroke-linecap="round"/></g></svg>
+<div><h3>Мундир T1–T4</h3><p>T1 картон на верёвочках, T2 фетр, T3 жесть, T4 латунь с гравировкой.</p>
+<dl><dt>Силуэт</dt><dd>Жилет с широкими плечами</dd><dt>Цвета</dt><dd class="sw"><i style="background:#b98a5a" title="#b98a5a"></i><i style="background:#8f4a48" title="#8f4a48"></i><i style="background:#8a8fa0" title="#8a8fa0"></i><i style="background:#e8b83a" title="#e8b83a"></i><span>#b98a5a #8f4a48 #8a8fa0 #e8b83a</span></dd><dt>Файл</dt><dd><code class="prop">armor_t1@8x.png</code> <code class="prop">armor_t2@8x.png</code> <code class="prop">armor_t3@8x.png</code> <code class="prop">armor_t4@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> задача 14</dd></dl></div></div>
+</article>
+<article data-stage="1">
+<div class="role"><p>Кольцо. Прибавляет к статам.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Толстое кольцо, сверху бусина"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><circle cx="32" cy="38" r="17" fill="none" stroke="#0d0b14" stroke-width="11"/><circle cx="32" cy="38" r="17" fill="none" stroke="#d8874a" stroke-width="6.5"/><circle cx="32" cy="17" r="9" fill="#8ad8cc"/><circle cx="29" cy="14" r="2.5" fill="#ffffff"/></g></svg>
+<div><h3>Колечко от шторы T1–T4</h3><p>T1 проволока, T2 медь, T3 латунь с бусиной, T4 серебро со стёклышком.</p>
+<dl><dt>Силуэт</dt><dd>Толстое кольцо, сверху бусина</dd><dt>Цвета</dt><dd class="sw"><i style="background:#d8874a" title="#d8874a"></i><i style="background:#e8b83a" title="#e8b83a"></i><i style="background:#c8ccd8" title="#c8ccd8"></i><i style="background:#8ad8cc" title="#8ad8cc"></i><span>#d8874a #e8b83a #c8ccd8 #8ad8cc</span></dd><dt>Файл</dt><dd><code class="prop">ring_t1@8x.png</code> <code class="prop">ring_t2@8x.png</code> <code class="prop">ring_t3@8x.png</code> <code class="prop">ring_t4@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> задача 14</dd></dl></div></div>
+</article>
+<article data-stage="1">
+<div class="role"><p>Уникальное оружие: меняет поведение, а не просто бьёт сильнее.</p><p class="ask"><b>Уточнить у владельца.</b> Какие уникалки нужны и чем они отличаются?</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Мушкет, у которого ствол – спираль"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M11 55l15-15" fill="none" stroke="#0d0b14" stroke-width="11" stroke-linecap="round"/><path d="M11 55l15-15" fill="none" stroke="#5a3f8a" stroke-width="7" stroke-linecap="round"/><path d="M26 40c10 4 0-12 8-8s0-12 8-8 0-12 8-8 0-10 6-8" fill="none" stroke="#0d0b14" stroke-width="6" stroke-linecap="round"/><path d="M26 40c10 4 0-12 8-8s0-12 8-8 0-12 8-8 0-10 6-8" fill="none" stroke="#c8ccd8" stroke-width="3" stroke-linecap="round"/></g></svg>
+<div><h3>Мушкет «Пружина»</h3><p>Ствол заменён пружиной Чёртика. Три пули веером.</p>
+<dl><dt>Силуэт</dt><dd>Мушкет, у которого ствол – спираль</dd><dt>Цвета</dt><dd class="sw"><i style="background:#5a3f8a" title="#5a3f8a"></i><i style="background:#c8ccd8" title="#c8ccd8"></i><i style="background:#d8503a" title="#d8503a"></i><span>#5a3f8a #c8ccd8 #d8503a</span></dd><dt>Файл</dt><dd><code class="prop">musket_spring@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> задача 14, с босса II</dd></dl></div></div>
+</article>
+<article data-stage="1">
+<div class="role"><p>Уникальная способность: другой узор вместо привычного.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Пухлый квадрат с кисточками"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M8 12c16 6 32 6 48 0-5 14-5 28 0 42-16-6-32-6-48 0 5-14 5-28 0-42z" fill="#a83a3f"/><path d="M22 40V26l5 4 5-6 5 6 5-4v14z" fill="#e8b83a"/><circle cx="8" cy="12" r="4" fill="#e8b83a"/><circle cx="8" cy="54" r="4" fill="#e8b83a"/><circle cx="56" cy="12" r="4" fill="#e8b83a"/><circle cx="56" cy="54" r="4" fill="#e8b83a"/></g></svg>
+<div><h3>Подушка короля</h3><p>Маленькая плюшевая подушка с короной. Кольцо из 14 пуль вокруг.</p>
+<dl><dt>Силуэт</dt><dd>Пухлый квадрат с кисточками</dd><dt>Цвета</dt><dd class="sw"><i style="background:#a83a3f" title="#a83a3f"></i><i style="background:#e8b83a" title="#e8b83a"></i><i style="background:#e2bd86" title="#e2bd86"></i><span>#a83a3f #e8b83a #e2bd86</span></dd><dt>Файл</dt><dd><code class="prop">king_pillow@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> задача 14, с босса III</dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Дальнобойное оружие магов: быстрые слабые выстрелы.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Тонкий прут, на конце искры"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M16 58L38 26" fill="none" stroke="#0d0b14" stroke-width="6" stroke-linecap="round"/><path d="M16 58L38 26" fill="none" stroke="#8a8fa0" stroke-width="3" stroke-linecap="round"/><polygon points="42.0,2.0 44.6,14.6 56.1,8.8 47.8,18.7 59.5,24.0 46.7,23.7 49.8,36.2 42.0,26.0 34.2,36.2 37.3,23.7 24.5,24.0 36.2,18.7 27.9,8.8 39.4,14.6" fill="#ffd23f"/><circle cx="42" cy="20" r="5" fill="#fffde0"/></g></svg>
+<div><h3>Бенгальский огонь</h3><p>Для Хлопушечника, Копилки, Снежного шара.</p>
+<dl><dt>Силуэт</dt><dd>Тонкий прут, на конце искры</dd><dt>Цвета</dt><dd class="sw"><i style="background:#ffd23f" title="#ffd23f"></i><i style="background:#fffde0" title="#fffde0"></i><i style="background:#8a8fa0" title="#8a8fa0"></i><span>#ffd23f #fffde0 #8a8fa0</span></dd><dt>Файл</dt><dd><code class="prop">sparkler@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Оружие лекарей и призывателей: редкий точный выстрел по прямой.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Прямая спица с шариком"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M14 54L52 10" fill="none" stroke="#0d0b14" stroke-width="7" stroke-linecap="round"/><path d="M14 54L52 10" fill="none" stroke="#c8ccd8" stroke-width="4" stroke-linecap="round"/><circle cx="14" cy="53" r="7" fill="#9a86b8"/></g></svg>
+<div><h3>Вязальная спица</h3><p>Для Тряпичной куклы, Лампочки, Утки.</p>
+<dl><dt>Силуэт</dt><dd>Прямая спица с шариком</dd><dt>Цвета</dt><dd class="sw"><i style="background:#c8ccd8" title="#c8ccd8"></i><i style="background:#9a86b8" title="#9a86b8"></i><span>#c8ccd8 #9a86b8</span></dd><dt>Файл</dt><dd><code class="prop">knitting_needle@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Быстрое оружие вплотную.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Короткая игла с ушком и ниткой"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M50 8L22 44l-6-5z" fill="#c8ccd8"/><circle cx="20" cy="42" r="7" fill="#c8ccd8"/><circle cx="20" cy="42" r="2.8" fill="#0d0b14"/><path d="M18 44c-12 4-4 14 4 12s14-2 14 4" fill="none" stroke="#e05a4a" stroke-width="3" stroke-linecap="round"/></g></svg>
+<div><h3>Швейная игла</h3><p>Для Тени, Маляра, Матрёшки.</p>
+<dl><dt>Силуэт</dt><dd>Короткая игла с ушком и ниткой</dd><dt>Цвета</dt><dd class="sw"><i style="background:#c8ccd8" title="#c8ccd8"></i><i style="background:#e05a4a" title="#e05a4a"></i><span>#c8ccd8 #e05a4a</span></dd><dt>Файл</dt><dd><code class="prop">sewing_needle@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Тяжёлое оружие вплотную: медленно, но сильно.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Толстая рукоять, рогатая головка"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M14 54L38 26" fill="none" stroke="#0d0b14" stroke-width="13" stroke-linecap="round"/><path d="M14 54L38 26" fill="none" stroke="#8a8fa0" stroke-width="9" stroke-linecap="round"/><path d="M34 22c-2-12 8-20 18-17l-8 9 6 7 9-8c3 10-5 20-17 18z" fill="#8a8fa0"/></g></svg>
+<div><h3>Гаечный ключ</h3><p>Для Робота, Неваляшки, Ангела.</p>
+<dl><dt>Силуэт</dt><dd>Толстая рукоять, рогатая головка</dd><dt>Цвета</dt><dd class="sw"><i style="background:#8a8fa0" title="#8a8fa0"></i><i style="background:#5c6072" title="#5c6072"></i><i style="background:#a83a3f" title="#a83a3f"></i><span>#8a8fa0 #5c6072 #a83a3f</span></dd><dt>Файл</dt><dd><code class="prop">wrench@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="2">
+<div class="role"><p>Оружие взмаха: средняя дистанция, бьёт дугой.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Плоская планка с делениями"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><g transform="rotate(45 32 32)"><rect x="26" y="2" width="12" height="60" rx="2" fill="#e8c24a"/><path d="M26 10h5M26 18h7M26 26h5M26 34h7M26 42h5M26 50h7" fill="none" stroke="#0d0b14" stroke-width="2" stroke-linecap="round"/></g></g></svg>
+<div><h3>Линейка</h3><p>Для Волчка, Щелкунчика, Машинки.</p>
+<dl><dt>Силуэт</dt><dd>Плоская планка с делениями</dd><dt>Цвета</dt><dd class="sw"><i style="background:#e8c24a" title="#e8c24a"></i><i style="background:#a8741f" title="#a8741f"></i><span>#e8c24a #a8741f</span></dd><dt>Файл</dt><dd><code class="prop">ruler@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s2">Этап 2</b></dd></dl></div></div>
+</article>
+<article data-stage="1">
+<div class="role"><p>Мешок с добычей. По виду издалека понятно, насколько ценная.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Круглый мешочек с завязкой"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M24 20c-18 10-20 38-6 39h28c14-1 12-29-6-39z" fill="#b98a5a"/><path d="M20 6l12 5 12-5-5 14H25z" fill="#d8b27a"/><path d="M22 20h20" fill="none" stroke="#a83a3f" stroke-width="5" stroke-linecap="round"/></g></svg>
+<div><h3>Мешочек</h3><p>Чем ценнее, тем наряднее завязка: бечёвка, лента, золотой шнур.</p>
+<dl><dt>Силуэт</dt><dd>Круглый мешочек с завязкой</dd><dt>Цвета</dt><dd class="sw"><i style="background:#b98a5a" title="#b98a5a"></i><i style="background:#d8b27a" title="#d8b27a"></i><i style="background:#a83a3f" title="#a83a3f"></i><i style="background:#e8b83a" title="#e8b83a"></i><span>#b98a5a #d8b27a #a83a3f #e8b83a</span></dd><dt>Файл</dt><dd><code class="ok">loot_bag@8x.png</code> <code class="prop">loot_bag_rare@8x.png</code> <code class="prop">loot_bag_unique@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> пятой очередью, варианты – задача 14</dd></dl></div></div>
+</article>
+<article data-stage="3">
+<div class="role"><p>Отметка на усиленной вещи.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Рамка из стежков"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><rect x="10" y="10" width="44" height="44" rx="6" fill="none" stroke="#0d0b14" stroke-width="7"/><rect x="10" y="10" width="44" height="44" rx="6" fill="none" stroke="#e8b83a" stroke-width="4" stroke-dasharray="8 5"/></g></svg>
+<div><h3>Стежки</h3><p>Каждая ступень усиления – ещё один стежок по краю значка.</p>
+<dl><dt>Силуэт</dt><dd>Рамка из стежков</dd><dt>Цвета</dt><dd class="sw"><i style="background:#e8b83a" title="#e8b83a"></i><i style="background:#e8d8b0" title="#e8d8b0"></i><span>#e8b83a #e8d8b0</span></dd><dt>Файл</dt><dd><code class="prop">stitch_mark@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s3">Этап 3</b></dd></dl></div></div>
+</article>
+<article data-stage="4">
+<div class="role"><p>Руны: вставляются в вещь и дают ей свойство.</p><p class="ask"><b>Уточнить у владельца.</b> Как работают руны и сколько их ставится в одну вещь?</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Круглая наклейка, уголок загнут"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M32 6a26 26 0 1 0 26 26L46 30z" fill="#e3a0b4"/><path d="M32 6l14 24 12 2C58 18 46 6 32 6z" fill="#f3ead2"/><polygon points="26.0,27.0 28.9,34.0 36.5,34.6 30.8,39.5 32.5,46.9 26.0,43.0 19.5,46.9 21.2,39.5 15.5,34.6 23.1,34.0" fill="#ffd23f"/></g></svg>
+<div><h3>Наклейки</h3><p>Блестящие, с отстающим уголком. Лепятся на вещь.</p>
+<dl><dt>Силуэт</dt><dd>Круглая наклейка, уголок загнут</dd><dt>Цвета</dt><dd class="sw"><i style="background:#e3a0b4" title="#e3a0b4"></i><i style="background:#ffd23f" title="#ffd23f"></i><i style="background:#8ad8cc" title="#8ad8cc"></i><i style="background:#f3ead2" title="#f3ead2"></i><span>#e3a0b4 #ffd23f #8ad8cc #f3ead2</span></dd><dt>Файл</dt><dd><code class="prop">sticker@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s4">Этап 4</b></dd></dl></div></div>
+</article>
+</section>
+<section id="potions"><h2>Зелья</h2>
+<p class="lead">Восемь потов – один и тот же пузырёк, разные цвет и содержимое. Лечение выглядит иначе.</p>
+<div class="cols" aria-hidden="true"><span>Роль</span><span>Наша игрушка</span></div>
+<article data-stage="1">
+<div class="role"><p>Зелье лечения. Пьют прямо в бою.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Чашка с ручкой и паром"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><circle cx="48" cy="36" r="8" fill="none" stroke="#e8e4f0" stroke-width="4"/><path d="M10 24h38v14c0 12-8 18-19 18S10 50 10 38z" fill="#e8e4f0"/><ellipse cx="29" cy="24" rx="19" ry="5" fill="#c8503a"/><path d="M22 14c-4-5 4-6 0-11M34 14c-4-5 4-6 0-11" fill="none" stroke="#e8e4f0" stroke-width="2" stroke-linecap="round"/><path d="M29 48c-8-6-6-12-2-11l2 2 2-2c4-1 6 5-2 11z" fill="#c8332f"/></g></svg>
+<div><h3>Чашка чая</h3><p>Из кукольного сервиза. Форма другая, чтобы не путать с потами.</p>
+<dl><dt>Силуэт</dt><dd>Чашка с ручкой и паром</dd><dt>Цвета</dt><dd class="sw"><i style="background:#c8503a" title="#c8503a"></i><i style="background:#e8e4f0" title="#e8e4f0"></i><i style="background:#c8332f" title="#c8332f"></i><span>#c8503a #e8e4f0 #c8332f</span></dd><dt>Файл</dt><dd><code class="prop">heal@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> задача 14</dd></dl></div></div>
+</article>
+<article data-stage="1">
+<div class="role"><p>Пот здоровья: навсегда +5 к пределу.</p><p class="ask"><b>Уточнить у владельца.</b> Растут ли здоровье и мана так же, как остальные статы?</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Пузырёк, внутри клубок"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><rect x="27" y="8" width="10" height="8" rx="2" fill="#c99257"/><path d="M26 16h12v8c8 4 12 11 12 18 0 10-8 16-18 16s-18-6-18-16c0-7 4-14 12-18z" fill="#dfeaf0"/><path d="M17 38h30c2 12-6 18-15 18s-17-6-15-18z" fill="#c8332f"/><circle cx="32" cy="45" r="7" fill="#ff8a7a"/><path d="M27 42c4 2 7 5 9 8M27 48c4-1 8-4 10-6" fill="none" stroke="#0d0b14" stroke-width="2" stroke-linecap="round"/></g></svg>
+<div><h3>Красные нитки</h3><p>Чем больше ниток, тем крепче держится игрушка.</p>
+<dl><dt>Силуэт</dt><dd>Пузырёк, внутри клубок</dd><dt>Цвета</dt><dd class="sw"><i style="background:#c8332f" title="#c8332f"></i><i style="background:#ff8a7a" title="#ff8a7a"></i><i style="background:#dfeaf0" title="#dfeaf0"></i><span>#c8332f #ff8a7a #dfeaf0</span></dd><dt>Файл</dt><dd><code class="prop">pot_hp@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> задача 14</dd></dl></div></div>
+</article>
+<article data-stage="1">
+<div class="role"><p>Пот маны: навсегда +5.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Пузырёк, внутри капля"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><rect x="27" y="8" width="10" height="8" rx="2" fill="#c99257"/><path d="M26 16h12v8c8 4 12 11 12 18 0 10-8 16-18 16s-18-6-18-16c0-7 4-14 12-18z" fill="#dfeaf0"/><path d="M17 38h30c2 12-6 18-15 18s-17-6-15-18z" fill="#2f5fc0"/><path d="M32 38c5 7 6 13 0 13s-5-6 0-13z" fill="#9bc4ff"/></g></svg>
+<div><h3>Синие чернила</h3><p>Остались от чьих-то писем.</p>
+<dl><dt>Силуэт</dt><dd>Пузырёк, внутри капля</dd><dt>Цвета</dt><dd class="sw"><i style="background:#2f5fc0" title="#2f5fc0"></i><i style="background:#9bc4ff" title="#9bc4ff"></i><i style="background:#dfeaf0" title="#dfeaf0"></i><span>#2f5fc0 #9bc4ff #dfeaf0</span></dd><dt>Файл</dt><dd><code class="prop">pot_mp@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> задача 14</dd></dl></div></div>
+</article>
+<article data-stage="1">
+<div class="role"><p>Пот атаки: +1 к урону.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Пузырёк, внутри остриё"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><rect x="27" y="8" width="10" height="8" rx="2" fill="#c99257"/><path d="M26 16h12v8c8 4 12 11 12 18 0 10-8 16-18 16s-18-6-18-16c0-7 4-14 12-18z" fill="#dfeaf0"/><path d="M17 38h30c2 12-6 18-15 18s-17-6-15-18z" fill="#e07a2a"/><path d="M32 37l5 14H27z" fill="#ffe0b0"/></g></svg>
+<div><h3>Острые кнопки</h3><p>Рассыпаны и ждут.</p>
+<dl><dt>Силуэт</dt><dd>Пузырёк, внутри остриё</dd><dt>Цвета</dt><dd class="sw"><i style="background:#e07a2a" title="#e07a2a"></i><i style="background:#ffe0b0" title="#ffe0b0"></i><i style="background:#dfeaf0" title="#dfeaf0"></i><span>#e07a2a #ffe0b0 #dfeaf0</span></dd><dt>Файл</dt><dd><code class="prop">pot_atk@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> задача 14</dd></dl></div></div>
+</article>
+<article data-stage="1">
+<div class="role"><p>Пот защиты: +1.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Пузырёк, внутри щиток"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><rect x="27" y="8" width="10" height="8" rx="2" fill="#c99257"/><path d="M26 16h12v8c8 4 12 11 12 18 0 10-8 16-18 16s-18-6-18-16c0-7 4-14 12-18z" fill="#dfeaf0"/><path d="M17 38h30c2 12-6 18-15 18s-17-6-15-18z" fill="#a8741f"/><path d="M26 40h12v5c0 4-3 6-6 7-3-1-6-3-6-7z" fill="#f0cf7a"/></g></svg>
+<div><h3>Столярный клей</h3><p>Застывает панцирем.</p>
+<dl><dt>Силуэт</dt><dd>Пузырёк, внутри щиток</dd><dt>Цвета</dt><dd class="sw"><i style="background:#a8741f" title="#a8741f"></i><i style="background:#f0cf7a" title="#f0cf7a"></i><i style="background:#dfeaf0" title="#dfeaf0"></i><span>#a8741f #f0cf7a #dfeaf0</span></dd><dt>Файл</dt><dd><code class="prop">pot_def@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> задача 14</dd></dl></div></div>
+</article>
+<article data-stage="1">
+<div class="role"><p>Пот скорости: +1 к бегу.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Пузырёк, внутри колёсико"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><rect x="27" y="8" width="10" height="8" rx="2" fill="#c99257"/><path d="M26 16h12v8c8 4 12 11 12 18 0 10-8 16-18 16s-18-6-18-16c0-7 4-14 12-18z" fill="#dfeaf0"/><path d="M17 38h30c2 12-6 18-15 18s-17-6-15-18z" fill="#a8c83a"/><circle cx="32" cy="45" r="6.5" fill="#f0ffb0"/><circle cx="32" cy="45" r="2" fill="#5a6a1a"/></g></svg>
+<div><h3>Машинное масло</h3><p>Смазал – и колёсики не скрипят.</p>
+<dl><dt>Силуэт</dt><dd>Пузырёк, внутри колёсико</dd><dt>Цвета</dt><dd class="sw"><i style="background:#a8c83a" title="#a8c83a"></i><i style="background:#f0ffb0" title="#f0ffb0"></i><i style="background:#dfeaf0" title="#dfeaf0"></i><span>#a8c83a #f0ffb0 #dfeaf0</span></dd><dt>Файл</dt><dd><code class="prop">pot_spd@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> задача 14</dd></dl></div></div>
+</article>
+<article data-stage="1">
+<div class="role"><p>Пот ловкости: +1 к частоте стрельбы.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Пузырёк, внутри три бусины"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><rect x="27" y="8" width="10" height="8" rx="2" fill="#c99257"/><path d="M26 16h12v8c8 4 12 11 12 18 0 10-8 16-18 16s-18-6-18-16c0-7 4-14 12-18z" fill="#dfeaf0"/><path d="M17 38h30c2 12-6 18-15 18s-17-6-15-18z" fill="#d85a9a"/><circle cx="27" cy="47" r="3.4" fill="#ffc4e0"/><circle cx="37" cy="47" r="3.4" fill="#ffc4e0"/><circle cx="32" cy="41" r="3.4" fill="#ffc4e0"/></g></svg>
+<div><h3>Бисер</h3><p>Мелкий, прыгучий.</p>
+<dl><dt>Силуэт</dt><dd>Пузырёк, внутри три бусины</dd><dt>Цвета</dt><dd class="sw"><i style="background:#d85a9a" title="#d85a9a"></i><i style="background:#ffc4e0" title="#ffc4e0"></i><i style="background:#dfeaf0" title="#dfeaf0"></i><span>#d85a9a #ffc4e0 #dfeaf0</span></dd><dt>Файл</dt><dd><code class="prop">pot_dex@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> задача 14</dd></dl></div></div>
+</article>
+<article data-stage="1">
+<div class="role"><p>Пот живучести: здоровье восстанавливается быстрее.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Пузырёк, внутри листок"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><rect x="27" y="8" width="10" height="8" rx="2" fill="#c99257"/><path d="M26 16h12v8c8 4 12 11 12 18 0 10-8 16-18 16s-18-6-18-16c0-7 4-14 12-18z" fill="#dfeaf0"/><path d="M17 38h30c2 12-6 18-15 18s-17-6-15-18z" fill="#2f8f5a"/><path d="M26 50c0-9 5-12 12-12 0 8-4 13-12 12z" fill="#a8f0c0"/></g></svg>
+<div><h3>Зелёнка</h3><p>Щиплет, но помогает.</p>
+<dl><dt>Силуэт</dt><dd>Пузырёк, внутри листок</dd><dt>Цвета</dt><dd class="sw"><i style="background:#2f8f5a" title="#2f8f5a"></i><i style="background:#a8f0c0" title="#a8f0c0"></i><i style="background:#dfeaf0" title="#dfeaf0"></i><span>#2f8f5a #a8f0c0 #dfeaf0</span></dd><dt>Файл</dt><dd><code class="prop">pot_vit@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> задача 14</dd></dl></div></div>
+</article>
+<article data-stage="1">
+<div class="role"><p>Пот мудрости: мана восстанавливается быстрее.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Пузырёк, внутри месяц"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><rect x="27" y="8" width="10" height="8" rx="2" fill="#c99257"/><path d="M26 16h12v8c8 4 12 11 12 18 0 10-8 16-18 16s-18-6-18-16c0-7 4-14 12-18z" fill="#dfeaf0"/><path d="M17 38h30c2 12-6 18-15 18s-17-6-15-18z" fill="#6a4ab0"/><path d="M35 38a7 7 0 1 0 2 11 8 8 0 0 1-2-11z" fill="#e0d0ff"/></g></svg>
+<div><h3>Лунная пыль</h3><p>Собрана с подоконника ночью.</p>
+<dl><dt>Силуэт</dt><dd>Пузырёк, внутри месяц</dd><dt>Цвета</dt><dd class="sw"><i style="background:#6a4ab0" title="#6a4ab0"></i><i style="background:#e0d0ff" title="#e0d0ff"></i><i style="background:#dfeaf0" title="#dfeaf0"></i><span>#6a4ab0 #e0d0ff #dfeaf0</span></dd><dt>Файл</dt><dd><code class="prop">pot_wis@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s1">Этап 1</b> задача 14</dd></dl></div></div>
+</article>
+</section>
+<section id="amulet"><h2>Амулет: запасное сердце</h2>
+<div class="cols" aria-hidden="true"><span>Роль</span><span>Наша игрушка</span></div>
+<article data-stage="3">
+<div class="role"><p>Амулет воскрешения: спасает персонажа от смерти один раз и пропадает.</p><p class="ask"><b>Уточнить у владельца.</b> Где носят амулет, откуда берут, что остаётся у персонажа после спасения?</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Сердце со стежками по краю"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M32 58C4 38 4 12 20 10c7 0 10 4 12 9 2-5 5-9 12-9 16 2 16 28-12 48z" fill="#c83a4a"/><path d="M32 50C13 36 12 19 21 17c6 0 9 5 11 10 2-5 5-10 11-10 9 2 8 19-11 33z" fill="none" stroke="#e8d8b0" stroke-width="2" stroke-dasharray="4 3"/><circle cx="20" cy="20" r="3" fill="#ff8a92"/></g></svg>
+<div><h3>Запасное сердце</h3><p>Фетровое, набитое ватой, пришито через край. Если настоящее порвётся, есть второе.</p>
+<dl><dt>Силуэт</dt><dd>Сердце со стежками по краю</dd><dt>Цвета</dt><dd class="sw"><i style="background:#c83a4a" title="#c83a4a"></i><i style="background:#ff8a92" title="#ff8a92"></i><i style="background:#e8d8b0" title="#e8d8b0"></i><span>#c83a4a #ff8a92 #e8d8b0</span></dd><dt>Файл</dt><dd><code class="prop">spare_heart@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s3">Этап 3</b></dd></dl></div></div>
+</article>
+<article data-stage="3">
+<div class="role"><p>Момент спасения: амулет сработал и сломался.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Две половинки, между ними вата"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M28 56C2 38 4 12 20 10c5 0 8 2 10 6l-5 12 6 9z" fill="#8f2a38"/><path d="M38 54C60 38 60 12 44 10c-5 0-7 2-9 6l-4 12 7 10z" fill="#8f2a38"/><circle cx="32" cy="24" r="5" fill="#f4efe2"/><circle cx="33" cy="38" r="6" fill="#f4efe2"/><circle cx="31" cy="50" r="5" fill="#f4efe2"/></g></svg>
+<div><h3>Сердце разошлось по шву</h3><p>Лопается вместо тебя, вата наружу.</p>
+<dl><dt>Силуэт</dt><dd>Две половинки, между ними вата</dd><dt>Цвета</dt><dd class="sw"><i style="background:#8f2a38" title="#8f2a38"></i><i style="background:#f4efe2" title="#f4efe2"></i><i style="background:#e8d8b0" title="#e8d8b0"></i><span>#8f2a38 #f4efe2 #e8d8b0</span></dd><dt>Файл</dt><dd><code class="prop">spare_heart.torn@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s3">Этап 3</b></dd></dl></div></div>
+</article>
+</section>
+<section id="fame"><h2>Слава: «тебя помнят»</h2>
+<div class="cols" aria-hidden="true"><span>Роль</span><span>Наша игрушка</span></div>
+<article data-stage="3">
+<div class="role"><p>Слава: копится за дела персонажа и остаётся у игрока после его гибели.</p><p class="ask"><b>Уточнить у владельца.</b> За что дают славу и на что её тратят?</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Бант-узел из золотистой нитки"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M32 34C10 6 2 30 32 34 62 30 54 6 32 34" fill="none" stroke="#0d0b14" stroke-width="9" stroke-linecap="round"/><path d="M32 34C10 6 2 30 32 34 62 30 54 6 32 34" fill="none" stroke="#e8b83a" stroke-width="5" stroke-linecap="round"/><path d="M32 34L18 58M32 34l14 24" fill="none" stroke="#0d0b14" stroke-width="8" stroke-linecap="round"/><path d="M32 34L18 58M32 34l14 24" fill="none" stroke="#e8b83a" stroke-width="4" stroke-linecap="round"/><circle cx="32" cy="34" r="6" fill="#ffd98a"/></g></svg>
+<div><h3>Тебя помнят: узелок на память</h3><p>Нитка, завязанная, чтобы не забыть. Чем больше узелков, тем дольше помнят.</p>
+<dl><dt>Силуэт</dt><dd>Бант-узел из золотистой нитки</dd><dt>Цвета</dt><dd class="sw"><i style="background:#e8b83a" title="#e8b83a"></i><i style="background:#ffd98a" title="#ffd98a"></i><i style="background:#a8741f" title="#a8741f"></i><span>#e8b83a #ffd98a #a8741f</span></dd><dt>Файл</dt><dd><code class="prop">memory_knot@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s3">Этап 3</b></dd></dl></div></div>
+</article>
+<article data-stage="3">
+<div class="role"><p>Итог жизни персонажа: список погибших и их заслуг.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Рамка с выцветшим портретом"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><rect x="8" y="6" width="48" height="52" rx="2" fill="#7a4f2a"/><rect x="14" y="12" width="36" height="34" rx="0" fill="#d8c8a0"/><circle cx="32" cy="26" r="7" fill="#8a7a5a"/><path d="M20 46c0-14 24-14 24 0z" fill="#8a7a5a"/><rect x="22" y="49" width="20" height="5" rx="0" fill="#e8b83a"/></g></svg>
+<div><h3>Стена фотографий</h3><p>Погибшая игрушка остаётся на снимке, под ним – сколько её помнят.</p>
+<dl><dt>Силуэт</dt><dd>Рамка с выцветшим портретом</dd><dt>Цвета</dt><dd class="sw"><i style="background:#7a4f2a" title="#7a4f2a"></i><i style="background:#d8c8a0" title="#d8c8a0"></i><i style="background:#8a7a5a" title="#8a7a5a"></i><i style="background:#e8b83a" title="#e8b83a"></i><span>#7a4f2a #d8c8a0 #8a7a5a #e8b83a</span></dd><dt>Файл</dt><dd><code class="prop">photo_wall@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s3">Этап 3</b></dd></dl></div></div>
+</article>
+<article data-stage="3">
+<div class="role"><p>Метка на месте гибели, её видят другие игроки.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Светлый силуэт на пыльном полу"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><ellipse cx="32" cy="38" rx="29" ry="20" fill="#6a6472"/><g stroke="none"><circle cx="32" cy="26" r="8" fill="#4a3022"/><path d="M22 36h20l3 18H19z" fill="#4a3022"/></g></g></svg>
+<div><h3>След в пыли</h3><p>Чистый контур там, где стояла игрушка.</p>
+<dl><dt>Силуэт</dt><dd>Светлый силуэт на пыльном полу</dd><dt>Цвета</dt><dd class="sw"><i style="background:#6a6472" title="#6a6472"></i><i style="background:#4a3022" title="#4a3022"></i><span>#6a6472 #4a3022</span></dd><dt>Файл</dt><dd><code class="prop">dust_outline@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s3">Этап 3</b></dd></dl></div></div>
+</article>
+</section>
+<section id="auction"><h2>Аукцион</h2>
+<div class="cols" aria-hidden="true"><span>Роль</span><span>Наша игрушка</span></div>
+<article data-stage="5">
+<div class="role"><p>Аукцион: игроки продают вещи друг другу, даже когда не в игре.</p><p class="ask"><b>Уточнить у владельца.</b> Как работает аукцион: ставки или твёрдая цена, чем платят, есть ли сбор?</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Чемодан с поднятой крышкой"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><rect x="8" y="6" width="48" height="26" rx="3" fill="#a8733f"/><rect x="13" y="11" width="38" height="17" rx="0" fill="#e8d8b0"/><rect x="6" y="32" width="52" height="26" rx="3" fill="#8a5a38"/><circle cx="22" cy="19" r="5" fill="#d8605a"/><polygon points="34.0,13.0 35.5,17.0 39.7,17.1 36.4,19.8 37.5,23.9 34.0,21.5 30.5,23.9 31.6,19.8 28.3,17.1 32.5,17.0" fill="#4a9ae0"/><rect x="41" y="14" width="6" height="10" rx="0" fill="#4f7a5a"/><rect x="27" y="42" width="10" height="6" rx="2" fill="#e8b83a"/></g></svg>
+<div><h3>Блошиный рынок</h3><p>Раскрытый чемодан, на крышке развешан товар.</p>
+<dl><dt>Силуэт</dt><dd>Чемодан с поднятой крышкой</dd><dt>Цвета</dt><dd class="sw"><i style="background:#a8733f" title="#a8733f"></i><i style="background:#8a5a38" title="#8a5a38"></i><i style="background:#e8d8b0" title="#e8d8b0"></i><i style="background:#e8b83a" title="#e8b83a"></i><span>#a8733f #8a5a38 #e8d8b0 #e8b83a</span></dd><dt>Файл</dt><dd><code class="prop">flea_market@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s5">Этап 5</b></dd></dl></div></div>
+</article>
+<article data-stage="5">
+<div class="role"><p>Выставленная вещь и её цена.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Бирка с дыркой и ниткой"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M8 32l14-16h34v32H22z" fill="#f3ead2"/><circle cx="20" cy="32" r="3.5" fill="#0d0b14"/><path d="M20 32C8 30 12 12 4 10" fill="none" stroke="#a83a3f" stroke-width="2.5" stroke-linecap="round"/><path d="M32 27h16M32 36h11" fill="none" stroke="#8a8fa0" stroke-width="3" stroke-linecap="round"/></g></svg>
+<div><h3>Ценник на нитке</h3><p>Картонный, цена от руки.</p>
+<dl><dt>Силуэт</dt><dd>Бирка с дыркой и ниткой</dd><dt>Цвета</dt><dd class="sw"><i style="background:#f3ead2" title="#f3ead2"></i><i style="background:#a83a3f" title="#a83a3f"></i><i style="background:#8a8fa0" title="#8a8fa0"></i><span>#f3ead2 #a83a3f #8a8fa0</span></dd><dt>Файл</dt><dd><code class="prop">price_tag@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s5">Этап 5</b></dd></dl></div></div>
+</article>
+<article data-stage="5">
+<div class="role"><p>Сделка закрыта.</p></div>
+<div class="toy"><svg viewBox="-2 -2 68 68" role="img" aria-label="Силуэт: Палочка с круглой головкой"><g stroke="#0d0b14" stroke-width="2" stroke-linejoin="round"><path d="M12 56L38 28" fill="none" stroke="#0d0b14" stroke-width="8" stroke-linecap="round"/><path d="M12 56L38 28" fill="none" stroke="#c99257" stroke-width="5" stroke-linecap="round"/><circle cx="43" cy="22" r="13" fill="#d8605a"/><circle cx="39" cy="18" r="3" fill="#ffc4b8"/></g></svg>
+<div><h3>Молоточек</h3><p>От игрушечного ксилофона, вместо удара – звонкая нота.</p>
+<dl><dt>Силуэт</dt><dd>Палочка с круглой головкой</dd><dt>Цвета</dt><dd class="sw"><i style="background:#d8605a" title="#d8605a"></i><i style="background:#c99257" title="#c99257"></i><span>#d8605a #c99257</span></dd><dt>Файл</dt><dd><code class="prop">toy_mallet@8x.png</code></dd><dt>Нужна</dt><dd><b class="st s5">Этап 5</b></dd></dl></div></div>
+</article>
+</section>
+<section id="ask"><h2>Уточнить у владельца</h2><p class="lead">Решено не всё. Ответы могут поменять строки выше.</p><ul><li><b>Герои.</b> Сколько классов нужно и какие роли главные?</li><li><b>Прищепка.</b> Какие эффекты нужны и какие из них любимые?</li><li><b>Часы с кукушкой.</b> Сколько кругов на арене, какой тир даёт каждый круг и какими должны быть боссы?</li><li><b>Вага.</b> Какие подземелья хочется видеть первыми?</li><li><b>Конь-качалка.</b> Кто последний босс и что происходит перед ним?</li><li><b>Собранный из чужих.</b> Как называется и как открывается усиленная территория?</li><li><b>Чайный столик.</b> Нужно ли в городе место для лечения? В дизайне его пока нет.</li><li><b>Швейная машинка.</b> Как усиливаются вещи: что тратится, может ли предмет сломаться, какой предел?</li><li><b>Игрушечная касса.</b> Что можно купить за славу?</li><li><b>Ёлка из коробки.</b> Нужно ли дерево навыков?</li><li><b>Ковёр.</b> Что ещё есть на арене: зрители, ставки, таблица рекордов?</li><li><b>Коробка пуговиц.</b> Как устроена шахта: как туда попасть, опасно ли там, что и чем копают?</li><li><b>Перламутровая пуговица.</b> Сколько ступеней у материала?</li><li><b>Мундир T1–T4.</b> Сколько видов брони нужно: одна на всех или лёгкая, средняя и тяжёлая?</li><li><b>Мушкет «Пружина».</b> Какие уникалки нужны и чем они отличаются?</li><li><b>Наклейки.</b> Как работают руны и сколько их ставится в одну вещь?</li><li><b>Красные нитки.</b> Растут ли здоровье и мана так же, как остальные статы?</li><li><b>Запасное сердце.</b> Где носят амулет, откуда берут, что остаётся у персонажа после спасения?</li><li><b>Тебя помнят: узелок на память.</b> За что дают славу и на что её тратят?</li><li><b>Блошиный рынок.</b> Как работает аукцион: ставки или твёрдая цена, чем платят, есть ли сбор?</li></ul></section>
+</main><script>
+const boxes=[...document.querySelectorAll('.filters input')];
+const apply=()=>{const on=new Set(boxes.filter(b=>b.checked).map(b=>b.value));
+document.querySelectorAll('article').forEach(a=>a.hidden=!on.has(a.dataset.stage));
+document.querySelectorAll('section:not(#ask)').forEach(s=>s.hidden=!s.querySelector('article:not([hidden])'))};
+boxes.forEach(b=>b.addEventListener('change',apply));apply();
+</script></body></html>

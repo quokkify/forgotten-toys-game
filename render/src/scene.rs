@@ -1,0 +1,297 @@
+//! What is drawn, where and in which order. No graphics here: the same view always makes the same
+//! list.
+
+mod decor;
+mod signs;
+
+use client::{BulletView, Camera, EnemyView, TILE, ViewState};
+use glam::{UVec2, Vec2, uvec2, vec2};
+use sim::defs::{Bundle, ClassId, Sprite};
+use sim::map::Map;
+
+use crate::viewport::{Bars, Field};
+use crate::walls;
+use signs::{HEALTH, MANA};
+
+/// How far below its point in the world a sprite ends.
+const PLAYER_FOOT: f32 = 8.0;
+const ENEMY_FOOT: f32 = 10.0;
+/// The shadow is 12 points high and lies around the feet.
+const SHADOW_FOOT: f32 = 4.0;
+const PLAIN: [u8; 4] = [255; 4];
+const DIMMED: [u8; 4] = [255, 255, 255, 110];
+
+/// In points from the middle of the screen, Y down.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Shape {
+    /// The middle of the lower edge of a sprite that is never turned and begins at a whole pixel.
+    Upright(Vec2),
+    /// A rectangle that is never turned and covers whole pixels: two opposite corners, counted from
+    /// the first point.
+    Level { at: Vec2, from: Vec2, to: Vec2 },
+    /// The corners of a parallelogram that a sprite is stretched over, clockwise from where its
+    /// top left one goes.
+    Quad([Vec2; 4]),
+    /// The same with only a part of the sprite: two opposite corners, in points from its top left
+    /// one. Beyond its edges, the sprite goes on with the colour that it has there.
+    Part {
+        corners: [Vec2; 4],
+        from: Vec2,
+        to: Vec2,
+    },
+}
+
+/// From the lowest one to the one that nothing covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Layer {
+    Floor,
+    Shadow,
+    Standing,
+    /// Bars, numbers and signs.
+    Overlay,
+    /// The shots of all players.
+    OwnShots,
+    EnemyBullets,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DrawItem<'a> {
+    pub sprite: &'a str,
+    pub shape: Shape,
+    pub layer: Layer,
+    /// Within its layer, an item covers those with less. Equal ones stay in their order.
+    pub sort: f32,
+    /// What the colour is multiplied by. The last one is how much covers what is behind.
+    pub tint: [u8; 4],
+}
+
+/// Everything there is to draw, in the order of drawing.
+pub fn build_scene<'a>(
+    v: &'a ViewState,
+    map: &'a Map,
+    b: &'a Bundle,
+    cam: &Camera,
+    field: impl Into<Field>,
+) -> Vec<DrawItem<'a>> {
+    let Field {
+        half,
+        columns,
+        bars,
+    } = field.into();
+    let mut scene = Scene {
+        items: Vec::new(),
+        bundle: b,
+        cam: *cam,
+        half,
+        columns,
+        down: Vec2::from_angle(cam.angle).perp(),
+    };
+    let me = &v.me;
+    scene.map(map);
+    scene.things(map, me, v.loot.as_ref());
+    scene.mark(v);
+    for enemy in &v.enemies {
+        scene.enemy(enemy);
+    }
+    for other in &v.others {
+        scene.player(&other.class, other.pos);
+        let sort = scene.depth(other.pos);
+        scene.player_bars(other.pos, sort, &[(other.hp, HEALTH)]);
+    }
+    // After the others, to be in front of whoever is in the same place.
+    scene.player(&me.class, me.pos);
+    let health = (share(me.hp, me.max_hp), HEALTH);
+    let own: &[_] = match bars {
+        Bars::HealthAndMana => &[health, (share(me.mp, me.max_mp), MANA)],
+        Bars::Health => &[health],
+        Bars::Hidden => &[],
+    };
+    scene.player_bars(me.pos, f32::MAX, own);
+    for number in &v.numbers {
+        scene.number(number, &me.class);
+    }
+    for bullet in &v.bullets {
+        scene.bullet(bullet);
+    }
+    let mut items = scene.items;
+    items.sort_by(|a, b| a.layer.cmp(&b.layer).then(a.sort.total_cmp(&b.sort)));
+    items
+}
+
+fn share(value: f32, max: f32) -> f32 {
+    if max > 0.0 { value / max } else { 0.0 }
+}
+
+struct Scene<'a> {
+    items: Vec<DrawItem<'a>>,
+    bundle: &'a Bundle,
+    cam: Camera,
+    /// The way from the middle of the field to its bottom right corner.
+    half: Vec2,
+    /// As in `Field`.
+    columns: [f32; 2],
+    /// The way down the screen in the world.
+    down: Vec2,
+}
+
+impl<'a> Scene<'a> {
+    fn push(&mut self, layer: Layer, sort: f32, sprite: &'a str, shape: Shape, tint: [u8; 4]) {
+        self.items.push(DrawItem {
+            sprite,
+            shape,
+            layer,
+            sort,
+            tint,
+        });
+    }
+
+    /// How far down the screen `world` is, counted from a fixed point of the world. Counted from
+    /// the camera, the last digits would change with every step, and with them the order of
+    /// things at the same height.
+    fn depth(&self, world: Vec2) -> f32 {
+        world.dot(self.down)
+    }
+
+    /// In points. Zero for an unknown sprite: the renderer is the one to report it.
+    fn size(&self, sprite: &str) -> Vec2 {
+        let sprite = self.bundle.sprites.get(sprite);
+        sprite.map_or(Vec2::ZERO, Sprite::size)
+    }
+
+    // --- The map ---
+
+    fn map(&mut self, map: &'a Map) {
+        if let Some(sprite) = &map.backdrop {
+            self.backdrop(map, sprite);
+        }
+        let (first, last) = self.tiles_around(map);
+        for y in first.y..last.y {
+            for x in first.x..last.x {
+                let corner = |i, j| self.cam.to_view(uvec2(x + i, y + j).as_vec2());
+                let corners = [corner(0, 0), corner(1, 0), corner(1, 1), corner(0, 1)];
+                let index = (y * map.size.x + x) as usize;
+                let sprite = &map.floor[index];
+                if map.solid[index] {
+                    if self.in_view(&corners, walls::HEIGHT) {
+                        self.wall(map, uvec2(x, y), sprite, corners);
+                    }
+                } else if !sprite.is_empty() && self.in_view(&corners, 0.0) {
+                    self.push(Layer::Floor, 0.0, sprite, Shape::Quad(corners), PLAIN);
+                }
+            }
+        }
+        for (pos, sprite) in &map.decals {
+            let decal = self.lying(*pos, self.size(sprite) / TILE);
+            self.push(Layer::Floor, 1.0, sprite, decal, PLAIN);
+        }
+    }
+
+    /// Something on the floor that turns with it. `size` is in tiles.
+    fn lying(&self, pos: Vec2, size: Vec2) -> Shape {
+        let half = size / 2.0;
+        let corner = |x, y| self.cam.to_view(pos + vec2(x, y) * half);
+        Shape::Quad([
+            corner(-1.0, -1.0),
+            corner(1.0, -1.0),
+            corner(1.0, 1.0),
+            corner(-1.0, 1.0),
+        ])
+    }
+
+    /// The first tile and the one after the last of those that can be in view.
+    fn tiles_around(&self, map: &Map) -> (UVec2, UVec2) {
+        let (low, high) = (-self.half, self.half + vec2(0.0, walls::HEIGHT));
+        let field = [low, vec2(high.x, low.y), high, vec2(low.x, high.y)];
+        let (low, high) = bounds(&field.map(|corner| self.cam.to_world(corner)));
+        let clamp = |tile: Vec2| tile.max(Vec2::ZERO).as_uvec2().min(map.size);
+        (clamp(low.floor()), clamp(high.ceil()))
+    }
+
+    /// Whether anything of a tile can be on the field, if it is `raised` points above the floor.
+    fn in_view(&self, corners: &[Vec2; 4], raised: f32) -> bool {
+        let (low, high) = bounds(corners);
+        let low = low - vec2(0.0, raised);
+        low.cmplt(self.half).all() && high.cmpgt(-self.half).all()
+    }
+
+    fn wall(&mut self, map: &Map, tile: UVec2, sprite: &'a str, corners: [Vec2; 4]) {
+        let sort = self.depth(tile.as_vec2() + 0.5);
+        for (side, light) in walls::sides(map, tile, corners, self.down) {
+            let light = (light * 255.0) as u8;
+            let tint = [light, light, light, 255];
+            self.push(Layer::Standing, sort, sprite, Shape::Quad(side), tint);
+        }
+        let top = Shape::Quad(walls::top(corners));
+        self.push(
+            Layer::Standing,
+            sort,
+            self.variant(sprite, "top"),
+            top,
+            PLAIN,
+        );
+    }
+
+    /// The sprite `<sprite>.<what>`, or `sprite` itself if there is none.
+    fn variant(&self, sprite: &'a str, what: &str) -> &'a str {
+        let name = format!("{sprite}.{what}");
+        let variant = self.bundle.sprites.get_key_value(&name);
+        variant.map_or(sprite, |(name, _)| name)
+    }
+
+    // --- Figures ---
+
+    fn standing(&mut self, sprite: &'a str, pos: Vec2, foot: f32) {
+        let foot = Shape::Upright(self.cam.to_view(pos) + vec2(0.0, foot));
+        self.push(Layer::Standing, self.depth(pos), sprite, foot, PLAIN);
+    }
+
+    fn figure(&mut self, sprite: &'a str, pos: Vec2, foot: f32) {
+        let shadow = self.cam.to_view(pos) + vec2(0.0, foot + SHADOW_FOOT);
+        let shadow = Shape::Upright(shadow);
+        self.push(Layer::Shadow, self.depth(pos), "shadow", shadow, PLAIN);
+        self.standing(sprite, pos, foot);
+    }
+
+    fn player(&mut self, class: &'a ClassId, pos: Vec2) {
+        let def = self.bundle.content.classes.get(class);
+        let sprite = def.map_or(&class.0, |def| &def.sprite);
+        self.figure(sprite, pos, PLAYER_FOOT);
+    }
+
+    fn enemy(&mut self, enemy: &'a EnemyView) {
+        let def = self.bundle.content.enemies.get(&enemy.kind);
+        let sprite = def.map_or(&enemy.kind.0, |def| &def.sprite);
+        let sprite = self.variant(sprite, &enemy.pose);
+        self.figure(sprite, enemy.pos, ENEMY_FOOT);
+        self.enemy_signs(enemy, self.size(sprite));
+    }
+
+    fn bullet(&mut self, bullet: &'a BulletView) {
+        let (layer, tint) = match (bullet.hostile, bullet.mine) {
+            (true, _) => (Layer::EnemyBullets, PLAIN),
+            (false, true) => (Layer::OwnShots, PLAIN),
+            (false, false) => (Layer::OwnShots, DIMMED),
+        };
+        let half = vec2(0.0, self.size(&bullet.sprite).y / 2.0);
+        let foot = self.cam.to_view(bullet.pos) + half;
+        self.push(layer, 0.0, &bullet.sprite, Shape::Upright(foot), tint);
+    }
+}
+
+/// A sprite around `middle`, from its left to its right edge and from its top to its bottom.
+fn square(middle: Vec2, right: Vec2, down: Vec2) -> Shape {
+    let corner = |x: f32, y: f32| middle + right * x + down * y;
+    Shape::Quad([
+        corner(-0.5, -0.5),
+        corner(0.5, -0.5),
+        corner(0.5, 0.5),
+        corner(-0.5, 0.5),
+    ])
+}
+
+fn bounds(points: &[Vec2; 4]) -> (Vec2, Vec2) {
+    let [first, rest @ ..] = points;
+    rest.iter().fold((*first, *first), |(low, high), point| {
+        (low.min(*point), high.max(*point))
+    })
+}

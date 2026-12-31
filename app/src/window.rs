@@ -1,0 +1,173 @@
+//! The window of the app and its loop.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use client::connect;
+use glam::uvec2;
+use render::Renderer;
+use winit::application::ApplicationHandler;
+use winit::dpi::{LogicalSize, PhysicalSize};
+use winit::event::WindowEvent;
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::window::{Window, WindowId};
+
+use crate::canvas::Canvas;
+use crate::game::Game;
+use crate::metronome::{Metronome, USUAL_PERIOD};
+use crate::settings::Settings;
+
+const TITLE: &str = "Забытые игрушки";
+const SIZE: LogicalSize<u32> = LogicalSize::new(1280, 720);
+/// One pixel per point of the field.
+const MIN_SIZE: PhysicalSize<u32> = PhysicalSize::new(640, 360);
+/// How often the game goes on while there is nothing to draw on. Often enough to miss no tick.
+const UNSEEN_FRAME: Duration = Duration::from_millis(50);
+
+pub struct AppOptions {
+    pub profile: String,
+    pub settings_dir: PathBuf,
+}
+
+/// Plays on the server at `url` until the window is closed.
+pub fn run(url: String, opts: AppOptions) -> anyhow::Result<()> {
+    let (profile, dir) = (opts.profile.clone(), opts.settings_dir);
+    let settings = Settings::load(&dir, &profile);
+    let save = Box::new(move |settings: &Settings| settings.save(&dir, &profile));
+    let connect = Box::new(move || connect(&url, None));
+    let mut app = App {
+        game: Game::new(opts.profile, settings, save, connect),
+        start: Instant::now(),
+        metronome: Metronome::default(),
+        period: USUAL_PERIOD,
+        canvas: None,
+        hidden: false,
+        can_draw: true,
+        next_unseen: Instant::now(),
+        failure: None,
+    };
+    EventLoop::new()?.run_app(&mut app)?;
+    app.failure.map_or(Ok(()), Err)
+}
+
+struct App {
+    game: Game,
+    start: Instant,
+    metronome: Metronome,
+    /// How long the screen shows a frame, in seconds.
+    period: f64,
+    canvas: Option<Canvas>,
+    /// Nothing of the window can be seen.
+    hidden: bool,
+    /// Whether the screen has taken the last frame. If not, asking again at once would only burn
+    /// the processor.
+    can_draw: bool,
+    /// When the game goes on without a picture.
+    next_unseen: Instant,
+    /// Why the loop has ended, if not by the wish of the player.
+    failure: Option<anyhow::Error>,
+}
+
+impl App {
+    fn open(&mut self, window: Arc<Window>) -> anyhow::Result<()> {
+        let PhysicalSize { width, height } = window.inner_size();
+        let renderer = Renderer::new(window.clone(), uvec2(width, height), false);
+        let renderer = pollster::block_on(renderer)?;
+        self.period = period(&window);
+        self.canvas = Some(Canvas::new(window, renderer));
+        Ok(())
+    }
+
+    fn frame(&mut self, event_loop: &ActiveEventLoop) -> anyhow::Result<()> {
+        let Some(canvas) = &mut self.canvas else {
+            return Ok(());
+        };
+        let start = Instant::now();
+        let now = (start - self.start).as_secs_f64();
+        self.game.frame(self.metronome.beat(now, self.period));
+        if let Err(error) = canvas.draw(&mut self.game, event_loop) {
+            log::warn!("starting the graphics again: {error:#}");
+            let window = canvas.window.clone();
+            self.canvas = None;
+            return self.open(window);
+        }
+        self.game.count_frame(start.elapsed().as_secs_f64());
+        self.can_draw = canvas.renderer.wait();
+        Ok(())
+    }
+
+    fn fail(&mut self, event_loop: &ActiveEventLoop, error: anyhow::Error) {
+        self.failure = Some(error);
+        event_loop.exit();
+    }
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.canvas.is_some() {
+            return;
+        }
+        let attributes = Window::default_attributes()
+            .with_title(TITLE)
+            .with_inner_size(SIZE)
+            .with_min_inner_size(MIN_SIZE);
+        let window = event_loop.create_window(attributes);
+        let opened = window
+            .map_err(anyhow::Error::from)
+            .and_then(|window| self.open(Arc::new(window)));
+        if let Err(error) = opened {
+            self.fail(event_loop, error);
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        let Some(canvas) = &mut self.canvas else {
+            return;
+        };
+        canvas.hear(&mut self.game, &event);
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Moved(_) => self.period = period(&canvas.window),
+            WindowEvent::Occluded(hidden) => {
+                if hidden && !self.hidden {
+                    self.game.hide();
+                }
+                self.hidden = hidden;
+                self.can_draw = true;
+            }
+            WindowEvent::RedrawRequested => {
+                if let Err(error) = self.frame(event_loop) {
+                    self.fail(event_loop, error);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(canvas) = &mut self.canvas else {
+            return;
+        };
+        if !self.hidden && self.can_draw {
+            event_loop.set_control_flow(ControlFlow::Wait);
+            // `Renderer::wait` keeps the pace.
+            canvas.window.request_redraw();
+            return;
+        }
+        let now = Instant::now();
+        if now >= self.next_unseen {
+            self.next_unseen = now + UNSEEN_FRAME;
+            self.game.frame((now - self.start).as_secs_f64());
+            self.can_draw = !self.hidden && canvas.renderer.wait();
+        }
+        event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_unseen));
+    }
+}
+
+fn period(window: &Window) -> f64 {
+    let monitor = window.current_monitor();
+    let rate = monitor.and_then(|monitor| monitor.refresh_rate_millihertz());
+    let rate = rate.filter(|rate| *rate > 0);
+    rate.map_or(USUAL_PERIOD, |rate| 1000.0 / f64::from(rate))
+}

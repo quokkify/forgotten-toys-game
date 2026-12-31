@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><title>Забытые игрушки: набросок арены</title>
+<style>:root{--bg-secondary:#fff;--border:#d1d1d6;--text-primary:#1d1d1f;--accent:#0071e3;--selected-bg:#e8f4fd;--selected-border:#0071e3}body{font-family:system-ui,sans-serif;background:#f5f5f7;color:#1d1d1f;margin:0;padding:24px}.tp-grid{max-width:760px;margin:auto}*{box-sizing:border-box}</style>
+<style>
+  .tp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 1.25rem; align-items: start; }
+  .tp-card { background: var(--bg-secondary); border: 2px solid var(--border); border-radius: 12px; overflow: hidden; cursor: pointer; }
+  .tp-card:hover { border-color: var(--accent); }
+  .tp-card.selected { border-color: var(--selected-border); box-shadow: 0 0 0 3px var(--selected-bg); }
+  .tp-stage { position: relative; background: #000; }
+  .tp-stage canvas { display: block; width: 100%; height: auto; image-rendering: pixelated; }
+  .tp-hud { position: absolute; left: 0; right: 0; top: 0; padding: 8px 10px; display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; color: #fff; font-size: 12px; line-height: 1.3; text-shadow: 0 1px 2px #000, 0 0 4px #000; pointer-events: none; }
+  .tp-boss { width: 52%; text-align: right; font-weight: 600; }
+  .tp-bar { height: 6px; margin-top: 4px; background: rgba(0,0,0,.65); border: 1px solid rgba(255,255,255,.35); border-radius: 2px; overflow: hidden; }
+  .tp-bar i { display: block; height: 100%; width: 100%; background: var(--hot); }
+  .tp-body { padding: 1rem 1.1rem 1.1rem; }
+  .tp-body h3 { margin: 0 0 .3rem; }
+  .tp-body > p { font-size: .9rem; color: var(--text-primary); margin-bottom: .9rem; }
+  .tp-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-bottom: .9rem; }
+  .tp-row figure { margin: 0; text-align: center; font-size: 11px; line-height: 1.25; color: var(--text-primary); min-width: 0; overflow-wrap: anywhere; }
+  .tp-row canvas { display: block; width: 100%; max-width: 72px; margin: 0 auto 4px; border-radius: 6px; image-rendering: pixelated; }
+  .tp-terms { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; font-size: .84rem; margin: 0; }
+  .tp-terms dt { color: var(--text-primary); opacity: .65; }
+  .tp-terms dd { margin: 0; }
+</style></head><body>
+<div class="tp-grid" id="tp-grid"></div>
+<script>
+(() => {
+const W = 240, H = 176, CX = 120, CY = 96, RX = 106, RY = 72;
+const TAU = Math.PI * 2;
+const rng = s => () => { s |= 0; s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+
+function pen(c) {
+  const x = c.getContext('2d', { willReadFrequently: true });
+  return {
+    x,
+    r(col, a, b, w, h) { x.fillStyle = col; x.fillRect(Math.round(a), Math.round(b), Math.round(w), Math.round(h)); },
+    d(col, cx, cy, rx, ry = rx) {
+      x.fillStyle = col;
+      for (let j = -Math.floor(ry); j <= ry; j++) {
+        const k = Math.round(rx * Math.sqrt(Math.max(0, 1 - (j * j) / ((ry + .4) * (ry + .4)))));
+        x.fillRect(Math.round(cx) - k, Math.round(cy) + j, k * 2 + 1, 1);
+      }
+    },
+    l(col, x0, y0, x1, y1, t = 1) {
+      x.fillStyle = col;
+      const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), 1);
+      for (let i = 0; i <= n; i++) x.fillRect(Math.round(x0 + (x1 - x0) * i / n), Math.round(y0 + (y1 - y0) * i / n), t, t);
+    }
+  };
+}
+function sprite(w, h, half, full, line = '#0d0b14') {
+  const c = mk(w, h), p = pen(c);
+  if (half) {
+    half(p);
+    const hw = w >> 1, copy = mk(w, h);
+    copy.getContext('2d').drawImage(c, 0, 0);
+    p.x.clearRect(w - hw, 0, hw, h);
+    p.x.save(); p.x.translate(w, 0); p.x.scale(-1, 1);
+    p.x.drawImage(copy, 0, 0, hw, h, 0, 0, hw, h); p.x.restore();
+  }
+  if (full) full(p);
+  const im = p.x.getImageData(0, 0, w, h), a = im.data, solid = (i, j) => i >= 0 && j >= 0 && i < w && j < h && a[(j * w + i) * 4 + 3] > 0;
+  const edge = [];
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++)
+    if (!solid(i, j) && (solid(i - 1, j) || solid(i + 1, j) || solid(i, j - 1) || solid(i, j + 1))) edge.push([i, j]);
+  edge.forEach(([i, j]) => p.r(line, i, j, 1, 1));
+  return c;
+}
+function tint(src, col) {
+  const c = mk(src.width, src.height), x = c.getContext('2d');
+  x.drawImage(src, 0, 0); x.globalCompositeOperation = 'source-in'; x.fillStyle = col; x.fillRect(0, 0, c.width, c.height);
+  return c;
+}
+const inArena = (x, y, pad = 0) => ((x - CX) / (RX - pad)) ** 2 + ((y - CY) / (RY - pad)) ** 2 <= 1;
+function rim(fn, n) { for (let i = 0; i < n; i++) { const a = i / n * TAU; fn(CX + Math.cos(a) * RX, CY + Math.sin(a) * RY, a, i); } }
+function glow(x, cx, cy, r, col, a = 1) {
+  const g = x.createRadialGradient(cx, cy, 0, cx, cy, r);
+  g.addColorStop(0, col); g.addColorStop(1, 'rgba(0,0,0,0)');
+  x.save(); x.globalCompositeOperation = 'lighter'; x.globalAlpha = a; x.fillStyle = g; x.fillRect(cx - r, cy - r, r * 2, r * 2); x.restore();
+}
+function crystal(p, x, y, h, a, b, c) {
+  for (let j = 0; j < h; j++) { const w = j < 3 ? j : 3; p.r(a, x - w, y - h + j, w, 1); p.r(b, x, y - h + j, w + 1, 1); }
+  p.r(c, x - 1, y - h + 3, 1, Math.max(1, h - 5));
+}
+
+/* ---------- 7. Забытые игрушки ---------- */
+const toys = {
+  id: 'toys', title: 'Забытые игрушки', hot: '#ffd23f', boss: 'Плюшевый король',
+  pitch: 'Хозяева уехали, а игрушки на чердаке остались. Ночью они просыпаются, и некоторые за годы одиночества озверели.',
+  terms: [['Город', 'кукольный дом'], ['Арена', 'круглый ковёр'], ['Шахта', 'коробка с пуговицами'], ['Статы выше предела', 'чужие детали под кроватью'], ['Fame', 'любовь: кого помнят, тот живёт'], ['Минус', 'смешное и жуткое трудно держать в балансе']],
+  names: ['Солдатик', 'Тряпичная кукла', 'Заводной робот', 'Пуговица', 'Запасное сердце'],
+  tile: '#3d5a8a', spark: ['#ffd23f', '#ff6b6b', '#ffffff'],
+  bullets: { ring: ['#fffde0', '#ffc21f', '#7a3f08'], aim: ['#ffffff', '#ff5a5a', '#6a0f1a'], own: ['#ffffff', '#9be8ff'] },
+  fall: { c: '#d8c8a0', vx: 3, vy: 6, rate: 3 },
+  ground(p) {
+    const R = rng(71);
+    for (let x = 0, i = 0; x < W; x += 17, i++) { p.r(['#5a3b28', '#64432e', '#523522'][i % 3], x, 0, 17, H); p.r('#38241a', x, 0, 1, H); for (let j = 0; j < 9; j++) p.r('#4a2f20', x + 3 + R() * 10, R() * H, 1, 6 + R() * 14); }
+    p.d('#2a1a12', CX, CY + 4, RX + 6, RY + 5);
+    for (let i = 0; i < 130; i++) { const a = i / 130 * TAU; p.r(i % 2 ? '#e8d8b0' : '#c8b484', CX + Math.cos(a) * (RX + 5) - 1, CY + Math.sin(a) * (RY + 4) - 1, 3, 3); }
+    [['#a83a3f', 0], ['#e8d8b0', 6], ['#33507f', 9], ['#3d5a8a', 13]].forEach(([c, k]) => p.d(c, CX, CY, RX + 1 - k, RY + 1 - k));
+    p.d('#d8a83f', CX, CY, 62, 42); p.d('#4a6a9c', CX, CY, 59, 39); p.d('#3d5a8a', CX, CY, 56, 36);
+    for (let i = 0; i < 12; i++) { const a = i / 12 * TAU, x = CX + Math.cos(a) * 78, y = CY + Math.sin(a) * 53; p.d('#d8a83f', x, y, 3, 3); p.d('#a83a3f', x, y, 1, 1); }
+    for (let y = CY - RY; y < CY + RY; y += 3) for (let x = CX - RX; x < CX + RX; x += 3) if (inArena(x, y, 4) && R() < .3) p.r(R() < .5 ? 'rgba(255,255,255,.07)' : 'rgba(0,0,0,.09)', x, y, 2, 1);
+    const cube = (x, y, c, d) => { p.r('#2a1a12', x - 1, y + 13, 16, 3); p.r(c, x, y, 14, 14); p.r(d, x, y + 11, 14, 3); p.r('#fff3d6', x + 2, y + 2, 10, 8); p.r(d, x + 5, y + 3, 4, 1); p.r(d, x + 4, y + 4, 1, 5); p.r(d, x + 9, y + 4, 1, 5); p.r(d, x + 5, y + 6, 4, 1); };
+    cube(3, 28, '#e05a4a', '#a8332a'); cube(20, 24, '#4aa86a', '#2a7a48'); cube(8, 13, '#e8b83a', '#b0801a'); cube(222, 30, '#4a8ad8', '#2a5aa0'); cube(3, 156, '#4a8ad8', '#2a5aa0'); cube(222, 154, '#e05a4a', '#a8332a'); cube(205, 162, '#e8b83a', '#b0801a');
+    p.d('#c8b484', 226, 60, 5, 5); p.d('#a83a3f', 226, 60, 4, 4); p.d('#e8d8b0', 226, 60, 1, 1);
+  },
+  light: 'rgba(40,20,80,.12)', core: [0, 0, 1, 'rgba(0,0,0,0)'],
+  bossSprite: () => sprite(63, 64, p => {
+    const f = '#a8733f', hi = '#c99257', lo = '#7a4f2a', sn = '#e2bd86';
+    p.d(lo, 14, 13, 7); p.d(f, 14, 12, 6); p.d(sn, 14, 13, 3);
+    p.d(lo, 9, 43, 7, 9); p.d(f, 9, 42, 6, 8); p.d(sn, 8, 48, 3, 2);
+    p.d(lo, 31, 47, 19, 14); p.d(f, 31, 46, 18, 13); p.d(sn, 31, 48, 10, 9);
+    p.d(lo, 17, 58, 8, 4); p.d(f, 17, 57, 7, 4); p.d(sn, 17, 58, 4, 2);
+    p.d(lo, 31, 23, 19, 15); p.d(f, 31, 22, 18, 14); p.d(hi, 31, 13, 11, 3); p.d(sn, 31, 28, 9, 6);
+  }, p => {
+    p.r('#e8b83a', 21, 5, 21, 4); [21, 26, 31, 36, 41].forEach((x, i) => p.r('#e8b83a', x - (i > 2 ? 1 : 0), 1 + (i % 2), 2, 5)); p.r('#fff0b0', 21, 5, 21, 1); p.r('#e05a4a', 31, 6, 2, 2);
+    p.d('#1a1210', 22, 20, 4, 4); p.d('#4a3a34', 22, 20, 3, 3); [[21, 19], [23, 19], [21, 21], [23, 21]].forEach(([x, y]) => p.r('#e8d8b0', x, y, 1, 1));
+    p.l('#1a1210', 37, 17, 43, 23, 1); p.l('#1a1210', 43, 17, 37, 23, 1); p.d('#f4efe2', 44, 25, 2, 1); p.d('#f4efe2', 46, 27, 1, 1);
+    p.d('#2a1810', 31, 25, 3, 2); p.r('#2a1810', 24, 30, 15, 3); for (let x = 25; x < 39; x += 3) p.r('#f4efe2', x, 30, 1, 3);
+    p.l('#e05a4a', 31, 38, 31, 56, 1); for (let y = 40; y < 56; y += 3) p.r('#e05a4a', 29, y, 5, 1); p.d('#f4efe2', 40, 43, 2, 1); p.r('#a83a3f', 24, 36, 15, 3);
+  }),
+  people: [
+    () => sprite(17, 19, p => { p.r('#1c2440', 5, 15, 3, 3); p.r('#c8332f', 4, 9, 5, 7); p.r('#e8b83a', 7, 10, 2, 1); p.r('#e8b83a', 7, 12, 2, 1); p.r('#ffffff', 4, 14, 5, 1); p.r('#f0c9a0', 6, 6, 3, 3); p.r('#15162a', 5, 1, 4, 5); p.r('#e8b83a', 5, 5, 4, 1); }, p => { p.r('#6b4022', 13, 8, 1, 8); p.r('#c8d2de', 13, 3, 1, 5); }),
+    () => sprite(17, 19, p => { p.r('#e8d8b0', 5, 15, 2, 3); p.r('#6aa0d8', 3, 11, 6, 4); p.r('#6aa0d8', 4, 9, 5, 3); p.r('#ffffff', 3, 14, 6, 1); p.r('#f0d8b0', 5, 5, 4, 4); p.r('#d8582f', 3, 3, 6, 2); p.r('#d8582f', 3, 4, 2, 7); }, p => { p.r('#1a1210', 6, 6, 1, 1); p.r('#1a1210', 10, 6, 1, 1); p.r('#e05a4a', 7, 8, 3, 1); p.r('#c8d2de', 14, 6, 1, 9); p.r('#c8d2de', 13, 6, 1, 1); }),
+    () => sprite(17, 19, p => { p.r('#5a7a8a', 4, 15, 3, 3); p.r('#58b0a8', 3, 9, 6, 6); p.r('#8ad8cc', 3, 9, 6, 1); p.r('#58b0a8', 4, 3, 5, 5); p.r('#8ad8cc', 4, 3, 5, 1); p.r('#ffe36b', 5, 4, 2, 2); }, p => { p.r('#e05a4a', 8, 1, 1, 2); p.r('#e8b83a', 14, 9, 1, 4); p.r('#e8b83a', 15, 8, 1, 2); p.r('#e8b83a', 15, 12, 1, 2); p.r('#ffffff', 7, 11, 3, 2); })
+  ],
+  ore: () => sprite(17, 17, p => { p.d('#1f5a9a', 8, 8, 6); p.d('#4a9ae0', 8, 8, 5); p.d('#2f78c0', 8, 8, 4); }, p => { [[6, 6], [10, 6], [6, 10], [10, 10]].forEach(([x, y]) => p.r('#0f2a4a', x, y, 1, 1)); p.l('#e8d8b0', 7, 7, 9, 9); p.r('#a8d8ff', 5, 4, 3, 1); }),
+  amulet: () => sprite(17, 17, p => { p.d('#c83a4a', 5, 6, 3, 3); p.r('#c83a4a', 3, 7, 6, 2); for (let j = 0; j < 6; j++) p.r('#c83a4a', 3 + j, 9 + j, 6 - j, 1); p.r('#ff8a92', 4, 4, 2, 1); }, p => { for (let y = 5; y < 14; y += 2) p.r('#f4efe2', 7, y, 3, 1); })
+};
+
+/* ---------- сцена ---------- */
+function bulletSprite([core, mid, dark], r) { const c = mk(r * 2 + 3, r * 2 + 3), p = pen(c); p.d(dark, r + 1, r + 1, r + 1); p.d(mid, r + 1, r + 1, r); p.d(core, r + 1, r + 1, Math.max(0, r - 2)); if (r < 3) p.r(core, r + 1, r + 1, 1, 1); return c; }
+
+class Scene {
+  constructor(t, canvas, bar, seed) {
+    this.t = t; this.x = canvas.getContext('2d'); this.bar = bar; this.R = rng(seed);
+    this.bg = mk(W, H); const p = pen(this.bg); t.ground(p); p.r(t.light, 0, 0, W, H);
+    const v = p.x.createRadialGradient(CX, CY, 70, CX, CY, 150); v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, t.id === 'sky' ? 'rgba(20,50,110,.3)' : 'rgba(0,0,0,.55)'); p.x.fillStyle = v; p.x.fillRect(0, 0, W, H);
+    this.boss = t.bossSprite(); this.bossHit = tint(this.boss, '#ffffff');
+    this.me = t.people[0](); this.meHit = tint(this.me, '#ff5a5a');
+    this.ring = bulletSprite(t.bullets.ring, 3); this.aim = bulletSprite(t.bullets.aim, 2);
+    this.drops = [t.ore(), t.amulet(), t.ore()];
+    this.reset();
+    this.px = CX - 20; this.py = CY + 44; this.vx = this.vy = 0; this.parts = []; this.hurt = 0;
+  }
+  reset() { this.time = 0; this.hp = 1; this.b = []; this.own = []; this.flash = 0; this.dead = 0; this.spin = 0; this.next = .6; this.fire = 0; this.bx = CX; this.by = 66; }
+  shot(x, y, a, v, kind) { x += Math.cos(a) * 25; y += Math.sin(a) * 25; this.b.push({ x, y, dx: Math.cos(a) * v, dy: Math.sin(a) * v, kind }); }
+  burst(x, y, n, v) { for (let i = 0; i < n; i++) { const a = this.R() * TAU, s = v * (.3 + this.R()); this.parts.push({ x, y, dx: Math.cos(a) * s, dy: Math.sin(a) * s, l: .4 + this.R() * .5, c: this.t.spark[i % 3] }); } }
+  step(dt) {
+    this.time += dt; const T = this.time;
+    if (this.dead > 0) { this.dead -= dt; if (this.dead <= 0) this.reset(); }
+    else {
+      this.bx = CX + Math.sin(T * .55) * 26; this.by = 66 + Math.sin(T * 1.1) * 5;
+      this.next -= dt;
+      const ph = T % 9;
+      if (this.next <= 0) {
+        if (ph < 4.4) { for (let k = 0; k < 4; k++) this.shot(this.bx, this.by, this.spin + k * TAU / 4, 40, 0); this.spin += .29; this.next = .13; }
+        else { const o = this.R(); for (let k = 0; k < 18; k++) this.shot(this.bx, this.by, o + k / 18 * TAU, 36, 0); const a = Math.atan2(this.py - this.by, this.px - this.bx); for (let k = -1; k < 2; k++) this.shot(this.bx, this.by, a + k * .2, 66, 1); this.next = .85; }
+      }
+      this.fire -= dt;
+      if (this.fire <= 0) { this.fire = .16; const a = Math.atan2(this.by - this.py, this.bx - this.px); this.own.push({ x: this.px, y: this.py - 3, dx: Math.cos(a) * 165, dy: Math.sin(a) * 165 }); }
+    }
+    this.b = this.b.filter(o => { o.x += o.dx * dt; o.y += o.dy * dt; return inArena(o.x, o.y, 3); });
+    this.own = this.own.filter(o => {
+      o.x += o.dx * dt; o.y += o.dy * dt;
+      if (!this.dead && Math.hypot(o.x - this.bx, o.y - this.by) < 17) { this.hp -= .0085; this.flash = .05; this.burst(o.x, o.y, 2, 40); if (this.hp <= 0) { this.hp = 0; this.dead = 3.2; this.b = []; this.burst(this.bx, this.by, 90, 110); } return false; }
+      return inArena(o.x, o.y, 0);
+    });
+    let best = 1e9, mx = 0, my = 0;
+    for (let i = -1; i < 16; i++) {
+      const a = i / 16 * TAU, sx = i < 0 ? 0 : Math.cos(a) * 58, sy = i < 0 ? 0 : Math.sin(a) * 58; let d = 0;
+      for (const s of [.12, .28, .46]) {
+        const fx = this.px + sx * s, fy = this.py + sy * s;
+        if (!inArena(fx, fy, 14)) d += 900;
+        for (const o of this.b) { const q = Math.hypot(o.x + o.dx * s - fx, o.y + o.dy * s - fy); if (q < 13) d += (13 - q) ** 2 * (1.3 - s); }
+        d += Math.max(0, 46 - Math.hypot(fx - this.bx, fy - this.by)) * 6;
+      }
+      const hx = CX + Math.sin(T * .4) * 34; d += Math.hypot(this.px + sx * .4 - hx, this.py + sy * .4 - (CY + 40)) * .35;
+      if (d < best) { best = d; mx = sx; my = sy; }
+    }
+    const k = Math.min(1, dt * 12); this.vx += (mx - this.vx) * k; this.vy += (my - this.vy) * k; this.px += this.vx * dt; this.py += this.vy * dt;
+    this.hurt -= dt; this.flash -= dt;
+    this.b = this.b.filter(o => { if (Math.hypot(o.x - this.px, o.y - this.py) < 5) { this.hurt = .12; this.burst(o.x, o.y, 5, 50); return false; } return true; });
+    if (this.t.smoke && !this.dead && this.R() < dt * 16) this.parts.push({ x: this.bx + (this.R() - .5) * 5, y: this.by - 33, dx: (this.R() - .5) * 12, dy: -14 - this.R() * 10, l: 1.1, c: this.R() < .5 ? '#7fae8c' : '#4c6b5c', s: 3 });
+    const f = this.t.fall; if (f && this.R() < dt * f.rate) this.parts.push({ x: this.R() * (W + 40), y: Math.abs(f.vy) < 10 ? this.R() * H : f.vy > 0 ? -2 : H, dx: f.vx * (.6 + this.R() * .8), dy: f.vy * (.7 + this.R() * .6), l: 8, c: f.c, s: f.w || (f.vy > 60 ? 1 : 1), h: f.vy > 60 ? 4 : 1 });
+    this.parts = this.parts.filter(o => { o.x += o.dx * dt; o.y += o.dy * dt; o.l -= dt; return o.l > 0 && o.y < H + 4 && o.y > -30 && o.x > -10; });
+  }
+  draw() {
+    const x = this.x, put = (s, a, b) => x.drawImage(s, Math.round(a - s.width / 2), Math.round(b - s.height / 2));
+    x.drawImage(this.bg, 0, 0);
+    if (!this.dead) {
+      x.fillStyle = 'rgba(0,0,0,.35)'; x.beginPath(); x.ellipse(this.bx, this.by + 29, 24, 5, 0, 0, TAU); x.fill();
+      const [gx, gy, gr, gc] = this.t.core; put(this.boss, this.bx, this.by); if (this.flash > 0) { x.globalAlpha = .22; put(this.bossHit, this.bx, this.by); x.globalAlpha = 1; } if (gr > 4) glow(x, this.bx + gx, this.by + gy, gr + Math.sin(this.time * 5) * 2, gc, .55);
+    } else this.drops.forEach((s, i) => { const g = Math.min(1, (3.2 - this.dead) * 3); const dx = (i - 1) * 24 * g, dy = 6 - Math.sin(g * Math.PI) * 16; glow(x, this.bx + dx, this.by + dy, 16, 'rgba(255,220,130,.6)'); put(s, this.bx + dx, this.by + dy); });
+    x.fillStyle = 'rgba(0,0,0,.4)'; x.fillRect(Math.round(this.px) - 5, Math.round(this.py) + 7, 11, 2);
+    const [oc, om] = this.t.bullets.own; for (const o of this.own) { x.fillStyle = om; x.fillRect(Math.round(o.x) - 1, Math.round(o.y) - 2, 3, 5); x.fillStyle = oc; x.fillRect(Math.round(o.x), Math.round(o.y) - 1, 1, 3); }
+    put(this.hurt > 0 ? this.meHit : this.me, this.px, this.py);
+    for (const o of this.b) put(o.kind ? this.aim : this.ring, o.x, o.y);
+    for (const o of this.parts) { x.globalAlpha = Math.min(1, o.l * 2); x.fillStyle = o.c; const s = o.s || 1; x.fillRect(Math.round(o.x), Math.round(o.y), s, o.h || s); } x.globalAlpha = 1;
+    this.bar.style.width = (this.hp * 100).toFixed(1) + '%';
+  }
+}
+
+const scenes = [];
+[[toys]].forEach((list, g) => list.forEach(t => {
+  const grid = document.getElementById(g ? 'tp-old' : 'tp-grid');
+  const card = document.createElement('div'); card.className = 'tp-card'; card.dataset.choice = t.id; card.tabIndex = 0; card.setAttribute('role', 'button'); card.style.setProperty('--hot', t.hot);
+  card.innerHTML = `<div class="tp-stage"><canvas width="${W}" height="${H}" role="img" aria-label="Бой на арене: ${t.title}"></canvas><div class="tp-hud"><span>Арена, круг 3</span><span class="tp-boss">${t.boss}<div class="tp-bar"><i></i></div></span></div></div><div class="tp-body"><h3>${t.title}</h3><p>${t.pitch}</p><div class="tp-row"></div><dl class="tp-terms">${t.terms.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl></div>`;
+  const row = card.querySelector('.tp-row');
+  [...t.people.map(f => f()), t.ore(), t.amulet()].forEach((s, i) => { const f = document.createElement('figure'), c = mk(23, 23), x = c.getContext('2d'); x.fillStyle = t.tile; x.fillRect(0, 0, 23, 23); x.fillStyle = 'rgba(0,0,0,.25)'; x.fillRect(6, 20, 11, 1); x.drawImage(s, (23 - s.width) / 2 | 0, (23 - s.height) / 2 | 0); f.append(c, t.names[i]); row.append(f); });
+  card.addEventListener('click', () => { document.querySelectorAll('.tp-card').forEach(c => c.classList.toggle('selected', c === card)); });
+  grid.append(card); scenes.push(new Scene(t, card.querySelector('.tp-stage canvas'), card.querySelector('.tp-bar i'), 5));
+}));
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+scenes.forEach(s => { for (let i = 0; i < 210; i++) s.step(1 / 60); s.draw(); });
+if (!still) { let last = performance.now(); const loop = now => { const dt = Math.min(.04, (now - last) / 1000); last = now; scenes.forEach(s => { s.step(dt); s.draw(); }); requestAnimationFrame(loop); }; requestAnimationFrame(loop); }
+window.__tp = scenes;
+})();
+</script>
+</body></html>

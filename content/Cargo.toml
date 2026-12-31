@@ -1,0 +1,22 @@
+[package]
+name = "content"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+glam.workspace = true
+image.workspace = true
+ron.workspace = true
+serde.workspace = true
+serde_path_to_error = "0.1.20"
+sim = { path = "../sim" }
+tiled = "0.16.1"
+# The encoder that comes with `image` makes files larger than PNG.
+webp = { version = "0.3.1", default-features = false }
+
+[dev-dependencies]
+glam.workspace = true
+postcard.workspace = true
+rand_pcg = "0.10.3"
+tempfile = "3"

@@ -1,0 +1,210 @@
+//! Everything that egui draws. The unit is the point of the field, whatever the size of the window.
+
+mod death;
+mod hint;
+mod hud;
+mod inventory;
+mod menu;
+pub(crate) mod settings;
+mod skin;
+mod widgets;
+
+use std::sync::Arc;
+
+use client::{Screen, ViewState};
+use egui::{
+    Color32, CursorIcon, FontData, FontDefinitions, FontFamily, FontId, Order, Rect, RichText,
+    TextStyle, Ui, vec2,
+};
+use epaint_default_fonts::HACK_REGULAR;
+use protocol::ClientMsg;
+use render::Viewport;
+use sim::character::Item;
+use sim::defs::{Bundle, ClassId};
+use sim::map::Map;
+
+use crate::frames::Pace;
+use crate::hands::{Hands, Press, Things};
+use crate::settings::Settings;
+
+use settings::{Change, Open};
+pub use skin::Skin;
+
+/// Of the panel in the middle, in points.
+const MENU_WIDTH: f32 = 284.0;
+const TEXT: Color32 = Color32::from_rgb(0xec, 0xdc, 0xc0);
+const DIM: Color32 = Color32::from_rgb(0xb9, 0xa2, 0x87);
+const TITLE: Color32 = Color32::from_rgb(0xe9, 0xcf, 0x9a);
+const ACCENT: Color32 = Color32::from_rgb(0xf0, 0xc9, 0xa0);
+const WARNING: Color32 = Color32::from_rgb(0xff, 0x9a, 0x86);
+/// What a thing is better by.
+const GOOD: Color32 = Color32::from_rgb(0xa9, 0xd6, 0x8c);
+
+const ARROWS: &str = "Hack";
+
+/// What the panels and menus tell of.
+pub(crate) struct Shown<'a> {
+    pub view: &'a ViewState,
+    pub bundle: Option<&'a Bundle>,
+    pub map: Option<&'a Map>,
+    /// Only in the world.
+    pub things: Option<Things<'a>>,
+    pub hands: &'a Hands,
+    pub settings: &'a Settings,
+    /// What is wrong with the file they are from.
+    pub trouble: Option<&'a str>,
+    /// That they could not be saved, for a while.
+    pub unsaved: Option<&'a str>,
+    /// Only while the player changes them.
+    pub open: Option<Open>,
+    /// Only while the player wants to see the debug numbers.
+    pub pace: Option<Pace>,
+    /// What has been measured, until the player closes it.
+    pub report: Option<&'a str>,
+}
+
+pub(crate) fn field(viewport: Viewport) -> Rect {
+    let corner = viewport.origin.as_vec2() / viewport.scale;
+    let size = viewport.half * 2.0;
+    Rect::from_min_size(corner.to_array().into(), size.to_array().into())
+}
+
+/// Whether something of the interface is at `point`, in points from the middle of the field.
+/// `egui_wants_pointer_input` is not the same: as long as any button is held, it is about that one.
+pub(crate) fn covers(ctx: &egui::Context, viewport: Viewport, point: glam::Vec2) -> bool {
+    let point = field(viewport).center() + vec2(point.x, point.y);
+    let layer = ctx.layer_id_at(point);
+    layer.is_some_and(|layer| layer.order != Order::Background)
+}
+
+fn bold() -> FontFamily {
+    FontFamily::Name("bold".into())
+}
+
+fn ornate() -> FontFamily {
+    FontFamily::Name("ornate".into())
+}
+
+/// The monospaced one of egui stands behind our own, for the arrows of the keys. The others of egui
+/// have nothing for us, and a browser would download them all.
+fn fonts() -> FontDefinitions {
+    let mut fonts = FontDefinitions::empty();
+    let own: [(FontFamily, &str, &'static [u8]); 4] = [
+        (FontFamily::Monospace, ARROWS, HACK_REGULAR),
+        (
+            FontFamily::Proportional,
+            "PT Sans Caption",
+            include_bytes!("../../../art/fonts/PTSansCaption-Regular.ttf"),
+        ),
+        (
+            bold(),
+            "PT Sans Caption Bold",
+            include_bytes!("../../../art/fonts/PTSansCaption-Bold.ttf"),
+        ),
+        (
+            ornate(),
+            "Yeseva One",
+            include_bytes!("../../../art/fonts/YesevaOne-Regular.ttf"),
+        ),
+    ];
+    for (family, name, file) in own {
+        let font = Arc::new(FontData::from_static(file));
+        fonts.font_data.insert(name.to_owned(), font);
+        fonts
+            .families
+            .insert(family, vec![name.to_owned(), ARROWS.to_owned()]);
+    }
+    fonts
+}
+
+/// The looks and sizes that `Game::ui` is made for. To be set once for a context.
+pub fn set_style(ctx: &egui::Context) {
+    ctx.set_fonts(fonts());
+    ctx.set_theme(egui::Theme::Dark);
+    ctx.options_mut(|options| options.zoom_with_keyboard = false);
+    ctx.all_styles_mut(|style| {
+        style.text_styles = [
+            (TextStyle::Small, 6.5, FontFamily::Proportional),
+            (TextStyle::Body, 7.25, FontFamily::Proportional),
+            (TextStyle::Button, 8.0, bold()),
+            (TextStyle::Heading, 12.5, ornate()),
+        ]
+        .map(|(style, size, family)| (style, FontId::new(size, family)))
+        .into();
+        style.spacing.item_spacing = vec2(3.0, 2.0);
+        style.interaction.selectable_labels = false;
+        style.visuals.widgets.noninteractive.fg_stroke.color = TEXT;
+    });
+}
+
+/// What has come of showing it.
+#[derive(Debug, Default)]
+pub(crate) struct Answer {
+    /// What the player asks the server for.
+    pub request: Option<ClientMsg>,
+    pub change: Option<Change>,
+    /// What the player does with a thing.
+    pub press: Option<Press>,
+    /// As in `render::Field`.
+    pub columns: [f32; 2],
+}
+
+pub(crate) fn show(ui: &mut Ui, field: Rect, shown: &Shown) -> Answer {
+    let skin = Skin::of(ui.ctx());
+    if shown.view.screen == Screen::World {
+        skin.forget_background();
+        let mut answer = hud::show(ui, field, shown);
+        if let Some(open) = &shown.open {
+            answer.change = settings::show(ui, field, shown, open);
+        }
+        let aims = shown.open.is_none() && !ui.ctx().egui_wants_pointer_input();
+        cursor(ui, &skin, aims);
+        return answer;
+    }
+    cursor(ui, &skin, false);
+    match (&shown.view.screen, &shown.open) {
+        (_, Some(open)) => {
+            widgets::background(ui, "bg_menu");
+            Answer {
+                change: settings::show(ui, field, shown, open),
+                ..Answer::default()
+            }
+        }
+        (Screen::Dead(report), None) => Answer {
+            request: death::show(ui, field, report, shown),
+            ..Answer::default()
+        },
+        _ => menu::show(ui, field, shown),
+    }
+}
+
+/// The system draws it, so it is never a frame late.
+fn cursor(ui: &Ui, skin: &Skin, aims: bool) {
+    let ctx = ui.ctx();
+    // The icon is for a system that does not take the picture.
+    let (icon, name, hot) = match aims {
+        true => (CursorIcon::Crosshair, "crosshair", 0.5),
+        false => (CursorIcon::Default, "pointer", 0.0),
+    };
+    ctx.set_cursor_icon(icon);
+    ctx.set_cursor_image(Some(skin.cursor(ctx, name, hot)));
+}
+
+fn title(text: impl Into<String>) -> RichText {
+    RichText::new(text).heading().color(TITLE)
+}
+
+/// The id stands in until the content is there.
+fn class_name<'a>(bundle: Option<&'a Bundle>, class: &'a ClassId) -> &'a str {
+    let def = bundle.and_then(|bundle| bundle.content.classes.get(class));
+    def.map_or(&class.0, |def| &def.name)
+}
+
+/// The content may not have it any more.
+fn item_name<'a>(item: &Item, bundle: Option<&'a Bundle>) -> &'a str {
+    let def = bundle.and_then(|bundle| bundle.content.items.get(&item.def));
+    def.map_or("Неизвестная вещь", |def| &def.name)
+}
+
+#[cfg(test)]
+mod tests;

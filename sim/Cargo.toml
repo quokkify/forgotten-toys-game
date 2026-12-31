@@ -1,0 +1,16 @@
+[package]
+name = "sim"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[features]
+# Lets the tests of other crates put bullets into a world.
+test-hooks = []
+
+[dependencies]
+glam.workspace = true
+libm.workspace = true
+rand = { version = "0.10.5", default-features = false }
+rand_pcg = "0.10.3"
+serde.workspace = true

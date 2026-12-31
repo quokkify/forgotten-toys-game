@@ -1,0 +1,58 @@
+#!/bin/sh
+# ./check: everything.
+# ./check quick: the style of everything, the tests of the crates that differ from `stage-1` on GitHub.
+set -eu
+cd "$(dirname "$0")"
+
+case "$*" in
+    "" | quick) ;;
+    *)
+        echo "usage: ./check [quick]" >&2
+        exit 2
+        ;;
+esac
+
+if ! command -v cargo >/dev/null 2>&1; then
+    PATH="$(brew --prefix rustup)/bin:$PATH"
+fi
+
+WASM_CRATES="sim protocol client render app"
+
+cargo fmt --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+# The server by itself, the way it is built for players: together with the others it gets what their
+# tests ask for.
+cargo clippy --locked -p server -- -D warnings
+features=$(cargo tree --locked -p server --edges no-dev --format '{p} {f}')
+case "$features" in
+    *test-hooks*)
+        echo "check: the server for players has the hooks of the tests" >&2
+        exit 1
+        ;;
+esac
+
+if [ "$*" = quick ]; then
+    # One by one: `set -e` does not see a failure inside of another command.
+    base=$(git merge-base origin/stage-1 HEAD)
+    # A moved file belongs to both crates, and a name in Russian comes as it is.
+    changed=$(git -c core.quotePath=false diff --no-renames --name-only "$base")
+    new=$(git -c core.quotePath=false ls-files --others --exclude-standard)
+    crates=$(printf '%s\n%s\n' "$changed" "$new" | cargo run --locked --quiet -p xtask -- changed-crates)
+    echo "check: tests of ${crates:-nothing}"
+    if [ -n "$crates" ]; then
+        # shellcheck disable=SC2086 # Several arguments.
+        cargo test --locked $crates --features sim/test-hooks
+    fi
+    exit
+fi
+
+cargo test --locked --workspace --features sim/test-hooks
+for crate in $WASM_CRATES; do
+    [ -d "$crate" ] || continue
+    cargo clippy --locked --target wasm32-unknown-unknown -p "$crate" -- -D warnings
+done
+# The page for the browser tests. Nothing else is built with this feature.
+cargo clippy --locked --target wasm32-unknown-unknown -p app --features e2e -- -D warnings
+
+# Builds the page, which takes a while, so it comes last.
+./size
