@@ -287,6 +287,11 @@ impl Client {
         self.stay.as_ref()?.map(self.bundle.as_ref()?)
     }
 
+    /// The name of that map, a key of `Bundle::maps`.
+    pub fn map_name(&self) -> Option<&str> {
+        self.stay.as_ref().map(Stay::map_name)
+    }
+
     /// Where the player is as the last snapshot has it, and after which of their ticks. `None` until
     /// there is one.
     pub fn confirmed(&self) -> Option<(Tick, Vec2)> {

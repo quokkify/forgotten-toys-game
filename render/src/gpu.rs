@@ -1,6 +1,8 @@
 //! Draws a scene into any texture: one buffer, one pipeline, and a call for every change of page.
 
+use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::mem;
 use std::ops::Range;
 
 use anyhow::{Context, ensure};
@@ -98,11 +100,10 @@ impl Instance {
     }
 }
 
-#[derive(Clone)]
 struct Page {
     /// Of its files and what else its texture depends on.
     hash: u64,
-    size: [u32; 2],
+    texture: wgpu::Texture,
     group: wgpu::BindGroup,
 }
 
@@ -112,9 +113,11 @@ pub(crate) struct Painter {
     format: wgpu::TextureFormat,
     pipeline: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
+    /// Those on `pages`.
     sprites: Sprites,
-    /// Empty until the content is there.
-    pages: Vec<Page>,
+    /// What is needed in the place where the player is, by the numbers in `Bundle::pages`. Empty
+    /// until the content is there.
+    pages: BTreeMap<u8, Page>,
     instances: Vec<Instance>,
     buffer: wgpu::Buffer,
     /// What is drawn into, with all samples, before it becomes the picture.
@@ -178,7 +181,7 @@ impl Painter {
             pipeline,
             sampler,
             sprites: Sprites::default(),
-            pages: Vec::new(),
+            pages: BTreeMap::new(),
             instances: Vec::new(),
             buffer: instance_buffer(&device, 4096),
             canvas: None,
@@ -188,33 +191,62 @@ impl Painter {
         })
     }
 
-    /// Pages that stay the same keep their textures.
-    pub fn load(&mut self, b: &Bundle) -> anyhow::Result<()> {
+    /// Loads the pages of `b` that every place needs and those of `map`. Any others go first, so that
+    /// two places are never there together. Pages that stay the same keep their textures.
+    ///
+    /// If `b` is broken at first sight, nothing changes. A page that turns out to be broken only when
+    /// it is unpacked is missing then, and the others are there.
+    pub fn load(&mut self, b: &Bundle, map: Option<&str>) -> anyhow::Result<()> {
         let max_side = self.device.limits().max_texture_dimension_2d;
-        let mut pages = Vec::new();
-        for (number, page) in b.pages.iter().enumerate() {
-            let levels = levels_of(number, b);
-            let mut hasher = DefaultHasher::new();
-            (page, levels).hash(&mut hasher);
-            let hash = hasher.finish();
-            if let Some(known) = self.pages.iter().find(|known| known.hash == hash) {
-                pages.push(known.clone());
-                continue;
-            }
+        let title = |number| format!("page {number} with sprites");
+        let sizes = (0..).zip(&b.pages).map(|(number, page)| {
             let size = page_size(page, max_side);
-            let page = size.and_then(|size| {
-                let group = self.upload(page, size, levels)?;
-                Ok(Page { hash, size, group })
-            });
-            pages.push(page.with_context(|| format!("page {number} with sprites"))?);
-        }
-        let sizes: Vec<_> = pages.iter().map(|page| page.size).collect();
+            size.with_context(|| title(number))
+        });
+        let sizes: Vec<_> = sizes.collect::<anyhow::Result<_>>()?;
         for (name, sprite) in &b.sprites {
             ensure!(sprite.is_sound(&sizes), "{name} is not on its page");
         }
-        self.pages = pages;
-        self.sprites = Sprites::new(b);
-        Ok(())
+
+        let mut old = mem::take(&mut self.pages);
+        let mut missing = Vec::new();
+        for (number, page) in (0..).zip(&b.pages) {
+            if page.map.is_some() && page.map.as_deref() != map {
+                continue;
+            }
+            let levels = levels_of(number.into(), b);
+            let mut hasher = DefaultHasher::new();
+            (page, levels).hash(&mut hasher);
+            let hash = hasher.finish();
+            let known = old.iter().find(|(_, old)| old.hash == hash);
+            let known = known.map(|(number, _)| *number);
+            match known.and_then(|number| old.remove(&number)) {
+                Some(page) => {
+                    self.pages.insert(number, page);
+                }
+                None => missing.push((number, hash, levels)),
+            }
+        }
+        // A browser would keep one that is only dropped for a while.
+        old.values().for_each(|page| page.texture.destroy());
+
+        let mut result = Ok(());
+        for (number, hash, levels) in missing {
+            let index = usize::from(number);
+            match self.upload(&b.pages[index], sizes[index], levels) {
+                Ok((texture, group)) => {
+                    let page = Page {
+                        hash,
+                        texture,
+                        group,
+                    };
+                    self.pages.insert(number, page);
+                }
+                Err(error) => result = result.and(Err(error.context(title(number)))),
+            }
+        }
+        self.sprites = Sprites::new(b, |page| self.pages.contains_key(&page));
+        result
     }
 
     /// Unpacks one strip after the other, so that the memory for a whole page is never needed.
@@ -223,7 +255,7 @@ impl Painter {
         page: &defs::Page,
         size: [u32; 2],
         levels: u32,
-    ) -> anyhow::Result<wgpu::BindGroup> {
+    ) -> anyhow::Result<(wgpu::Texture, wgpu::BindGroup)> {
         let size = UVec2::from(size);
         let levels = levels.min(extent(size).max_mips(wgpu::TextureDimension::D2));
         let texture = self.texture("page", size, levels);
@@ -240,7 +272,7 @@ impl Painter {
             self.queue.submit([]);
         }
         let view = texture.create_view(&Default::default());
-        Ok(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("page"),
             layout: &self.pipeline.get_bind_group_layout(0),
             entries: &[
@@ -253,7 +285,8 @@ impl Painter {
                     resource: wgpu::BindingResource::Sampler(&self.sampler),
                 },
             ],
-        }))
+        });
+        Ok((texture, group))
     }
 
     pub fn texture(&self, label: &str, size: UVec2, levels: u32) -> wgpu::Texture {
@@ -386,7 +419,7 @@ impl Painter {
         pass.set_pipeline(&self.pipeline);
         pass.set_vertex_buffer(0, self.buffer.slice(..));
         for (page, run) in runs {
-            pass.set_bind_group(0, &self.pages[usize::from(page)].group, &[]);
+            pass.set_bind_group(0, &self.pages[&page].group, &[]);
             pass.draw(0..4, run);
         }
         // WebGL2 also cuts by it what is copied from the canvas to the picture.
@@ -465,7 +498,7 @@ pub(crate) mod tests {
         let strip = RgbaImage::from_pixel(64, 64, Rgba([colour; 4]));
         strip.write_to(&mut webp, ImageFormat::WebP).unwrap();
         let strips = vec![webp.into_inner()];
-        defs::Page { strips }
+        defs::Page { map: None, strips }
     }
 
     /// Two pages with a sprite on each.
@@ -488,31 +521,28 @@ pub(crate) mod tests {
     fn textures_stay_as_long_as_their_pages_do() {
         let mut painter = painter();
         let shown = |painter: &Painter| -> Vec<wgpu::BindGroup> {
-            painter
-                .pages
-                .iter()
-                .map(|page| page.group.clone())
-                .collect()
+            let pages = painter.pages.values();
+            pages.map(|page| page.group.clone()).collect()
         };
         let mut bundle = bundle();
-        painter.load(&bundle).unwrap();
+        painter.load(&bundle, None).unwrap();
         let first = shown(&painter);
 
         bundle.sprites.get_mut("a").unwrap().rect = [16, 16, 32, 32];
-        painter.load(&bundle).unwrap();
+        painter.load(&bundle, None).unwrap();
         assert_eq!(shown(&painter), first);
         // But the sprites are the new ones.
         assert_eq!(painter.sprites.find("a").unwrap().rect, [16, 16, 32, 32]);
 
         bundle.pages[1] = webp(3);
-        painter.load(&bundle).unwrap();
+        painter.load(&bundle, None).unwrap();
         let second = shown(&painter);
         assert_eq!(second[0], first[0]);
         assert_ne!(second[1], first[1]);
 
         // The same picture, but it takes fewer levels.
         bundle.sprites.get_mut("a").unwrap().density = 2;
-        painter.load(&bundle).unwrap();
+        painter.load(&bundle, None).unwrap();
         let third = shown(&painter);
         assert_ne!(third[0], second[0]);
         assert_eq!(third[1], second[1]);
@@ -520,12 +550,98 @@ pub(crate) mod tests {
         bundle.pages.swap(0, 1);
         bundle.sprites.get_mut("b").unwrap().density = 2;
         bundle.sprites.get_mut("a").unwrap().density = 8;
-        painter.load(&bundle).unwrap();
+        painter.load(&bundle, None).unwrap();
         assert_eq!(shown(&painter), [third[1].clone(), third[0].clone()]);
 
         bundle.pages[0].strips[0] = b"rubbish".to_vec();
-        assert!(painter.load(&bundle).is_err());
+        assert!(painter.load(&bundle, None).is_err());
         assert_eq!(shown(&painter), [third[1].clone(), third[0].clone()]);
+    }
+
+    /// A page for all, one for the town and one for the arena, with a sprite on each.
+    fn three_places() -> Bundle {
+        let mut bundle = bundle();
+        bundle.pages.push(webp(3));
+        for (page, map) in [(1, "town"), (2, "arena")] {
+            bundle.pages[page].map = Some(map.to_owned());
+        }
+        let sprite = Sprite {
+            page: 2,
+            ..bundle.sprites["a"]
+        };
+        bundle.sprites.insert("c".to_owned(), sprite);
+        bundle
+    }
+
+    /// Which of the sprites can be drawn.
+    fn known(painter: &mut Painter) -> String {
+        let known = |name: &&str| painter.sprites.find(name).is_some();
+        ["a", "b", "c"].into_iter().filter(known).collect()
+    }
+
+    fn texture_of(painter: &mut Painter, sprite: &str) -> wgpu::Texture {
+        let page = painter.sprites.find(sprite).unwrap().page;
+        painter.pages[&page].texture.clone()
+    }
+
+    #[test]
+    fn only_the_pages_of_the_place_are_there() {
+        let mut painter = painter();
+        let bundle = three_places();
+        painter.load(&bundle, None).unwrap();
+        assert_eq!(known(&mut painter), "a");
+        let common = texture_of(&mut painter, "a");
+
+        painter.load(&bundle, Some("town")).unwrap();
+        assert_eq!(known(&mut painter), "ab");
+        let town = texture_of(&mut painter, "b");
+        painter.load(&bundle, Some("arena")).unwrap();
+        assert_eq!(known(&mut painter), "ac");
+        let arena = texture_of(&mut painter, "c");
+        assert!(is_destroyed(&painter, &town) && !is_destroyed(&painter, &arena));
+
+        // Back at the list of characters. What all places have in common was never loaded again.
+        painter.load(&bundle, None).unwrap();
+        assert_eq!(known(&mut painter), "a");
+        assert!(is_destroyed(&painter, &arena) && !is_destroyed(&painter, &common));
+        assert_eq!(texture_of(&mut painter, "a"), common);
+    }
+
+    /// A page whose picture turns out to be broken only when it is unpacked.
+    fn cut_short(page: &mut defs::Page) {
+        let noise = |x, y| Rgba([(x * y) as u8, (x ^ y) as u8, (x * 7 + y) as u8, 255]);
+        let mut webp = Cursor::new(Vec::new());
+        let strip = RgbaImage::from_fn(64, 64, noise);
+        strip.write_to(&mut webp, ImageFormat::WebP).unwrap();
+        page.strips = vec![webp.into_inner()];
+        page.strips[0].truncate(900);
+        assert!(page_size(page, 64).is_ok());
+    }
+
+    /// Two places together would be what the player does not have the memory for. That the next one
+    /// cannot be loaded shows that the last one was gone before.
+    #[test]
+    fn the_old_place_makes_room_for_the_new_one() {
+        let mut painter = painter();
+        let mut bundle = three_places();
+        cut_short(&mut bundle.pages[2]);
+        painter.load(&bundle, Some("town")).unwrap();
+        let [common, town] = ["a", "b"].map(|sprite| texture_of(&mut painter, sprite));
+        let error = painter.load(&bundle, Some("arena")).unwrap_err();
+        assert!(format!("{error:#}").contains("page 2"), "{error:#}");
+        assert!(is_destroyed(&painter, &town) && !is_destroyed(&painter, &common));
+        // The game goes on with what there is.
+        assert_eq!(known(&mut painter), "a");
+        painter.load(&bundle, Some("town")).unwrap();
+        assert_eq!(known(&mut painter), "ab");
+
+        // The same with new content. The page that is still good is loaded all the same.
+        let [common, town] = ["a", "b"].map(|sprite| texture_of(&mut painter, sprite));
+        cut_short(&mut bundle.pages[0]);
+        bundle.pages[1].strips = webp(4).strips;
+        assert!(painter.load(&bundle, Some("town")).is_err());
+        assert!(is_destroyed(&painter, &town) && is_destroyed(&painter, &common));
+        assert_eq!(known(&mut painter), "b");
     }
 
     /// In a window as large as a screen, it would be a hundred megabytes.

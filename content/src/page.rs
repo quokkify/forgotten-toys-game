@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
 use image::{Rgba, RgbaImage};
-use sim::defs::{MAX_PAGE_SIDE, MAX_PAGES, Page, STRIP};
+use sim::defs::{MAX_PAGE_SIDE, MAX_PAGES, STRIP};
 use webp::{Encoder, PixelLayout, WebPConfig};
 
 /// Of 6. Less of it saves a second and makes larger files, and more of it saves next to nothing.
@@ -47,8 +47,8 @@ type File = Result<Arc<[u8]>, String>;
 /// they are mostly the same.
 static LAST: Mutex<VecDeque<(u64, Arc<[u8]>)>> = Mutex::new(VecDeque::new());
 
-/// The pages as WebP files. What cannot be seen of them loses its colour.
-pub fn files(pages: &[(RgbaImage, Quality)]) -> Result<Vec<Page>, String> {
+/// The strips of each page as WebP files. What cannot be seen of them loses its colour.
+pub fn files(pages: &[(RgbaImage, Quality)]) -> Result<Vec<Vec<Vec<u8>>>, String> {
     // Of a whole page, or the edge of a strip would show.
     let pages = in_parallel(pages, |(page, quality)| {
         let page = match quality {
@@ -62,8 +62,7 @@ pub fn files(pages: &[(RgbaImage, Quality)]) -> Result<Vec<Page>, String> {
     let mut files = in_parallel(&strips, file).into_iter();
     let pages = pages.iter().map(|(page, quality)| {
         let strips = files.by_ref().take(cut(page, *quality).count());
-        let strips: Result<_, String> = strips.map(|file| Ok(file?.to_vec())).collect();
-        Ok(Page { strips: strips? })
+        strips.map(|file| Ok(file?.to_vec())).collect()
     });
     pages.collect()
 }
@@ -206,7 +205,7 @@ mod tests {
         let [page] = &pages[..] else {
             panic!("{} pages", pages.len());
         };
-        page.strips.iter().map(|strip| read(strip)).collect()
+        page.iter().map(|strip| read(strip)).collect()
     }
 
     /// Something that differs from row to row and from column to column, and can be seen.
@@ -246,7 +245,7 @@ mod tests {
         let packed = files(&pages).unwrap();
         assert_eq!(packed.len(), 3);
         for ((page, _), packed) in pages.iter().zip(packed) {
-            let strips = packed.strips.iter().map(|strip| read(strip).into_raw());
+            let strips = packed.iter().map(|strip| read(strip).into_raw());
             assert!(strips.flatten().eq(page.as_raw().iter().copied()));
         }
     }

@@ -151,9 +151,10 @@ impl Renderer {
         self.painter.device.limits().max_texture_dimension_2d as usize
     }
 
-    /// The sprites of `b` replace all others. If they are broken, the old ones stay.
-    pub fn load(&mut self, b: &Bundle) {
-        if let Err(e) = self.painter.load(b) {
+    /// The sprites of `b` replace all others: those that are needed everywhere, and those of `map`,
+    /// where the player is. What is broken is left out.
+    pub fn load(&mut self, b: &Bundle, map: Option<&str>) {
+        if let Err(e) = self.painter.load(b, map) {
             log::error!("the sprites cannot be used: {e:#}");
         }
     }

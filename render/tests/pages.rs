@@ -2,11 +2,15 @@
 
 mod common;
 
-use common::{HALF, ODD_ANGLES, PLAIN, alone, bundle, camera, floor_of, map, on_page, packed};
+use client::{BulletView, EnemyView, NumberView, ViewState};
+use common::{
+    HALF, ODD_ANGLES, PLAIN, alone, bundle, camera, floor_of, map, mouse, on_page, packed,
+};
 use glam::{uvec2, vec2};
 use image::{Rgba, RgbaImage, imageops};
 use render::{DrawItem, Layer, Shape, build_scene, draw_offscreen};
 use sim::defs::{Bundle, Page, STRIP, Sprite};
+use sim::map::Map;
 
 /// Regression guard: at the edge of a turned sprite, a pixel of the screen may be sampled a little
 /// outside of it.
@@ -36,7 +40,7 @@ fn a_bright_neighbour_is_never_touched() {
             tint: PLAIN,
         });
         for size in [uvec2(1280, 720), uvec2(1920, 1080)] {
-            let picture = draw_offscreen(size, &scene, &bundle).unwrap();
+            let picture = draw_offscreen(size, &scene, &bundle, None).unwrap();
             let background = *picture.get_pixel(0, 0);
             assert_eq!(
                 *picture.get_pixel(size.x / 2 - 5, size.y / 2 - 5),
@@ -79,7 +83,7 @@ fn pages_keep_the_order_of_the_scene() {
             tint: PLAIN,
         });
         let scene: Vec<_> = items.collect();
-        let picture = draw_offscreen(uvec2(640, 360), &scene, &bundle).unwrap();
+        let picture = draw_offscreen(uvec2(640, 360), &scene, &bundle, None).unwrap();
         let seen = (0..order.len() as u32).map(|i| *picture.get_pixel(326 - 12 * i, 180));
         seen.collect::<Vec<_>>()
     };
@@ -88,6 +92,75 @@ fn pages_keep_the_order_of_the_scene() {
     let mixed = ["rug", "rug", "bullet", "rug", "figure", "figure", "bullet"];
     let expected = [red, red, blue, red, green, green, blue];
     assert_eq!(draw(&mixed), expected);
+}
+
+/// The shipped content with every page wherever the player is.
+fn everything() -> Bundle {
+    let mut bundle = bundle().clone();
+    for page in &mut bundle.pages {
+        page.map = None;
+    }
+    bundle
+}
+
+/// By where the player comes in, with a fight around.
+fn staged(map: &Map) -> ViewState {
+    let at = |x, y| map.spawn + vec2(x, y);
+    let mut view = alone(map.spawn);
+    view.enemies = vec![EnemyView {
+        warning: Some(0.5),
+        ..mouse(at(4.0, -1.0))
+    }];
+    view.bullets = vec![BulletView {
+        sprite: "bullet_enemy".to_owned(),
+        pos: at(-2.0, 1.0),
+        hostile: true,
+        mine: false,
+    }];
+    view.numbers = vec![NumberView {
+        text: "35".to_owned(),
+        enemy: None,
+        pos: map.spawn,
+        age: 0.1,
+    }];
+    view
+}
+
+/// The player has only a part of the pages, and must not see that.
+#[test]
+fn a_place_looks_as_if_all_pages_were_there() {
+    let (bundle, everything) = (bundle(), everything());
+    for (name, map) in &bundle.maps {
+        let view = staged(map);
+        for degrees in [0.0, 37.0] {
+            let scene = build_scene(&view, map, bundle, &camera(map.spawn, degrees), HALF);
+            let draw = |bundle, map| draw_offscreen(uvec2(1280, 720), &scene, bundle, map).unwrap();
+            let expected = draw(&everything, None);
+            assert!(draw(bundle, Some(name)) == expected, "{name}");
+            assert!(draw(bundle, None) != expected, "nothing is only in {name}");
+        }
+    }
+}
+
+/// As in a frame that still shows the last place when the pages are already those of the next one.
+#[test]
+fn what_is_only_in_another_place_is_left_out() {
+    let (bundle, everything) = (bundle(), everything());
+    let window = uvec2(1280, 720);
+    for (name, other) in [("town", "arena"), ("arena", "town")] {
+        let map = &bundle.maps[name];
+        let view = staged(map);
+        let scene = build_scene(&view, map, bundle, &camera(map.spawn, 0.0), HALF);
+        let picture = draw_offscreen(window, &scene, bundle, Some(other)).unwrap();
+        let mut rest = scene.clone();
+        rest.retain(|item| {
+            let page = usize::from(bundle.sprites[item.sprite].page);
+            bundle.pages[page].map.is_none()
+        });
+        assert!(rest.len() > 10 && rest.len() < scene.len());
+        let expected = draw_offscreen(window, &rest, &everything, None).unwrap();
+        assert!(picture == expected, "{name} with the pages of {other}");
+    }
 }
 
 #[test]
@@ -100,7 +173,7 @@ fn pages_that_cannot_be_drawn_are_an_error() {
             ..bundle().clone()
         };
         change(&mut bundle);
-        let picture = draw_offscreen(uvec2(640, 360), &[], &bundle);
+        let picture = draw_offscreen(uvec2(640, 360), &[], &bundle, None);
         picture.map_or_else(|e| format!("{e:#}"), |_| "no error".to_owned())
     };
     fn tile(bundle: &mut Bundle) -> &mut Sprite {
@@ -170,7 +243,7 @@ fn strips_make_up_one_picture() {
         // with fewer, one of its smaller levels.
         for zoom in [1, 2, 4].into_iter().filter(|zoom| *zoom <= scale) {
             let size = uvec2(640, 360) * zoom;
-            let picture = draw_offscreen(size, &scene, &bundle).unwrap();
+            let picture = draw_offscreen(size, &scene, &bundle, None).unwrap();
             let there = uvec2(width, height) * zoom;
             let corner = (size - there) / 2;
             let picture = imageops::crop_imm(&picture, corner.x, corner.y, there.x, there.y);
@@ -203,7 +276,7 @@ fn a_page_may_be_too_small_for_all_its_levels() {
             sort: 0.0,
             tint: PLAIN,
         }];
-        let picture = draw_offscreen(uvec2(640, 360), &scene, &bundle).unwrap();
+        let picture = draw_offscreen(uvec2(640, 360), &scene, &bundle, None).unwrap();
         assert_eq!(*picture.get_pixel(320, 180), Rgba([255; 4]));
     }
 }

@@ -7,12 +7,15 @@ mod validate;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
+use std::iter;
 use std::path::Path;
 
 use serde::de::DeserializeOwned;
 use serde_path_to_error::{Path as FieldPath, Segment};
-use sim::defs::{Bundle, Content, ItemDef, ItemDefId, ItemKind};
+use sim::defs::{Action, Bundle, Content, ItemDef, ItemDefId, ItemKind, OwnSprite};
+use sim::map::Map;
 
+use crate::atlas::Places;
 use crate::table::Table;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,8 +47,7 @@ pub fn load(dir: &Path) -> Result<Bundle, Vec<ContentError>> {
     let patterns = table(dir, "patterns.ron", &mut errors);
     let enemies = table(dir, "enemies.ron", &mut errors);
     let loot = table(dir, "loot.ron", &mut errors);
-    let icons = items.as_ref().map(icons).unwrap_or_default();
-    let atlas = atlas::pack(&dir.join("sprites"), &icons, &mut errors);
+    let pictures = atlas::read(&dir.join("sprites"), &mut errors);
     let maps = maps::load(&dir.join("maps"), &mut errors);
 
     let (
@@ -55,7 +57,7 @@ pub fn load(dir: &Path) -> Result<Bundle, Vec<ContentError>> {
         Some(patterns),
         Some(enemies),
         Some(loot),
-        Some(atlas),
+        Some(pictures),
         true,
     ) = (
         rules,
@@ -64,21 +66,24 @@ pub fn load(dir: &Path) -> Result<Bundle, Vec<ContentError>> {
         patterns,
         enemies,
         loot,
-        atlas,
+        pictures,
         errors.is_empty(),
     )
     else {
         return Err(errors);
     };
+    let content = Content {
+        rules,
+        classes,
+        items,
+        patterns,
+        enemies,
+        loot,
+    };
+    let atlas = atlas::pack(pictures, &icons(&content.items), &places(&content, &maps));
+    let atlas = atlas.map_err(|error| vec![error])?;
     let bundle = Bundle {
-        content: Content {
-            rules,
-            classes,
-            items,
-            patterns,
-            enemies,
-            loot,
-        },
+        content,
         pages: atlas.pages,
         sprites: atlas.sprites,
         maps,
@@ -103,6 +108,44 @@ fn icons(items: &BTreeMap<ItemDefId, ItemDef>) -> BTreeSet<&str> {
         }
     }
     icons
+}
+
+/// The sprites that only one map names, and that map. The others are needed wherever the player is:
+/// what the code or the tables name, and what is on another map as well.
+fn places(content: &Content, maps: &BTreeMap<String, Map>) -> Places {
+    let own = OwnSprite::ALL.iter().map(|sprite| sprite.name().to_owned());
+    let mut places: BTreeMap<_, _> = own.chain(sprites_of(content)).map(|s| (s, None)).collect();
+    for (name, map) in maps {
+        for sprite in map.sprites() {
+            let place = places.entry(sprite);
+            place.and_modify(|map| *map = None).or_insert(Some(name));
+        }
+    }
+    let of_one_map = places.into_iter();
+    let of_one_map = of_one_map.filter_map(|(sprite, map)| Some((sprite, map?.clone())));
+    of_one_map.collect()
+}
+
+/// Everything that the tables name.
+fn sprites_of(content: &Content) -> impl Iterator<Item = String> {
+    let classes = content.classes.values().map(|class| class.sprite.clone());
+    let items = content.items.values().flat_map(|item| {
+        let shot = match &item.kind {
+            ItemKind::Gear { shot, .. } => shot.as_ref(),
+            ItemKind::StatPotion(_) | ItemKind::HealPotion => None,
+        };
+        iter::once(item.sprite.clone()).chain(shot.map(|shot| shot.sprite.clone()))
+    });
+    let patterns = content.patterns.values().map(|shot| shot.sprite.clone());
+    let enemies = content.enemies.values().flat_map(|enemy| {
+        let actions = enemy.phases.iter().flat_map(|phase| &phase.actions);
+        let poses = actions.filter_map(|action| match action {
+            Action::Pose(pose) => Some(format!("{}.{pose}", enemy.sprite)),
+            _ => None,
+        });
+        iter::once(enemy.sprite.clone()).chain(poses)
+    });
+    classes.chain(items).chain(patterns).chain(enemies)
 }
 
 fn table<K, V>(dir: &Path, file: &str, errors: &mut Vec<ContentError>) -> Option<BTreeMap<K, V>>

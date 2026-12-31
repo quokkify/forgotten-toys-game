@@ -1829,7 +1829,7 @@ fn an_icon_on_several_strips_is_whole() {
     });
     let strips = strips.collect();
     let mut bundle = bundle();
-    bundle.pages = vec![SpritePage { strips }];
+    bundle.pages = vec![SpritePage { map: None, strips }];
     let places = [
         // Side by side over one edge, and over both.
         ("musket", [0, 250, 24, 20]),

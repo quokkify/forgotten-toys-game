@@ -290,8 +290,10 @@ fn the_map_is_that_of_the_world_the_player_is_in() {
     for kind in [WorldKind::Town, WorldKind::Arena] {
         let mut game = Game::start(kind);
         assert_eq!(game.client.map(), Some(&game.bundle.maps[map_of(kind)]));
+        assert_eq!(game.client.map_name(), Some(map_of(kind)));
         game.client.on_close();
         assert_eq!(game.client.map(), None);
+        assert_eq!(game.client.map_name(), None);
     }
 }
 

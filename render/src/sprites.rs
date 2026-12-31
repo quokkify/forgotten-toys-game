@@ -5,7 +5,7 @@ use anyhow::{Context, ensure};
 use image::{ImageFormat, ImageReader, ImageResult, RgbaImage};
 use sim::defs::{Bundle, Page, Sprite};
 
-/// Where every sprite is.
+/// Where every sprite is that can be drawn.
 #[derive(Default)]
 pub(crate) struct Sprites {
     known: HashMap<String, Sprite>,
@@ -14,9 +14,11 @@ pub(crate) struct Sprites {
 }
 
 impl Sprites {
-    pub fn new(b: &Bundle) -> Self {
+    /// Without those on a page that is not there, as `is_there` tells.
+    pub fn new(b: &Bundle, is_there: impl Fn(u8) -> bool) -> Self {
+        let known = b.sprites.iter().filter(|(_, sprite)| is_there(sprite.page));
         Self {
-            known: b.sprites.iter().map(|(k, v)| (k.clone(), *v)).collect(),
+            known: known.map(|(k, v)| (k.clone(), *v)).collect(),
             unknown: HashSet::new(),
         }
     }
@@ -24,7 +26,7 @@ impl Sprites {
     pub fn find(&mut self, name: &str) -> Option<Sprite> {
         let sprite = self.known.get(name).copied();
         if sprite.is_none() && !self.unknown.contains(name) {
-            log::warn!("there is no sprite {name:?}");
+            log::warn!("there is no sprite {name:?} in this place");
             self.unknown.insert(name.to_owned());
         }
         sprite
@@ -105,6 +107,7 @@ mod tests {
             file.into_inner()
         });
         Page {
+            map: None,
             strips: strips.collect(),
         }
     }
@@ -187,21 +190,26 @@ mod tests {
         }
     }
 
-    /// The whole game should do with 300 MB, and the pages are the largest part of it. New pictures
-    /// must not take back what has been saved.
+    /// The whole game should do with 300 MB, and the pages of the place where the player is are the
+    /// largest part of it. New pictures must not take back what has been saved.
     #[test]
-    fn the_pages_of_the_content_take_little_memory() {
+    fn the_pages_of_a_place_take_little_memory() {
         let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../data");
         let bundle = content::load(data.as_ref()).unwrap();
-        let pages = bundle.pages.iter().enumerate().map(|(number, page)| {
-            let size = page_size(page, MAX_PAGE_SIDE).unwrap();
-            let levels = (0..levels_of(number, &bundle)).map(|level| {
-                let [width, height] = size.map(|side| u64::from((side >> level).max(1)));
-                4 * width * height
+        for place in bundle.maps.keys() {
+            let pages = bundle.pages.iter().enumerate();
+            let there = pages.filter(|(_, page)| page.map.as_ref().is_none_or(|map| map == place));
+            let sizes = there.map(|(number, page)| {
+                let size = page_size(page, MAX_PAGE_SIDE).unwrap();
+                let levels = (0..levels_of(number, &bundle)).map(|level| {
+                    let [width, height] = size.map(|side| u64::from((side >> level).max(1)));
+                    4 * width * height
+                });
+                levels.sum::<u64>()
             });
-            levels.sum::<u64>()
-        });
-        let bytes = pages.sum::<u64>();
-        assert!(bytes <= 140 << 20, "the pages take {} MB", bytes >> 20);
+            let bytes = sizes.sum::<u64>();
+            let megabytes = bytes >> 20;
+            assert!(bytes <= 140 << 20, "{place} takes {megabytes} MB of pages");
+        }
     }
 }

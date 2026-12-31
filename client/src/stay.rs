@@ -123,6 +123,10 @@ impl Stay {
         bundle.maps.get(&self.map)
     }
 
+    pub fn map_name(&self) -> &str {
+        &self.map
+    }
+
     pub fn character(&self) -> &Character {
         &self.character
     }
