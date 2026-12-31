@@ -66,6 +66,12 @@ impl Renderer {
         if webgl2 {
             options.backends = wgpu::Backends::GL;
         }
+        // wgpu keeps a copy of all that is handed over until a fence says that it has arrived. In
+        // WebGL2, no fence says so before the frame is over, and the copies of all pages would be
+        // there together. It is safe not to wait: WebGL has a copy of its own when a call returns.
+        if cfg!(target_arch = "wasm32") {
+            options.backend_options.gl.fence_behavior = wgpu::GlFenceBehavior::AutoFinish;
+        }
         let instance = wgpu::util::new_instance_with_webgpu_detection(options).await;
         let surface = surface(&instance)?;
         let adapter = instance
