@@ -31,3 +31,4 @@ pub use ui::{Skin, set_style};
 pub use web::run;
 #[cfg(not(target_arch = "wasm32"))]
 pub use window::{AppOptions, run};
+compile_error!("trial");
