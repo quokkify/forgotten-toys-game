@@ -107,7 +107,7 @@ async fn a_bundle_of_40_mb_arrives() {
     let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../data");
     let mut bundle = content::load(data.as_ref()).unwrap();
     // What comes after the end of a WebP file does not make it another picture.
-    bundle.pages[0].resize(40 << 20, 7);
+    bundle.pages[0].strips[0].resize(40 << 20, 7);
     let content = encode(&ServerMsg::Content(Box::new(bundle.clone())));
     let parts: Vec<_> = ContentPart::split(&content).collect();
 

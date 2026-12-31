@@ -837,10 +837,18 @@ fn add_sprite(dir: &TempDir, file: &str, (width, height): (u32, u32), colour: Rg
 }
 
 fn pages(bundle: &Bundle) -> Vec<RgbaImage> {
-    let pages = bundle.pages.iter();
-    pages
-        .map(|file| image::load_from_memory(file).unwrap().to_rgba8())
-        .collect()
+    let pages = bundle.pages.iter().map(|page| {
+        let strips = page.strips.iter();
+        let strips = strips.map(|file| image::load_from_memory(file).unwrap().to_rgba8());
+        // One below the other.
+        let together = |page: RgbaImage, strip: RgbaImage| {
+            let (width, height) = (page.width(), page.height() + strip.height());
+            let pixels = [page.into_raw(), strip.into_raw()].concat();
+            RgbaImage::from_raw(width, height, pixels).unwrap()
+        };
+        strips.reduce(together).unwrap()
+    });
+    pages.collect()
 }
 
 /// The file that a sprite is taken from.
@@ -1088,7 +1096,8 @@ fn pages_are_smaller_than_the_files_they_are_made_from() {
         fs::metadata(dir.join(file)).unwrap().len()
     });
     let sources: u64 = sources.sum();
-    let pages: usize = bundle.pages.iter().map(Vec::len).sum();
+    let strips = bundle.pages.iter().flat_map(|page| &page.strips);
+    let pages: usize = strips.map(Vec::len).sum();
     assert!(
         pages as u64 <= sources * 2 / 5,
         "{pages} bytes of pages from {sources} bytes of sprites"

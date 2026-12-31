@@ -2,11 +2,11 @@
 
 mod common;
 
-use common::{HALF, ODD_ANGLES, PLAIN, alone, bundle, camera, floor_of, map, on_page, webp};
+use common::{HALF, ODD_ANGLES, PLAIN, alone, bundle, camera, floor_of, map, on_page, packed};
 use glam::{uvec2, vec2};
-use image::{Rgba, RgbaImage};
+use image::{Rgba, RgbaImage, imageops};
 use render::{DrawItem, Layer, Shape, build_scene, draw_offscreen};
-use sim::defs::{Bundle, Sprite};
+use sim::defs::{Bundle, Page, STRIP, Sprite};
 
 /// Regression guard: at the edge of a turned sprite, a pixel of the screen may be sampled a little
 /// outside of it.
@@ -18,7 +18,7 @@ fn a_bright_neighbour_is_never_touched() {
         page.put_pixel(x, y, Rgba([0, 255, 0, 255]));
     }
     let bundle = Bundle {
-        pages: vec![webp(&page)],
+        pages: vec![packed(&page)],
         sprites: [("tile".to_owned(), on_page(0, [24; 4]))].into(),
         ..bundle().clone()
     };
@@ -52,8 +52,8 @@ fn a_bright_neighbour_is_never_touched() {
     }
 }
 
-fn plain(colour: Rgba<u8>) -> Vec<u8> {
-    webp(&RgbaImage::from_pixel(32, 32, colour))
+fn plain(colour: Rgba<u8>) -> Page {
+    packed(&RgbaImage::from_pixel(32, 32, colour))
 }
 
 #[test]
@@ -106,12 +106,27 @@ fn pages_that_cannot_be_drawn_are_an_error() {
     fn tile(bundle: &mut Bundle) -> &mut Sprite {
         bundle.sprites.get_mut("tile").unwrap()
     }
+    /// A page of three strips, with a change to the last one.
+    fn long(change: fn(&mut Vec<u8>)) -> Page {
+        let mut page = packed(&RgbaImage::new(40, 2 * STRIP + 40));
+        change(page.strips.last_mut().unwrap());
+        page
+    }
     assert_eq!(error(|_| {}), "no error");
-    let cases: [(Change, &str); 7] = [
-        (|b| b.pages[1] = b"no picture".to_vec(), "page 1"),
-        (|b| b.pages[1].truncate(60), "page 1"),
-        (|b| b.pages[0] = Vec::new(), "page 0"),
-        (|b| b.pages[1] = webp(&RgbaImage::new(28, 27)), "tile"),
+    assert_eq!(error(|b| b.pages[1] = long(|_| {})), "no error");
+    let cases: [(Change, &str); 11] = [
+        (|b| b.pages[1].strips[0] = b"no picture".to_vec(), "page 1"),
+        (|b| b.pages[1].strips[0].truncate(60), "page 1"),
+        (|b| b.pages[0].strips[0].clear(), "page 0"),
+        (|b| b.pages[0].strips.clear(), "page 0"),
+        // The first strips are good, and the last is broken, not there or of another width.
+        (|b| b.pages[1] = long(|b| b.truncate(60)), "page 1"),
+        (|b| b.pages[1] = long(|b| b.clear()), "page 1"),
+        (
+            |b| b.pages[1] = long(|b| *b = plain(Rgba([255; 4])).strips.remove(0)),
+            "page 1",
+        ),
+        (|b| b.pages[1] = packed(&RgbaImage::new(28, 27)), "tile"),
         (|b| b.pages.clear(), "tile"),
         (|b| tile(b).page = 2, "tile"),
         (|b| tile(b).density = 3, "tile"),
@@ -122,16 +137,61 @@ fn pages_that_cannot_be_drawn_are_an_error() {
     }
 }
 
+/// Each strip has to be at its place, and so have its smaller levels. The widest of them are handed
+/// over in several pieces.
+#[test]
+fn strips_make_up_one_picture() {
+    // Every point of the sprite has a colour of its own.
+    let colour = |x: u32, y: u32| Rgba([x as u8, y as u8, (7 * x + 3 * y) as u8, 255]);
+    let (width, height) = (160, 150);
+    for density in [2, 4, 8] {
+        let scale = u32::from(density);
+        let size = [width, height].map(|side| side * scale);
+        let page = RgbaImage::from_fn(size[0], size[1], |x, y| colour(x / scale, y / scale));
+        let [w, h] = size.map(|side| side as u16);
+        let sprite = Sprite {
+            density,
+            ..on_page(0, [0, 0, w, h])
+        };
+        let bundle = Bundle {
+            pages: vec![packed(&page)],
+            sprites: [("tower".to_owned(), sprite)].into(),
+            ..bundle().clone()
+        };
+        assert!(bundle.pages[0].strips.len() > 1);
+        let scene = [DrawItem {
+            sprite: "tower",
+            shape: Shape::Upright(vec2(0.0, 75.0)),
+            layer: Layer::Standing,
+            sort: 0.0,
+            tint: PLAIN,
+        }];
+        // In pixels per point. With half as many as the sprite has, the page itself is seen, and
+        // with fewer, one of its smaller levels.
+        for zoom in [1, 2, 4].into_iter().filter(|zoom| *zoom <= scale) {
+            let size = uvec2(640, 360) * zoom;
+            let picture = draw_offscreen(size, &scene, &bundle).unwrap();
+            let there = uvec2(width, height) * zoom;
+            let corner = (size - there) / 2;
+            let picture = imageops::crop_imm(&picture, corner.x, corner.y, there.x, there.y);
+            for (x, y, seen) in picture.to_image().enumerate_pixels() {
+                let expected = colour(x / zoom, y / zoom);
+                assert_eq!(*seen, expected, "{x}, {y}, density {density}, zoom {zoom}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_page_may_be_too_small_for_all_its_levels() {
-    for (width, height) in [(1, 1), (3, 5), (16, 1)] {
+    for (width, height) in [(1, 1), (3, 5), (16, 1), (16, 257), (3, 519)] {
         let sprite = Sprite {
             density: 8,
             ..on_page(0, [0, 0, width, height])
         };
         let page = RgbaImage::from_pixel(width.into(), height.into(), Rgba([255; 4]));
         let bundle = Bundle {
-            pages: vec![webp(&page)],
+            pages: vec![packed(&page)],
             sprites: [("tiny".to_owned(), sprite)].into(),
             ..bundle().clone()
         };

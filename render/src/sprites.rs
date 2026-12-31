@@ -1,9 +1,9 @@
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 
-use anyhow::ensure;
-use image::{ImageFormat, ImageReader, RgbaImage};
-use sim::defs::{Bundle, Sprite};
+use anyhow::{Context, ensure};
+use image::{ImageFormat, ImageReader, ImageResult, RgbaImage};
+use sim::defs::{Bundle, Page, Sprite};
 
 /// Where every sprite is.
 #[derive(Default)]
@@ -31,24 +31,36 @@ impl Sprites {
     }
 }
 
-/// A page with its colours multiplied by their alpha. Otherwise the colour of what cannot be seen
-/// would mix into the edges of sprites.
-pub(crate) fn decode_page(file: &[u8], max_side: u32) -> anyhow::Result<RgbaImage> {
-    let reader = || ImageReader::with_format(Cursor::new(file), ImageFormat::WebP);
-    let (width, height) = reader().into_dimensions()?;
+/// How large a page is. For that, nothing has to be unpacked.
+pub(crate) fn page_size(page: &Page, max_side: u32) -> anyhow::Result<[u32; 2]> {
+    let strips = page.strips.iter();
+    let strips = strips.map(|strip| reader(strip).into_dimensions().map(Into::into));
+    let strips: ImageResult<Vec<_>> = strips.collect();
+    let size = Page::size(&strips?).context("the strips do not make up a page")?;
+    let [width, height] = size;
     ensure!(
         width.max(height) <= max_side,
         "{width}×{height} is too large for the graphics card, which takes up to {max_side}"
     );
-    let mut page = reader().decode()?.into_rgba8();
-    for pixel in page.pixels_mut() {
+    Ok(size)
+}
+
+/// A strip with its colours multiplied by their alpha. Otherwise the colour of what cannot be seen
+/// would mix into the edges of sprites.
+pub(crate) fn unpack(strip: &[u8]) -> ImageResult<RgbaImage> {
+    let mut strip = reader(strip).decode()?.into_rgba8();
+    for pixel in strip.pixels_mut() {
         let [r, g, b, a] = pixel.0;
         if a < 255 {
             let part = |colour: u8| ((u16::from(colour) * u16::from(a) + 127) / 255) as u8;
             pixel.0 = [part(r), part(g), part(b), a];
         }
     }
-    Ok(page)
+    Ok(strip)
+}
+
+fn reader(strip: &[u8]) -> ImageReader<Cursor<&[u8]>> {
+    ImageReader::with_format(Cursor::new(strip), ImageFormat::WebP)
 }
 
 /// How many levels a page needs, the page itself included: with the last one, a sprite can be drawn
@@ -59,43 +71,118 @@ pub(crate) fn levels_of(page: usize, b: &Bundle) -> u32 {
     density.ilog2() + 1
 }
 
-/// The bytes of the page and of its smaller levels. Each has half the size of the one before it,
-/// and every pixel is the average of four.
-pub(crate) fn with_levels(page: RgbaImage, count: u32) -> Vec<u8> {
-    let (mut width, mut height) = (page.width() as usize, page.height() as usize);
-    let mut bytes = page.into_raw();
-    let mut level = 0;
-    for _ in 1..count {
-        let above = level..bytes.len();
-        level = above.end;
-        let row = |y: usize| above.start + y.min(height - 1) * width * 4;
-        for y in 0..(height / 2).max(1) {
-            let rows = [row(2 * y), row(2 * y + 1)];
-            for x in 0..(width / 2).max(1) {
-                let columns = [2 * x, (2 * x + 1).min(width - 1)].map(|x| 4 * x);
-                for channel in 0..4 {
-                    let four = rows.map(|row| columns.map(|x| bytes[row + x + channel]));
-                    let sum: u16 = four.as_flattened().iter().copied().map(u16::from).sum();
-                    bytes.push(((sum + 2) / 4) as u8);
-                }
-            }
-        }
-        (width, height) = ((width / 2).max(1), (height / 2).max(1));
+/// The next smaller level of a strip. Every pixel is the average of four, and what is left over at an
+/// odd side is dropped. But a page always keeps a pixel, and that is in its `first` strip.
+pub(crate) fn half(strip: &RgbaImage, first: bool) -> RgbaImage {
+    let (width, height) = strip.dimensions();
+    let mut half = RgbaImage::new((width / 2).max(1), (height / 2).max(first.into()));
+    for (x, y, pixel) in half.enumerate_pixels_mut() {
+        let columns = [2 * x, (2 * x + 1).min(width - 1)];
+        let rows = [2 * y, (2 * y + 1).min(height - 1)];
+        let four = rows.map(|y| columns.map(|x| strip.get_pixel(x, y).0));
+        pixel.0 = std::array::from_fn(|channel| {
+            let four = four.as_flattened().iter();
+            let sum: u16 = four.map(|pixel| u16::from(pixel[channel])).sum();
+            ((sum + 2) / 4) as u8
+        });
     }
-    bytes
+    half
 }
 
 #[cfg(test)]
 mod tests {
+    use image::Rgba;
+    use sim::defs::STRIP;
+
     use super::*;
+
+    fn packed(strips: &[(u32, u32)]) -> Page {
+        let strips = strips.iter().map(|&(width, height)| {
+            let mut file = Cursor::new(Vec::new());
+            let strip = RgbaImage::new(width, height);
+            strip.write_to(&mut file, ImageFormat::WebP).unwrap();
+            file.into_inner()
+        });
+        Page {
+            strips: strips.collect(),
+        }
+    }
 
     #[test]
     fn a_page_that_is_too_large_for_the_graphics_card_is_refused() {
-        let mut file = Cursor::new(Vec::new());
-        let page = RgbaImage::new(65, 8);
-        page.write_to(&mut file, ImageFormat::WebP).unwrap();
-        assert!(decode_page(file.get_ref(), 65).is_ok());
-        let error = decode_page(file.get_ref(), 64).unwrap_err().to_string();
-        assert!(error.contains("65×8") && error.contains("64"), "{error}");
+        for (strips, size) in [
+            (&[(300, 8)][..], "300×8"),
+            // Each of them would fit.
+            (&[(8, 256), (8, 44)], "8×300"),
+        ] {
+            let page = packed(strips);
+            assert!(page_size(&page, 300).is_ok());
+            let error = page_size(&page, 299).unwrap_err().to_string();
+            assert!(error.contains(size) && error.contains("299"), "{error}");
+        }
+    }
+
+    #[test]
+    fn every_pixel_of_a_level_is_the_average_of_four() {
+        let grey = |value| Rgba([value, 2 * value, 0, 255]);
+        let page = RgbaImage::from_fn(5, 3, |x, y| grey((x + 10 * y) as u8));
+        // Of 0, 1, 10 and 11, and of 2, 3, 12 and 13. The rest is left over.
+        let expected = RgbaImage::from_fn(2, 1, |x, _| match x {
+            0 => Rgba([6, 11, 0, 255]),
+            _ => Rgba([8, 15, 0, 255]),
+        });
+        assert_eq!(half(&page, true), expected);
+        let last = half(&expected, true);
+        assert_eq!(last, RgbaImage::from_pixel(1, 1, Rgba([7, 13, 0, 255])));
+        assert_eq!(half(&last, true), last);
+    }
+
+    /// The texture of a page has all of its levels, and each strip fills its part of them.
+    #[test]
+    fn the_levels_of_strips_make_up_those_of_the_page() {
+        for (width, height) in [
+            (37, 256),
+            (37, 257),
+            (6, 259),
+            (3, 263),
+            (1, 264),
+            (40, 700),
+            (16, 1),
+            (1, 1),
+            (5, 3),
+        ] {
+            let mut page = RgbaImage::from_fn(width, height, |x, y| {
+                Rgba([
+                    (x * 77) as u8,
+                    (y * 31) as u8,
+                    (x * y) as u8,
+                    (x + y / 3) as u8,
+                ])
+            });
+            let strips = page.as_raw().chunks((width * STRIP * 4) as usize);
+            let strips = strips.map(|strip| {
+                let rows = strip.len() as u32 / width / 4;
+                RgbaImage::from_raw(width, rows, strip.to_vec()).unwrap()
+            });
+            let mut strips: Vec<_> = strips.collect();
+            for level in 0..4 {
+                let what = format!("level {level} of {width}×{height}");
+                let size = (width >> level, height >> level);
+                assert_eq!(page.dimensions(), (size.0.max(1), size.1.max(1)), "{what}");
+                let mut rows = page.as_raw().chunks((page.width() * 4) as usize);
+                for (number, strip) in (0..).zip(&strips) {
+                    assert_eq!(strip.width(), page.width(), "{what}");
+                    let top = (number * STRIP) >> level;
+                    let there = strip.as_raw().chunks((strip.width() * 4) as usize);
+                    for (y, row) in (top..).zip(there) {
+                        assert!(rows.next() == Some(row), "row {y} of {what}");
+                    }
+                }
+                assert!(rows.next().is_none(), "{what} is not complete");
+                page = half(&page, true);
+                let halves = strips.iter().enumerate();
+                strips = halves.map(|(i, strip)| half(strip, i == 0)).collect();
+            }
+        }
     }
 }

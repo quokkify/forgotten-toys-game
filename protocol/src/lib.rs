@@ -7,7 +7,7 @@ use glam::Vec2;
 use serde::de::{DeserializeOwned, Error as _};
 use serde::{Deserialize, Deserializer, Serialize};
 use sim::character::{Character, CharacterId, CharacterSummary, Item};
-use sim::defs::{Bundle, ClassId, MAX_PAGE_PIXELS, MAX_PAGE_SIDE, MAX_PAGES};
+use sim::defs::{Bundle, ClassId, MAX_PAGE_PIXELS, MAX_PAGE_SIDE, MAX_PAGES, Page};
 use sim::inventory::{InvAction, InvReject};
 use sim::loot::LootBag;
 use sim::map::Map;
@@ -17,7 +17,7 @@ use sim::{EntityId, Tick};
 
 pub use parts::{ContentPart, ContentParts, MAX_CONTENT, MAX_PART, PartError};
 
-pub const PROTOCOL_VERSION: u32 = 10;
+pub const PROTOCOL_VERSION: u32 = 11;
 /// The most frames that one `ClientMsg::Inputs` may carry: about a second of them.
 pub const MAX_FRAMES: usize = 64;
 /// The most living characters a profile may have.
@@ -345,8 +345,8 @@ fn sound_bundle<'de, D: Deserializer<'de>>(d: D) -> Result<Box<Bundle>, D::Error
     if bundle.pages.len() > MAX_PAGES {
         return Err(D::Error::custom("too many pages"));
     }
-    let sizes: Option<Vec<_>> = bundle.pages.iter().map(|page| webp_size(page)).collect();
-    let sizes = sizes.ok_or_else(|| D::Error::custom("a page is no WebP file"))?;
+    let sizes: Option<Vec<_>> = bundle.pages.iter().map(page_size).collect();
+    let sizes = sizes.ok_or_else(|| D::Error::custom("a page is not made of strips"))?;
     if sizes
         .as_flattened()
         .iter()
@@ -366,6 +366,12 @@ fn sound_bundle<'de, D: Deserializer<'de>>(d: D) -> Result<Box<Bundle>, D::Error
         return Err(D::Error::custom("a sprite is not on its page"));
     }
     Ok(bundle)
+}
+
+/// `None` if a strip is no WebP file or does not fit to the others.
+fn page_size(page: &Page) -> Option<[u32; 2]> {
+    let strips: Option<Vec<_>> = page.strips.iter().map(|strip| webp_size(strip)).collect();
+    Page::size(&strips?)
 }
 
 /// From the headers. There is one with the size before the pixels, `VP8L` if they are exact and
@@ -420,8 +426,8 @@ mod tests {
     use sim::arena::ArenaPhase;
     use sim::bullets::Emission;
     use sim::defs::{
-        ArenaRules, Content, EnemyDefId, ItemDefId, PatternId, PlayerRules, Rules, Slot, Sprite,
-        Stats,
+        ArenaRules, Content, EnemyDefId, ItemDefId, PatternId, PlayerRules, Rules, STRIP, Slot,
+        Sprite, Stats,
     };
     use sim::math::Angle;
 
@@ -548,6 +554,21 @@ mod tests {
         [b"RIFF\0\0\0\0WEBPVP8L\0\0\0\0\x2f", &size.to_le_bytes()[..]].concat()
     }
 
+    /// A page of one strip.
+    pub(crate) fn single(strip: Vec<u8>) -> Page {
+        let strips = vec![strip];
+        Page { strips }
+    }
+
+    /// A page of this size with strips that `strip` makes, given the size of each.
+    fn page(strip: impl Fn(u32, u32) -> Vec<u8>, width: u32, height: u32) -> Page {
+        let tops = (0..height).step_by(STRIP as usize);
+        let strips = tops.map(|top| strip(width, STRIP.min(height - top)));
+        Page {
+            strips: strips.collect(),
+        }
+    }
+
     pub(crate) fn bundle(size: UVec2, floor: usize, solid: usize) -> ServerMsg {
         let map = Map {
             size,
@@ -610,7 +631,7 @@ mod tests {
         };
         ServerMsg::Content(Box::new(Bundle {
             content,
-            pages: vec![webp(64, 64), webp(32, 56)],
+            pages: vec![single(webp(64, 64)), single(webp(32, 56))],
             sprites: BTreeMap::from([("wood".to_owned(), sprite)]),
             maps: BTreeMap::from([("town".to_owned(), map)]),
         }))
@@ -847,7 +868,7 @@ mod tests {
         }
         let sound: [fn(&mut Bundle); 5] = [
             |_| {},
-            |b| b.pages.resize(MAX_PAGES, webp(1, 1)),
+            |b| b.pages.resize(MAX_PAGES, single(webp(1, 1))),
             |b| wood(b).density = 1,
             |b| wood(b).density = 2,
             |b| wood(b).density = 4,
@@ -856,7 +877,7 @@ mod tests {
             assert!(accepts(change), "change {i}");
         }
         let unsound: [fn(&mut Bundle); 11] = [
-            |b| b.pages.resize(MAX_PAGES + 1, webp(1, 1)),
+            |b| b.pages.resize(MAX_PAGES + 1, single(webp(1, 1))),
             |b| wood(b).density = 0,
             |b| wood(b).density = 3,
             |b| wood(b).density = 16,
@@ -865,63 +886,96 @@ mod tests {
             |b| wood(b).rect = [8, 9, 24, 48],
             // More than 16 bits together.
             |b| wood(b).rect = [u16::MAX, 0, 1, 1],
-            |b| b.pages[0] = Vec::new(),
-            |b| b.pages[0].truncate(23),
-            |b| b.pages[1][1] = b'J',
+            |b| b.pages[0].strips[0].clear(),
+            |b| b.pages[0].strips[0].truncate(23),
+            |b| b.pages[1].strips[0][1] = b'J',
         ];
         for (i, change) in unsound.into_iter().enumerate() {
             assert!(!accepts(change), "change {i}");
         }
     }
 
-    /// The header of a page says how much memory it takes, and that is not in the message.
+    /// Whether a message with these pages, besides those of `bundle`, is accepted.
+    fn accepts(pages: impl IntoIterator<Item = Page>) -> bool {
+        let ServerMsg::Content(mut bundle) = bundle(uvec2(2, 3), 6, 6) else {
+            unreachable!();
+        };
+        bundle.pages.extend(pages);
+        decode::<ServerMsg>(&encode(&ServerMsg::Content(bundle))).is_ok()
+    }
+
+    /// They are put one below the other, in the texture of their page and for the icons.
+    #[test]
+    fn strips_that_make_up_no_page_are_refused() {
+        let accepts = |sizes: &[(u32, u32)]| {
+            let strips = sizes.iter().map(|&(width, height)| webp(width, height));
+            accepts([Page {
+                strips: strips.collect(),
+            }])
+        };
+        for sound in [
+            &[(40, 1)][..],
+            &[(40, 256)],
+            &[(40, 256), (40, 1)],
+            &[(40, 256), (40, 256)],
+            &[(40, 256), (40, 256), (40, 100)],
+        ] {
+            assert!(accepts(sound), "{sound:?}");
+        }
+        for unsound in [
+            &[][..],
+            // Nobody has to unpack more than that at once.
+            &[(40, 257)],
+            &[(40, 256), (40, 257)],
+            // Of another width.
+            &[(40, 256), (39, 256), (40, 100)],
+            &[(40, 256), (40, 256), (41, 100)],
+            // Short, but not the last.
+            &[(40, 255), (40, 256)],
+            &[(40, 256), (40, 100), (40, 100)],
+        ] {
+            assert!(!accepts(unsound), "{unsound:?}");
+        }
+    }
+
+    /// The header of a strip says how much memory it takes, and that is not in the message.
     #[test]
     fn a_small_message_cannot_ask_for_gigabytes() {
-        let accepts = |pages: Vec<Vec<u8>>| {
-            let ServerMsg::Content(mut bundle) = bundle(uvec2(2, 3), 6, 6) else {
-                unreachable!();
-            };
-            // To those that are there, which are small.
-            bundle.pages.extend(pages);
-            decode::<ServerMsg>(&encode(&ServerMsg::Content(bundle))).is_ok()
-        };
-        assert!(accepts(vec![webp(4096, 4096)]));
-        assert!(accepts(vec![webp(4096, 4096); 3]));
-        assert!(!accepts(vec![webp(4096, 4096); 4]));
-        assert!(!accepts(vec![webp(4097, 1)]));
-        assert!(!accepts(vec![webp(1, 4097)]));
-        assert!(!accepts(vec![webp(16384, 16384); 2]));
+        let largest = |strip: fn(u32, u32) -> Vec<u8>| page(strip, 4096, 4096);
+        assert!(accepts([largest(webp)]));
+        assert!(accepts(vec![largest(webp); 3]));
+        assert!(!accepts(vec![largest(webp); 4]));
+        assert!(!accepts([page(webp, 4097, 1)]));
+        assert!(!accepts([page(webp, 1, 4097)]));
+        assert!(!accepts(vec![page(webp, 16384, 16384); 2]));
 
         // Those that lose a little of their colours tell it in another way.
-        assert!(accepts(vec![lossy(4096, 4096)]));
-        assert!(accepts(vec![
-            with_alpha((4096, 4096), lossy(4096, 4096));
-            3
-        ]));
-        assert!(!accepts(vec![
-            with_alpha((4096, 4096), lossy(4096, 4096));
-            4
-        ]));
-        assert!(!accepts(vec![lossy(4097, 1)]));
-        assert!(!accepts(vec![with_alpha((1, 4097), lossy(1, 4097))]));
+        let clear = |width, height| with_alpha((width, height), lossy(width, height));
+        assert!(accepts([largest(lossy)]));
+        assert!(accepts(vec![largest(clear); 3]));
+        assert!(!accepts(vec![largest(clear); 4]));
+        assert!(!accepts([page(lossy, 4097, 1)]));
+        assert!(!accepts([page(clear, 1, 4097)]));
+        assert!(!accepts([single(lossy(0, 8))]));
+        assert!(!accepts([single(lossy(8, 0))]));
         // Whoever believes one of the two sizes is surprised by the other.
-        assert!(!accepts(vec![with_alpha((8, 8), lossy(16383, 16383))]));
-        assert!(!accepts(vec![with_alpha((16384, 16384), lossy(8, 8))]));
+        assert!(!accepts([single(with_alpha((8, 8), lossy(16, 16)))]));
+        assert!(!accepts([single(with_alpha((16, 16), lossy(8, 8)))]));
         let nothing = with_alpha((8, 8), b"RIFF\0\0\0\0WEBP".to_vec());
-        assert!(!accepts(vec![nothing]));
+        assert!(!accepts([single(nothing)]));
         // Regression guard: the decoder believes the first such header, and the last one counted.
-        let small = with_alpha((8, 8), lossy(8, 8));
-        assert!(accepts(vec![small.clone()]));
-        assert!(!accepts(vec![with_alpha((16384, 16384), small.clone())]));
-        assert!(!accepts(vec![with_alpha((8, 8), small.clone())]));
+        let small = clear(8, 8);
+        assert!(accepts([single(small.clone())]));
+        assert!(!accepts([single(with_alpha((16, 16), small.clone()))]));
+        assert!(!accepts([single(with_alpha((8, 8), small.clone()))]));
         // It is the first of all or none.
         let late = [&small[..12], b"ALPH\0\0\0\0", &small[12..]].concat();
-        assert!(!accepts(vec![late]));
+        assert!(!accepts([single(late)]));
     }
 
     /// The same as `webp` for a file without alpha that is not exact.
-    fn lossy(width: u16, height: u16) -> Vec<u8> {
-        let size = [width.to_le_bytes(), height.to_le_bytes()];
+    fn lossy(width: u32, height: u32) -> Vec<u8> {
+        let size = [width, height].map(|side| (side as u16).to_le_bytes());
         let start = b"RIFF\0\0\0\0WEBPVP8 \0\0\0\0\0\0\0\x9d\x01\x2a";
         [start, size.as_flattened()].concat()
     }
