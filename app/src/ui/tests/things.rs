@@ -329,6 +329,64 @@ fn a_click_tells_which_place_it_was() {
     assert_eq!(stage.click_at(take_all).press, None);
 }
 
+/// A click is reported when the button is let go, and by then something else may be below the mouse.
+#[test]
+fn a_click_is_for_what_was_there_when_the_button_went_down() {
+    let mut stage = stage();
+    let place = stage.settled().picture("armor_t4") / viewport(stage.window).scale;
+    let pos = place.center();
+    for (which, press) in [
+        (PointerButton::Primary, Press::Left(Backpack(2))),
+        (PointerButton::Secondary, Press::Right(Backpack(2))),
+    ] {
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: which,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        // What happens while the button is down, and what comes of the click.
+        type Meanwhile = fn(&mut Stage);
+        let cases: [(Meanwhile, Option<Press>); 4] = [
+            (|_| {}, Some(press)),
+            // It looks the same, but it is another one.
+            (|stage| stage.character.bag[2] = item(70, "armor_t4"), None),
+            // The player has gone through a portal with all of its things.
+            (|stage| stage.you = EntityId(2), None),
+            (|_| {}, Some(press)),
+        ];
+        for (number, (meanwhile, expected)) in cases.into_iter().enumerate() {
+            (stage.character, stage.you) = (rich(), EntityId(1));
+            stage.wait();
+            stage.pass(vec![Event::PointerMoved(pos)]);
+            stage.pass(vec![button(true)]);
+            meanwhile(&mut stage);
+            stage.pass(Vec::new());
+            let up = stage.pass(vec![button(false)]);
+            assert_eq!(up.press, expected, "{which:?} {number}");
+        }
+        // Both in one frame.
+        stage.wait();
+        let at_once = stage.pass(vec![button(true), button(false)]);
+        assert_eq!(at_once.press, Some(press), "{which:?}");
+    }
+    // Nothing was there when the button went down.
+    stage.character = rich();
+    stage.character.bag[2] = None;
+    stage.wait();
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    stage.pass(vec![Event::PointerMoved(pos)]);
+    stage.pass(vec![button(true)]);
+    stage.character = rich();
+    stage.pass(Vec::new());
+    assert_eq!(stage.pass(vec![button(false)]).press, None);
+}
+
 #[test]
 fn the_hint_compares_with_what_is_worn() {
     let mut stage = stage();
@@ -457,7 +515,7 @@ fn a_volley_that_costs_less_mana_is_better() {
     assert_eq!(painted.colour("−15"), GOOD, "{said:?}");
     assert!(said.contains(&"25".to_owned()), "{said:?}");
     // 7 tiles instead of 8.4, and 2 more in a second.
-    assert_eq!(painted.colour("−1.4"), WARNING);
+    assert_eq!(painted.colour("−1,4"), WARNING);
     assert_eq!(painted.colour("+2"), GOOD);
 }
 
@@ -517,6 +575,31 @@ fn a_potion_tells_what_it_does_and_how_far_it_goes() {
     assert!(!all.contains("Щелчок"), "{said:?}");
 }
 
+/// Nothing promises what the rules would refuse.
+#[test]
+fn a_full_backpack_is_told_of_before_the_click() {
+    let mut stage = stage();
+    at_the_feet(&mut stage, &["armor_t3", "pot_atk", "tea"]);
+    let full = "В рюкзаке нет места";
+    for picture in ["armor_t3", "pot_atk"] {
+        let (painted, said) = hint(&stage, picture);
+        assert!(said.iter().any(|said| said == full), "{said:?}");
+        assert_eq!(painted.colour(full), WARNING);
+        assert!(!said.join("\n").contains("Щелчок"), "{said:?}");
+    }
+    // Tea needs no place there.
+    let (_, said) = hint(&stage, "heal");
+    assert!(said.contains(&"Щелчок – взять".to_owned()), "{said:?}");
+    assert!(!said.iter().any(|said| said == full), "{said:?}");
+
+    stage.character.bag[5] = None;
+    for picture in ["armor_t3", "pot_atk"] {
+        let (_, said) = hint(&stage, picture);
+        assert!(said.contains(&"Щелчок – взять".to_owned()), "{said:?}");
+        assert!(!said.iter().any(|said| said == full), "{said:?}");
+    }
+}
+
 #[test]
 fn an_unknown_item_has_a_name() {
     let mut stage = stage();
@@ -525,6 +608,8 @@ fn an_unknown_item_has_a_name() {
         items: vec![item(5, "lost_long_ago")],
     });
     stage.character.gear[3] = item(4, "lost_too");
+    // Room for the one in the bag.
+    stage.character.bag[7] = None;
     let painted = stage.settled();
     let marks = painted.texts.iter().filter(|(text, _)| text == "?");
     let places: Vec<Rect> = marks.map(|(_, rect)| *rect).collect();
@@ -604,6 +689,7 @@ fn the_right_button_marks_a_thing_before_it_is_gone() {
     let calm = painted.rects.len();
     painted.find("Правая кнопка дважды – выбросить");
     let things = Things {
+        you: stage.you,
         character: &stage.character,
         bag: None,
         content: &stage.bundle.content,
@@ -638,6 +724,7 @@ fn a_thing_fades_until_the_server_has_answered() {
         let textures = stage.ctx.tex_manager();
         let window = viewport(stage.window);
         let things = Things {
+            you: stage.you,
             character: &stage.character,
             bag: None,
             content: &stage.bundle.content,
@@ -670,6 +757,7 @@ fn a_thing_fades_until_the_server_has_answered() {
     };
     assert_eq!(opacity(&stage, "armor_t4"), 255);
     let things = Things {
+        you: stage.you,
         character: &stage.character,
         bag: None,
         content: &stage.bundle.content,

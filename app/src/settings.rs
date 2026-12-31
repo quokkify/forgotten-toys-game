@@ -239,7 +239,7 @@ mod file {
     use std::path::Path;
     use std::{fs, io};
 
-    use super::{Settings, file_of, parse, spare_name, text};
+    use super::{Settings, USUAL_PROFILE, file_of, parse, spare_name, text};
 
     impl Settings {
         /// Reads the file of `profile` in `dir`. What it lacks gets its default. One that is broken
@@ -247,6 +247,7 @@ mod file {
         /// second value is what the player has to be told, in Russian.
         pub fn load(dir: &Path, profile: &str) -> (Self, Option<String>) {
             let file = file_of(profile);
+            take_over(dir, profile, &file);
             let path = dir.join(&file);
             let what = match fs::read(&path) {
                 Ok(bytes) => match parse(&file, &bytes) {
@@ -288,6 +289,26 @@ mod file {
             fs::write(&new, text(self)?)?;
             fs::rename(new, dir.join(file))?;
             Ok(())
+        }
+    }
+
+    /// Before the `+` marks, the name of the file was that of the profile as it is. Such a file
+    /// gets the name `file`, if there is none of that name yet.
+    fn take_over(dir: &Path, profile: &str, file: &str) {
+        let old = format!("settings-{profile}.ron");
+        let new = dir.join(file);
+        if profile == USUAL_PROFILE || old == file || !matches!(new.try_exists(), Ok(false)) {
+            return;
+        }
+        // Asking for the old name is not enough: the usual disk of a Mac also gives a file whose
+        // name differs in capitals, and that one is of another profile.
+        let Ok(mut entries) = fs::read_dir(dir) else {
+            return;
+        };
+        if entries.any(|entry| entry.is_ok_and(|entry| entry.file_name() == old.as_str()))
+            && let Err(error) = fs::rename(dir.join(&old), &new)
+        {
+            log::warn!("cannot rename {}: {error}", dir.join(&old).display());
         }
     }
 
@@ -938,6 +959,67 @@ pub(crate) mod tests {
         // Whoever has a file already goes on with it.
         assert_eq!(file_of("player"), "settings.ron");
         assert_eq!(file_of("друг-2"), "settings-друг-2.ron");
+    }
+
+    /// Before the `+` marks, the name of the file was that of the profile as it is.
+    #[test]
+    fn a_file_with_the_old_name_is_taken_over_once() {
+        let dir = tempdir().unwrap();
+        let old = Settings {
+            bars: Bars::Health,
+            ..Settings::default()
+        };
+        let old_path = dir.path().join("settings-Друг.ron");
+        fs::write(&old_path, text(&old).unwrap()).unwrap();
+        assert_eq!(Settings::load(dir.path(), "Друг"), (old.clone(), None));
+        assert_eq!(names_in(dir.path()), [file_of("Друг")]);
+
+        // Once: whatever appears there later is not looked at.
+        let later = Settings {
+            hints: false,
+            ..Settings::default()
+        };
+        fs::write(&old_path, text(&later).unwrap()).unwrap();
+        assert_eq!(Settings::load(dir.path(), "Друг"), (old, None));
+        assert_eq!(
+            fs::read_to_string(&old_path).unwrap(),
+            text(&later).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_broken_file_with_the_old_name_is_put_aside_like_any_other() {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("settings-Друг.ron"), "rubbish").unwrap();
+        let (settings, trouble) = Settings::load(dir.path(), "Друг");
+        assert_eq!(settings, Settings::default());
+        assert!(trouble.is_some_and(|told| told.contains("сломан")));
+        let kept = dir.path().join(format!("{}.bad", file_of("Друг")));
+        assert_eq!(fs::read_to_string(kept).unwrap(), "rubbish");
+    }
+
+    /// The usual disk of a Mac finds `settings-друг.ron` under the old name of `Друг` as well.
+    #[test]
+    fn the_file_of_a_profile_in_small_letters_is_not_taken_over() {
+        let dir = tempdir().unwrap();
+        let other = Settings {
+            bars: Bars::Health,
+            ..Settings::default()
+        };
+        other.save(dir.path(), "друг").unwrap();
+        assert_eq!(
+            Settings::load(dir.path(), "Друг"),
+            (Settings::default(), None)
+        );
+        assert_eq!(Settings::load(dir.path(), "друг"), (other, None));
+    }
+
+    fn names_in(dir: &std::path::Path) -> Vec<String> {
+        let entries = fs::read_dir(dir).unwrap();
+        let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+        let mut names: Vec<String> = names.collect();
+        names.sort_unstable();
+        names
     }
 
     #[test]

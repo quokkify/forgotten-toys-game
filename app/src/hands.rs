@@ -1,6 +1,7 @@
 //! What the presses on the things ask of the server: one press is one request.
 
 use client::ViewState;
+use sim::EntityId;
 use sim::character::{Character, Item};
 use sim::defs::{Content, ItemKind, Slot};
 use sim::inventory::{InvAction, InvReject, apply};
@@ -14,6 +15,8 @@ const LONGEST_LOCK: f64 = 1.0;
 const LONGEST_TRIP: f64 = 5.0;
 /// Of two presses on the same place, the second one is by mistake if it comes so soon, in seconds.
 const DOUBLE_CLICK: f64 = 0.4;
+/// A worn button gives two clicks for one. None that throws away comes sooner after the first.
+const BOUNCE: f64 = 0.15;
 /// How many seconds there are to press again.
 const MARK_TIME: f64 = 2.0;
 /// As long as one of the server.
@@ -42,6 +45,7 @@ pub(crate) enum Press {
 /// What the player has and what lies on the rug for it, as the server has told last.
 #[derive(Clone, Copy)]
 pub(crate) struct Things<'a> {
+    pub you: EntityId,
     pub character: &'a Character,
     pub bag: Option<&'a LootBag>,
     pub content: &'a Content,
@@ -85,6 +89,8 @@ struct Marked {
 #[derive(Default)]
 pub(crate) struct Hands {
     now: f64,
+    /// Whose things they are. `None` outside the world.
+    you: Option<EntityId>,
     waiting: Vec<Waiting>,
     wanted: Option<Wanted>,
     marked: Option<Marked>,
@@ -101,13 +107,16 @@ impl Hands {
     /// Goes on to `now`, in seconds. There are no things outside the world.
     pub fn go_on(&mut self, now: f64, things: Option<Things>, view: &ViewState) {
         self.now = now;
-        let Some(things) = things else {
+        let you = things.map(|things| things.you);
+        // After a portal or an escape, nothing that was begun before goes on.
+        if self.you != you {
             *self = Self {
                 now,
+                you,
                 ..Self::default()
             };
-            return;
-        };
+        }
+        let Some(things) = things else { return };
         if self.heard != view.notice {
             self.heard.clone_from(&view.notice);
             // It is the answer to one of them, and nobody knows to which.
@@ -187,12 +196,18 @@ impl Hands {
                     return None;
                 }
                 let item = things.at(spot)?;
-                if marked.is_none_or(|marked| marked.spot != spot || marked.item != *item) {
+                let Some(marked) =
+                    marked.filter(|marked| marked.spot == spot && marked.item == *item)
+                else {
                     self.marked = Some(Marked {
                         spot,
                         item: item.clone(),
                         since: self.now,
                     });
+                    return None;
+                };
+                if self.now - marked.since < BOUNCE {
+                    self.marked = Some(marked);
                     return None;
                 }
                 (InvAction::Discard(item.uid), vec![spot])
@@ -282,6 +297,7 @@ mod tests {
         character: Character,
         bag: Option<LootBag>,
         view: ViewState,
+        you: EntityId,
     }
 
     impl World {
@@ -295,6 +311,7 @@ mod tests {
                 character,
                 bag: (!bag.is_empty()).then_some(LootBag { pos, items: bag }),
                 view: ViewState::default(),
+                you: EntityId(1),
             }
         }
 
@@ -315,6 +332,7 @@ mod tests {
 
         fn go_on(&mut self, now: f64) {
             let things = Things {
+                you: self.you,
                 character: &self.character,
                 bag: self.bag.as_ref(),
                 content: &CONTENT,
@@ -325,6 +343,7 @@ mod tests {
         fn press(&mut self, now: f64, press: Press) -> Option<InvAction> {
             self.go_on(now);
             let things = Things {
+                you: self.you,
                 character: &self.character,
                 bag: self.bag.as_ref(),
                 content: &CONTENT,
@@ -548,7 +567,7 @@ mod tests {
         world.go_on(3.1);
         assert!(!world.hands.is_marked(Backpack(0)));
         assert_eq!(world.press(3.1, right(0)), None);
-        assert_eq!(world.press(3.2, right(0)), Some(InvAction::Discard(10)));
+        assert_eq!(world.press(3.3, right(0)), Some(InvAction::Discard(10)));
 
         // Another thing in between, or anything else that is done.
         for between in [
@@ -583,6 +602,38 @@ mod tests {
                 assert!(!world.hands.is_marked(spot), "{spot:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_bouncing_button_throws_nothing_away() {
+        let right = Press::Right(Backpack(0));
+        let mut world = World::rich();
+        for now in [1.0, 1.001, 1.05, 1.14] {
+            assert_eq!(world.press(now, right), None, "at {now}");
+            assert!(world.hands.is_marked(Backpack(0)), "at {now}");
+        }
+        // Counted from the click that has marked it, not from the last bounce.
+        assert_eq!(world.press(1.16, right), Some(InvAction::Discard(10)));
+    }
+
+    /// After a portal or an escape, the player stands elsewhere.
+    #[test]
+    fn another_place_forgets_what_was_begun() {
+        let mut world = World::rich();
+        assert!(world.press(1.0, Press::Left(Bag(0))).is_some());
+        assert!(world.press(1.0, Press::TakeAll).is_some());
+        world.press(1.0, Press::Left(Backpack(2)));
+        world.press(1.0, Press::Right(Backpack(0)));
+        assert!(world.hands.is_waiting(Bag(0)));
+        assert!(world.hands.is_marked(Backpack(0)));
+
+        world.you = EntityId(2);
+        world.go_on(1.1);
+        assert!(!world.hands.is_waiting(Bag(0)));
+        assert!(!world.hands.is_marked(Backpack(0)));
+        assert_eq!(world.hands.notice(), None);
+        assert_eq!(world.press(1.2, Press::Right(Backpack(0))), None);
+        assert!(world.press(1.2, Press::Left(Bag(0))).is_some());
     }
 
     /// The rest of the bag may come to the cell that the player is still clicking on.

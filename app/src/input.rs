@@ -212,6 +212,15 @@ mod tests {
         assert_angle(down_left.unwrap(), PI - FRAC_PI_4);
     }
 
+    /// What turns the view in steps.
+    #[test]
+    fn both_turn_keys_held_do_not_turn() {
+        let mut input = holding(&[KeyCode::KeyQ, KeyCode::KeyE]);
+        assert_eq!(input.held_turn(), 0);
+        input.press(KeyCode::KeyQ.into(), false);
+        assert_eq!(input.held_turn(), 1);
+    }
+
     #[test]
     fn a_tap_shorter_than_a_tick_counts() {
         let mut input = input();

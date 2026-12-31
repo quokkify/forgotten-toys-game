@@ -5,7 +5,7 @@ use std::mem;
 use serde::{Deserialize, Serialize};
 
 use crate::character::{Character, Item};
-use crate::defs::{Content, ItemKind, Slot, Stat};
+use crate::defs::{Content, ItemKind, Slot, Stat, Tier};
 use crate::loot::LootBag;
 
 /// The numbers are places: in the bag on the rug for `Take`, in the backpack for `Use` and `Equip`.
@@ -14,7 +14,7 @@ use crate::loot::LootBag;
 pub enum InvAction {
     /// Tea goes to the tea, everything else into the backpack.
     Take(u8),
-    /// As much as there is room for.
+    /// As much as there is room for, by `rank`.
     TakeAll,
     /// Drinks it.
     Use(u8),
@@ -52,7 +52,10 @@ pub fn apply(
             take(c, from.ok_or(InvReject::Nothing)?, content)
         }
         InvAction::TakeAll => {
-            let taken = items.iter_mut().map(|from| take(c, from, content));
+            let mut best: Vec<_> = items.iter_mut().collect();
+            // The sort is stable: of equals, the first in the bag stays first.
+            best.sort_by_key(|from| from.as_ref().map(|item| rank(item, content)));
+            let taken = best.into_iter().map(|from| take(c, from, content));
             let taken: Vec<_> = taken.collect();
             let best = [Ok(()), Err(InvReject::BagFull)];
             let best = best.into_iter().find(|result| taken.contains(result));
@@ -81,6 +84,38 @@ pub fn apply(
             *place.ok_or(InvReject::Nothing)? = None;
             Ok(())
         }
+    }
+}
+
+/// Whether `Take` would put it away, to the tea or into the backpack.
+pub fn can_take(c: &Character, item: &Item, content: &Content) -> bool {
+    take(&mut c.clone(), &mut Some(item.clone()), content).is_ok()
+}
+
+pub fn has_room_for_tea(c: &Character, content: &Content) -> bool {
+    c.heals < content.rules.player.heal_max
+}
+
+/// What a potion of `stat` would add to it now, and how far potions can take it. Without a class
+/// there is no telling that.
+pub fn growth(c: &Character, stat: Stat, content: &Content) -> Option<(u32, u32)> {
+    let rules = &content.rules.player;
+    let points = match stat {
+        Stat::Hp | Stat::Mp => rules.pot_vitals,
+        _ => rules.pot_points,
+    };
+    let cap = content.classes.get(&c.class)?.cap.get(stat);
+    Some((points.min(cap.saturating_sub(c.base.get(stat))), cap))
+}
+
+/// What is worth more has less of it: the unique ones, gear from the highest tier down, potions,
+/// tea, and what the content does not know any more. Whoever shows or takes a bag goes by this.
+pub fn rank(item: &Item, content: &Content) -> (u8, u8) {
+    match content.items.get(&item.def).map(|def| &def.kind) {
+        Some(ItemKind::Gear { tier, .. }) => (0, Tier::Unique as u8 - *tier as u8),
+        Some(ItemKind::StatPotion(_)) => (1, 0),
+        Some(ItemKind::HealPotion) => (2, 0),
+        None => (3, 0),
     }
 }
 
@@ -119,7 +154,7 @@ fn stow(bag: &mut [Option<Item>], from: &mut Option<Item>) -> Result<(), InvReje
 
 /// One more tea.
 fn pour(c: &mut Character, content: &Content) -> Result<(), InvReject> {
-    if c.heals >= content.rules.player.heal_max {
+    if !has_room_for_tea(c, content) {
         return Err(InvReject::BagFull);
     }
     c.heals += 1;
@@ -127,19 +162,11 @@ fn pour(c: &mut Character, content: &Content) -> Result<(), InvReject> {
 }
 
 fn grow(c: &mut Character, stat: Stat, content: &Content) -> Result<(), InvReject> {
-    let rules = &content.rules.player;
-    let points = match stat {
-        Stat::Hp | Stat::Mp => rules.pot_vitals,
-        _ => rules.pot_points,
-    };
-    // Without a class there is no telling how far it may grow.
-    let class = content.classes.get(&c.class).ok_or(InvReject::StatAtCap)?;
-    let cap = class.cap.get(stat);
-    let base = c.base.get_mut(stat);
-    if *base >= cap {
+    let gain = growth(c, stat, content).map_or(0, |(gain, _)| gain);
+    if gain == 0 {
         return Err(InvReject::StatAtCap);
     }
-    *base = base.saturating_add(points).min(cap);
+    *c.base.get_mut(stat) += gain;
     Ok(())
 }
 
@@ -149,7 +176,7 @@ mod tests {
 
     use super::*;
     use crate::character::{CharacterId, effective_stats};
-    use crate::defs::ItemDefId;
+    use crate::defs::{ItemDefId, Tier};
     use crate::testkit;
 
     const PLACES: u8 = 8;
@@ -345,6 +372,83 @@ mod tests {
         assert_eq!((&c.bag[..3], &c.bag[3]), (&left[..], &None));
         let again = act(&mut c, &mut loot, InvAction::Discard(11));
         assert_eq!(again, Err(InvReject::Nothing));
+    }
+
+    #[test]
+    fn take_all_takes_the_best_first() {
+        let mut content = testkit::content();
+        for (id, wanted) in [("locket", Tier::Unique), ("cannon", Tier::T2)] {
+            let def = content.items.get_mut(&ItemDefId(id.to_owned())).unwrap();
+            let ItemKind::Gear { tier, .. } = &mut def.kind else {
+                panic!("{id} is not gear");
+            };
+            *tier = wanted;
+        }
+        let take_all = |c: &mut Character, loot: &mut LootBag| {
+            apply(c, Some(loot), InvAction::TakeAll, &content)
+        };
+        let carried = |c: &Character| c.bag.clone().map(|p| p.map(|item| item.def.0));
+
+        // One place for two of them.
+        let mut c = carrier(&["skates"; 7]);
+        let mut loot = bag(&["pot_hp", "locket"]);
+        assert_eq!(take_all(&mut c, &mut loot), Ok(()));
+        assert_eq!(c.bag[7], thing(101, "locket"));
+        assert_eq!(loot.items, [thing(100, "pot_hp"), None]);
+
+        // Tea needs no place. Of equals, the first in the bag comes first.
+        let mut c = carrier(&[]);
+        c.heals = 0;
+        let mut loot = bag(&[
+            "of the past",
+            "pot_hp",
+            "skates",
+            "tea",
+            "cannon",
+            "musket",
+            "locket",
+        ]);
+        assert_eq!(take_all(&mut c, &mut loot), Ok(()));
+        let best = [
+            "locket",
+            "cannon",
+            "skates",
+            "musket",
+            "pot_hp",
+            "of the past",
+        ];
+        let carried = carried(&c);
+        assert_eq!(carried.iter().flatten().collect::<Vec<_>>(), best);
+        assert_eq!((c.heals, loot.has_any()), (1, false));
+    }
+
+    /// What is shown before a click has to be what the click does.
+    #[test]
+    fn what_can_be_taken_is_what_take_takes() {
+        let content = testkit::content();
+        let cap = content.classes[&carrier(&[]).class].cap;
+        for (def, carried, heals) in [
+            ("skates", 7, 6),
+            ("skates", 8, 0),
+            ("pot_atk", 8, 0),
+            ("of the past", 8, 0),
+            ("tea", 8, 5),
+            ("tea", 0, 6),
+        ] {
+            let mut c = carrier(&["skates"; 8][..carried]);
+            c.heals = heals;
+            let item = thing(100, def).unwrap();
+            let asked = can_take(&c, &item, &content);
+            let done = apply(&mut c, Some(&mut bag(&[def])), InvAction::Take(0), &content);
+            assert_eq!(asked, done.is_ok(), "{def} {carried} {heals}");
+        }
+        let mut c = carrier(&[]);
+        for base in [cap.atk - 1, cap.atk, cap.atk + 1] {
+            c.base.atk = base;
+            let (gain, limit) = growth(&c, Stat::Atk, &content).unwrap();
+            assert_eq!((gain, limit), (u32::from(base < cap.atk), cap.atk));
+        }
+        assert!(has_room_for_tea(&carrier(&[]), &content));
     }
 
     /// However wildly someone clicks, each thing is in one place, and it goes only where it should.

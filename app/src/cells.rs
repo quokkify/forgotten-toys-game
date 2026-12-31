@@ -1,7 +1,8 @@
 //! Which things of the bag on the rug are seen. It can have more of them than there are cells.
 
 use sim::character::Item;
-use sim::defs::{Content, ItemKind, Tier};
+use sim::defs::Content;
+use sim::inventory::rank;
 use sim::loot::LootBag;
 
 /// How many there are beside the backpack.
@@ -91,14 +92,4 @@ fn is_same(old: &LootBag, new: &LootBag) -> bool {
     let both = old.items.iter().zip(&new.items);
     let mut both = both.filter_map(|(old, new)| old.as_ref().zip(new.as_ref()));
     (old.pos, old.items.len()) == (new.pos, new.items.len()) && both.all(|(old, new)| old == new)
-}
-
-/// What is worth more has less of it.
-fn rank(item: &Item, content: &Content) -> (u8, u8) {
-    match content.items.get(&item.def).map(|def| &def.kind) {
-        Some(ItemKind::Gear { tier, .. }) => (0, Tier::Unique as u8 - *tier as u8),
-        Some(ItemKind::StatPotion(_)) => (1, 0),
-        Some(ItemKind::HealPotion) => (2, 0),
-        None => (3, 0),
-    }
 }

@@ -401,6 +401,7 @@ impl Game {
 
 fn things(client: &Client) -> Option<Things<'_>> {
     Some(Things {
+        you: client.you()?,
         character: client.character()?,
         bag: client.view().loot.as_ref(),
         content: &client.bundle()?.content,
@@ -1441,6 +1442,37 @@ pub(crate) mod tests {
         for picture in ["ring_t1", "ring_t1", "volley", "volley"] {
             assert_eq!(right(&mut game, picture, 0.5), (vec![], false), "{picture}");
         }
+    }
+
+    /// After a portal, the same things are with another entity.
+    #[test]
+    fn a_mark_does_not_go_through_a_portal() {
+        let (mut game, line) = in_town();
+        let page = Page::new();
+        give(&mut game, &line, |character| {
+            character.bag[0] = item(11, "musket_t3");
+        });
+        let right = |game: &mut Game| {
+            let place = page.find(game, "musket_t3");
+            page.click_at(game, place, MouseButton::Right);
+            game.frame(game.now + 0.5);
+        };
+        right(&mut game);
+        let bundle = game.bundle().unwrap().clone();
+        let mut arrival = enter(&bundle, WorldKind::Town, "town");
+        if let ServerMsg::Enter { you, character, .. } = &mut arrival {
+            *you = EntityId(2);
+            *character = game.driver.client.character().unwrap().clone();
+        }
+        say(&line, arrival);
+        game.frame(game.now + 1.0 / 60.0);
+        line.borrow_mut().sent.clear();
+        right(&mut game);
+        let sent = line.borrow().sent.clone();
+        let asked = sent
+            .iter()
+            .any(|message| matches!(message, ClientMsg::Inv { .. }));
+        assert!(!asked, "{sent:?}");
     }
 
     #[test]

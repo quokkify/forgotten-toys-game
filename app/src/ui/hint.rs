@@ -4,6 +4,7 @@
 use egui::{Align, Layout, RichText, Ui, vec2};
 use sim::character::{Character, Item, effective_stats};
 use sim::defs::{Content, ItemKind, ShotDef, Slot, Stat, StatBonus, Tier};
+use sim::inventory::{can_take, growth, has_room_for_tea};
 use sim::player::damage_to_enemy;
 
 use super::widgets::{icon, row};
@@ -84,8 +85,8 @@ pub(super) fn thing(ui: &mut Ui, shown: &Shown, spot: Spot) {
     let name = RichText::new(item_name(item, shown.bundle));
     ui.label(name.size(8.0).family(bold()).color(TITLE));
     let rules = &things.content.rules.player;
-    let mut room = true;
-    let click = match things.content.items.get(&item.def).map(|def| &def.kind) {
+    let kind = things.content.items.get(&item.def).map(|def| &def.kind);
+    let click = match kind {
         Some(ItemKind::Gear {
             slot, tier, stats, ..
         }) => {
@@ -109,7 +110,7 @@ pub(super) fn thing(ui: &mut Ui, shown: &Shown, spot: Spot) {
         }
         Some(ItemKind::HealPotion) => {
             ui.colored_label(DIM, "Чай");
-            room = things.character.heals < rules.heal_max;
+            let room = has_room_for_tea(things.character, things.content);
             let what = format!("Чашка возвращает {} здоровья", rules.heal_amount);
             ui.label(what);
             let line = Line {
@@ -132,7 +133,14 @@ pub(super) fn thing(ui: &mut Ui, shown: &Shown, spot: Spot) {
     };
     let click = match spot {
         Spot::Worn(_) => Some("Щелчок – снять"),
-        Spot::Bag(_) => room.then_some("Щелчок – взять"),
+        Spot::Bag(_) if can_take(things.character, item, things.content) => Some("Щелчок – взять"),
+        Spot::Bag(_) => {
+            // Why tea cannot be taken is told above.
+            if kind != Some(&ItemKind::HealPotion) {
+                ui.colored_label(WARNING, "В рюкзаке нет места");
+            }
+            None
+        }
         Spot::Backpack(_) => click,
     };
     if let Some(click) = click {
@@ -148,17 +156,10 @@ pub(super) fn thing(ui: &mut Ui, shown: &Shown, spot: Spot) {
 
 /// `false` if the potion is of no use any more.
 fn potion(ui: &mut Ui, things: Things, stat: Stat) -> bool {
-    let rules = &things.content.rules.player;
-    let points = match stat {
-        Stat::Hp | Stat::Mp => rules.pot_vitals,
-        _ => rules.pot_points,
-    };
     let now = things.character.base.get(stat);
-    let class = things.content.classes.get(&things.character.class);
-    let Some(cap) = class.map(|class| class.cap.get(stat)) else {
+    let Some((more, cap)) = growth(things.character, stat, things.content) else {
         return false;
     };
-    let more = points.min(cap.saturating_sub(now));
     let useful = more > 0;
     let line = Line {
         picture: None,
@@ -295,10 +296,11 @@ pub(super) fn stats(ui: &mut Ui, shown: &Shown) {
     }
 }
 
-/// Without a dot if there is nothing after it.
+/// Without a comma if there is nothing after it.
 fn number(value: f32) -> String {
     let tenths = (value * 10.0).round() / 10.0;
-    format!("{tenths}")
+    // As it is written in Russian.
+    format!("{tenths}").replace('.', ",")
 }
 
 fn shot_of<'a>(item: &Item, content: &'a Content) -> Option<&'a ShotDef> {
