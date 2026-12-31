@@ -6,7 +6,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::iter;
 use std::num::NonZero;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
 use image::{Rgba, RgbaImage};
@@ -45,7 +45,7 @@ type File = Result<Arc<[u8]>, String>;
 
 /// The last strips, by their pixels. Packing them takes seconds, and when the content is read again,
 /// they are mostly the same.
-static LAST: Mutex<VecDeque<(u64, Arc<OnceLock<File>>)>> = Mutex::new(VecDeque::new());
+static LAST: Mutex<VecDeque<(u64, Arc<[u8]>)>> = Mutex::new(VecDeque::new());
 
 /// The pages as WebP files. What cannot be seen of them loses its colour.
 pub fn files(pages: &[(RgbaImage, Quality)]) -> Result<Vec<Page>, String> {
@@ -98,25 +98,27 @@ fn in_parallel<'a, T: Sync, R: Send>(items: &'a [T], work: impl Fn(&'a T) -> R +
     made.into_iter().map(|(_, made)| made).collect()
 }
 
-fn file(strip: &Strip) -> File {
+fn hash_of(strip: &Strip) -> u64 {
     let mut hasher = DefaultHasher::new();
     strip.hash(&mut hasher);
-    let hash = hasher.finish();
+    hasher.finish()
+}
 
-    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
-    let known = last.iter().find(|(other, _)| *other == hash);
-    let known = known.map(|(_, file)| file.clone());
-    let file = known.unwrap_or_else(|| {
-        if last.len() == KEPT {
-            last.pop_front();
-        }
-        let file = Arc::default();
-        last.push_back((hash, Arc::clone(&file)));
-        file
-    });
+fn file(strip: &Strip) -> File {
+    let hash = hash_of(strip);
+    let last = || LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    let known = last().iter().find(|(other, _)| *other == hash).cloned();
+    if let Some((_, file)) = known {
+        return Ok(file);
+    }
     // Others may pack their strips meanwhile.
-    drop(last);
-    file.get_or_init(|| pack(strip)).clone()
+    let file = pack(strip)?;
+    let mut last = last();
+    if last.len() == KEPT {
+        last.pop_front();
+    }
+    last.push_back((hash, Arc::clone(&file)));
+    Ok(file)
 }
 
 fn pack(strip: &Strip) -> File {
@@ -260,6 +262,17 @@ mod tests {
                 assert!(there[3] == 0 && shift < 20, "{there:?} at {x}, {y}");
             }
         }
+    }
+
+    /// It may have been for want of memory, and the next time there is enough.
+    #[test]
+    fn a_failure_is_not_remembered() {
+        // Wider than WebP can be.
+        let page = RgbaImage::new(20_000, 1);
+        let strip = cut(&page, Quality::Exact).next().unwrap();
+        assert!(file(&strip).is_err());
+        let last = LAST.lock().unwrap();
+        assert!(last.iter().all(|(hash, _)| *hash != hash_of(&strip)));
     }
 
     /// The author of the game changes numbers much more often than pictures.

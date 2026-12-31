@@ -23,7 +23,17 @@ async fn draw(size: UVec2, scene: &[DrawItem<'_>], b: &Bundle) -> anyhow::Result
         "a picture of {size} pixels cannot be drawn"
     );
     painter.load(b)?;
+    photograph(&mut painter, size, |painter, encoder, view| {
+        drop(painter.paint(encoder, view, size, scene));
+    })
+}
 
+/// What `draw` puts into a picture of `size` pixels.
+pub(crate) fn photograph(
+    painter: &mut Painter,
+    size: UVec2,
+    draw: impl FnOnce(&mut Painter, &mut wgpu::CommandEncoder, &wgpu::TextureView),
+) -> anyhow::Result<RgbaImage> {
     let texture = painter.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("picture"),
         size: extent(size),
@@ -46,7 +56,7 @@ async fn draw(size: UVec2, scene: &[DrawItem<'_>], b: &Bundle) -> anyhow::Result
 
     let mut encoder = painter.device.create_command_encoder(&Default::default());
     let view = texture.create_view(&Default::default());
-    drop(painter.paint(&mut encoder, &view, size, scene));
+    draw(painter, &mut encoder, &view);
     encoder.copy_texture_to_buffer(
         texture.as_image_copy(),
         wgpu::TexelCopyBufferInfo {

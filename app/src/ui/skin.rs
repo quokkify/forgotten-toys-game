@@ -5,6 +5,7 @@
 //! every picture is shrunk once, to the very pixels that it covers on the screen, and once more
 //! when a point becomes larger or smaller.
 
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -13,7 +14,9 @@ use egui::{
     Color32, ColorImage, Context, CustomCursorImage, Id, Rect, TextureHandle, TextureOptions, Vec2,
     vec2,
 };
-use image::{ImageResult, RgbaImage, imageops};
+use glam::uvec2;
+use image::{DynamicImage, ImageBuffer, Pixel, RgbaImage, imageops};
+use render::BackgroundChange;
 use sim::defs::{Bundle, STRIP};
 
 use crate::fit::REST;
@@ -63,8 +66,10 @@ struct Shelf {
     sprites: HashMap<(String, [usize; 2]), TextureHandle>,
     /// What `sprites` are made from. It takes long to unpack the pages, so this is done once.
     originals: Option<HashMap<String, RgbaImage>>,
-    /// Only the last one: they are large.
-    background: Option<(String, [usize; 2], TextureHandle)>,
+    /// The last one and its size. The renderer has it, and only one, as they are large.
+    background: Option<(String, [usize; 2])>,
+    /// What the renderer does not know yet.
+    background_change: Option<BackgroundChange>,
     /// The size that the window has had for so many frames, if `background` is for another one.
     resting: ([usize; 2], u32),
     /// The files that are not built in. `None` is one that was asked for in vain.
@@ -86,7 +91,7 @@ impl Skin {
         if let Some(texture) = shelf.pieces.get(name) {
             return texture.clone();
         }
-        let picture = own(PIECES, name);
+        let picture = own(PIECES, name).into_rgba8();
         let size = extent(&picture) / DENSITY * scale;
         let texture = load(ctx, name, &picture, size);
         shelf.pieces.insert(name.to_owned(), texture.clone());
@@ -123,14 +128,9 @@ impl Skin {
         shelf.sprites.clear();
     }
 
-    /// A background that fills a window of `window` pixels, and the part of it that can be seen.
-    /// `None` as long as its file is not there.
-    pub fn background(
-        &self,
-        ctx: &Context,
-        name: &str,
-        window: Vec2,
-    ) -> Option<(TextureHandle, Rect)> {
+    /// Sees to it that `render::BACKGROUND` is this background and fills a window of `window` pixels.
+    /// Returns the part of it that can be seen, or `None` as long as its file is not there.
+    pub fn background(&self, ctx: &Context, name: &str, window: Vec2) -> Option<Rect> {
         let zoom = (window / BACKGROUND).max_elem();
         let size = (BACKGROUND * zoom).round();
         let corner = ((size - window) / 2.0).floor() / size;
@@ -140,20 +140,32 @@ impl Skin {
         let limit = ctx.input(|input| input.max_texture_side) as f32 / BACKGROUND.x;
         let size = whole(BACKGROUND * zoom.min(limit).min(1.0));
         let shelf = &mut *self.0.lock();
-        if let Some((shown, made_for, texture)) = &shelf.background
+        if let Some((shown, made_for)) = &shelf.background
             && shown == name
         {
             let (rest, frames) = &mut shelf.resting;
             *frames = if *rest == size { *frames + 1 } else { 0 };
             *rest = size;
             if *made_for == size || *frames < REST {
-                return Some((texture.clone(), seen));
+                return Some(seen);
             }
         }
-        let picture = shrink(&shelf.original(name)?, size);
-        let texture = ctx.load_texture(name, picture, TextureOptions::LINEAR);
-        shelf.background = Some((name.to_owned(), size, texture.clone()));
-        Some((texture, seen))
+        shelf.background_change = Some(BackgroundChange::New {
+            name: name.to_owned(),
+            size: uvec2(size[0] as u32, size[1] as u32),
+            rows: match shelf.original(name)? {
+                // As it comes from the file. With an alpha, it would be a third larger.
+                DynamicImage::ImageRgb8(picture) => Box::new(shrunk(picture, size)),
+                picture => Box::new(shrunk(picture.into_rgba8(), size)),
+            },
+        });
+        shelf.background = Some((name.to_owned(), size));
+        Some(seen)
+    }
+
+    /// What the renderer has to do before it draws what egui has made. Each change is told once.
+    pub fn background_change(&self) -> Option<BackgroundChange> {
+        self.0.lock().background_change.take()
     }
 
     /// The background that was asked for, but is neither built in nor added. Each is told once.
@@ -167,7 +179,10 @@ impl Skin {
     }
 
     pub fn forget_background(&self) {
-        self.0.lock().background = None;
+        let shelf = &mut *self.0.lock();
+        if shelf.background.take().is_some() {
+            shelf.background_change = Some(BackgroundChange::Gone);
+        }
     }
 
     /// A piece as the cursor of the system. It points with the pixel that is `hot` of the way from
@@ -187,7 +202,7 @@ impl Skin {
         {
             return image.clone();
         }
-        let picture = own(PIECES, name);
+        let picture = own(PIECES, name).into_rgba8();
         let size = whole(extent(&picture) / DENSITY * scale);
         let picture = shrink(&picture, size);
         let rgba = picture.pixels().iter().flat_map(|pixel| {
@@ -213,7 +228,7 @@ impl Skin {
 }
 
 impl Shelf {
-    fn original(&mut self, name: &str) -> Option<RgbaImage> {
+    fn original(&mut self, name: &str) -> Option<DynamicImage> {
         if BACKGROUNDS.iter().any(|(other, _)| *other == name) {
             return Some(own(BACKGROUNDS, name));
         }
@@ -222,7 +237,7 @@ impl Shelf {
             self.missing = Some(name.to_owned());
             return None;
         };
-        let picture = decode(file.as_ref()?);
+        let picture = image::load_from_memory(file.as_ref()?);
         if let Err(error) = &picture {
             log::error!("the background {name} is broken: {error}");
             *file = None;
@@ -265,7 +280,8 @@ pub(super) fn cut(bundle: &Bundle) -> HashMap<String, RgbaImage> {
     for ((page, number), sprites) in strips {
         let page = bundle.pages.get(usize::from(page));
         let strip = page.and_then(|page| page.strips.get(number as usize));
-        let strip = strip.and_then(|strip| decode(strip).ok());
+        let strip = strip.and_then(|strip| image::load_from_memory(strip).ok());
+        let strip = strip.map(DynamicImage::into_rgba8);
         for (name, [x, y, width, height]) in sprites {
             let top = number * STRIP;
             let rows = y.max(top)..(y + height).min(top + STRIP);
@@ -286,14 +302,10 @@ pub(super) fn cut(bundle: &Bundle) -> HashMap<String, RgbaImage> {
 }
 
 /// One of the files that are built in.
-fn own(files: Files, name: &str) -> RgbaImage {
+fn own(files: Files, name: &str) -> DynamicImage {
     let file = files.iter().find(|(other, _)| *other == name);
     let (_, file) = file.unwrap_or_else(|| panic!("there is no picture {name:?}"));
-    decode(file).unwrap_or_else(|error| panic!("{name} is broken: {error}"))
-}
-
-fn decode(file: &[u8]) -> ImageResult<RgbaImage> {
-    Ok(image::load_from_memory(file)?.into_rgba8())
+    image::load_from_memory(file).unwrap_or_else(|error| panic!("{name} is broken: {error}"))
 }
 
 /// To be drawn at `size` pixels, or over and over again.
@@ -310,33 +322,45 @@ fn whole(size: Vec2) -> [usize; 2] {
     [size.x, size.y].map(|side| (side.round() as usize).max(1))
 }
 
-/// Every pixel is the average of what it covers. So nothing of an end gets into the part that is
-/// stretched, and a picture that repeats itself still does. The colours are multiplied by their
-/// alpha first: those of clear pixels would show at the edges.
 pub(super) fn shrink(picture: &RgbaImage, size: [usize; 2]) -> ColorImage {
-    let (width, height) = (picture.width() as usize, picture.height() as usize);
-    let columns = shares(width, size[0]);
     let mut pixels = Vec::with_capacity(size[0] * size[1]);
+    pixels.extend(shrunk(picture, size).flatten());
+    ColorImage::new(size, pixels)
+}
+
+/// The rows of a picture with another size. Every pixel is the average of what it covers. So nothing
+/// of an end gets into the part that is stretched, and a picture that repeats itself still does. The
+/// colours are multiplied by their alpha first: those of clear pixels would show at the edges.
+pub(super) fn shrunk<P: Pixel<Subpixel = u8>>(
+    picture: impl Borrow<ImageBuffer<P, Vec<u8>>>,
+    size: [usize; 2],
+) -> impl Iterator<Item = Vec<Color32>> {
+    let (width, height) = picture.borrow().dimensions();
+    let (width, height) = (width as usize, height as usize);
+    let channels = usize::from(P::CHANNEL_COUNT);
+    let columns = shares(width, size[0]);
     let mut line = vec![[0.0; 4]; width];
-    for rows in shares(height, size[1]) {
+    let rows = shares(height, size[1]).into_iter();
+    rows.map(move |rows| {
         line.fill([0.0; 4]);
         for (y, share) in rows {
-            let (row, _) = picture.as_raw()[y * width * 4..].as_chunks();
-            for (sum, &[r, g, b, a]) in line.iter_mut().zip(row) {
+            let row = picture.borrow().as_raw()[y * width * channels..].chunks_exact(channels);
+            for (sum, pixel) in line.iter_mut().zip(row) {
+                let [r, g, b, a] = P::from_slice(pixel).to_rgba().0;
                 let pixel = Color32::from_rgba_unmultiplied(r, g, b, a);
                 add(sum, pixel.to_array().map(f32::from), share);
             }
         }
-        pixels.extend(columns.iter().map(|column| {
+        let row = columns.iter().map(|column| {
             let mut sum = [0.0; 4];
             for &(x, share) in column {
                 add(&mut sum, line[x], share);
             }
             let [r, g, b, a] = sum.map(|channel| channel.round() as u8);
             Color32::from_rgba_premultiplied(r, g, b, a)
-        }));
-    }
-    ColorImage::new(size, pixels)
+        });
+        row.collect()
+    })
 }
 
 fn add(sum: &mut [f32; 4], pixel: [f32; 4], share: f32) {

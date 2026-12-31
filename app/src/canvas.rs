@@ -123,6 +123,7 @@ impl Canvas {
         let ui = UiFrame {
             primitives: ctx.tessellate(output.shapes, output.pixels_per_point),
             textures: output.textures_delta,
+            background: Skin::of(&ctx).background_change(),
             pixels_per_point,
         };
         self.renderer.draw(&game.scene(fit.field.half), Some(ui))

@@ -2,6 +2,7 @@
 //! points from the middle of the screen; `Renderer` and `draw_offscreen` put that on a window or
 //! into an image, with as many pixels per point as there is room for.
 
+mod background;
 mod gpu;
 #[cfg(not(target_arch = "wasm32"))]
 mod offscreen;
@@ -11,6 +12,7 @@ mod sprites;
 mod viewport;
 mod walls;
 
+pub use background::{BACKGROUND, BackgroundChange};
 #[cfg(not(target_arch = "wasm32"))]
 pub use offscreen::draw_offscreen;
 pub use renderer::{Renderer, UiFrame};
