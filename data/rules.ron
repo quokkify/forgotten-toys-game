@@ -21,7 +21,7 @@
         pot_vitals: 5,
     ),
     arena: (
-        rounds: ["windup_mouse"],
+        rounds: ["windup_mouse", "jack_box", "plush_king"],
         countdown: 5.0,
         boss_distance: 6.0,
         loot_pause: 15.0,

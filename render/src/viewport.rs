@@ -37,10 +37,10 @@ pub fn viewport(window: UVec2) -> Viewport {
 }
 
 impl Viewport {
-    /// `half` of what is seen in every window. A fight has to be fair for whoever sees no more.
-    pub const BASE_HALF: Vec2 = vec2(320.0, 180.0);
+    /// `half` of what is seen in every window.
+    pub const BASE_HALF: Vec2 = client::HALF;
     /// The panels of the app may cover the upper corners of the field: so much of it on either side.
-    pub const PANEL_WIDTH: f32 = 130.0;
+    pub const PANEL_WIDTH: f32 = client::PANEL_WIDTH;
 
     /// From points from the middle of the field to pixels of the window.
     pub(crate) fn to_pixels(self, point: Vec2) -> Vec2 {

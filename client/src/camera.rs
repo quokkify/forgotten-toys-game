@@ -3,6 +3,11 @@ use serde::{Deserialize, Serialize};
 
 /// Points of the screen per tile.
 pub const TILE: f32 = 24.0;
+/// From the middle of the screen to its corner, in points: what every window shows at least. A fight
+/// has to be fair for whoever sees no more.
+pub const HALF: Vec2 = vec2(320.0, 180.0);
+/// The panels may cover the upper corners of the screen: so much of it on either side, in points.
+pub const PANEL_WIDTH: f32 = 130.0;
 
 /// Looks straight down at `center` and is turned by `angle` radians to the right, so the world
 /// turns to the left on the screen.

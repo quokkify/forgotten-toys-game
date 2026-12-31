@@ -74,7 +74,7 @@ pub struct EnemyView {
     pub hp: f32,
     /// Whether it is the one that this round is about.
     pub boss: bool,
-    /// While it warns of an attack: from 0 to 1, when the attack comes.
+    /// While it warns of an attack: from 0 to 1, when the last shot comes.
     pub warning: Option<f32>,
 }
 

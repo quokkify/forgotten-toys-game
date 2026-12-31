@@ -5,15 +5,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 use std::thread;
 
-use bot::{Brain, DodgeBrain, HALF, Harness, on_screen};
-use client::{Camera, FakeLag, Sight, TILE};
+use bot::{Brain, DodgeBrain, Harness, PLAYER, on_screen};
+use client::{Camera, FakeLag, HALF, Intent, Sight, TILE, ViewState};
 use glam::Vec2;
 use sim::arena::ArenaPhase;
 use sim::bullets::{Emission, bullet_pos};
 use sim::character::Character;
-use sim::defs::{Action, Bundle, EnemyDef, EnemyDefId, PatternDef, PatternId};
+use sim::defs::{Action, Bundle, Content, EnemyDef, EnemyDefId, ItemDefId, PatternDef, PatternId};
 use sim::math::{Angle, secs};
-use sim::player::{Env, InputFrame, PlayerState, step_player};
+use sim::player::{ABILITY, Env, InputFrame, PlayerState, SHOOT, step_player};
 use sim::world::{CombatEvent, World, WorldKind};
 use sim::{EntityId, TICK_RATE, Tick};
 
@@ -179,8 +179,7 @@ fn seen_before_the_hit(
 #[test]
 fn offscreen_bullets_are_seen_in_time() {
     let content = &BUNDLE.content;
-    let mut unfair = Vec::new();
-    let mut from_behind = 0;
+    let (mut unfair, mut unseen, mut measured) = (Vec::new(), Vec::new(), 0);
     for (kind, enemy) in &content.enemies {
         for id in patterns(enemy) {
             let pattern = &content.patterns[id];
@@ -203,9 +202,7 @@ fn offscreen_bullets_are_seen_in_time() {
                     for (i, ticks) in seen.into_iter().enumerate() {
                         let Some(ticks) = ticks else { continue };
                         least[i] = least[i].min(ticks);
-                        let behind = i == 0 && sight == Sight::Ahead;
-                        from_behind += usize::from(behind);
-                        let needed = if behind && runs {
+                        let needed = if i == 0 && sight == Sight::Ahead && runs {
                             SEEN_FOR_IN_FLIGHT
                         } else {
                             SEEN_FOR
@@ -222,17 +219,25 @@ fn offscreen_bullets_are_seen_in_time() {
                     }
                 }
                 let [below, others] = least;
-                println!(
-                    "{} fires {}, {sight:?}, {}: seen for {below} ticks from below, {others} from \
-                     elsewhere",
+                let what = format!(
+                    "{} fires {}, {sight:?}, {}",
                     kind.0,
                     id.0,
                     if runs { "running" } else { "standing" }
                 );
+                println!("{what}: seen for {below} ticks from below, {others} from elsewhere");
+                measured += 1;
+                if least.contains(&Tick::MAX) {
+                    unseen.push(what);
+                }
             }
         }
     }
-    assert!(from_behind > 0, "nothing comes from behind");
+    // Whatever flies far enough to come from off the screen does so from every side.
+    assert!(
+        measured > 0 && unseen.is_empty(),
+        "nothing was measured: {unseen:#?}"
+    );
     assert!(unfair.is_empty(), "{unfair:#?}");
 }
 
@@ -243,16 +248,21 @@ struct Fight {
     secs: f32,
     /// The damage to the player by the pattern that has dealt it.
     damage: BTreeMap<PatternId, u32>,
-    /// What the player has died of.
-    killer: Option<PatternId>,
+    /// Who the player has died of.
+    killer: Option<EnemyDefId>,
 }
 
-/// A newcomer meets `boss` in the arena, everything as it is shipped.
-fn fight(boss: &EnemyDefId, seed: u64, brain: &mut dyn Brain) -> Fight {
+/// The shipped content with `boss` in every round.
+fn against(boss: &str) -> Content {
     let mut content = BUNDLE.content.clone();
-    content.rules.arena.rounds = vec![boss.clone()];
+    content.rules.arena.rounds = vec![EnemyDefId(boss.to_owned())];
+    content
+}
+
+/// A newcomer meets the boss of the first round.
+fn fight(content: &Content, seed: u64, brain: &mut dyn Brain) -> Fight {
     let map = BUNDLE.maps["arena"].clone();
-    let world = World::new(WorldKind::Arena, map.into(), content.into(), seed);
+    let world = World::new(WorldKind::Arena, map.into(), content.clone().into(), seed);
     let lag = FakeLag {
         rtt_ms: 0,
         jitter_ms: 0,
@@ -267,7 +277,7 @@ fn fight(boss: &EnemyDefId, seed: u64, brain: &mut dyn Brain) -> Fight {
         damage: BTreeMap::new(),
         killer: None,
     };
-    while ticks < secs(LONGEST_FIGHT) {
+    for _ in 0..secs(content.rules.arena.countdown + LONGEST_FIGHT) {
         let r = harness.run(1.0 / TICK_RATE as f32, brain);
         for (number, event) in harness.world.events_since(read) {
             read = *number;
@@ -285,9 +295,7 @@ fn fight(boss: &EnemyDefId, seed: u64, brain: &mut dyn Brain) -> Fight {
             ticks += 1;
         }
         if r.won || r.secs == 0.0 {
-            fight.won = r.won;
-            let last = r.server_hits.last().filter(|_| !r.won);
-            fight.killer = last.map(|(_, hit)| fired[&hit.emission].clone());
+            (fight.won, fight.killer) = (r.won, r.killer);
             break;
         }
     }
@@ -295,29 +303,27 @@ fn fight(boss: &EnemyDefId, seed: u64, brain: &mut dyn Brain) -> Fight {
     fight
 }
 
-/// A person with the first gear, who does not play too well, beats the first boss at least every
-/// other time, and it takes neither a moment nor for ever.
-#[test]
-fn starter_beats_the_mouse() {
-    let mouse = EnemyDefId("windup_mouse".to_owned());
-    let (class, def) = BUNDLE.content.classes.first_key_value().unwrap();
-    let starter = Character::new(class.clone(), def, || 1);
-    let (content, map) = (&BUNDLE.content, &BUNDLE.maps["arena"]);
+/// Twenty fights of a person against the boss of the first round. Prints how each has gone.
+fn fights(content: &Content) -> Vec<Fight> {
+    let (class, def) = content.classes.first_key_value().unwrap();
+    let player = Character::new(class.clone(), def, || 1);
+    let map = &BUNDLE.maps["arena"];
     let fights: Vec<Fight> = thread::scope(|scope| {
         let fights: Vec<_> = (1..=20)
             .map(|seed| {
-                let mut brain = DodgeBrain::new(&starter, content, map, seed);
-                let mouse = &mouse;
-                scope.spawn(move || fight(mouse, seed, &mut brain))
+                let mut brain = DodgeBrain::new(&player, content, map, seed);
+                scope.spawn(move || fight(content, seed, &mut brain))
             })
             .collect();
         fights.into_iter().map(|f| f.join().unwrap()).collect()
     });
+    assert!(fights.iter().all(|f| f.secs > 0.0), "there was no boss");
 
+    let boss = &content.rules.arena.rounds[0].0;
     let mut damage = BTreeMap::new();
     for (seed, fight) in (1..).zip(&fights) {
         println!(
-            "seed {seed}: {} after {:.1} s, damage {:?}, killed by {:?}",
+            "{boss}, seed {seed}: {} after {:.1} s, damage {:?}, killed by {:?}",
             if fight.won { "won" } else { "lost" },
             fight.secs,
             fight.damage,
@@ -327,12 +333,165 @@ fn starter_beats_the_mouse() {
             *damage.entry(pattern).or_insert(0) += dealt;
         }
     }
+    let (won, mean) = outcome(&fights);
+    println!("{boss}: {won} of 20 won, {mean:.1} s on average, damage {damage:?}");
+    fights
+}
+
+/// How many were won, and how long those took on average, in seconds.
+fn outcome(fights: &[Fight]) -> (usize, f32) {
     let times: Vec<f32> = fights.iter().filter(|f| f.won).map(|f| f.secs).collect();
-    let mean = times.iter().sum::<f32>() / times.len() as f32;
-    println!(
-        "{} of 20 won, {mean:.1} s on average, damage {damage:?}",
-        times.len()
-    );
-    assert!(times.len() >= 10, "{} of 20 won", times.len());
+    (times.len(), times.iter().sum::<f32>() / times.len() as f32)
+}
+
+/// A person with the first gear, who does not play too well, beats the first boss at least every
+/// other time, and it takes neither a moment nor for ever. Whoever goes where no bullet comes is
+/// hardly ever hit.
+#[test]
+fn starter_beats_the_mouse() {
+    let fights = fights(&against("windup_mouse"));
+    let (won, mean) = outcome(&fights);
+    assert!(won >= 10, "{won} of 20 won");
     assert!((40.0..=90.0).contains(&mean), "{mean} s on average");
+    let damage: u32 = fights.iter().flat_map(|f| f.damage.values()).sum();
+    assert!(damage <= 200, "{damage} points of damage in 20 fights");
+}
+
+/// `content` with newcomers who have the gear of the third tier and have drunk half of the potions
+/// that there is room for.
+fn well_equipped(mut content: Content) -> Content {
+    let half = |base: &mut u32, cap: u32| *base += (cap - *base) / 2;
+    for class in content.classes.values_mut() {
+        let gear = ["musket_t3", "volley_t3", "armor_t3", "ring_t3"];
+        class.gear = gear.map(|id| Some(ItemDefId(id.to_owned())));
+        let (base, cap) = (&mut class.base, &class.cap);
+        half(&mut base.hp, cap.hp);
+        half(&mut base.mp, cap.mp);
+        half(&mut base.atk, cap.atk);
+        half(&mut base.def, cap.def);
+        half(&mut base.spd, cap.spd);
+        half(&mut base.dex, cap.dex);
+        half(&mut base.vit, cap.vit);
+        half(&mut base.wis, cap.wis);
+    }
+    content
+}
+
+#[test]
+fn later_bosses_are_beatable_with_better_gear() {
+    for (boss, least) in [("jack_box", 8), ("plush_king", 5)] {
+        let (won, _) = outcome(&fights(&well_equipped(against(boss))));
+        assert!(won >= least, "{won} of 20 won against {boss}");
+    }
+}
+
+/// Whoever comes to the last round with nothing gained on the way has made a mistake.
+#[test]
+fn starter_struggles_with_the_king() {
+    let (won, _) = outcome(&fights(&against("plush_king")));
+    assert!(won <= 5, "{won} of 20 won");
+}
+
+/// Shoots at the boss all the time, neither from so far that it is out of reach nor from so near that
+/// nothing could miss it.
+struct Marksman {
+    /// Whether it aims at the boss or beside it.
+    aims: bool,
+}
+
+impl Brain for Marksman {
+    fn think(&mut self, v: &ViewState) -> Intent {
+        let Some(boss) = v.enemies.iter().find(|enemy| enemy.boss) else {
+            return Intent::NOTHING;
+        };
+        let way = boss.pos - v.me.pos;
+        Intent {
+            mv: match way.length() {
+                ..4.0 => Some((-way).to_angle()),
+                5.0.. => Some(way.to_angle()),
+                _ => None,
+            },
+            aim: way.to_angle() + if self.aims { 0.0 } else { 1.0 },
+            buttons: SHOOT | ABILITY,
+        }
+    }
+}
+
+/// The first lap of a newcomer, from the first countdown to that of the next lap. Nothing hurts, and
+/// six of ten bullets hit.
+#[test]
+fn full_lap_takes_6_to_8_minutes() {
+    /// In seconds.
+    const TOO_LONG: f32 = 900.0;
+    let content = &BUNDLE.content;
+    assert_eq!(content.rules.arena.rounds.len(), 3);
+    let map = BUNDLE.maps["arena"].clone();
+    let world = World::new(WorldKind::Arena, map.into(), content.clone().into(), 7);
+    let lag = FakeLag {
+        rtt_ms: 0,
+        jitter_ms: 0,
+    };
+    let mut harness = Harness::new(world, lag, 7);
+    harness.world.protect(PLAYER);
+    let mut brain = Marksman { aims: true };
+    let (mut read, mut fired, mut hit) = (0, 0, 0);
+    let mut rounds = Vec::new();
+    let mut next_lap = None;
+    for _ in 0..secs(TOO_LONG) {
+        let r = harness.run(1.0 / TICK_RATE as f32, &mut brain);
+        assert!(r.secs > 0.0, "the player is gone");
+        for (number, event) in harness.world.events_since(read) {
+            read = *number;
+            match event {
+                CombatEvent::PlayerFired(_) => fired += 1,
+                CombatEvent::EnemyHit { .. } => hit += 1,
+                CombatEvent::Arena { phase, lap: 0 } => rounds.push((harness.world.tick(), *phase)),
+                CombatEvent::Arena { .. } => next_lap = Some(harness.world.tick()),
+                _ => {}
+            }
+        }
+        if next_lap.is_some() {
+            break;
+        }
+        brain.aims = f64::from(hit) < 0.6 * f64::from(fired);
+    }
+    let minutes = |ticks: Tick| ticks as f32 / (60 * TICK_RATE) as f32;
+    let start = rounds[0].0;
+    for (tick, phase) in &rounds {
+        println!("{:.2} min: {phase:?}", minutes(tick - start));
+    }
+    let lap = minutes(next_lap.expect("the lap has no end") - start);
+    let share = f64::from(hit) / f64::from(fired);
+    println!("a lap takes {lap:.2} min, {hit} of {fired} bullets hit");
+    assert!((0.58..=0.62).contains(&share), "{share} of the bullets hit");
+    assert!((6.0..=8.0).contains(&lap), "{lap} min");
+}
+
+/// Regression guard: the time was counted only from when the boss was there, so this never ended.
+#[test]
+fn a_fight_without_a_boss_is_over_some_time() {
+    let mut content = BUNDLE.content.clone();
+    content.rules.arena.rounds.clear();
+    let fight = fight(&content, 1, &mut Loiterer);
+    assert_eq!((fight.won, fight.secs), (false, 0.0));
+}
+
+struct Loiterer;
+
+impl Brain for Loiterer {
+    fn think(&mut self, _: &ViewState) -> Intent {
+        Intent::NOTHING
+    }
+}
+
+/// Of two hits on the same tick, the last one need not be the one that has killed.
+#[test]
+fn a_death_names_the_killer() {
+    let mut content = against("windup_mouse");
+    for pattern in content.patterns.values_mut() {
+        pattern.damage = 1000;
+    }
+    let fight = fight(&content, 1, &mut Loiterer);
+    assert!(!fight.won && fight.secs > 0.0);
+    assert_eq!(fight.killer, Some(EnemyDefId("windup_mouse".to_owned())));
 }

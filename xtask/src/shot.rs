@@ -87,7 +87,7 @@ fn parse(args: &[String]) -> anyhow::Result<Options> {
 fn staged(center: Vec2, bundle: &Bundle) -> anyhow::Result<ViewState> {
     let content = &bundle.content;
     let class = content.classes.keys().next().context("no classes")?;
-    let enemy = content.enemies.keys().next().context("no enemies")?;
+    let enemy = content.rules.arena.rounds.first().context("no bosses")?;
     let boss = center + vec2(4.5, -2.0);
 
     let ring = |radius: f32| {

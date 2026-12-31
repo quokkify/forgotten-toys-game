@@ -65,7 +65,7 @@ pub struct Sighting<'a> {
     /// After all hits that the timeline has been told of, whatever the tick.
     pub hp: u32,
     pub max_hp: u32,
-    /// While it warns of an attack: from 0 to 1, when the first shot comes.
+    /// While it warns of an attack: from 0 to 1, when the last shot comes.
     pub warning: Option<f32>,
 }
 

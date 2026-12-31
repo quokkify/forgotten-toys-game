@@ -26,7 +26,7 @@ use sim::map::Map;
 use sim::player::Hit;
 use sim::{EntityId, Tick};
 
-pub use camera::{Camera, Sight, TILE};
+pub use camera::{Camera, HALF, PANEL_WIDTH, Sight, TILE};
 pub use driver::Driver;
 pub use numbers::BLOW;
 pub use socket::{FakeLag, LagQueue, Socket, SocketEvent, connect};
