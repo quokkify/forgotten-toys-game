@@ -2591,6 +2591,7 @@ dependencies = [
  "egui-wgpu",
  "glam",
  "image",
+ "js-sys",
  "log",
  "objc2-quartz-core 0.3.2",
  "pollster",

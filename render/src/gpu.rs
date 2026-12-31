@@ -7,6 +7,8 @@ use anyhow::{Context, ensure};
 use bytemuck::{Pod, Zeroable};
 use glam::{UVec2, Vec2, uvec2, vec2};
 use image::RgbaImage;
+#[cfg(target_arch = "wasm32")]
+use js_sys::Reflect;
 use sim::defs::{self, Bundle, STRIP, Sprite};
 
 use crate::scene::{DrawItem, Shape};
@@ -117,6 +119,7 @@ pub(crate) struct Painter {
     buffer: wgpu::Buffer,
     /// What is drawn into, with all samples, before it becomes the picture.
     canvas: Option<wgpu::Texture>,
+    canvas_usage: wgpu::TextureUsages,
 }
 
 impl Painter {
@@ -166,6 +169,10 @@ impl Painter {
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
+        let mut canvas_usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        if can_be_transient(adapter) {
+            canvas_usage |= wgpu::TextureUsages::TRANSIENT_ATTACHMENT;
+        }
         Ok(Self {
             format,
             pipeline,
@@ -175,6 +182,7 @@ impl Painter {
             instances: Vec::new(),
             buffer: instance_buffer(&device, 4096),
             canvas: None,
+            canvas_usage,
             device,
             queue,
         })
@@ -325,7 +333,7 @@ impl Painter {
                 sample_count: SAMPLES,
                 dimension: wgpu::TextureDimension::D2,
                 format: self.format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                usage: self.canvas_usage,
                 view_formats: &[],
             })
         });
@@ -337,6 +345,7 @@ impl Painter {
                 view: &canvas.create_view(&Default::default()),
                 depth_slice: None,
                 resolve_target: Some(target),
+                // A transient texture takes nothing else.
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(background),
                     store: wgpu::StoreOp::Discard,
@@ -356,6 +365,23 @@ impl Painter {
         pass.set_scissor_rect(0, 0, size.x, size.y);
         pass
     }
+}
+
+/// Whether a texture that is only needed within a pass may say so. Many graphics cards draw piece by
+/// piece and then never put it into memory.
+#[cfg(not(target_arch = "wasm32"))]
+fn can_be_transient(_: &wgpu::Adapter) -> bool {
+    true
+}
+
+/// Not every browser knows this usage, and an unknown one is an error. WebGL2 has nothing like it.
+#[cfg(target_arch = "wasm32")]
+fn can_be_transient(adapter: &wgpu::Adapter) -> bool {
+    let known = || {
+        let usages = Reflect::get(&js_sys::global(), &"GPUTextureUsage".into())?;
+        Reflect::has(&usages, &"TRANSIENT_ATTACHMENT".into())
+    };
+    adapter.get_info().backend == wgpu::Backend::BrowserWebGpu && known().unwrap_or(false)
 }
 
 pub(crate) fn extent(size: UVec2) -> wgpu::Extent3d {
@@ -458,5 +484,28 @@ mod tests {
         bundle.pages[0].strips[0] = b"rubbish".to_vec();
         assert!(painter.load(&bundle).is_err());
         assert_eq!(shown(&painter), [third[1].clone(), third[0].clone()]);
+    }
+
+    /// In a window as large as a screen, it would be a hundred megabytes.
+    #[test]
+    fn the_canvas_needs_no_memory() {
+        let mut painter = painter();
+        let picture = painter.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: extent(uvec2(64, 36)),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = picture.create_view(&Default::default());
+        let mut encoder = painter.device.create_command_encoder(&Default::default());
+        drop(painter.paint(&mut encoder, &view, uvec2(64, 36), &[]));
+        painter.queue.submit([encoder.finish()]);
+        let canvas = painter.canvas.unwrap();
+        let transient = wgpu::TextureUsages::TRANSIENT_ATTACHMENT;
+        assert!(canvas.usage().contains(transient));
     }
 }
