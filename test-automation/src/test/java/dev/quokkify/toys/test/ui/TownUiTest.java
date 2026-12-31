@@ -21,7 +21,7 @@ public class TownUiTest extends BaseUiTest {
         .walkRight(2.0)
         .waitUntilHeroStands()
         .verify()
-        .heroMovedRightAtLeast(2.0)
+        .heroMovedRightAtLeast(200.0)
         .heroKeptItsRow(0.05)
         .screenAgreesWithServer(0.05);
   }
