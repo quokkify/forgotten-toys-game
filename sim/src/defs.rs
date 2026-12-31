@@ -11,6 +11,9 @@ pub const MAX_PAGES: usize = 16;
 pub const MAX_PAGE_SIDE: u32 = 4096;
 /// The most pixels of all pages together. In a texture, each takes four bytes.
 pub const MAX_PAGE_PIXELS: u64 = 4 * (MAX_PAGE_SIDE as u64).pow(2);
+/// How many rows of a page are in one of its strips. They can be halved as often as the densest
+/// sprite needs it, so a strip can be made smaller without its neighbours.
+pub const STRIP: u32 = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -330,11 +333,31 @@ impl Sprite {
     }
 }
 
+/// A large picture with many sprites. It is cut into strips, so that nobody has to unpack all of it
+/// at once: a browser never gives back the memory that this takes.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Page {
+    /// WebP files from top to bottom, each as wide as the page.
+    pub strips: Vec<Vec<u8>>,
+}
+
+impl Page {
+    /// The size of a page whose strips have these sizes. `None` if they do not make up a page:
+    /// every strip has `STRIP` rows but the last one, which may have fewer.
+    pub fn size(strips: &[[u32; 2]]) -> Option<[u32; 2]> {
+        let (&[width, last], others) = strips.split_last()?;
+        let sound = others.iter().all(|size| *size == [width, STRIP]);
+        let height = u32::try_from(others.len()).ok()?.checked_mul(STRIP)?;
+        let height = height.checked_add(last)?;
+        (sound && width > 0 && (1..=STRIP).contains(&last)).then_some([width, height])
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Bundle {
     pub content: Content,
-    /// WebP files within `MAX_PAGES`, `MAX_PAGE_SIDE` and `MAX_PAGE_PIXELS`.
-    pub pages: Vec<Vec<u8>>,
+    /// Within `MAX_PAGES`, `MAX_PAGE_SIDE` and `MAX_PAGE_PIXELS`.
+    pub pages: Vec<Page>,
     pub sprites: BTreeMap<String, Sprite>,
     pub maps: BTreeMap<String, Map>,
 }

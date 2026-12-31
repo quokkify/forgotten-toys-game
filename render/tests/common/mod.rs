@@ -10,9 +10,9 @@ use std::sync::OnceLock;
 
 use client::{Camera, EnemyView, MeView, Screen, Sight, ViewState};
 use glam::{UVec2, Vec2, uvec2, vec2};
-use image::{ImageFormat, Rgba, RgbaImage};
+use image::{ImageFormat, Rgba, RgbaImage, imageops};
 use render::{DrawItem, Layer, Shape, Viewport};
-use sim::defs::{Bundle, ClassId, EnemyDefId, Sprite};
+use sim::defs::{Bundle, ClassId, EnemyDefId, Page, STRIP, Sprite};
 use sim::map::Map;
 use tempfile::TempDir;
 
@@ -100,7 +100,7 @@ pub fn with_sprites(sprites: &[(&str, RgbaImage)]) -> Bundle {
         let rect = [x, 2, w, h].map(|v| v as u16);
         bundle.sprites.insert((*name).to_owned(), on_page(0, rect));
     }
-    bundle.pages = vec![webp(&page)];
+    bundle.pages = vec![packed(&page)];
     bundle
 }
 
@@ -112,10 +112,18 @@ pub fn on_page(page: u8, rect: [u16; 4]) -> Sprite {
     }
 }
 
-pub fn webp(image: &RgbaImage) -> Vec<u8> {
-    let mut webp = Cursor::new(Vec::new());
-    image.write_to(&mut webp, ImageFormat::WebP).unwrap();
-    webp.into_inner()
+pub fn packed(page: &RgbaImage) -> Page {
+    let (width, height) = page.dimensions();
+    let strips = (0..height).step_by(STRIP as usize).map(|top| {
+        let strip = imageops::crop_imm(page, 0, top, width, STRIP.min(height - top));
+        let mut webp = Cursor::new(Vec::new());
+        let strip = strip.to_image();
+        strip.write_to(&mut webp, ImageFormat::WebP).unwrap();
+        webp.into_inner()
+    });
+    Page {
+        strips: strips.collect(),
+    }
 }
 
 pub fn plain(size: u32) -> RgbaImage {

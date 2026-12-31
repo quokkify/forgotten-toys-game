@@ -5,7 +5,7 @@
 //! every picture is shrunk once, to the very pixels that it covers on the screen, and once more
 //! when a point becomes larger or smaller.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use egui::mutex::Mutex;
@@ -14,7 +14,7 @@ use egui::{
     vec2,
 };
 use image::{ImageResult, RgbaImage, imageops};
-use sim::defs::Bundle;
+use sim::defs::{Bundle, STRIP};
 
 use crate::fit::REST;
 
@@ -61,7 +61,7 @@ struct Shelf {
     scale: f32,
     pieces: HashMap<String, TextureHandle>,
     sprites: HashMap<(String, [usize; 2]), TextureHandle>,
-    /// What `sprites` are made from. It takes long to decode a page, so this is done once.
+    /// What `sprites` are made from. It takes long to unpack the pages, so this is done once.
     originals: Option<HashMap<String, RgbaImage>>,
     /// Only the last one: they are large.
     background: Option<(String, [usize; 2], TextureHandle)>,
@@ -243,25 +243,46 @@ impl Shelf {
 }
 
 /// All sprites that the interface may show. A page that is broken is reported by the renderer.
-fn cut(bundle: &Bundle) -> HashMap<String, RgbaImage> {
+pub(super) fn cut(bundle: &Bundle) -> HashMap<String, RgbaImage> {
     let content = &bundle.content;
     let items = content.items.values().map(|item| &*item.sprite);
     let classes = content.classes.values().map(|class| &*class.sprite);
     let names: BTreeSet<&str> = items.chain(classes).chain([TEA]).collect();
-    let mut pages = HashMap::new();
-    let sprites = names.into_iter().filter_map(|name| {
-        let sprite = bundle.sprites.get(name)?;
-        let page = pages.entry(sprite.page).or_insert_with(|| {
-            let file = bundle.pages.get(usize::from(sprite.page))?;
-            decode(file).ok()
-        });
-        let page = page.as_ref()?;
-        let [x, y, width, height] = sprite.rect.map(u32::from);
-        let sound = x + width <= page.width() && y + height <= page.height();
-        let picture = sound.then(|| imageops::crop_imm(page, x, y, width, height).to_image())?;
-        Some((name.to_owned(), picture))
-    });
-    sprites.collect()
+    // By the strips that they are on: each is unpacked once, and never two at a time.
+    let mut strips: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for name in names {
+        let Some(sprite) = bundle.sprites.get(name) else {
+            continue;
+        };
+        let [_, y, _, height] = sprite.rect.map(u32::from);
+        for number in y / STRIP..(y + height).div_ceil(STRIP) {
+            let sprites = strips.entry((sprite.page, number)).or_default();
+            sprites.push((name, sprite.rect.map(u32::from)));
+        }
+    }
+    let mut pictures = HashMap::new();
+    let mut broken = BTreeSet::new();
+    for ((page, number), sprites) in strips {
+        let page = bundle.pages.get(usize::from(page));
+        let strip = page.and_then(|page| page.strips.get(number as usize));
+        let strip = strip.and_then(|strip| decode(strip).ok());
+        for (name, [x, y, width, height]) in sprites {
+            let top = number * STRIP;
+            let rows = y.max(top)..(y + height).min(top + STRIP);
+            let sound =
+                |strip: &&RgbaImage| x + width <= strip.width() && rows.end <= top + strip.height();
+            let Some(strip) = strip.as_ref().filter(sound) else {
+                broken.insert(name);
+                continue;
+            };
+            let part = imageops::crop_imm(strip, x, rows.start - top, width, rows.end - rows.start);
+            let picture = pictures.entry(name.to_owned());
+            let picture = picture.or_insert_with(|| RgbaImage::new(width, height));
+            imageops::replace(picture, &*part, 0, (rows.start - y).into());
+        }
+    }
+    pictures.retain(|name, _| !broken.contains(&**name));
+    pictures
 }
 
 /// One of the files that are built in.

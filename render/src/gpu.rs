@@ -5,13 +5,14 @@ use std::ops::Range;
 
 use anyhow::{Context, ensure};
 use bytemuck::{Pod, Zeroable};
-use glam::{UVec2, Vec2, vec2};
+use glam::{UVec2, Vec2, uvec2, vec2};
 use image::RgbaImage;
-use sim::defs::{Bundle, Sprite};
-use wgpu::util::DeviceExt;
+#[cfg(target_arch = "wasm32")]
+use js_sys::Reflect;
+use sim::defs::{self, Bundle, STRIP, Sprite};
 
 use crate::scene::{DrawItem, Shape};
-use crate::sprites::{Sprites, decode_page, levels_of, with_levels};
+use crate::sprites::{Sprites, half, levels_of, page_size, unpack};
 use crate::viewport::{Viewport, viewport};
 
 /// Around the field and outside the map.
@@ -19,6 +20,9 @@ const BACKGROUND: [u8; 3] = [0x0b, 0x09, 0x10];
 /// Per pixel. The shader smooths within a sprite, and this where two of them meet: between the
 /// tiles of a turned floor and along the walls.
 pub(crate) const SAMPLES: u32 = 4;
+/// The most bytes handed over to the graphics card at once. A browser copies them through a buffer
+/// that grows to the largest piece and stays that large.
+const MAX_WRITE: u32 = 1 << 20;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -96,7 +100,7 @@ impl Instance {
 
 #[derive(Clone)]
 struct Page {
-    /// Of its file and what else its texture depends on.
+    /// Of its files and what else its texture depends on.
     hash: u64,
     size: [u32; 2],
     group: wgpu::BindGroup,
@@ -115,6 +119,7 @@ pub(crate) struct Painter {
     buffer: wgpu::Buffer,
     /// What is drawn into, with all samples, before it becomes the picture.
     canvas: Option<wgpu::Texture>,
+    canvas_usage: wgpu::TextureUsages,
 }
 
 impl Painter {
@@ -164,6 +169,10 @@ impl Painter {
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
+        let mut canvas_usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        if can_be_transient(adapter) {
+            canvas_usage |= wgpu::TextureUsages::TRANSIENT_ATTACHMENT;
+        }
         Ok(Self {
             format,
             pipeline,
@@ -173,6 +182,7 @@ impl Painter {
             instances: Vec::new(),
             buffer: instance_buffer(&device, 4096),
             canvas: None,
+            canvas_usage,
             device,
             queue,
         })
@@ -182,22 +192,21 @@ impl Painter {
     pub fn load(&mut self, b: &Bundle) -> anyhow::Result<()> {
         let max_side = self.device.limits().max_texture_dimension_2d;
         let mut pages = Vec::new();
-        for (number, file) in b.pages.iter().enumerate() {
+        for (number, page) in b.pages.iter().enumerate() {
             let levels = levels_of(number, b);
             let mut hasher = DefaultHasher::new();
-            (file, levels).hash(&mut hasher);
+            (page, levels).hash(&mut hasher);
             let hash = hasher.finish();
-            if let Some(page) = self.pages.iter().find(|page| page.hash == hash) {
-                pages.push(page.clone());
+            if let Some(known) = self.pages.iter().find(|known| known.hash == hash) {
+                pages.push(known.clone());
                 continue;
             }
-            let page = decode_page(file, max_side);
-            let page = page.with_context(|| format!("page {number} with sprites"))?;
-            pages.push(Page {
-                hash,
-                size: page.dimensions().into(),
-                group: self.upload(page, levels),
+            let size = page_size(page, max_side);
+            let page = size.and_then(|size| {
+                let group = self.upload(page, size, levels)?;
+                Ok(Page { hash, size, group })
             });
+            pages.push(page.with_context(|| format!("page {number} with sprites"))?);
         }
         let sizes: Vec<_> = pages.iter().map(|page| page.size).collect();
         for (name, sprite) in &b.sprites {
@@ -208,27 +217,39 @@ impl Painter {
         Ok(())
     }
 
-    fn upload(&self, page: RgbaImage, levels: u32) -> wgpu::BindGroup {
-        let size = extent(page.dimensions().into());
+    /// Unpacks one strip after the other, so that the memory for a whole page is never needed.
+    fn upload(
+        &self,
+        page: &defs::Page,
+        size: [u32; 2],
+        levels: u32,
+    ) -> anyhow::Result<wgpu::BindGroup> {
+        let size = extent(size.into());
         let dimension = wgpu::TextureDimension::D2;
         let levels = levels.min(size.max_mips(dimension));
-        let texture = self.device.create_texture_with_data(
-            &self.queue,
-            &wgpu::TextureDescriptor {
-                label: Some("page"),
-                size,
-                mip_level_count: levels,
-                sample_count: 1,
-                dimension,
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            },
-            wgpu::util::TextureDataOrder::default(),
-            &with_levels(page, levels),
-        );
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("page"),
+            size,
+            mip_level_count: levels,
+            sample_count: 1,
+            dimension,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        for (number, strip) in (0..).zip(&page.strips) {
+            let mut strip = unpack(strip)?;
+            for level in 0..levels {
+                if level > 0 {
+                    strip = half(&strip, number == 0);
+                }
+                self.write(&texture, level, (number * STRIP) >> level, &strip);
+            }
+            // Or all of the copies that are on their way would wait for the next frame together.
+            self.queue.submit([]);
+        }
         let view = texture.create_view(&Default::default());
-        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        Ok(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("page"),
             layout: &self.pipeline.get_bind_group_layout(0),
             entries: &[
@@ -241,7 +262,31 @@ impl Painter {
                     resource: wgpu::BindingResource::Sampler(&self.sampler),
                 },
             ],
-        })
+        }))
+    }
+
+    /// Fills the rows of a level from `top` on.
+    fn write(&self, texture: &wgpu::Texture, mip_level: u32, top: u32, rows: &RgbaImage) {
+        let row = 4 * rows.width();
+        let most = (MAX_WRITE / row).max(1);
+        let tops = (top..).step_by(most as usize);
+        for (y, bytes) in tops.zip(rows.as_raw().chunks((most * row) as usize)) {
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture,
+                    mip_level,
+                    origin: wgpu::Origin3d { x: 0, y, z: 0 },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                bytes,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row),
+                    rows_per_image: None,
+                },
+                extent(uvec2(rows.width(), bytes.len() as u32 / row)),
+            );
+        }
     }
 
     /// Fills `target`, which is `size` pixels large, with the scene. More can be drawn over it in
@@ -288,7 +333,7 @@ impl Painter {
                 sample_count: SAMPLES,
                 dimension: wgpu::TextureDimension::D2,
                 format: self.format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                usage: self.canvas_usage,
                 view_formats: &[],
             })
         });
@@ -300,6 +345,7 @@ impl Painter {
                 view: &canvas.create_view(&Default::default()),
                 depth_slice: None,
                 resolve_target: Some(target),
+                // A transient texture takes nothing else.
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(background),
                     store: wgpu::StoreOp::Discard,
@@ -319,6 +365,23 @@ impl Painter {
         pass.set_scissor_rect(0, 0, size.x, size.y);
         pass
     }
+}
+
+/// Whether a texture that is only needed within a pass may say so. Many graphics cards draw piece by
+/// piece and then never put it into memory.
+#[cfg(not(target_arch = "wasm32"))]
+fn can_be_transient(_: &wgpu::Adapter) -> bool {
+    true
+}
+
+/// Not every browser knows this usage, and an unknown one is an error. WebGL2 has nothing like it.
+#[cfg(target_arch = "wasm32")]
+fn can_be_transient(adapter: &wgpu::Adapter) -> bool {
+    let known = || {
+        let usages = Reflect::get(&js_sys::global(), &"GPUTextureUsage".into())?;
+        Reflect::has(&usages, &"TRANSIENT_ATTACHMENT".into())
+    };
+    adapter.get_info().backend == wgpu::Backend::BrowserWebGpu && known().unwrap_or(false)
 }
 
 pub(crate) fn extent(size: UVec2) -> wgpu::Extent3d {
@@ -355,11 +418,12 @@ mod tests {
         })
     }
 
-    fn webp(colour: u8) -> Vec<u8> {
+    fn webp(colour: u8) -> defs::Page {
         let mut webp = Cursor::new(Vec::new());
-        let page = RgbaImage::from_pixel(64, 64, Rgba([colour; 4]));
-        page.write_to(&mut webp, ImageFormat::WebP).unwrap();
-        webp.into_inner()
+        let strip = RgbaImage::from_pixel(64, 64, Rgba([colour; 4]));
+        strip.write_to(&mut webp, ImageFormat::WebP).unwrap();
+        let strips = vec![webp.into_inner()];
+        defs::Page { strips }
     }
 
     /// Two pages with a sprite on each.
@@ -417,8 +481,31 @@ mod tests {
         painter.load(&bundle).unwrap();
         assert_eq!(shown(&painter), [third[1].clone(), third[0].clone()]);
 
-        bundle.pages[0] = b"rubbish".to_vec();
+        bundle.pages[0].strips[0] = b"rubbish".to_vec();
         assert!(painter.load(&bundle).is_err());
         assert_eq!(shown(&painter), [third[1].clone(), third[0].clone()]);
+    }
+
+    /// In a window as large as a screen, it would be a hundred megabytes.
+    #[test]
+    fn the_canvas_needs_no_memory() {
+        let mut painter = painter();
+        let picture = painter.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: extent(uvec2(64, 36)),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = picture.create_view(&Default::default());
+        let mut encoder = painter.device.create_command_encoder(&Default::default());
+        drop(painter.paint(&mut encoder, &view, uvec2(64, 36), &[]));
+        painter.queue.submit([encoder.finish()]);
+        let canvas = painter.canvas.unwrap();
+        let transient = wgpu::TextureUsages::TRANSIENT_ATTACHMENT;
+        assert!(canvas.usage().contains(transient));
     }
 }

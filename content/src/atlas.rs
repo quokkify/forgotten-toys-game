@@ -3,10 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
-use std::thread;
 
 use image::RgbaImage;
-use sim::defs::{MAX_PAGE_PIXELS, MAX_PAGE_SIDE, MAX_PAGES, Sprite};
+use sim::defs::{self, MAX_PAGE_PIXELS, MAX_PAGE_SIDE, MAX_PAGES, Sprite};
 
 use crate::ContentError;
 use crate::page::{self, Quality};
@@ -75,7 +74,7 @@ struct Page {
 }
 
 pub struct Atlas {
-    pub pages: Vec<Vec<u8>>,
+    pub pages: Vec<defs::Page>,
     pub sprites: Sprites,
     /// The sprites with a pixel that does not hide all of what is behind.
     pub see_through: BTreeSet<String>,
@@ -142,16 +141,7 @@ pub fn pack(dir: &Path, icons: &BTreeSet<&str>, errors: &mut Vec<ContentError>) 
         (draw(number as u8, page, &mut sprites), quality)
     });
     let pages: Vec<_> = pages.collect();
-    let files = thread::scope(|scope| {
-        let packers = pages.iter();
-        let packers = packers.map(|(page, quality)| scope.spawn(|| page::file(page, *quality)));
-        let packers: Vec<_> = packers.collect();
-        let files = packers.into_iter().map(|packer| packer.join());
-        files
-            .map(|file| Ok(file.expect("packing does not panic")?.to_vec()))
-            .collect()
-    });
-    match files {
+    match page::files(&pages) {
         Ok(pages) => Some(Atlas {
             pages,
             sprites,

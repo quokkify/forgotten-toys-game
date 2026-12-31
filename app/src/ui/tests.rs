@@ -1,23 +1,25 @@
 mod things;
 
 use std::cell::RefCell;
+use std::io::Cursor;
 use std::sync::LazyLock;
 
 use client::{BulletView, EnemyView, Screen, Sight};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Shape, TextureId};
 use glam::{UVec2, Vec2, uvec2, vec2};
+use image::{ImageFormat, Rgba, RgbaImage, imageops};
 use protocol::DeathReport;
 use render::{Bars, viewport};
 use sim::EntityId;
 use sim::arena::ArenaPhase;
 use sim::character::{Character, CharacterSummary, Item};
-use sim::defs::{ClassId, EnemyDefId, ItemDefId};
+use sim::defs::{ClassId, EnemyDefId, ItemDefId, Page as SpritePage, STRIP, Sprite};
 use sim::loot::LootBag;
 use sim::world::WorldKind;
 use winit::keyboard::KeyCode;
 
 use super::settings::{Choosing, Page, Place};
-use super::skin::{BACKGROUNDS, PIECES, Skin, shrink};
+use super::skin::{BACKGROUNDS, PIECES, Skin, cut, shrink};
 use super::*;
 use crate::fit::{Fit, REST, Steady};
 use crate::settings::{Binding, Command, MouseKey, Turning};
@@ -1780,6 +1782,65 @@ fn a_missing_sprite_is_not_a_panic() {
     let mut stage = Stage::new(world);
     stage.bundle.sprites.clear();
     assert_says(&stage.settled(), &["lost_long_ago", "Чай × 2"]);
+}
+
+#[test]
+fn an_icon_on_several_strips_is_whole() {
+    let page = RgbaImage::from_fn(60, 2 * STRIP + 88, |x, y| {
+        Rgba([x as u8, y as u8, (y >> 8) as u8, 255])
+    });
+    let strips = page.as_raw().chunks((page.width() * STRIP * 4) as usize);
+    let strips = strips.map(|strip| {
+        let rows = strip.len() as u32 / page.width() / 4;
+        let strip = RgbaImage::from_raw(page.width(), rows, strip.to_vec()).unwrap();
+        let mut file = Cursor::new(Vec::new());
+        strip.write_to(&mut file, ImageFormat::WebP).unwrap();
+        file.into_inner()
+    });
+    let strips = strips.collect();
+    let mut bundle = bundle();
+    bundle.pages = vec![SpritePage { strips }];
+    let places = [
+        // Side by side over one edge, and over both.
+        ("musket", [0, 250, 24, 20]),
+        ("volley", [30, 240, 24, 30]),
+        ("heal", [24, 200, 6, 400]),
+        // Up to an edge, from an edge on, and at the end of the page.
+        ("toy_soldier", [0, 0, 24, 256]),
+        ("pot_hp", [0, 512, 24, 10]),
+        ("pot_mp", [36, 590, 24, 10]),
+        // Neither of them is on the page.
+        ("pot_atk", [0, 591, 24, 10]),
+        ("pot_def", [37, 0, 24, 10]),
+    ];
+    let sprites = places.map(|(name, rect)| {
+        let (page, density) = (0, 8);
+        let sprite = Sprite {
+            page,
+            rect,
+            density,
+        };
+        (name.to_owned(), sprite)
+    });
+    bundle.sprites = sprites.into();
+
+    let icons = cut(&bundle);
+    let (there, missing) = places.split_at(6);
+    for &(name, rect) in there {
+        let [x, y, width, height] = rect.map(u32::from);
+        let expected = imageops::crop_imm(&page, x, y, width, height).to_image();
+        assert!(icons[name] == expected, "{name}");
+    }
+    for (name, _) in missing {
+        assert!(!icons.contains_key(*name), "{name}");
+    }
+
+    // Half an icon is none, and the others stay.
+    bundle.pages[0].strips[2] = b"no picture".to_vec();
+    let icons = cut(&bundle);
+    let mut names: Vec<_> = icons.keys().map(String::as_str).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["musket", "toy_soldier", "volley"]);
 }
 
 // --- Pictures --------------------------------------------------------------------------------------

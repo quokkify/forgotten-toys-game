@@ -106,7 +106,7 @@ mod tests {
 
     use super::*;
     use crate::encode;
-    use crate::tests::{bundle, webp};
+    use crate::tests::{bundle, single, webp};
 
     /// Content that needs a little more than three parts, encoded, and those parts.
     fn content(sprite: &str) -> (Vec<u8>, Vec<ContentPart>) {
@@ -116,7 +116,7 @@ mod tests {
         let mut page = webp(8, 8);
         // What comes after the end of a WebP file does not make it another picture.
         page.resize(3 * MAX_PART, 7);
-        bundle.pages.push(page);
+        bundle.pages.push(single(page));
         let wood = bundle.sprites["wood"];
         bundle.sprites.insert(sprite.to_owned(), wood);
         let whole = encode(&ServerMsg::Content(bundle));
