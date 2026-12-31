@@ -82,6 +82,8 @@
 
 Один раз поставьте Trunk (`brew install trunk`), JDK 21 (`brew install --cask corretto@21`) и Chrome. Снимки, состояние игры и кадры в секунду лежат в `test-automation/build/e2e`. То же самое запускается на GitHub для каждого pull request, там снимки лежат в архиве `e2e` на странице запуска.
 
+Через пару минут после проверок в pull request приходит комментарий со ссылкой на отчёт Allure: какие шаги прошёл тест, где упал и что было на экране. Отчёт открывается без входа на GitHub. Пока его получают только открытые pull request; если зелёный слился сам сразу после проверок, отчёта у него нет.
+
 | Команда | Зачем |
 |---|---|
 | `./e2e --tests '*TownUiTest*'` | только один браузерный тест |
@@ -123,10 +125,11 @@
 3. Репозиторий:
 
    ```sh
-   git clone https://github.com/quokkify/forgotten-toys-game.git
+   git clone --single-branch https://github.com/quokkify/forgotten-toys-game.git
    cd forgotten-toys-game
-   git switch stage-1
    ```
+
+   `--single-branch` скачивает только `stage-1`. Без него скачается и ветка `gh-pages` со всеми отчётами тестов.
 
 4. Все проверки: `./check`. Первый раз это долго.
 
