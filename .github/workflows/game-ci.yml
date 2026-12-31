@@ -56,7 +56,7 @@ jobs:
         # Every part that `./check` knows.
         part: [page, play, net, rest]
     runs-on: ubuntu-24.04
-    # A quarter of that with a cache.
+    # A few minutes with a cache. Without one everything is built first.
     timeout-minutes: 60
     env:
       # Nobody debugs here, and without it there is less to build and to keep.

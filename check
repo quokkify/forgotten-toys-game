@@ -65,6 +65,7 @@ page() {
 
 # shellcheck disable=SC2046,SC2086 # Several arguments.
 case "$*" in
+    # GitHub runs only the parts: what is added here belongs into one of them too.
     "")
         style
         tests --workspace
