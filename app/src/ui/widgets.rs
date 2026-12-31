@@ -280,10 +280,10 @@ pub(super) fn background(ui: &Ui, name: &str) {
     // That of `ctx` itself is rounded to parts of a point.
     let window = ctx.input(|input| input.viewport_rect());
     let pixels = (window.size() * ui.pixels_per_point()).round();
-    let Some((texture, seen)) = Skin::of(ctx).background(ctx, name, pixels) else {
+    let Some(seen) = Skin::of(ctx).background(ctx, name, pixels) else {
         return;
     };
-    let mut mesh = Mesh::with_texture(texture.id());
+    let mut mesh = Mesh::with_texture(render::BACKGROUND);
     mesh.add_rect_with_uv(window, seen, Color32::WHITE);
     ctx.layer_painter(LayerId::background()).add(mesh);
 }

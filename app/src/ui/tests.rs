@@ -9,7 +9,7 @@ use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Shape, TextureI
 use glam::{UVec2, Vec2, uvec2, vec2};
 use image::{ImageFormat, Rgba, RgbaImage, imageops};
 use protocol::DeathReport;
-use render::{Bars, viewport};
+use render::{BACKGROUND, BackgroundChange, Bars, viewport};
 use sim::EntityId;
 use sim::arena::ArenaPhase;
 use sim::character::{Character, CharacterSummary, Item};
@@ -19,7 +19,7 @@ use sim::world::WorldKind;
 use winit::keyboard::KeyCode;
 
 use super::settings::{Choosing, Page, Place};
-use super::skin::{BACKGROUNDS, PIECES, Skin, cut, shrink};
+use super::skin::{BACKGROUNDS, PIECES, Skin, cut, shrink, shrunk};
 use super::*;
 use crate::fit::{Fit, REST, Steady};
 use crate::settings::{Binding, Command, MouseKey, Turning};
@@ -57,6 +57,31 @@ struct Stage {
     now: f64,
     pace: Option<Pace>,
     report: Option<String>,
+    background: Backdrop,
+}
+
+/// The background that the renderer has, and how large it is.
+#[derive(Debug, Default)]
+struct Backdrop(RefCell<Option<([usize; 2], String)>>);
+
+impl Backdrop {
+    /// What the renderer does after a pass.
+    fn follow(&self, ctx: &egui::Context) {
+        match Skin::of(ctx).background_change() {
+            None => {}
+            Some(BackgroundChange::Gone) => *self.0.borrow_mut() = None,
+            Some(BackgroundChange::New { name, size, rows }) => {
+                let [width, height] = size.to_array().map(|side| side as usize);
+                let rows: Vec<_> = rows.map(|row| row.len()).collect();
+                assert_eq!(rows, vec![width; height], "{name}");
+                *self.0.borrow_mut() = Some(([width, height], name));
+            }
+        }
+    }
+
+    fn shown(&self) -> Option<([usize; 2], String)> {
+        self.0.borrow().clone()
+    }
 }
 
 /// What one pass has painted.
@@ -106,6 +131,7 @@ impl Stage {
             view,
             pace: None,
             report: None,
+            background: Backdrop::default(),
         }
     }
 
@@ -164,6 +190,7 @@ impl Stage {
                 assert_eq!(press.replace(answer), None, "pressed twice");
             }
         });
+        self.background.follow(&self.ctx);
         let mut painted = Painted {
             rects: Vec::new(),
             texts: Vec::new(),
@@ -199,17 +226,21 @@ impl Stage {
             Shape::Mesh(mesh) => mesh,
             _ => return,
         };
-        let textures = self.ctx.tex_manager();
-        let textures = textures.read();
-        let texture = textures
-            .meta(mesh.texture_id)
-            .expect("a texture that is gone");
-        let [width, height] = texture.resolution.map(|side| side as f32);
+        let texture = if mesh.texture_id == BACKGROUND {
+            self.background.shown()
+        } else {
+            let textures = self.ctx.tex_manager();
+            let textures = textures.read();
+            let texture = textures.meta(mesh.texture_id);
+            texture.map(|texture| (texture.resolution, texture.name.clone()))
+        };
+        let (size, name) = texture.expect("a texture that is gone");
+        let [width, height] = size.map(|side| side as f32);
         for corners in mesh.vertices.chunks(4) {
             let (min, max) = (corners[0], corners[3]);
             let pixel = |uv: Pos2| Pos2::new(uv.x * width, uv.y * height);
             quads.push(Quad {
-                texture: texture.name.clone(),
+                texture: name.clone(),
                 from: Rect::from_min_max(pixel(min.uv), pixel(max.uv)),
                 to: Rect::from_min_max(min.pos * scale, max.pos * scale),
             });
@@ -226,15 +257,14 @@ impl Stage {
         own.count()
     }
 
-    /// All textures but the large backgrounds, and how large each is.
+    /// All textures of egui, and how large each is.
     fn made(&self) -> Vec<(TextureId, [usize; 2])> {
         let textures = self.ctx.tex_manager();
         let textures = textures.read();
         let all = textures.allocated();
-        let pieces = all.filter(|(_, meta)| !meta.name.starts_with("bg_"));
-        let mut pieces: Vec<_> = pieces.map(|(id, meta)| (*id, meta.resolution)).collect();
-        pieces.sort_unstable();
-        pieces
+        let mut all: Vec<_> = all.map(|(id, meta)| (*id, meta.resolution)).collect();
+        all.sort_unstable();
+        all
     }
 
     /// Everything is made for the present size of the window by then.
@@ -2123,15 +2153,29 @@ fn textures_do_not_pile_up() {
     // The large pictures of the menus are gone while the player plays.
     let mut stage = characters(vec![soldier(1, 0)]);
     stage.settled();
-    let menu = stage.textures();
+    assert!(stage.background.shown().is_some());
     stage.view = world(WorldKind::Town, vec2(20.0, 15.0));
     let quads = stage.settled().quads;
     assert!(quads.iter().all(|quad| !quad.texture.starts_with("bg_")));
+    assert_eq!(stage.background.shown(), None);
     stage.view.screen = Screen::Characters(vec![soldier(1, 0)]);
-    assert_eq!(backgrounds(&stage.ctx).len(), 0);
     stage.settled();
-    assert_eq!(backgrounds(&stage.ctx).len(), 1);
-    assert!(menu > 0);
+    assert!(stage.background.shown().is_some());
+}
+
+/// No copy of it is made with an alpha that it does not have. That changes nothing.
+#[test]
+fn a_background_is_shrunk_like_any_other_picture() {
+    let picture = image::RgbImage::from_fn(97, 53, |x, y| {
+        image::Rgb([(x * 5) as u8, (y * 9) as u8, (x * y) as u8])
+    });
+    let with_alpha = image::DynamicImage::from(picture.clone()).into_rgba8();
+    for size in [[97, 53], [40, 31], [96, 7], [1, 1]] {
+        let rows: Vec<_> = shrunk(picture.clone(), size).collect();
+        assert_eq!(rows.len(), size[1]);
+        let expected = shrink(&with_alpha, size);
+        assert_eq!(rows.concat(), expected.pixels(), "{size:?}");
+    }
 }
 
 #[test]
@@ -2171,38 +2215,28 @@ fn a_background_fills_the_window_and_keeps_its_proportions() {
     }
 }
 
-/// The size and the name of every texture for a background.
-fn backgrounds(ctx: &egui::Context) -> Vec<([usize; 2], String)> {
-    let textures = ctx.tex_manager();
-    let textures = textures.read();
-    let all = textures
-        .allocated()
-        .map(|(_, meta)| (meta.resolution, meta.name.clone()));
-    all.filter(|(_, name)| name.starts_with("bg_")).collect()
-}
-
 /// To make one takes longer than a frame, and while an edge of the window is being dragged, every
 /// frame has another size.
 #[test]
 fn a_background_is_made_anew_only_when_the_window_rests() {
     let mut stage = Stage::new(ViewState::default());
     stage.settled();
-    let before = backgrounds(&stage.ctx);
-    assert_eq!(before, [([1280, 720], "bg_offline".to_owned())]);
+    let before = stage.background.shown();
+    assert_eq!(before, Some(([1280, 720], "bg_offline".to_owned())));
     for step in 1..=40 {
         stage.window = uvec2(1280 + 8 * step, 720 + 3 * step);
         let quad = &stage.pass(Vec::new()).quads[0];
         let corner: Pos2 = stage.window.as_vec2().to_array().into();
         assert!(quad.to.max.distance(corner) < 0.01, "step {step}");
-        assert_eq!(backgrounds(&stage.ctx), before, "step {step}");
+        assert_eq!(stage.background.shown(), before, "step {step}");
     }
     // It goes on being drawn, and soon it is sharp again: first the scale comes to rest, then it.
     for _ in 0..2 * REST {
         stage.pass(Vec::new());
     }
     assert_eq!(
-        backgrounds(&stage.ctx),
-        [([1600, 900], "bg_offline".to_owned())]
+        stage.background.shown(),
+        Some(([1600, 900], "bg_offline".to_owned()))
     );
 }
 
@@ -2241,6 +2275,7 @@ fn dragging_the_edge_of_the_window_is_cheap() {
 fn a_background_that_is_still_on_its_way_is_left_out() {
     let ctx = egui::Context::default();
     let skin = Skin::of(&ctx);
+    let background = Backdrop::default();
     let shown = || {
         let mut drawn = 0;
         let output = ctx.run_ui(RawInput::default(), |ui| widgets::background(ui, "bg_new"));
@@ -2248,6 +2283,7 @@ fn a_background_that_is_still_on_its_way_is_left_out() {
             drawn += usize::from(matches!(clipped.shape, Shape::Mesh(_)));
         }
         output.drop_without_applying_deltas();
+        background.follow(&ctx);
         drawn
     };
     assert_eq!(skin.missing_background(), None);
@@ -2264,9 +2300,11 @@ fn a_background_that_is_still_on_its_way_is_left_out() {
         .unwrap();
     skin.add_background("bg_new", jpeg.into_inner());
     assert_eq!(shown(), 1);
-    assert_eq!(backgrounds(&ctx).len(), 1);
+    assert!(background.shown().is_some());
 
     skin.forget_background();
+    background.follow(&ctx);
+    assert_eq!(background.shown(), None);
     skin.add_background("bg_new", b"rubbish".to_vec());
     assert_eq!(shown(), 0);
     assert_eq!(skin.missing_background(), None);

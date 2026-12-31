@@ -5,8 +5,8 @@ use std::ops::Range;
 
 use anyhow::{Context, ensure};
 use bytemuck::{Pod, Zeroable};
+use egui::Color32;
 use glam::{UVec2, Vec2, uvec2, vec2};
-use image::RgbaImage;
 #[cfg(target_arch = "wasm32")]
 use js_sys::Reflect;
 use sim::defs::{self, Bundle, STRIP, Sprite};
@@ -224,26 +224,17 @@ impl Painter {
         size: [u32; 2],
         levels: u32,
     ) -> anyhow::Result<wgpu::BindGroup> {
-        let size = extent(size.into());
-        let dimension = wgpu::TextureDimension::D2;
-        let levels = levels.min(size.max_mips(dimension));
-        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("page"),
-            size,
-            mip_level_count: levels,
-            sample_count: 1,
-            dimension,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
+        let size = UVec2::from(size);
+        let levels = levels.min(extent(size).max_mips(wgpu::TextureDimension::D2));
+        let texture = self.texture("page", size, levels);
         for (number, strip) in (0..).zip(&page.strips) {
             let mut strip = unpack(strip)?;
             for level in 0..levels {
                 if level > 0 {
                     strip = half(&strip, number == 0);
                 }
-                self.write(&texture, level, (number * STRIP) >> level, &strip);
+                let top = (number * STRIP) >> level;
+                self.write(&texture, level, top, &strip);
             }
             // Or all of the copies that are on their way would wait for the next frame together.
             self.queue.submit([]);
@@ -265,12 +256,42 @@ impl Painter {
         }))
     }
 
-    /// Fills the rows of a level from `top` on.
-    fn write(&self, texture: &wgpu::Texture, mip_level: u32, top: u32, rows: &RgbaImage) {
-        let row = 4 * rows.width();
-        let most = (MAX_WRITE / row).max(1);
+    pub fn texture(&self, label: &str, size: UVec2, levels: u32) -> wgpu::Texture {
+        self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: extent(size),
+            mip_level_count: levels,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        })
+    }
+
+    /// Fills a texture without smaller levels, from the top. The rows are asked for piece by piece,
+    /// so that all of them are never there together.
+    pub fn fill(&self, texture: &wgpu::Texture, mut rows: impl Iterator<Item = Vec<Color32>>) {
+        let most = rows_at_once(texture.width());
+        let mut piece = Vec::new();
+        for top in (0..texture.height()).step_by(most as usize) {
+            piece.clear();
+            for row in rows.by_ref().take(most as usize) {
+                piece.extend_from_slice(bytemuck::cast_slice(&row));
+            }
+            self.write(texture, 0, top, &piece);
+            // As in `upload`.
+            self.queue.submit([]);
+        }
+    }
+
+    /// Fills the rows of a level from `top` on. `rows` has all of their pixels.
+    fn write(&self, texture: &wgpu::Texture, mip_level: u32, top: u32, rows: &[u8]) {
+        let width = (texture.width() >> mip_level).max(1);
+        let row = 4 * width;
+        let most = rows_at_once(width);
         let tops = (top..).step_by(most as usize);
-        for (y, bytes) in tops.zip(rows.as_raw().chunks((most * row) as usize)) {
+        for (y, bytes) in tops.zip(rows.chunks((most * row) as usize)) {
             self.queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture,
@@ -284,7 +305,7 @@ impl Painter {
                     bytes_per_row: Some(row),
                     rows_per_image: None,
                 },
-                extent(uvec2(rows.width(), bytes.len() as u32 / row)),
+                extent(uvec2(width, bytes.len() as u32 / row)),
             );
         }
     }
@@ -367,6 +388,11 @@ impl Painter {
     }
 }
 
+/// How many rows of so many pixels are handed over together.
+fn rows_at_once(width: u32) -> u32 {
+    (MAX_WRITE / (4 * width)).max(1)
+}
+
 /// Whether a texture that is only needed within a pass may say so. Many graphics cards draw piece by
 /// piece and then never put it into memory.
 #[cfg(not(target_arch = "wasm32"))]
@@ -405,7 +431,7 @@ fn instance_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
 mod tests {
     use std::io::Cursor;
 
-    use image::{ImageFormat, Rgba};
+    use image::{ImageFormat, Rgba, RgbaImage};
 
     use super::*;
 

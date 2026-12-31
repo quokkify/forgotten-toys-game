@@ -6,6 +6,7 @@ use glam::UVec2;
 use sim::defs::Bundle;
 use wgpu::{CurrentSurfaceTexture, TextureFormat};
 
+use crate::background::{Background, BackgroundChange};
 use crate::gpu::{Painter, SAMPLES};
 use crate::scene::DrawItem;
 
@@ -13,6 +14,7 @@ use crate::scene::DrawItem;
 pub struct UiFrame {
     pub primitives: Vec<egui::ClippedPrimitive>,
     pub textures: egui::TexturesDelta,
+    pub background: Option<BackgroundChange>,
     pub pixels_per_point: f32,
 }
 
@@ -22,6 +24,7 @@ pub struct Renderer {
     config: wgpu::SurfaceConfiguration,
     painter: Painter,
     ui: egui_wgpu::Renderer,
+    background: Background,
     /// Where the next frame goes, once `wait` has got it.
     place: Option<Place>,
     lost: Arc<AtomicBool>,
@@ -100,12 +103,14 @@ impl Renderer {
             msaa_samples: SAMPLES,
             ..Default::default()
         };
-        let ui = egui_wgpu::Renderer::new(&painter.device, format, options);
+        let mut ui = egui_wgpu::Renderer::new(&painter.device, format, options);
+        let background = Background::new(&painter, &mut ui)?;
         let mut renderer = Self {
             surface,
             config,
             painter,
             ui,
+            background,
             place: None,
             lost,
             backend: adapter.get_info().backend,
@@ -156,9 +161,10 @@ impl Renderer {
     /// Only a lost device is an error, and then a new `Renderer` is needed. A frame that has no
     /// place to go right now is left out.
     pub fn draw(&mut self, scene: &[DrawItem], mut ui: Option<UiFrame>) -> anyhow::Result<()> {
-        // egui hands every texture over once, so they are taken even if the frame is left out.
+        // Each texture is handed over once, so they are taken even if the frame is left out.
         let textures = ui.as_mut().map(|ui| std::mem::take(&mut ui.textures));
         let mut textures = textures.unwrap_or_default();
+        let background = ui.as_mut().and_then(|ui| ui.background.take());
         if self.lost.load(Ordering::Relaxed) {
             textures.clear();
             bail!("the graphics device is lost");
@@ -168,6 +174,9 @@ impl Renderer {
             for image in images {
                 self.ui.update_texture(device, queue, id, &image);
             }
+        }
+        if let Some(change) = background {
+            self.background.change(&self.painter, &mut self.ui, change);
         }
         self.present(scene, ui.as_ref());
         for id in textures.free.drain() {
