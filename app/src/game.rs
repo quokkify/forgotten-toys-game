@@ -544,6 +544,9 @@ impl Game {
         if let Some(press) = answer.press {
             self.handle(press);
         }
+        if let Some((what, to)) = answer.drag {
+            self.ask(|hands, things| hands.drag(what, to, things));
+        }
         #[cfg(feature = "dev")]
         if let Some(command) = wish {
             self.develop(command);
@@ -563,8 +566,16 @@ impl Game {
     }
 
     fn handle(&mut self, press: Press) {
+        self.ask(|hands, things| hands.press(press, things));
+    }
+
+    /// Sends what the hands make of a click or a drag.
+    fn ask(
+        &mut self,
+        wanted: impl FnOnce(&mut Hands, Things) -> Option<sim::inventory::InvAction>,
+    ) {
         let client = &self.driver.client;
-        let action = things(client).and_then(|things| self.hands.press(press, things));
+        let action = things(client).and_then(|things| wanted(&mut self.hands, things));
         if let Some(request) = action.and_then(|action| client.handle(action)) {
             self.driver.send(request);
         }
@@ -2254,6 +2265,223 @@ pub(crate) mod tests {
             let (_, place) = texts.last().unwrap_or_else(|| panic!("no {text:?}"));
             self.click_at(game, place.center(), MouseButton::Left);
         }
+    }
+
+    // --- Dragging ----------------------------------------------------------------------------------
+
+    /// From one slot to the next.
+    const PITCH: egui::Vec2 = egui::vec2(28.0, 0.0);
+
+    impl Page {
+        /// The mouse goes there, with whatever is held.
+        fn move_to(&self, game: &mut Game, pos: Pos2) {
+            let point = pos - ui::field(self.viewport).center();
+            game.mouse(glam::vec2(point.x, point.y));
+            self.draw(game, vec![Event::PointerMoved(pos)]);
+        }
+
+        /// The left button goes down at `from`, and the mouse goes to `to` with it.
+        fn carry(&self, game: &mut Game, from: Pos2, to: Pos2) {
+            self.mouse(game, from, MouseButton::Left, true);
+            for pos in [from + (to - from) / 2.0, to] {
+                self.move_to(game, pos);
+            }
+        }
+
+        fn drag(&self, game: &mut Game, from: Pos2, to: Pos2) {
+            self.carry(game, from, to);
+            self.mouse(game, to, MouseButton::Left, false);
+        }
+
+        fn middle(&self) -> Pos2 {
+            ui::field(self.viewport).center()
+        }
+    }
+
+    /// In the town, with a musket and a potion in the backpack and a bag at the feet.
+    fn with_things() -> (Game, Rc<RefCell<Line>>) {
+        let (mut game, line) = in_town();
+        give(&mut game, &line, |character| {
+            character.bag[0] = item(11, "musket_t3");
+            character.bag[4] = item(12, "pot_def");
+        });
+        put_down(&mut game, &line, &["armor_t2", "pot_hp"]);
+        (game, line)
+    }
+
+    #[test]
+    fn a_dragged_thing_asks_the_server() {
+        use sim::inventory::Place::{Backpack, Worn};
+        let page = Page::new();
+        let weapon = Worn(Slot::Weapon);
+        let (from, to) = (Backpack(0), Backpack(4));
+        let cases = [
+            ("musket_t3", "musket", InvAction::Move { from, to: weapon }),
+            (
+                "musket",
+                "musket_t3",
+                InvAction::Move {
+                    from: weapon,
+                    to: from,
+                },
+            ),
+            ("musket_t3", "pot_def", InvAction::Move { from, to }),
+            // The free place beside the musket.
+            ("armor_t2", "beside", InvAction::TakeTo(BAG, 0, 1)),
+            ("musket_t3", "field", InvAction::Drop(11)),
+            ("pot_def", "pot_hp", InvAction::Drop(12)),
+        ];
+        for (picture, to, action) in cases {
+            let (mut game, line) = with_things();
+            let from = page.find(&mut game, picture);
+            let to = match to {
+                "beside" => page.find(&mut game, "musket_t3") + PITCH,
+                "field" => page.middle(),
+                picture => page.find(&mut game, picture),
+            };
+            page.drag(&mut game, from, to);
+            game.frame(game.now + 1.0 / 60.0);
+            assert_eq!(asked(&line), [action], "{picture}");
+            // Once, and the places wait for the answer.
+            page.drag(&mut game, from, to);
+            page.draw(&mut game, Vec::new());
+            assert_eq!(asked(&line), [], "{picture}");
+        }
+        // What the rules refuse is not asked for.
+        for (picture, to) in [
+            ("musket_t3", "volley"),
+            ("armor_t2", "musket"),
+            ("armor_t2", "pot_hp"),
+            ("musket_t3", "musket_t3"),
+        ] {
+            let (mut game, line) = with_things();
+            let from = page.find(&mut game, picture);
+            let to = page.find(&mut game, to);
+            page.drag(&mut game, from, to);
+            assert_eq!(asked(&line), [], "{picture} to {to}");
+        }
+        let (mut game, line) = with_things();
+        let from = page.find(&mut game, "armor_t2");
+        page.drag(&mut game, from, page.middle());
+        assert_eq!(asked(&line), []);
+    }
+
+    /// The button that carries a thing is the one that shoots.
+    #[test]
+    fn letting_go_over_the_field_does_not_shoot() {
+        let (mut game, line) = in_world(WorldKind::Arena, "arena");
+        let page = Page::new();
+        give(&mut game, &line, |character| {
+            character.bag[0] = item(11, "musket_t3");
+        });
+        let shoots = |game: &mut Game| {
+            let inputs = play(game, &line, 60, 0.1);
+            let mut inputs = inputs.iter().flatten();
+            inputs.any(|input| input.buttons & SHOOT != 0)
+        };
+        let from = page.find(&mut game, "musket_t3");
+        page.carry(&mut game, from, page.middle());
+        assert!(!shoots(&mut game), "a thing over the field is a shot");
+        page.move_to(&mut game, page.middle() + egui::vec2(40.0, 30.0));
+        assert!(!shoots(&mut game));
+        page.mouse(&mut game, page.middle(), MouseButton::Left, false);
+        let sent = line.borrow().sent.clone();
+        let drop = ClientMsg::Inv {
+            you: EntityId(1),
+            action: InvAction::Drop(11),
+        };
+        assert!(sent.contains(&drop), "{sent:?}");
+        assert!(!shoots(&mut game), "letting a thing go is a shot");
+        // The next press there is one.
+        page.mouse(&mut game, page.middle(), MouseButton::Left, true);
+        assert!(shoots(&mut game));
+        page.mouse(&mut game, page.middle(), MouseButton::Left, false);
+    }
+
+    /// The answer of the server may come while the hand is on its way.
+    #[test]
+    fn a_thing_that_changed_under_the_hand_is_not_dragged() {
+        let page = Page::new();
+        let changes: [&dyn Fn(&mut Character); 3] = [
+            // Another one of the same kind, another thing, and nothing.
+            &|character| character.bag[0] = item(21, "musket_t3"),
+            &|character| character.bag[0] = item(22, "ring_t1"),
+            &|character| character.bag[0] = None,
+        ];
+        for (number, change) in changes.into_iter().enumerate() {
+            for to in ["field", "musket", "pot_def"] {
+                let (mut game, line) = with_things();
+                let from = page.find(&mut game, "musket_t3");
+                let to = match to {
+                    "field" => page.middle(),
+                    picture => page.find(&mut game, picture),
+                };
+                page.carry(&mut game, from, to);
+                give(&mut game, &line, change);
+                page.draw(&mut game, Vec::new());
+                page.mouse(&mut game, to, MouseButton::Left, false);
+                assert_eq!(asked(&line), [], "{number}");
+                // Nor is it a click.
+                page.click_at(&mut game, from, MouseButton::Left);
+                assert_eq!(asked(&line), [], "{number}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_drag_ends_with_the_world_and_the_settings() {
+        let page = Page::new();
+        // The settings are opened, and closed again before the button is let go.
+        let (mut game, line) = with_things();
+        let from = page.find(&mut game, "musket_t3");
+        page.carry(&mut game, from, page.middle());
+        game.open = Some(settings::Open {
+            place: settings::Place::Town,
+            page: settings::Page::Keys,
+            choosing: None,
+        });
+        page.draw(&mut game, Vec::new());
+        game.open = None;
+        page.draw(&mut game, Vec::new());
+        page.mouse(&mut game, page.middle(), MouseButton::Left, false);
+        assert_eq!(asked(&line), []);
+
+        // Through a portal, the same things are with another entity.
+        let (mut game, line) = with_things();
+        page.carry(&mut game, from, page.middle());
+        let bundle = game.bundle().unwrap().clone();
+        let mut arrival = enter(&bundle, WorldKind::Town, "town");
+        if let ServerMsg::Enter { you, character, .. } = &mut arrival {
+            *you = EntityId(2);
+            *character = game.driver.client.character().unwrap().clone();
+        }
+        say(&line, arrival);
+        game.frame(game.now + 1.0 / 60.0);
+        line.borrow_mut().sent.clear();
+        page.draw(&mut game, Vec::new());
+        page.mouse(&mut game, page.middle(), MouseButton::Left, false);
+        let sent = line.borrow().sent.clone();
+        let asked = sent.iter();
+        let asked = asked.filter(|message| matches!(message, ClientMsg::Inv { .. }));
+        assert_eq!(asked.count(), 0, "{sent:?}");
+
+        // Out of the world and back, with the button held all the while.
+        let (mut game, line) = with_things();
+        page.carry(&mut game, from, page.middle());
+        die(&line);
+        game.frame(game.now + 1.0 / 60.0);
+        page.draw(&mut game, Vec::new());
+        say(&line, enter(&bundle, WorldKind::Town, "town"));
+        game.frame(game.now + 1.0 / 60.0);
+        give(&mut game, &line, |character| {
+            character.bag[0] = item(11, "musket_t3");
+        });
+        page.draw(&mut game, Vec::new());
+        page.mouse(&mut game, page.middle(), MouseButton::Left, false);
+        let sent = line.borrow().sent.clone();
+        let asked = sent.iter();
+        let asked = asked.filter(|message| matches!(message, ClientMsg::Inv { .. }));
+        assert_eq!(asked.count(), 0, "{sent:?}");
     }
 
     /// The panel stands beside the field, and nothing of it has to be there for that.

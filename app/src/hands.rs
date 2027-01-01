@@ -41,13 +41,6 @@ pub(crate) enum Press {
 }
 
 /// What a drag has picked up.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "dragging is drawn on the panel in a later pull request"
-    )
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Dragged {
     pub from: Spot,
@@ -56,13 +49,6 @@ pub(crate) struct Dragged {
 }
 
 /// Where a thing that is dragged is let go.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "dragging is drawn on the panel in a later pull request"
-    )
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Target {
     Spot(Spot),
@@ -240,13 +226,6 @@ impl Hands {
     /// Whether the thing may be put there: as far as the server has told, it would agree, and neither
     /// place waits. `what.uid` is the one read when the thing was picked up, not at release: if
     /// another thing or none is there now, the answer is no.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "dragging is drawn on the panel in a later pull request"
-        )
-    )]
     pub fn can_drag(&self, what: Dragged, to: Target, things: Things) -> bool {
         self.dragged(what, to, things).is_some()
     }
@@ -254,13 +233,6 @@ impl Hands {
     /// What to send when the thing is let go. Both places wait then, as after a press. `what.uid` is
     /// the one read when the thing was picked up, not at release: nothing is asked for another thing
     /// that has come to its place.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "dragging is drawn on the panel in a later pull request"
-        )
-    )]
     pub fn drag(&mut self, what: Dragged, to: Target, things: Things) -> Option<InvAction> {
         // Something else has been done: no click and no mark from before it counts.
         self.last = None;

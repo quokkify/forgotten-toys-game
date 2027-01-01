@@ -120,6 +120,7 @@ pub(super) fn show(ui: &Ui, at: Rect, shown: &Shown) -> Answer {
 
         let mut in_bag = None;
         let mut touched = Touched::default();
+        let mut carried = false;
         if let Some(things) = shown.things {
             ui.scope_builder(UiBuilder::new().max_rect(at), |ui| {
                 if shown.open.is_some() {
@@ -133,6 +134,7 @@ pub(super) fn show(ui: &Ui, at: Rect, shown: &Shown) -> Answer {
                     in_bag = Some(inventory::bag(ui, shown, things, bag, lowest, &mut touched));
                 }
             });
+            carried = inventory::carry(ui, shown, things, at, &mut touched);
             if things.bag.is_none() {
                 stats(ui, things, to(LOWEST));
                 asked = asked.or(asks_at(ui, to(LOWEST)));
@@ -143,8 +145,11 @@ pub(super) fn show(ui: &Ui, at: Rect, shown: &Shown) -> Answer {
             request,
             change,
             press: touched.press,
+            drag: touched.drag,
         };
-        (answer, touched.pointed.or(asked), message)
+        // A thing on its way asks for no card.
+        let pointed = touched.pointed.or(asked).filter(|_| !carried);
+        (answer, pointed, message)
     });
     // The settings have the field to themselves.
     if shown.open.is_none() {

@@ -9,14 +9,14 @@ use egui::emath::GuiRounding;
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{
     Align, Align2, Area, Color32, FontFamily, FontId, Frame, Galley, Id, LayerId, Layout, Margin,
-    Mesh, Pos2, Rect, Response, Role, Sense, Shape, StrokeKind, TextStyle, TextureHandle, Ui,
-    UiBuilder, Vec2, WidgetInfo, pos2, vec2,
+    Mesh, Order, Pos2, Rect, Response, Role, Sense, Shape, StrokeKind, TextStyle, TextureHandle,
+    Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
 };
 use sim::character::Item;
-use sim::defs::{Bundle, ItemKind, Slot, Tier};
+use sim::defs::{Bundle, ItemDef, ItemKind, Slot, Tier};
 
 use super::skin::Skin;
-use super::{TEXT, TITLE, bold};
+use super::{TEXT, TITLE, WARNING, bold};
 
 const PANEL_ENDS: Vec2 = Vec2::splat(12.0);
 const PANEL_MARGIN: Margin = Margin::symmetric(10, 9);
@@ -89,12 +89,42 @@ pub(super) fn area_at<R>(
     mouse: Mouse,
     content: impl FnOnce(&mut Ui) -> R,
 ) -> R {
+    area_of(ui, name, side, pos, mouse, false, content)
+}
+
+/// Over everything else and all of it on the screen, with that side or corner of it at `pos` where
+/// there is room. No click is for it.
+pub(super) fn note_at<R>(
+    ui: &Ui,
+    name: &str,
+    side: Align2,
+    pos: Pos2,
+    content: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    area_of(ui, name, side, pos, Mouse::Below, true, content)
+}
+
+/// `over_all` if it is above every other one and kept on the screen.
+fn area_of<R>(
+    ui: &Ui,
+    name: &str,
+    side: Align2,
+    pos: Pos2,
+    mouse: Mouse,
+    over_all: bool,
+    content: impl FnOnce(&mut Ui) -> R,
+) -> R {
     let id = Id::unique(name);
     let size = || ui.memory(|memory| memory.area_rect(id).map(|rect| rect.size()));
     let before = size();
-    let area = Area::new(id).pivot(side).fixed_pos(pos);
+    let order = if over_all {
+        Order::Tooltip
+    } else {
+        Order::Middle
+    };
+    let area = Area::new(id).order(order).pivot(side).fixed_pos(pos);
     let area = area.movable(false).interactable(mouse == Mouse::Area);
-    let area = area.constrain(false).fade_in(false);
+    let area = area.constrain(over_all).fade_in(false);
     let shown = area.show(ui.ctx(), content).inner;
     if size() != before {
         // It has been put where its last size belongs.
@@ -318,33 +348,57 @@ pub(super) fn slot(
 ) -> Response {
     let (id, rect) = ui.allocate_space(Vec2::splat(SLOT_SIZE));
     let place = ui.interact(rect, id, sense);
-    let shown = item.zip(bundle).and_then(|(item, bundle)| {
-        let def = bundle.content.items.get(&item.def)?;
-        let room = Vec2::splat(ITEM_SIZE);
-        let picture = Skin::of(ui.ctx()).sprite(ui.ctx(), bundle, &def.sprite, room)?;
-        Some((def, picture))
-    });
     let hot = sense.senses_click() && place.hovered();
     let slot = piece(ui, if hot { "slot.hover" } else { "slot" });
     draw_at(ui, &slot, Align2::CENTER_CENTER, rect);
+    let shown = item.and_then(|item| picture_of(ui, item, bundle));
+    if let (None, Some(kind)) = (&shown, kind) {
+        let shape = piece(ui, shape_of(kind));
+        draw_at(ui, &shape, Align2::CENTER_CENTER, rect);
+    }
+    if item.is_some() {
+        thing_at(ui, shown, rect);
+    }
+    place
+}
+
+type Picture<'a> = Option<(&'a ItemDef, TextureHandle)>;
+
+fn picture_of<'a>(ui: &Ui, item: &Item, bundle: Option<&'a Bundle>) -> Picture<'a> {
+    let bundle = bundle?;
+    let def = bundle.content.items.get(&item.def)?;
+    let room = Vec2::splat(ITEM_SIZE);
+    let picture = Skin::of(ui.ctx()).sprite(ui.ctx(), bundle, &def.sprite, room)?;
+    Some((def, picture))
+}
+
+/// A thing in the middle of `rect`, which is as large as a slot. If it has no picture, it is there
+/// all the same.
+fn thing_at(ui: &Ui, shown: Picture, rect: Rect) {
     let Some((def, picture)) = shown else {
-        if let Some(kind) = kind {
-            let shape = piece(ui, shape_of(kind));
-            draw_at(ui, &shape, Align2::CENTER_CENTER, rect);
-        }
-        if item.is_some() {
-            let font = TextStyle::Heading.resolve(ui.style());
-            let (middle, side) = (rect.center(), Align2::CENTER_CENTER);
-            ui.painter().text(middle, side, "?", font, TEXT);
-        }
-        return place;
+        let font = TextStyle::Heading.resolve(ui.style());
+        let (middle, side) = (rect.center(), Align2::CENTER_CENTER);
+        ui.painter().text(middle, side, "?", font, TEXT);
+        return;
     };
     draw_at(ui, &picture, Align2::CENTER_CENTER, rect);
     if let ItemKind::Gear { tier, .. } = def.kind {
         let mark = piece(ui, mark_of(tier));
         draw_at(ui, &mark, Align2::RIGHT_BOTTOM, rect.shrink(TIER_MARGIN));
     }
-    place
+}
+
+/// A thing that the mouse carries, over everything else. `warned` if it is about to be lost.
+pub(super) fn carried(ui: &mut Ui, item: &Item, bundle: Option<&Bundle>, at: Pos2, warned: bool) {
+    let rect = Rect::from_center_size(at, Vec2::splat(SLOT_SIZE));
+    let layer = LayerId::new(Order::Tooltip, Id::unique("carried"));
+    let mut ui = ui.new_child(UiBuilder::new().layer_id(layer).max_rect(rect));
+    // Also on the field, where the panel is not.
+    ui.set_clip_rect(Rect::EVERYTHING);
+    thing_at(&ui, picture_of(&ui, item, bundle), rect);
+    if warned {
+        frame_around(&ui, rect, WARNING);
+    }
 }
 
 /// A line around a slot that has something to say.
