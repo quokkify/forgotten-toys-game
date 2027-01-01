@@ -123,7 +123,8 @@ impl<'a> Scene<'a> {
         }
     }
 
-    /// Which picture a bag has: the better the best thing in it, the better the bag.
+    /// Which picture a bag has, by the best of what is still in it: the white one for a unique thing,
+    /// the blue one for a potion that makes its drinker stronger, the plain one for all the rest.
     fn bag(&self, bag: &LootBag) -> OwnSprite {
         let items = &self.bundle.content.items;
         let mut sprite = OwnSprite::LOOT_BAG;
@@ -131,11 +132,8 @@ impl<'a> Scene<'a> {
             match items.get(&item.def).map(|def| &def.kind) {
                 Some(ItemKind::Gear {
                     tier: Tier::Unique, ..
-                }) => return OwnSprite::LOOT_BAG_UNIQUE,
-                Some(ItemKind::Gear {
-                    tier: Tier::T3 | Tier::T4,
-                    ..
-                }) => sprite = OwnSprite::LOOT_BAG_RARE,
+                }) => return OwnSprite::LOOT_BAG_KEEPSAKE,
+                Some(ItemKind::StatPotion(_)) => sprite = OwnSprite::LOOT_BAG_POTION,
                 _ => {}
             }
         }
