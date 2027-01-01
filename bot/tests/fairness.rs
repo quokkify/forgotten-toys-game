@@ -263,11 +263,7 @@ fn against(boss: &str) -> Content {
 fn fight(content: &Content, seed: u64, brain: &mut dyn Brain) -> Fight {
     let map = BUNDLE.maps["arena"].clone();
     let world = World::new(WorldKind::Arena, map.into(), content.clone().into(), seed);
-    let lag = FakeLag {
-        rtt_ms: 0,
-        jitter_ms: 0,
-    };
-    let mut harness = Harness::new(world, lag, seed);
+    let mut harness = Harness::new(world, FakeLag::default(), seed);
     let mut read = 0;
     let mut fired = BTreeMap::new();
     let mut ticks = 0;
@@ -427,11 +423,7 @@ fn lap(seed: u64) -> f32 {
     let content = &BUNDLE.content;
     let map = BUNDLE.maps["arena"].clone();
     let world = World::new(WorldKind::Arena, map.into(), content.clone().into(), seed);
-    let lag = FakeLag {
-        rtt_ms: 0,
-        jitter_ms: 0,
-    };
-    let mut harness = Harness::new(world, lag, seed);
+    let mut harness = Harness::new(world, FakeLag::default(), seed);
     harness.world.protect(PLAYER);
     let mut brain = Marksman { aims: true };
     let (mut read, mut fired, mut hit) = (0, 0, 0);

@@ -21,7 +21,7 @@ use sim::inventory::InvAction;
 use sim::loot::LootBag;
 use sim::math::{Angle, secs};
 use sim::player::{InputFrame, PlayerShot, PlayerState, SHOOT, shot_def, shot_pos};
-use sim::world::{CombatEvent, World, WorldKind};
+use sim::world::{CombatEvent, FREEZE_AFTER, World, WorldKind};
 use sim::{EntityId, Tick};
 
 const ME: EntityId = EntityId(1);
@@ -354,7 +354,10 @@ fn the_clock_follows_the_slack() {
         let inputs = game.frame(TICK, &STILL);
         game.play(&inputs);
         let mut snapshot = game.snapshot();
+        // What becomes of a player whose inputs all come too late to count.
         snapshot.slack = -18;
+        snapshot.me.tick = snapshot.tick - FREEZE_AFTER;
+        snapshot.frozen = true;
         game.tell(ServerMsg::Snapshot(snapshot));
         jumps.push(game.client.view().tick - before);
     }

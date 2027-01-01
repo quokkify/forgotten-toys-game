@@ -55,6 +55,7 @@ fn messages_go_there_and_back_in_order() {
         Some(FakeLag {
             rtt_ms: 60,
             jitter_ms: 40,
+            ..FakeLag::default()
         }),
     ] {
         let (url, server) = echo();
