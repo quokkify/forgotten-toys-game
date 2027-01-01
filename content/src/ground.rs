@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use glam::{Vec2, vec2};
+use glam::{IVec2, UVec2, Vec2, ivec2, vec2};
 use image::{Rgba, RgbaImage};
 use sim::defs::{Ground, MAX_GROUND_BYTES, MAX_GROUNDS};
 use sim::map::Map;
@@ -97,15 +97,26 @@ pub fn draw(map: &Map, pictures: &[Picture]) -> RgbaImage {
     // The way they were laid: a later one covers an earlier one.
     let mut decals: Vec<_> = map.decals.iter().collect();
     decals.sort_by_key(|decal| decal.order);
+    // Thousands of them, but few pictures at few places within a pixel.
+    let mut shrunk = BTreeMap::new();
     for decal in decals {
-        if let Some(picture) = pictures.get(decal.sprite.as_str()) {
-            lay(
-                &mut ground,
-                picture,
-                decal.pos * f32::from(per_tile),
-                per_tile,
-            );
-        }
+        let Some(picture) = pictures.get(decal.sprite.as_str()) else {
+            continue;
+        };
+        let step = step_of(picture, per_tile);
+        let size = vec2(picture.image.width() as f32, picture.image.height() as f32);
+        let corner = decal.pos * f32::from(per_tile) - size / step / 2.0;
+        let whole = corner.floor();
+        let within = corner - whole;
+        let key = (
+            decal.sprite.as_str(),
+            within.x.to_bits(),
+            within.y.to_bits(),
+        );
+        let small = shrunk
+            .entry(key)
+            .or_insert_with(|| Shrunk::new(picture, within, step));
+        lay(&mut ground, small, whole.as_ivec2());
     }
     ground
 }
@@ -120,19 +131,54 @@ fn average(image: &RgbaImage) -> Option<Colour> {
     (seen > 0).then(|| sum.map(|sum| ((sum + seen / 2) / seen) as u8))
 }
 
-/// Puts a picture on the ground with its middle at `middle`, in pixels of the ground. Each of those
-/// takes the mean of all the pixels of the picture that are on it.
-fn lay(ground: &mut RgbaImage, picture: &Picture, middle: Vec2, per_tile: u8) {
-    let image = &picture.image;
-    // Pixels of the picture along a pixel of the ground.
-    let step = f32::from(picture.density) * TILE as f32 / f32::from(per_tile);
-    let size = vec2(image.width() as f32, image.height() as f32);
-    let corner = middle - size / step / 2.0;
-    let limit = vec2(ground.width() as f32, ground.height() as f32);
-    let first = corner.floor().max(Vec2::ZERO).as_uvec2();
-    let end = (corner + size / step).ceil().min(limit).as_uvec2();
-    for (x, y) in (first.y..end.y).flat_map(|y| (first.x..end.x).map(move |x| (x, y))) {
-        let low = (vec2(x as f32, y as f32) - corner) * step;
+/// Pixels of a picture along a pixel of the ground.
+fn step_of(picture: &Picture, per_tile: u8) -> f32 {
+    f32::from(picture.density) * TILE as f32 / f32::from(per_tile)
+}
+
+/// The mean colour of what can be seen in a pixel, and how much of the floor that hides. `None` if
+/// nothing can be seen there.
+type Mean = Option<([f64; 3], f64)>;
+
+/// A picture as small as it is on the ground, with its corner `within` a pixel of that. Only the
+/// pixels that somebody has asked for are worked out: a picture may hang far over the edge.
+struct Shrunk<'a> {
+    picture: &'a Picture,
+    within: Vec2,
+    step: f32,
+    size: UVec2,
+    pixels: Vec<Option<Mean>>,
+}
+
+impl<'a> Shrunk<'a> {
+    fn new(picture: &'a Picture, within: Vec2, step: f32) -> Self {
+        let image = &picture.image;
+        let size = vec2(image.width() as f32, image.height() as f32);
+        let size = (within + size / step).ceil().as_uvec2();
+        Shrunk {
+            picture,
+            within,
+            step,
+            size,
+            pixels: vec![None; (size.x * size.y) as usize],
+        }
+    }
+
+    fn pixel(&mut self, at: UVec2) -> Mean {
+        let index = (at.y * self.size.x + at.x) as usize;
+        if let Some(known) = self.pixels[index] {
+            return known;
+        }
+        let mean = self.mean(at);
+        self.pixels[index] = Some(mean);
+        mean
+    }
+
+    /// Of all the pixels of the picture that are on this one of the ground.
+    fn mean(&self, at: UVec2) -> Mean {
+        let (image, step) = (&self.picture.image, self.step);
+        let size = vec2(image.width() as f32, image.height() as f32);
+        let low = (at.as_vec2() - self.within) * step;
         let high = low + step;
         let (from, to) = (low.max(Vec2::ZERO), high.min(size));
         let (mut sum, mut seen) = ([0.0f64; 3], 0.0f64);
@@ -146,15 +192,25 @@ fn lay(ground: &mut RgbaImage, picture: &Picture, middle: Vec2, per_tile: u8) {
                 seen += weight;
             }
         }
-        if seen <= 0.0 {
-            continue;
-        }
-        // How much of the floor it hides.
         let cover = seen / (255.0 * f64::from(step * step));
-        let under = ground.get_pixel_mut(x, y);
-        for (c, sum) in sum.into_iter().enumerate() {
+        (seen > 0.0).then(|| (sum.map(|sum| sum / seen), cover))
+    }
+}
+
+/// Puts a shrunk picture on the ground with its corner at `corner`, in pixels of the ground. What
+/// hangs over the edge is cut.
+fn lay(ground: &mut RgbaImage, small: &mut Shrunk, corner: IVec2) {
+    let limit = ivec2(ground.width() as i32, ground.height() as i32);
+    let first = corner.max(IVec2::ZERO);
+    let end = (corner + small.size.as_ivec2()).min(limit);
+    for (x, y) in (first.y..end.y).flat_map(|y| (first.x..end.x).map(move |x| (x, y))) {
+        let Some((colour, cover)) = small.pixel((ivec2(x, y) - corner).as_uvec2()) else {
+            continue;
+        };
+        let under = ground.get_pixel_mut(x as u32, y as u32);
+        for (c, colour) in colour.into_iter().enumerate() {
             let floor = f64::from(under[c]);
-            under[c] = (floor + (sum / seen - floor) * cover).round() as u8;
+            under[c] = (floor + (colour - floor) * cover).round() as u8;
         }
     }
 }
@@ -316,6 +372,38 @@ mod tests {
         assert_eq!(ground.get_pixel(0, 0).0, [50, 50, 50, 255]);
         assert_eq!(ground.get_pixel(7, 7).0, [50, 50, 50, 255]);
         assert_eq!(ground.get_pixel(8, 8).0, [0, 0, 0, 255]);
+    }
+
+    /// A picture is shrunk once for all the places where it lies the same way within a pixel.
+    #[test]
+    fn the_same_picture_looks_the_same_wherever_it_lies() {
+        let mut map = map(uvec2(8, 4));
+        let places = [vec2(1.3, 1.3), vec2(5.3, 2.3), vec2(7.8, 0.3)];
+        map.decals = MapPicture::sorted(places.map(|place| (place, "check")));
+        let mut check = plain("check", 24, [0, 0, 0]);
+        for (x, y, pixel) in check.image.enumerate_pixels_mut() {
+            *pixel = Rgba([
+                (x * 10) as u8,
+                (y * 10) as u8,
+                77,
+                if x > y { 255 } else { 90 },
+            ]);
+        }
+        let ground = draw(&map, &[plain("floor", 24, FLOOR), check]);
+        // Nine pixels each way from (6, 6), (38, 14) and (58, -2).
+        let pixels = (0..9).flat_map(|y| (0..9).map(move |x| (x, y)));
+        let [r, g, b] = FLOOR;
+        let mut seen = 0;
+        for (x, y) in pixels {
+            let first = ground.get_pixel(6 + x, 6 + y).0;
+            seen += usize::from(first != [r, g, b, 255]);
+            assert_eq!(ground.get_pixel(38 + x, 14 + y).0, first, "at {x}, {y}");
+            // The third one is cut at two edges.
+            if x < 6 && y >= 2 {
+                assert_eq!(ground.get_pixel(58 + x, y - 2).0, first, "at {x}, {y}");
+            }
+        }
+        assert!(seen > 60, "{seen} pixels");
     }
 
     #[test]
