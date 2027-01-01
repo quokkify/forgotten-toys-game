@@ -7,6 +7,7 @@ pub(crate) mod dev;
 mod hint;
 mod inventory;
 mod keys;
+mod map;
 mod menu;
 mod panel;
 pub(crate) mod settings;
@@ -24,7 +25,7 @@ use epaint_default_fonts::HACK_REGULAR;
 use protocol::ClientMsg;
 use render::Viewport;
 use sim::character::Item;
-use sim::defs::{Bundle, ClassId};
+use sim::defs::{Bundle, ClassId, Ground};
 use sim::map::Map;
 
 use crate::frames::Pace;
@@ -59,6 +60,8 @@ pub(crate) struct Shown<'a> {
     pub view: &'a ViewState,
     pub bundle: Option<&'a Bundle>,
     pub map: Option<&'a Map>,
+    /// The picture of its floor, if the server has sent one.
+    pub ground: Option<&'a Ground>,
     /// Only in the world.
     pub things: Option<Things<'a>>,
     pub hands: &'a Hands,
@@ -77,6 +80,12 @@ pub(crate) struct Shown<'a> {
     pub auto: bool,
     /// Whether the developer panel stands in the corner of the field.
     pub developing: bool,
+    /// Of the camera.
+    pub angle: f32,
+    /// Where the player aims, as an angle in the world.
+    pub aim: f32,
+    /// The time of this frame, in seconds.
+    pub now: f64,
 }
 
 /// Where the player sees the world.

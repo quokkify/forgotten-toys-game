@@ -1,5 +1,6 @@
 //! What every player chooses for themselves: the keys, how the view turns and where in it the figure
-//! stands, whether the keys are listed on the field, the bars under the figure and how loud it all is.
+//! stands, whether the keys are listed on the field, the bars under the figure, what the map does and
+//! how loud it all is.
 //! The player changes it in the game, or in the file, or in what the browser keeps under the same
 //! name.
 
@@ -174,6 +175,18 @@ pub enum Turning {
     Off,
 }
 
+/// What the map on the panel does when the view turns.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MapView {
+    /// It turns with it, so what is ahead on the field is ahead on the map.
+    #[default]
+    Turns,
+    /// It stays as it is.
+    Still,
+    /// There is none.
+    Hidden,
+}
+
 /// In percent. Nothing is louder than `LOUDEST`, whatever the file says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -218,6 +231,7 @@ pub struct Settings {
     pub hints_in_fight: bool,
     pub bars: Bars,
     pub sight: Sight,
+    pub map: MapView,
     pub volume: Volume,
 }
 
@@ -254,6 +268,7 @@ impl Default for Settings {
             hints_in_fight: false,
             bars: Bars::default(),
             sight: Sight::default(),
+            map: MapView::default(),
             volume: Volume::default(),
         }
     }
@@ -904,6 +919,7 @@ pub(crate) mod tests {
         assert_eq!(expected.keys[&Command::AutoFire], Key(KeyCode::KeyI));
         assert_eq!(expected.sight, Sight::Ahead);
         assert_eq!(expected.turning, Turning::Steps);
+        assert_eq!(expected.map, MapView::Turns);
 
         // Whoever has the key of the new command keeps it, and it gets the usual one of theirs.
         let (settings, trouble) = load(&old.replace("Heal: KeyF", "Heal: KeyH"));
@@ -953,6 +969,7 @@ pub(crate) mod tests {
             bars: Bars::Health,
             sight: Sight::Centered,
             turning: Turning::Off,
+            map: MapView::Still,
             volume: Volume {
                 all: 75,
                 effects: 0,
@@ -981,6 +998,7 @@ pub(crate) mod tests {
             "bars: Health,",
             "sight: Centered,",
             "turning: Off,",
+            "map: Still,",
             "all: 75,",
             "effects: 0,",
         ] {

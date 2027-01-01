@@ -55,7 +55,7 @@ const BUTTONS: [Rect; 2] = [
 
 const HEIGHT: f32 = 2.0 * Viewport::BASE_HALF.y;
 const EMPTY_MAP: Color32 = Color32::from_rgb(0x1b, 0x0f, 0x11);
-/// Of what lies on the map below the name.
+/// Of the ground below the name.
 const SHADE: f32 = 0.82;
 const HEALTH_NUMBER: Color32 = Color32::from_rgb(0x8f, 0xe3, 0x94);
 const MANA_NUMBER: Color32 = Color32::from_rgb(0x9c, 0xc8, 0xff);
@@ -165,20 +165,17 @@ fn asks_at(ui: &Ui, place: Rect) -> Option<Pointed> {
     })
 }
 
-fn map(ui: &Ui, shown: &Shown, window: Rect, name: Rect, frame: Rect) {
-    let painter = ui.painter();
+fn map(ui: &mut Ui, shown: &Shown, window: Rect, name: Rect, frame: Rect) {
     // Up to the wood.
-    painter.rect_filled(window.expand(1.0), 0.0, EMPTY_MAP);
-    painter.rect_filled(name, 0.0, EMPTY_MAP.gamma_multiply(SHADE));
-    text_at(
-        ui,
-        name,
-        Align2::CENTER_CENTER,
-        &place_name(shown),
-        TITLE,
-        bold(),
-    );
-    painter.add(map_frame(ui, frame));
+    let window = window.expand(1.0);
+    ui.painter().rect_filled(window, 0.0, EMPTY_MAP);
+    super::map::show(ui, shown, window, |ui| {
+        let shade = EMPTY_MAP.gamma_multiply(SHADE);
+        ui.painter().rect_filled(name, 0.0, shade);
+        let text = place_name(shown);
+        text_at(ui, name, Align2::CENTER_CENTER, &text, TITLE, bold());
+    });
+    ui.painter().add(map_frame(ui, frame));
 }
 
 fn place_name(shown: &Shown) -> String {

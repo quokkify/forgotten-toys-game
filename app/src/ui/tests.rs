@@ -1,3 +1,4 @@
+mod map;
 mod things;
 
 use std::cell::RefCell;
@@ -27,12 +28,12 @@ use super::*;
 use crate::fit::{Fit, REST, Steady};
 use crate::game::UNSAVED;
 use crate::hands::{Spot, UNKNOWN};
-use crate::settings::{Binding, Command, MouseKey, Turning, Volume};
+use crate::settings::{Binding, Command, MapView, MouseKey, Turning, Volume};
 
 /// As on the screen of the owner's Mac.
 const SCALE_FACTOR: f64 = 2.0;
 
-fn bundle() -> Bundle {
+pub(super) fn bundle() -> Bundle {
     // It takes long to load.
     static BUNDLE: LazyLock<Bundle> = LazyLock::new(|| {
         let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../data");
@@ -56,8 +57,11 @@ struct Stage {
     character: Character,
     you: EntityId,
     hands: RefCell<Hands>,
-    /// In seconds, for the hands.
+    /// In seconds.
     now: f64,
+    /// Of the camera, and where the player aims in the world.
+    angle: f32,
+    aim: f32,
     pace: Option<Pace>,
     report: Option<String>,
     auto: bool,
@@ -98,6 +102,10 @@ struct Painted {
     /// The texts that end in «…» for want of room. In `texts`, they are whole.
     cut: Vec<String>,
     quads: Vec<Quad>,
+    /// How many of `rects` and of `texts` are painted before each of `quads`.
+    before: Vec<[usize; 2]>,
+    /// The names of the textures that are new or have changed, without the one for text.
+    loaded: Vec<String>,
     asked: Option<ClientMsg>,
     change: Option<Change>,
     press: Option<Press>,
@@ -114,6 +122,10 @@ struct Quad {
     whole: egui::Vec2,
     from: Rect,
     to: Rect,
+    /// Of the place, from left to right and from top to bottom in the texture. It may be turned.
+    corners: [Pos2; 4],
+    /// Nothing outside of it is drawn.
+    clip: Rect,
 }
 
 impl Stage {
@@ -130,6 +142,8 @@ impl Stage {
             you: EntityId(1),
             hands: RefCell::default(),
             now: 0.0,
+            angle: 0.0,
+            aim: 0.0,
             bundle,
             settings: Settings::default(),
             trouble: None,
@@ -246,6 +260,7 @@ impl Stage {
             view: &self.view,
             bundle: Some(&self.bundle),
             map: self.bundle.maps.get(map),
+            ground: self.bundle.grounds.get(map),
             things,
             hands: &self.hands.borrow(),
             settings: &self.settings,
@@ -256,6 +271,9 @@ impl Stage {
             report: self.report.as_deref(),
             auto: self.auto,
             developing: false,
+            angle: self.angle,
+            aim: self.aim,
+            now: self.now,
         };
         let (mut asked, mut change, mut press) = (None, None, None);
         // It may be laid out twice.
@@ -278,6 +296,8 @@ impl Stage {
             colours: Vec::new(),
             cut: Vec::new(),
             quads: Vec::new(),
+            before: Vec::new(),
+            loaded: self.loaded(&output.textures_delta),
             asked,
             change,
             press,
@@ -290,19 +310,30 @@ impl Stage {
         };
         for clipped in &output.shapes {
             collect(&clipped.shape, clipped.clip_rect, &mut painted);
-            self.quads(&clipped.shape, scale, &mut painted.quads);
+            self.quads(&clipped.shape, clipped.clip_rect, scale, &mut painted.quads);
+            let before = [painted.rects.len(), painted.texts.len()];
+            painted.before.resize(painted.quads.len(), before);
         }
         output.drop_without_applying_deltas();
         painted
     }
 
-    /// Those of all meshes in `shape`, drawn with `scale` pixels per point.
-    fn quads(&self, shape: &Shape, scale: f32, quads: &mut Vec<Quad>) {
+    fn loaded(&self, delta: &egui::TexturesDelta) -> Vec<String> {
+        let textures = self.ctx.tex_manager();
+        let textures = textures.read();
+        let own = delta.set.keys().filter(|id| **id != TextureId::default());
+        // One that is gone again within the pass has no name any more.
+        let names = own.map(|id| textures.meta(*id).map_or("", |meta| &*meta.name));
+        names.map(str::to_owned).collect()
+    }
+
+    /// Those of all meshes in `shape`, drawn with `scale` pixels per point and not outside of `clip`.
+    fn quads(&self, shape: &Shape, clip: Rect, scale: f32, quads: &mut Vec<Quad>) {
         let mesh = match shape {
             Shape::Vec(shapes) => {
                 return shapes
                     .iter()
-                    .for_each(|shape| self.quads(shape, scale, quads));
+                    .for_each(|shape| self.quads(shape, clip, scale, quads));
             }
             Shape::Mesh(mesh) => mesh,
             _ => return,
@@ -325,6 +356,8 @@ impl Stage {
                 whole: egui::vec2(width, height),
                 from: Rect::from_min_max(pixel(min.uv), pixel(max.uv)),
                 to: Rect::from_min_max(min.pos * scale, max.pos * scale),
+                corners: std::array::from_fn(|corner| corners[corner].pos * scale),
+                clip: clip * scale,
             });
         }
     }
@@ -2254,6 +2287,8 @@ fn every_choice_about_the_view_is_on_its_page() {
             ("Шагами", Change::Turning(Turning::Steps)),
             ("Плавно", Change::Turning(Turning::Smooth)),
             ("Не вращать", Change::Turning(Turning::Off)),
+            ("Вращается", Change::Map(MapView::Turns)),
+            ("Стоит", Change::Map(MapView::Still)),
             ("Готово", Change::Close),
         ] {
             assert_eq!(stage.change(text), Some(change), "{text}");
@@ -2261,6 +2296,13 @@ fn every_choice_about_the_view_is_on_its_page() {
         let view = stage.settled();
         let (what, show) = (view.find("Список клавиш"), view.find("Показать"));
         assert!(what.bottom() < show.top() && show.top() < what.bottom() + 15.0);
+        // The list of the keys has such a button, too.
+        let below = Rect::everything_below(view.find("Карта").bottom());
+        let mut buttons = view.texts.iter();
+        let hide = buttons.find(|(text, rect)| text == "Скрыть" && below.contains_rect(*rect));
+        let hide = hide.expect("no such button").1.center();
+        let change = stage.click_at(hide).change;
+        assert_eq!(change, Some(Change::Map(MapView::Hidden)));
         assert!(!view.text().contains("Лечиться"));
         let keys = settings(place, None).settled();
         assert!(!keys.text().contains("Здоровье и мана"));
@@ -2973,7 +3015,7 @@ fn screens() -> Vec<Stage> {
 }
 
 /// The names and points of docs/art-tasks/02-interface.md and 10-right-panel.md.
-const TABLE: [(&str, [usize; 2]); 40] = [
+const TABLE: [(&str, [usize; 2]); 46] = [
     ("panel_fill", [64, 64]),
     ("panel", [48, 48]),
     ("divider", [64, 4]),
@@ -2989,6 +3031,12 @@ const TABLE: [(&str, [usize; 2]); 40] = [
     ("tube_hp", [6, 8]),
     ("tube_mp", [6, 8]),
     ("map_frame", [48, 48]),
+    ("map_door", [9, 9]),
+    ("map_bag", [8, 8]),
+    ("map_friend", [7, 7]),
+    ("map_enemy", [5, 5]),
+    ("map_boss", [11, 11]),
+    ("map_me", [9, 9]),
     ("slot", [26, 26]),
     ("slot.hover", [26, 26]),
     ("slot_weapon", [24, 24]),
@@ -3035,6 +3083,9 @@ const FRAMES: [(&str, [f32; 2]); 12] = [
 
 /// What is stretched as a whole, and in which direction: 0 along the X axis, 1 along the Y axis.
 const FILLS: [(&str, usize); 3] = [("bar_boss", 0), ("tube_hp", 1), ("tube_mp", 1)];
+
+/// What is drawn at any angle, and smoothed for that.
+const TURNED: [&str; 2] = ["ground", "map_me"];
 
 /// Some pieces are also drawn smaller than in `TABLE`.
 const ZOOMS: [f32; 3] = [1.0, 0.8, 0.75];
@@ -3127,7 +3178,11 @@ fn pieces_are_drawn_pixel_for_pixel() {
                     whole,
                     from,
                     to,
+                    ..
                 } = quad;
+                if TURNED.contains(&&*texture) {
+                    continue;
+                }
                 for side in [to.left(), to.top(), to.right(), to.bottom()] {
                     let off = (side - side.round()).abs();
                     assert!(
@@ -3173,6 +3228,9 @@ fn pieces_are_drawn_pixel_for_pixel() {
         "tube_hp",
         "tube_mp",
         "map_frame",
+        "map_door",
+        "map_bag",
+        "map_boss",
         "title_board",
         "toy_soldier",
         "musket",
@@ -3195,7 +3253,7 @@ fn frames_keep_their_corners() {
         });
         let mut quads = Vec::new();
         for clipped in &output.shapes {
-            stage.quads(&clipped.shape, 2.0, &mut quads);
+            stage.quads(&clipped.shape, clipped.clip_rect, 2.0, &mut quads);
         }
         output.drop_without_applying_deltas();
         quads.retain(|quad| quad.texture == "panel");

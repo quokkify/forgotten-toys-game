@@ -928,6 +928,7 @@ fn a_thing_fades_until_the_server_has_answered() {
             view: &stage.view,
             bundle: Some(&stage.bundle),
             map: None,
+            ground: None,
             things: Some(things),
             hands: &stage.hands.borrow(),
             settings: &stage.settings,
@@ -938,6 +939,9 @@ fn a_thing_fades_until_the_server_has_answered() {
             report: None,
             auto: false,
             developing: false,
+            angle: 0.0,
+            aim: 0.0,
+            now: 0.0,
         };
         let output = stage.ctx.run_ui(RawInput::default(), |ui| {
             show(ui, window, &shown);

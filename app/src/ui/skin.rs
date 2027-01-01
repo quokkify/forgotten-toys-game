@@ -14,10 +14,11 @@ use egui::{
     Color32, ColorImage, Context, CustomCursorImage, Id, Rect, TextureHandle, TextureOptions, Vec2,
     vec2,
 };
-use glam::uvec2;
-use image::{DynamicImage, ImageBuffer, Pixel, RgbaImage, imageops};
+use glam::{UVec2, uvec2};
+use image::{DynamicImage, ImageBuffer, ImageFormat, Pixel, RgbaImage, imageops};
+use protocol::webp_size;
 use render::BackgroundChange;
-use sim::defs::{Bundle, STRIP};
+use sim::defs::{Bundle, Ground, STRIP};
 
 use crate::fit::REST;
 
@@ -31,6 +32,8 @@ pub(super) const LARGEST_ICON: u32 = 512 * 512;
 pub(super) const ALL_ICONS: u32 = 32 * LARGEST_ICON;
 /// The sprite of what heals. It is not an item.
 pub(super) const TEA: &str = "heal";
+/// The only piece that is drawn at any angle.
+pub(super) const ARROW: &str = "map_me";
 
 macro_rules! files {
     ($from:expr, $end:literal: $($name:literal)*) => {
@@ -44,7 +47,8 @@ type Files = &'static [(&'static str, &'static [u8])];
 pub(super) const PIECES: Files = files![concat!(env!("OUT_DIR"), "/pieces/"), ".webp":
     "panel_fill" "panel" "divider" "card" "card.selected"
     "button" "button.hover" "button.pressed" "button.disabled"
-    "bar" "bar_boss" "tube" "tube_hp" "tube_mp" "map_frame"
+    "bar" "bar_boss" "tube" "tube_hp" "tube_mp"
+    "map_frame" "map_door" "map_bag" "map_friend" "map_enemy" "map_boss" "map_me"
     "slot" "slot.hover" "slot_weapon" "slot_ability" "slot_armor" "slot_ring"
     "tier_1" "tier_2" "tier_3" "tier_4" "tier_unique"
     "stat_hp" "stat_mp" "stat_atk" "stat_def" "stat_spd" "stat_dex" "stat_vit" "stat_wis"
@@ -69,6 +73,8 @@ struct Shelf {
     /// Each with its zoom. Few of them have more than one.
     pieces: HashMap<String, Vec<(f32, TextureHandle)>>,
     sprites: HashMap<(String, [usize; 2]), TextureHandle>,
+    /// The last one, for a map of so many tiles. `None` is one that cannot be shown.
+    ground: Option<(Ground, UVec2, Option<TextureHandle>)>,
     /// What `sprites` are made from. It takes long to unpack the pages, so this is done once.
     originals: Option<HashMap<String, RgbaImage>>,
     /// The last one and its size. The renderer has it, and only one, as they are large.
@@ -129,6 +135,27 @@ impl Skin {
             .entry(key)
             .or_insert_with(|| load(ctx, name, picture, size));
         Some(texture.clone())
+    }
+
+    /// The floor of a map of `size` tiles, seen from above. It is unpacked once, until there is another
+    /// one. `None` if it is broken or does not fit to the map.
+    pub fn ground(&self, ctx: &Context, ground: &Ground, size: UVec2) -> Option<TextureHandle> {
+        let mut shelf = self.0.lock();
+        if let Some((last, made_for, texture)) = &shelf.ground
+            && (last, *made_for) == (ground, size)
+        {
+            return texture.clone();
+        }
+        let limit = ctx.input(|input| input.max_texture_side);
+        let picture = unpacked(ground, size, limit);
+        if picture.is_none() {
+            log::warn!("the small picture of a map of {size} tiles is broken");
+        }
+        // It may be turned, so it never falls on whole pixels.
+        let load = |picture| ctx.load_texture("ground", picture, TextureOptions::LINEAR);
+        let texture = picture.map(load);
+        shelf.ground = Some((ground.clone(), size, texture.clone()));
+        texture
     }
 
     pub fn forget_sprites(&self) {
@@ -335,7 +362,26 @@ fn own(files: Files, name: &str) -> DynamicImage {
 /// To be drawn at `size` pixels, or over and over again.
 fn load(ctx: &Context, name: &str, picture: &RgbaImage, size: Vec2) -> TextureHandle {
     let picture = shrink(picture, whole(size));
-    ctx.load_texture(name, picture, TextureOptions::NEAREST_REPEAT)
+    let options = match name {
+        ARROW => TextureOptions::LINEAR,
+        _ => TextureOptions::NEAREST_REPEAT,
+    };
+    ctx.load_texture(name, picture, options)
+}
+
+/// `None` unless it has `Ground::per_tile` pixels for every one of `size` tiles. No side may be longer
+/// than `limit`. Its size is known before the rest is unpacked, which may not fit into memory.
+fn unpacked(ground: &Ground, size: UVec2, limit: usize) -> Option<ColorImage> {
+    let per_tile = u32::from(ground.per_tile);
+    let sides = [size.x.checked_mul(per_tile)?, size.y.checked_mul(per_tile)?];
+    let fits = sides.iter().all(|side| *side as usize <= limit);
+    if !fits || webp_size(&ground.picture) != Some(sides) {
+        return None;
+    }
+    let picture = image::load_from_memory_with_format(&ground.picture, ImageFormat::WebP);
+    let picture = picture.ok()?.into_rgba8();
+    let sides = sides.map(|side| side as usize);
+    Some(ColorImage::from_rgba_unmultiplied(sides, &picture))
 }
 
 fn extent(picture: &RgbaImage) -> Vec2 {

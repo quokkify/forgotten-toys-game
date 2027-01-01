@@ -453,6 +453,17 @@ pub(super) fn draw_at(ui: &Ui, texture: &TextureHandle, side: Align2, rect: Rect
     ui.painter().add(mesh);
 }
 
+/// Draws all of a picture, with its corners where `place` puts them. That gets each as a share of the
+/// picture: the first is (0, 0), the last (1, 1).
+pub(super) fn draw_turned(ui: &Ui, texture: &TextureHandle, place: impl Fn(Pos2) -> Pos2) {
+    let mut mesh = Mesh::with_texture(texture.id());
+    mesh.add_rect_with_uv(WHOLE, WHOLE, Color32::WHITE);
+    for corner in &mut mesh.vertices {
+        corner.pos = place(corner.uv);
+    }
+    ui.painter().add(mesh);
+}
+
 /// A piece that fills `rect`: its corners stay as they are, and what is between them is stretched.
 /// `ends` is the size of a corner. Without a height, there are only the two ends of a row, and it
 /// keeps its own height.

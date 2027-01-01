@@ -284,6 +284,7 @@ impl Game {
             Change::Bars(bars) => settings.bars = bars,
             Change::Sight(sight) => settings.sight = sight,
             Change::Turning(turning) => settings.turning = turning,
+            Change::Map(map) => settings.map = map,
             Change::Volume(volume) => settings.volume = volume,
         }
         if settings == *self.input.settings() {
@@ -563,11 +564,15 @@ impl Game {
     }
 
     fn shown(&self) -> Shown<'_> {
-        let client = &self.driver.client;
+        let (client, camera) = (&self.driver.client, self.camera());
+        let bundle = client.bundle().map(|bundle| &**bundle);
         Shown {
             view: client.view(),
-            bundle: client.bundle().map(|bundle| &**bundle),
+            bundle,
             map: client.map(),
+            ground: bundle
+                .zip(client.map_name())
+                .and_then(|(bundle, map)| bundle.grounds.get(map)),
             things: things(client),
             hands: &self.hands,
             settings: self.input.settings(),
@@ -578,6 +583,9 @@ impl Game {
             report: self.report.as_deref().filter(|_| self.debug),
             auto: self.input.auto(),
             developing: self.is_developing(),
+            angle: camera.angle,
+            aim: camera.aim_angle(self.input.cursor()),
+            now: self.now,
         }
     }
 
@@ -626,7 +634,7 @@ pub(crate) mod tests {
     use crate::bench::{Bench, Frame};
     use crate::hands::tests::{BAG, bag};
     use crate::settings::tests::{FORBIDDEN, kept};
-    use crate::settings::{USUAL_PROFILE, Volume};
+    use crate::settings::{MapView, USUAL_PROFILE, Volume};
     use crate::sound::Sound;
     use crate::ui::settings;
 
@@ -2852,6 +2860,28 @@ pub(crate) mod tests {
         assert_eq!(counts.map(|count| count - counts[2]), [4, 2, 0]);
     }
 
+    #[test]
+    fn the_map_is_of_this_place_and_this_moment() {
+        let (game, _line) = at_the_list();
+        assert!(game.shown().ground.is_none());
+        let (mut game, line) = in_town();
+        let bundle = game.bundle().unwrap().clone();
+        assert!(game.shown().ground == Some(&bundle.grounds["town"]));
+        game.camerawork.turn(0.5);
+        // Straight below the figure, wherever that is on the field.
+        game.mouse(game.camera().player + vec2(0.0, 50.0));
+        game.frame(1.5);
+        let Shown {
+            angle, aim, now, ..
+        } = game.shown();
+        assert_eq!((angle, now), (0.5, 1.5));
+        assert!((aim - std::f32::consts::FRAC_PI_2 - 0.5).abs() < 1e-3);
+
+        say(&line, enter(&bundle, WorldKind::Arena, "arena"));
+        game.frame(1.6);
+        assert!(game.shown().ground == Some(&bundle.grounds["arena"]));
+    }
+
     /// In the file and in what a browser keeps.
     #[test]
     fn settings_are_kept() {
@@ -2867,7 +2897,7 @@ pub(crate) mod tests {
         });
         game.trouble = Some("Файл настроек сломан.".to_owned());
         type Step<'a> = (&'a dyn Fn(&mut Game), usize);
-        let changes: [Step; 11] = [
+        let changes: [Step; 12] = [
             (&|game| press(game, KeyCode::KeyH), 1),
             (&|game| game.change(Change::Open), 0),
             (&|game| game.change(Change::Hints(true)), 1),
@@ -2876,6 +2906,7 @@ pub(crate) mod tests {
             (&|game| game.change(Change::Bars(render::Bars::Health)), 0),
             (&|game| game.change(Change::Sight(Sight::Centered)), 1),
             (&|game| game.change(Change::Turning(Turning::Off)), 1),
+            (&|game| game.change(Change::Map(MapView::Hidden)), 1),
             (&|game| choose(game, Command::Up), 0),
             (&|game| press(game, KeyCode::ArrowUp), 1),
             (&|game| game.change(Change::ResetKeys), 1),

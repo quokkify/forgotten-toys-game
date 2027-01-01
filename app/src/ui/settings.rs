@@ -1,5 +1,5 @@
-//! Where the player chooses the keys, the hints, the bars under the figure, how far to see and how the
-//! view turns.
+//! Where the player chooses the keys, the hints, the bars under the figure, how far to see, how the view
+//! turns, what the map does and how loud it all is.
 
 use client::{Screen, Sight, ViewState};
 use egui::emath::GuiRounding;
@@ -12,7 +12,7 @@ use sim::world::WorldKind;
 use super::keys::name_of;
 use super::widgets::{button, choice, divider, key, panel_at, row};
 use super::{ACCENT, DIM, Shown, WARNING, title};
-use crate::settings::{Binding, Command, LOUDEST, MouseKey, Turning, Volume};
+use crate::settings::{Binding, Command, LOUDEST, MapView, MouseKey, Turning, Volume};
 
 /// The settings while they are open.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -64,6 +64,7 @@ pub(crate) enum Change {
     Bars(Bars),
     Sight(Sight),
     Turning(Turning),
+    Map(MapView),
     Volume(Volume),
 }
 
@@ -85,11 +86,11 @@ const LINE: f32 = 18.0;
 const BUTTONS: f32 = 20.0;
 /// Of what changes from page to page. All take as much as the longest one, so the buttons above and
 /// below stay where they are.
-const PAGE: f32 = 196.0;
+const PAGE: f32 = 216.0;
 /// Between the two columns of commands.
 const GAP: f32 = 10.0;
 /// Between two things to choose about the view.
-const BETWEEN: f32 = 12.0;
+const BETWEEN: f32 = 8.0;
 /// Within the line of a command, on both sides.
 const MARGIN: f32 = 5.0;
 /// Behind the command under the mouse, and behind the one that waits for a key.
@@ -234,13 +235,20 @@ fn view(ui: &mut Ui, shown: &Shown) -> Option<Change> {
         ("Плавно", Turning::Smooth),
         ("Не вращать", Turning::Off),
     ];
+    let maps = [
+        ("Вращается", MapView::Turns),
+        ("Стоит", MapView::Still),
+        ("Скрыть", MapView::Hidden),
+    ];
     let hints = one_of(ui, "Список клавиш", hints, settings.hints);
     let bars = one_of(ui, "Полоски под своей фигуркой", bars, settings.bars);
     let sight = one_of(ui, "Обзор", sights, settings.sight);
     let turning = one_of(ui, "Поворот вида", turnings, settings.turning);
+    let map = one_of(ui, "Карта", maps, settings.map);
     let change = hints.map(Change::Hints).or(bars.map(Change::Bars));
     let change = change.or(sight.map(Change::Sight));
-    change.or(turning.map(Change::Turning))
+    let change = change.or(turning.map(Change::Turning));
+    change.or(map.map(Change::Map))
 }
 
 fn sound(ui: &mut Ui, now: Volume) -> Option<Change> {
