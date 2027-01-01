@@ -5,7 +5,7 @@ use egui::{PointerButton, Response, RichText, Sense, Ui};
 use sim::EntityId;
 use sim::character::Item;
 use sim::defs::Slot;
-use sim::loot::{BAG_REACH, LootBag};
+use sim::loot::Bag;
 
 use super::hud::key_of;
 use super::widgets::{SLOT_SIZE, button, frame_around, row, slot};
@@ -57,21 +57,14 @@ pub(super) fn show(ui: &mut Ui, shown: &Shown) -> Touched {
         let backpack = (0..things.character.bag.len()).map(|place| Some(place as u8));
         let backpack = places(things, backpack, Spot::Backpack);
         slots(ui, shown, backpack, &mut touched);
-        if bag_in_reach(shown) {
-            loot(ui, shown, things, &mut touched);
+        if let Some(bag) = things.bag {
+            loot(ui, shown, things, bag, &mut touched);
         }
     });
     touched
 }
 
-/// Whether there is something in it for the player.
-fn bag_in_reach(shown: &Shown) -> bool {
-    let near = |bag: &LootBag| bag.pos.distance(shown.view.me.pos) <= BAG_REACH;
-    let bag = shown.things.and_then(|things| things.bag);
-    bag.is_some_and(|bag| bag.has_any() && near(bag))
-}
-
-fn loot(ui: &mut Ui, shown: &Shown, things: Things, touched: &mut Touched) {
+fn loot(ui: &mut Ui, shown: &Shown, things: Things, bag: &Bag, touched: &mut Touched) {
     let cells = &shown.hands.cells;
     row(ui, LINE, |ui| {
         ui.label(RichText::new("Мешок рядом").family(bold()));
@@ -87,8 +80,8 @@ fn loot(ui: &mut Ui, shown: &Shown, things: Things, touched: &mut Touched) {
         let button = button(ui, "Взять всё");
         // Or the key of the volley would press it.
         button.surrender_focus();
-        // Whoever holds it through a portal stands before another bag.
-        if clicked(ui, &button, PointerButton::Primary, things.you) {
+        // Whoever holds it while the bag goes, or through a portal, stands before another one.
+        if clicked(ui, &button, PointerButton::Primary, (things.you, bag.id)) {
             touched.press = Some(Press::TakeAll);
         }
         key_of(ui, shown, Command::TakeAll);

@@ -94,7 +94,7 @@ pub fn build_scene<'a>(
     };
     let me = &v.me;
     scene.map(map);
-    scene.things(map, me, v.loot.as_ref());
+    scene.things(map, me, &v.loot);
     scene.mark(v);
     for enemy in &v.enemies {
         scene.enemy(enemy);

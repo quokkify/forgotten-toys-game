@@ -25,7 +25,7 @@ use sim::bullets::Emission;
 use sim::character::{Character, CharacterId, CharacterSummary, Item};
 use sim::defs::{Bundle, ClassId, EnemyDefId, ItemDefId, PatternId, Slot};
 use sim::inventory::{InvAction, InvReject};
-use sim::loot::LootBag;
+use sim::loot::{Bag, BagId};
 use sim::math::Angle;
 use sim::player::{HEAL, InputFrame, PlayerState, SHOOT};
 use sim::world::{CombatEvent, WorldKind};
@@ -497,13 +497,16 @@ impl Client {
     }
 
     /// Shoots the boss of `ONE_SHOT` and waits until the round is on disk and the bag is there.
-    async fn win(&mut self) -> LootBag {
+    async fn win(&mut self) -> Bag {
         in_time("the loot", async {
             let (mut bag, mut saved) = (None, false);
             loop {
                 match self.recv().await.expect("closed without loot") {
                     ServerMsg::Snapshot(snapshot) => self.answer(&snapshot, None, SHOOT).await,
-                    ServerMsg::Loot(loot) => bag = loot,
+                    ServerMsg::Loot(mut bags) => {
+                        assert!(bags.len() <= 1, "{bags:?}");
+                        bag = bags.pop();
+                    }
                     ServerMsg::Character(_) => saved = true,
                     other => panic!("{other:?} instead of loot"),
                 }
@@ -515,7 +518,7 @@ impl Client {
         .await
     }
 
-    async fn walk_to(&mut self, bag: &LootBag) {
+    async fn walk_to(&mut self, bag: &Bag) {
         in_time("the end of the way", async {
             loop {
                 let snapshot = self.snapshot().await;
@@ -1870,25 +1873,24 @@ async fn every_action_is_saved_once() {
     let away = Angle::of(client.snapshot().await.me.pos - bag.pos);
     let too_far = |s: &Snapshot| s.me.pos.distance(bag.pos) > 2.0;
     client.play(Some(away), 0, too_far).await;
-    client.handle(InvAction::Take(0)).await;
+    client.handle(InvAction::Take(bag.id, 0)).await;
     assert_eq!(client.outcome().await, Err(InvReject::TooFar));
     client.walk_to(&bag).await;
     for (action, expected) in [
-        (InvAction::Take(0), Ok(())),
-        (InvAction::Take(0), Err(InvReject::Nothing)),
-        (InvAction::TakeAll, Ok(())),
-        (InvAction::TakeAll, Err(InvReject::Nothing)),
+        (InvAction::Take(bag.id, 0), Ok(())),
+        (InvAction::Take(bag.id, 0), Err(InvReject::Nothing)),
+        (InvAction::TakeAll(bag.id), Ok(())),
+        (InvAction::TakeAll(bag.id), Err(InvReject::Nothing)),
         (InvAction::Equip(0), Err(InvReject::WrongSlot)),
         (InvAction::Use(1), Err(InvReject::WrongSlot)),
         (InvAction::Equip(1), Ok(())),
         (InvAction::Use(0), Ok(())),
         (InvAction::Use(0), Err(InvReject::Nothing)),
-        (InvAction::Discard(weapon), Err(InvReject::Nothing)),
         (InvAction::Unequip(Slot::Weapon), Ok(())),
         (InvAction::Unequip(Slot::Weapon), Err(InvReject::Nothing)),
-        (InvAction::Discard(0), Err(InvReject::Nothing)),
-        (InvAction::Discard(weapon), Ok(())),
-        (InvAction::Discard(weapon), Err(InvReject::Nothing)),
+        (InvAction::Drop(0), Err(InvReject::Nothing)),
+        (InvAction::Drop(weapon), Ok(())),
+        (InvAction::Drop(weapon), Err(InvReject::Nothing)),
     ] {
         client.handle(action).await;
         let outcome = client.outcome().await;
@@ -1942,7 +1944,7 @@ async fn things_wait_for_the_right_stay() {
     client.send(&late).await;
     client.ping(1).await;
     // In a world without a bag, everything but taking works.
-    client.handle(InvAction::TakeAll).await;
+    client.handle(InvAction::TakeAll(BagId(0))).await;
     assert_eq!(client.outcome().await, Err(InvReject::Nothing));
     client.handle(bare).await;
     let character = client.outcome().await.unwrap();

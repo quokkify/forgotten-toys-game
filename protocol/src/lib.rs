@@ -10,7 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use sim::character::{Character, CharacterId, CharacterSummary, Item};
 use sim::defs::{Bundle, ClassId, MAX_PAGE_PIXELS, MAX_PAGE_SIDE, Page, at_most};
 use sim::inventory::{InvAction, InvReject};
-use sim::loot::LootBag;
+use sim::loot::Bag;
 use sim::map::Map;
 use sim::player::{InputFrame, PlayerState};
 use sim::world::{CombatEvent, World, WorldKind};
@@ -18,7 +18,7 @@ use sim::{EntityId, Tick};
 
 pub use parts::{ContentPart, ContentParts, MAX_CONTENT, MAX_PART, PartError};
 
-pub const PROTOCOL_VERSION: u32 = 12;
+pub const PROTOCOL_VERSION: u32 = 13;
 /// The most frames that one `ClientMsg::Inputs` may carry: about a second of them.
 pub const MAX_FRAMES: usize = 64;
 /// The most living characters a profile may have.
@@ -84,9 +84,9 @@ pub enum ServerMsg {
         seen_event: u32,
     },
     Snapshot(Snapshot),
-    /// The bag that is waiting for this player on the rug, whenever it has changed. There is none on
-    /// entering a world. Nobody else is told of it.
-    Loot(Option<LootBag>),
+    /// Every bag that this player may see, as `World::bags_for` has them, whenever that has changed.
+    /// There are none on entering a world.
+    Loot(Vec<Bag>),
     /// The character as it is on disk now.
     Character(Character),
     Died(DeathReport),
@@ -146,7 +146,9 @@ pub struct Feed {
     /// The slack in the last snapshot.
     last_slack: i16,
     gear: [Option<Item>; 4],
-    loot: Option<LootBag>,
+    loot: Vec<Bag>,
+    /// What `loot` goes by, `None` before the first look.
+    bags_version: Option<u64>,
 }
 
 impl Feed {
@@ -160,7 +162,8 @@ impl Feed {
             slack: None,
             last_slack: 0,
             gear: character.gear.clone(),
-            loot: None,
+            loot: Vec::new(),
+            bags_version: None,
         };
         let enter = ServerMsg::Enter {
             world: world.kind(),
@@ -183,14 +186,21 @@ impl Feed {
         slack
     }
 
-    /// The news about the bag of the player, if there is any.
+    /// The news about the bags that the player may see, if there is any.
     pub fn loot(&mut self, world: &World) -> Option<ServerMsg> {
-        let loot = world.loot(self.player);
-        if loot == self.loot.as_ref() {
+        // On most ticks there is none, and hundreds of bags may lie there.
+        // No test pins that unchanged bags are skipped: without that, only the time shows it.
+        let version = Some(world.bags_version());
+        if version == self.bags_version {
             return None;
         }
-        self.loot = loot.cloned();
-        Some(ServerMsg::Loot(self.loot.clone()))
+        self.bags_version = version;
+        let loot = world.bags_for(self.player);
+        if loot == self.loot {
+            return None;
+        }
+        self.loot.clone_from(&loot);
+        Some(ServerMsg::Loot(loot))
     }
 
     /// `None` if the player is not in the world any more.
@@ -273,7 +283,9 @@ impl Notice {
             Self::Inv(InvReject::BagFull) => {
                 "Больше не помещается. Используйте или выбросьте лишнее"
             }
-            Self::Inv(InvReject::StatAtCap) => "Выше уже не поднять. Этот пузырёк можно выбросить",
+            Self::Inv(InvReject::StatAtCap) => {
+                "Выше уже не поднять. Этот пузырёк можно выбросить на пол"
+            }
             Self::Inv(InvReject::WrongSlot) => "Так не получится: вещи надевают, а зелья пьют",
             Self::Inv(InvReject::Nothing) => "Здесь уже пусто. Выберите другую вещь",
             Self::Inv(InvReject::TooFar) => "Подойдите ближе к мешку",
@@ -445,6 +457,7 @@ mod tests {
         ArenaRules, Content, EnemyDefId, ItemDefId, MAX_PAGES, MAX_STRIPS, PatternId, PlayerRules,
         Rules, STRIP, Slot, Sprite, Stats,
     };
+    use sim::loot::BagId;
     use sim::math::Angle;
 
     use super::*;
@@ -620,6 +633,7 @@ mod tests {
                     hits_per_volley: 2,
                     pot_points: 1,
                     pot_vitals: 5,
+                    drop_life: 60.0,
                 },
                 arena: ArenaRules {
                     rounds: vec![EnemyDefId("mouse".to_owned())],
@@ -746,10 +760,20 @@ mod tests {
             }],
             events: events(),
         });
-        let loot = ServerMsg::Loot(Some(LootBag {
+        let bag = Bag {
+            id: BagId(70_003),
             pos: vec2(20.0, 21.5),
             items: vec![None, musket()],
-        }));
+            owner: Some(7),
+            until: None,
+            pending: Vec::new(),
+        };
+        let common = Bag {
+            owner: None,
+            until: Some(70_004),
+            ..bag.clone()
+        };
+        let loot = ServerMsg::Loot(vec![bag, common]);
         let notice = ServerMsg::Notice(Notice::Inv(InvReject::TooFar));
         for message in [enter, snapshot, loot, notice, bundle(uvec2(2, 3), 6, 6)] {
             assert_eq!(decode(&encode(&message)), Ok(message));
@@ -757,9 +781,17 @@ mod tests {
 
         let take = ClientMsg::Inv {
             you: EntityId(5),
-            action: InvAction::Take(3),
+            action: InvAction::Take(BagId(70_003), 3),
         };
-        for message in [inputs(1), take] {
+        let take_all = ClientMsg::Inv {
+            you: EntityId(5),
+            action: InvAction::TakeAll(BagId(70_003)),
+        };
+        let drop = ClientMsg::Inv {
+            you: EntityId(5),
+            action: InvAction::Drop(u64::MAX - 7),
+        };
+        for message in [inputs(1), take, take_all, drop] {
             assert_eq!(decode(&encode(&message)), Ok(message));
         }
     }
@@ -794,9 +826,12 @@ mod tests {
             .unwrap();
         assert_eq!(told(&world), (Some([None, None, None, None]), None));
         assert_eq!(told(&world), (None, None));
-        // What is in the backpack is none of its business.
+        // Of the backpack it tells nothing, but of what lies on the floor.
         let musket = musket().unwrap().uid;
-        world.inventory(me, InvAction::Discard(musket)).unwrap();
+        world.inventory(me, InvAction::Drop(musket)).unwrap();
+        let bags = world.bags_for(me);
+        assert_eq!(bags.len(), 1);
+        assert_eq!(told(&world), (None, Some(ServerMsg::Loot(bags))));
         assert_eq!(told(&world), (None, None));
     }
 
@@ -816,6 +851,7 @@ mod tests {
             assert!(text.chars().count() <= 60, "{text}");
             assert!(!texts[..i].contains(text), "{text}");
         }
+        assert!(texts[1].ends_with("можно выбросить на пол"), "{}", texts[1]);
     }
 
     #[test]

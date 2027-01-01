@@ -1,5 +1,6 @@
 //! A whole run on a real server, in real time. Three players have the client of the game, as the app has
-//! it: one wins and takes its loot home, one watches the first, and one dies.
+//! it: one wins and takes its loot home, one watches the first, and one dies. In a second test, they meet
+//! in the town, and things change hands.
 
 mod common;
 
@@ -7,19 +8,20 @@ use std::fmt::{self, Debug, Formatter};
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
-use client::{Client, Driver, Intent, OtherView, Screen, ViewState, connect};
-use common::{config, write_content};
+use client::{Client, Driver, Intent, OtherView, Screen, ViewState, connect, nearest_bag};
+use common::{config, on_disk, write_content};
 use glam::Vec2;
 use protocol::{ClientMsg, DeathReport};
-use server::{SHIPPED, TestHooks};
-use sim::TICK_RATE;
+use rusqlite::Connection;
+use server::store::Store;
+use server::{FIXED, SHIPPED, TestHooks};
 use sim::arena::ArenaPhase;
 use sim::character::{CharacterSummary, Item};
 use sim::defs::{Content, EnemyDefId, ItemKind};
 use sim::inventory::InvAction;
-use sim::loot::BAG_REACH;
 use sim::player::{ABILITY, HEAL, SHOOT};
 use sim::world::WorldKind;
+use sim::{TICK_RATE, Tick};
 use tempfile::TempDir;
 use tokio::time::sleep;
 
@@ -37,6 +39,8 @@ const BEHIND: f32 = 6.0;
 /// The same when snapshots come unevenly. The moment shown is then up to 10 ticks off, and beyond that it
 /// jumps to where it should be.
 const FAR_BEHIND: f32 = BEHIND + 10.0;
+/// How many ticks after one player has heard of something all the others surely have, too.
+const SURELY: Tick = 15;
 
 /// What a bot does until it is told otherwise.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -141,14 +145,28 @@ impl Bot {
         })
     }
 
-    /// The first piece of gear in its bag on the rug, if that is in reach, and its place there.
-    fn finds_gear(&self) -> Option<(u8, Item)> {
+    /// The first piece of gear in the bag that it reaches into, and how to take it.
+    fn finds_gear(&self) -> Option<(InvAction, Item)> {
         let items = &self.client().bundle()?.content.items;
         let is_gear = |item: &Item| matches!(items[&item.def].kind, ItemKind::Gear { .. });
-        let bag = self.view().loot.as_ref()?;
-        let bag = self.is_near(bag.pos, BAG_REACH).then_some(bag)?;
+        let bag = nearest_bag(self.view())?;
         let mut places = (0..).zip(&bag.items);
-        places.find_map(|(place, item)| Some((place, item.clone().filter(is_gear)?)))
+        places.find_map(|(place, item)| {
+            let gear = item.clone().filter(is_gear)?;
+            Some((InvAction::Take(bag.id, place), gear))
+        })
+    }
+
+    /// Whether it sees `thing` on the floor.
+    fn sees_lying(&self, thing: &Item) -> bool {
+        let mut things = self.view().loot.iter().flat_map(|bag| &bag.items);
+        things.any(|item| item.as_ref() == Some(thing))
+    }
+
+    /// Whether the server has told it that it is on disk with `thing`.
+    fn has(&self, thing: &Item) -> bool {
+        let character = self.client().character();
+        character.is_some_and(|character| character.items().any(|item| item == thing))
     }
 
     fn handle(&mut self, action: InvAction) {
@@ -187,7 +205,7 @@ impl Bot {
             Plan::Wait | Plan::Play => None,
             Plan::ToThePortal => self.portal(),
             Plan::Fight | Plan::Perish => boss.map(|boss| boss.pos).or(view.mark()),
-            Plan::ToTheLoot => view.loot.as_ref().map(|bag| bag.pos),
+            Plan::ToTheLoot => view.loot.first().map(|bag| bag.pos),
         };
         let way = goal.map_or(Vec2::ZERO, |goal| goal - view.me.pos);
         let mut buttons = 0;
@@ -300,6 +318,35 @@ impl Party {
         self.winner.intent().mv.and(self.behind())
     }
 
+    async fn gather_in_the_town(&mut self) {
+        self.plan(Plan::Play);
+        self.until("everyone in the town", |party| {
+            party.are_all(|bot| bot.is_in(WorldKind::Town))
+        })
+        .await;
+    }
+
+    /// Goes on until the server has told everyone what one of them knows by now, and checks all of that
+    /// time who sees what.
+    async fn until_all_know(&mut self, what: &str, check: impl Fn(&Self)) {
+        let now = self.winner.view().tick as Tick;
+        let heard = |bot: &Bot| {
+            let last = bot.client().confirmed();
+            last.is_some_and(|(tick, _)| tick > now + SURELY)
+        };
+        self.until(what, |party| {
+            check(party);
+            party.are_all(heard)
+        })
+        .await;
+    }
+
+    fn assert_others_see_nothing(&self) {
+        for bot in [&self.watcher, &self.loser] {
+            assert_eq!(bot.view().loot, [], "{} sees too much", bot.name);
+        }
+    }
+
     async fn go_to_the_portal(&mut self) {
         self.winner.plan = Plan::ToThePortal;
         // The others stay behind for a while, or the watcher would see the winner where it is itself.
@@ -376,8 +423,8 @@ impl Party {
             party.winner.finds_gear().is_some()
         })
         .await;
-        let (place, gear) = self.winner.finds_gear().unwrap();
-        self.winner.handle(InvAction::Take(place));
+        let (take, gear) = self.winner.finds_gear().unwrap();
+        self.winner.handle(take);
         let place = |party: &Self| {
             let bag = &party.winner.client().character()?.bag;
             bag.iter().position(|item| item.as_ref() == Some(&gear))
@@ -491,12 +538,7 @@ async fn full_run() {
     let server = server::start(config(dir.path(), hooks())).await.unwrap();
 
     let mut party = Party::new(server.addr, &content);
-    party.plan(Plan::Play);
-    party
-        .until("everyone in the town", |party| {
-            party.are_all(|bot| bot.is_in(WorldKind::Town))
-        })
-        .await;
+    party.gather_in_the_town().await;
     party.go_to_the_portal().await;
     party.plan(Plan::Wait);
     for bot in party.all() {
@@ -522,4 +564,85 @@ async fn full_run() {
     party.start_the_winner_again(&gear).await;
     party.begin_anew(&bosses[0]).await;
     server.shutdown().await;
+}
+
+/// What one player puts down is for the others as soon as it is on disk without it. Whoever takes it is
+/// the only one to have it, and what is unique is for nobody else.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_one_drops_another_takes() {
+    let dir = TempDir::new().unwrap();
+    // Everyone has a unique weapon and an ordinary ability.
+    let weapon = [r#"Some("musket_t1")"#, r#"Some("musket_spring")"#];
+    write_content(FIXED, dir.path(), &[("classes.ron", weapon[0], weapon[1])]);
+    let content = content::load(&dir.path().join("content")).unwrap().content;
+    let test = TestHooks::default();
+    let server = server::start(config(dir.path(), test)).await.unwrap();
+    let mut party = Party::new(server.addr, &content);
+    party.gather_in_the_town().await;
+    party.plan(Plan::Wait);
+    let character = party.winner.client().character().unwrap();
+    let [Some(keepsake), Some(gift), ..] = character.gear.clone() else {
+        panic!("{character:?}");
+    };
+
+    let data = dir.path().join("data");
+    let disk = Connection::open(data.join("forgotten-toys.sqlite")).unwrap();
+    // How many characters there have the thing.
+    let owners = |thing: &Item| -> u32 {
+        let query = "SELECT count(*) FROM characters WHERE instr(state, ?1)";
+        let number = thing.uid.to_string();
+        disk.query_row(query, [number], |row| row.get(0)).unwrap()
+    };
+    // The disk is busy until the transaction ends.
+    // A write that waits too long stops the server: then a `SaveFailed` notice comes instead of an
+    // answer.
+    disk.execute_batch("BEGIN IMMEDIATE").unwrap();
+    party.winner.handle(InvAction::Drop(gift.uid));
+    let lies = |party: &Party| party.winner.sees_lying(&gift);
+    party.until("the gift on the floor", lies).await;
+    let what = "nobody else hearing of a gift that is not on disk";
+    party
+        .until_all_know(what, Party::assert_others_see_nothing)
+        .await;
+    assert!(party.winner.has(&gift), "told of a write before it is done");
+    assert_eq!(owners(&gift), 1);
+    disk.execute_batch("COMMIT").unwrap();
+
+    party
+        .until("the gift in sight of the watcher", |party| {
+            party.watcher.finds_gear().is_some()
+        })
+        .await;
+    assert_eq!(owners(&gift), 0);
+    let (take, found) = party.watcher.finds_gear().unwrap();
+    assert_eq!(found, gift);
+    party.watcher.handle(take);
+    let given = |party: &Party| party.watcher.has(&gift);
+    party.until("the gift with the watcher", given).await;
+    party
+        .until_all_know("the news that it is taken", |_| ())
+        .await;
+    assert!(!party.winner.has(&gift));
+    let sees_nothing = |bot: &Bot| bot.view().loot.is_empty();
+    assert!(party.are_all(sees_nothing), "there is a second one");
+
+    party.winner.handle(InvAction::Drop(keepsake.uid));
+    party
+        .until("the keepsake on the floor", |party| {
+            party.winner.sees_lying(&keepsake) && !party.winner.has(&keepsake)
+        })
+        .await;
+    let what = "nobody else hearing of the keepsake";
+    party
+        .until_all_know(what, Party::assert_others_see_nothing)
+        .await;
+    assert!(party.winner.sees_lying(&keepsake));
+
+    server.shutdown().await;
+    assert_eq!((owners(&gift), owners(&keepsake)), (1, 0));
+    let store = Store::open(&data).unwrap();
+    let [watcher] = &on_disk(&store, WATCHER)[..] else {
+        panic!("the watcher has lost its character");
+    };
+    assert!(watcher.items().any(|item| *item == gift), "{watcher:?}");
 }

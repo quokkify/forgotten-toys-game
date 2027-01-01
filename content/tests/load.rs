@@ -372,6 +372,11 @@ fn a_loot_table_keeps_its_promises() {
         let to = format!("{field}: 0");
         assert_rejects("rules.ron", from, &to, &format!("player.{field}"));
     }
+    // And what is dropped would be gone at once. The second one is less than half a tick.
+    for life in ["0.0", "0.008", "-1.0", "inf", "NaN"] {
+        let to = format!("drop_life: {life}");
+        assert_rejects("rules.ron", "drop_life: 60.0", &to, "player.drop_life");
+    }
 }
 
 #[test]

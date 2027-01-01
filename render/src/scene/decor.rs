@@ -4,7 +4,7 @@
 use client::{MeView, TILE};
 use glam::{IVec2, Vec2, ivec2, vec2};
 use sim::defs::{ItemKind, OwnSprite, Tier};
-use sim::loot::LootBag;
+use sim::loot::Bag;
 use sim::map::Map;
 
 use super::{Layer, Name, PLAIN, PLAYER_FOOT, Scene, Shape, bounds};
@@ -106,8 +106,8 @@ impl<'a> Scene<'a> {
         }
     }
 
-    /// The props of the map, its portal, and the bag that waits for the player.
-    pub(super) fn things(&mut self, map: &'a Map, me: &MeView, loot: Option<&LootBag>) {
+    /// The props of the map, its portal, and the bags that the player may see.
+    pub(super) fn things(&mut self, map: &'a Map, me: &MeView, loot: &[Bag]) {
         let class = self.bundle.content.classes.get(&me.class);
         let size = class.map_or(Vec2::ZERO, |class| self.size(&class.sprite));
         let foot = self.cam.to_view(me.pos) + vec2(0.0, PLAYER_FOOT);
@@ -118,14 +118,14 @@ impl<'a> Scene<'a> {
         if let Some((pos, _)) = map.portal {
             self.thing(OwnSprite::PORTAL, pos, player);
         }
-        if let Some(bag) = loot {
+        for bag in loot {
             self.thing(self.bag(bag), bag.pos, player);
         }
     }
 
     /// Which picture a bag has, by the best of what is still in it: the white one for a unique thing,
     /// the blue one for a potion that makes its drinker stronger, the plain one for all the rest.
-    fn bag(&self, bag: &LootBag) -> OwnSprite {
+    fn bag(&self, bag: &Bag) -> OwnSprite {
         let items = &self.bundle.content.items;
         let mut sprite = OwnSprite::LOOT_BAG;
         for item in bag.items.iter().flatten() {

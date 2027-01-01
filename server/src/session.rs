@@ -18,6 +18,7 @@ use protocol::{
 use sim::EntityId;
 use sim::character::{Character, CharacterId};
 use sim::defs::{ClassDef, ClassId};
+use sim::loot::BagId;
 use sim::world::{Death, WorldKind};
 use tokio::sync::mpsc::{self, UnboundedReceiver};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, oneshot};
@@ -616,9 +617,22 @@ impl<'a> Session<'a> {
 
     async fn react(&mut self, event: Option<WorldEvent>) -> Result<(), End> {
         match event {
-            Some(WorldEvent::Changed { character, place }) => self.saves.push(character, place),
+            Some(WorldEvent::Changed {
+                character,
+                place,
+                dropped,
+            }) => {
+                // Remembered now: by the time this is on disk, the player may be elsewhere or dead.
+                let world = self.stay.as_ref().map(|stay| stay.world);
+                if world.is_none() && dropped.is_some() {
+                    // Only a stay has events. Without one, the thing stays hidden from the others.
+                    let character = character.id;
+                    tracing::error!(character, ?dropped, "a drop in no world is never settled");
+                }
+                self.saves.push(character, place, world.zip(dropped));
+            }
             Some(WorldEvent::Left { character, to }) => {
-                self.saves.push(character.clone(), None);
+                self.saves.push(character.clone(), None, None);
                 if let Some(stay) = &mut self.stay {
                     stay.leaving = Some((character, to));
                 }
@@ -669,8 +683,11 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
-    fn confirm(&self, saved: Result<Character, SaveError>) -> Result<(), End> {
-        let character = saved.map_err(|error| self.save_failed(error))?;
+    fn confirm(&self, saved: Result<Saved, SaveError>) -> Result<(), End> {
+        let (character, dropped) = saved.map_err(|error| self.save_failed(error))?;
+        if let Some((world, (bag, uid))) = dropped {
+            self.server.world(world).send(Command::Settled(bag, uid));
+        }
         self.out.send(&ServerMsg::Character(character));
         Ok(())
     }
@@ -749,13 +766,21 @@ async fn next_event(stay: &mut Option<Stay<'_>>) -> Option<WorldEvent> {
     }
 }
 
-/// The writes of a character, each started only when the one before it is finished.
+/// What a player has put down for everyone: the world it lies in, the bag there and the number of the
+/// thing in it. That world has to hear when the character is on disk without it.
+type Dropped = (WorldKind, (BagId, u64));
+
+/// A character that is on disk, and the thing whose drop was saved with this write.
+type Saved = (Character, Option<Dropped>);
+
+/// The writes of a character, each started only when the one before it is finished. None is left out
+/// because a newer one is waiting already, but after one that fails, the rest are given up.
 struct Saves {
     store: Store,
-    /// Each with the place of the action that it comes from, if it was one.
-    waiting: VecDeque<(Character, Option<OwnedSemaphorePermit>)>,
+    /// Each with the place of the action that it comes from, if it was one, and what that has dropped.
+    waiting: VecDeque<(Character, Option<OwnedSemaphorePermit>, Option<Dropped>)>,
     /// Never `None` while something is waiting.
-    running: Option<JoinHandle<Result<Character, SaveError>>>,
+    running: Option<JoinHandle<Result<Saved, SaveError>>>,
 }
 
 impl Saves {
@@ -767,19 +792,24 @@ impl Saves {
         }
     }
 
-    fn push(&mut self, character: Character, place: Option<OwnedSemaphorePermit>) {
-        self.waiting.push_back((character, place));
+    fn push(
+        &mut self,
+        character: Character,
+        place: Option<OwnedSemaphorePermit>,
+        dropped: Option<Dropped>,
+    ) {
+        self.waiting.push_back((character, place, dropped));
         if self.running.is_none() {
             self.start_next();
         }
     }
 
     fn start_next(&mut self) {
-        self.running = self.waiting.pop_front().map(|(character, place)| {
+        self.running = self.waiting.pop_front().map(|(character, place, dropped)| {
             let store = self.store.clone();
             spawn_blocking(move || {
                 let _until_written = place;
-                store.save(&character).map(|()| character)
+                store.save(&character).map(|()| (character, dropped))
             })
         });
     }
@@ -790,7 +820,7 @@ impl Saves {
 
     /// The outcome of the next write; waits forever while there is none. Dropping the future
     /// halfway loses nothing.
-    async fn next(&mut self) -> Result<Character, SaveError> {
+    async fn next(&mut self) -> Result<Saved, SaveError> {
         let Some(running) = &mut self.running else {
             return pending().await;
         };

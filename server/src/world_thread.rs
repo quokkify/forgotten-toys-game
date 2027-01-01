@@ -17,6 +17,7 @@ use sim::character::{Character, CharacterId};
 #[cfg(feature = "test-hooks")]
 use sim::defs::EnemyDefId;
 use sim::inventory::InvAction;
+use sim::loot::BagId;
 use sim::player::InputFrame;
 use sim::world::{Death, World, WorldKind};
 use sim::{EntityId, TICK_RATE, Tick};
@@ -53,6 +54,8 @@ pub(crate) enum Command {
     /// The place is one of the few that a player has for this. It is free again when what comes of
     /// the action is on disk.
     Inv(EntityId, InvAction, OwnedSemaphorePermit),
+    /// What `WorldEvent::Changed` has told of as `dropped`: that change is on disk.
+    Settled(BagId, u64),
     SetContent(Arc<LiveContent>),
     Stop,
     /// From now on, the world is that of a measurement: it keeps in mind how long its ticks take, and
@@ -83,6 +86,9 @@ pub(crate) enum WorldEvent {
         character: Character,
         /// Of the command that has changed it, if it was one.
         place: Option<OwnedSemaphorePermit>,
+        /// What it has put down for everyone. This world has to hear `Settled` when the character is
+        /// saved, and nobody else sees the thing before that.
+        dropped: Option<(BagId, u64)>,
     },
     /// `to` is where the world sends the character, if the connection has no other plans for it.
     Left { character: Character, to: WorldKind },
@@ -94,12 +100,19 @@ pub(crate) enum WorldEvent {
 }
 
 /// A command and, if a client is behind it, one of the places its commands may take in the queue.
-type Queued = (Command, Option<OwnedSemaphorePermit>);
+pub(crate) type Queued = (Command, Option<OwnedSemaphorePermit>);
 
 #[derive(Clone)]
 pub(crate) struct WorldHandle(UnboundedSender<Queued>);
 
 impl WorldHandle {
+    /// Of a world that does nothing: what it is told can be read.
+    #[cfg(test)]
+    pub fn still() -> (Self, UnboundedReceiver<Queued>) {
+        let (sender, commands) = unbounded_channel();
+        (Self(sender), commands)
+    }
+
     /// For the server's own commands, of which there are only a few at a time.
     pub fn send(&self, command: Command) {
         // A world that is gone has dropped its links, and that is how its players learn of it.
@@ -271,6 +284,7 @@ impl Host {
             }
             Command::Inputs(id, inputs) => self.take_inputs(id, inputs),
             Command::Inv(id, action, place) => self.handle(id, action, place),
+            Command::Settled(bag, uid) => self.world.settle(bag, uid),
             Command::SetContent(content) => {
                 let map = content.map(self.kind).clone();
                 self.world.set_content(map, content.rules.clone());
@@ -356,16 +370,19 @@ impl Host {
         let Some(guest) = self.guests.get(&id) else {
             return;
         };
-        let done = self.world.inventory(id, action);
-        if let Err(reject) = done {
-            let notice = ServerMsg::Notice(Notice::Inv(reject));
-            guest.link.client.send(&notice);
-            return;
-        }
+        let done = match self.world.inventory(id, action) {
+            Ok(done) => done,
+            Err(reject) => {
+                let notice = ServerMsg::Notice(Notice::Inv(reject));
+                guest.link.client.send(&notice);
+                return;
+            }
+        };
         if let Some(character) = self.world.character(id) {
             let _ = guest.link.events.send(WorldEvent::Changed {
                 character: character.clone(),
                 place: Some(place),
+                dropped: done.dropped,
             });
         }
     }
@@ -386,6 +403,7 @@ impl Host {
                 let _ = guest.link.events.send(WorldEvent::Changed {
                     character: character.clone(),
                     place: None,
+                    dropped: None,
                 });
             }
         }
@@ -421,9 +439,10 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use protocol::{ContentParts, Snapshot, decode};
+    use sim::character::Item;
     use sim::defs::{EnemyDefId, PatternId, Slot};
     use sim::inventory::InvReject;
-    use sim::loot::LootBag;
+    use sim::loot::Bag;
     use sim::math::Angle;
     use sim::player::SHOOT;
     use sim::world::CombatEvent;
@@ -516,7 +535,8 @@ mod tests {
         id: EntityId,
     ) -> (Receiver<Parcel>, UnboundedReceiver<WorldEvent>) {
         let (class, def) = content.rules.classes.first_key_value().unwrap();
-        let character = Box::new(newcomer(class.clone(), def));
+        let mut character = Box::new(newcomer(class.clone(), def));
+        character.id = id.0.into();
         let (client, mut messages) = Outgoing::new();
         client.send_content(content);
         messages.try_recv().unwrap();
@@ -715,11 +735,11 @@ mod tests {
     }
 
     /// What the messages say about things: the bags and the notices.
-    fn news(messages: &mut Receiver<Parcel>) -> (Vec<Option<LootBag>>, Vec<Notice>) {
+    fn news(messages: &mut Receiver<Parcel>) -> (Vec<Vec<Bag>>, Vec<Notice>) {
         let (mut bags, mut notices) = (Vec::new(), Vec::new());
         while let Some(message) = next(messages) {
             match message {
-                ServerMsg::Loot(bag) => bags.push(bag),
+                ServerMsg::Loot(seen) => bags.push(seen),
                 ServerMsg::Notice(notice) => notices.push(notice),
                 _ => {}
             }
@@ -759,7 +779,7 @@ mod tests {
             }
             host.step();
         };
-        while host.world.loot(ME).is_none() {
+        while host.world.bags_for(ME).is_empty() {
             assert!(host.world.tick() < 600, "the boss does not fall");
             step(&mut host);
         }
@@ -767,15 +787,16 @@ mod tests {
         for events in [&mut my_events, &mut their_events] {
             assert_eq!(changed(events).len(), 1);
         }
-        let my_bag = host.world.loot(ME).cloned();
-        let their_bag = host.world.loot(OTHER).cloned();
-        assert!(my_bag != their_bag && their_bag.is_some());
-        assert_eq!(news(&mut mine), (vec![my_bag.clone()], vec![]));
-        assert_eq!(news(&mut theirs), (vec![their_bag.clone()], vec![]));
+        let my_bags = host.world.bags_for(ME);
+        let their_bags = host.world.bags_for(OTHER);
+        assert_eq!((my_bags.len(), their_bags.len()), (1, 1));
+        assert_ne!(my_bags[0].id, their_bags[0].id);
+        assert_eq!(news(&mut mine), (vec![my_bags.clone()], vec![]));
+        assert_eq!(news(&mut theirs), (vec![their_bags], vec![]));
 
         // The bag may be far from where they stand.
         let places = Arc::new(Semaphore::new(8));
-        let bag = my_bag.unwrap();
+        let bag = &my_bags[0];
         while host.world.player(ME).unwrap().pos.distance(bag.pos) > 1.0 {
             let (tick, way) = (
                 host.world.tick() + 1,
@@ -792,10 +813,10 @@ mod tests {
         news(&mut mine);
         // A quick hand, or two of them: all of it comes between the same two steps.
         for action in [
-            InvAction::TakeAll,
-            InvAction::TakeAll,
-            InvAction::Take(0),
-            InvAction::TakeAll,
+            InvAction::TakeAll(bag.id),
+            InvAction::TakeAll(bag.id),
+            InvAction::Take(bag.id, 0),
+            InvAction::TakeAll(bag.id),
         ] {
             handle(&mut host, &places, ME, action);
         }
@@ -808,13 +829,13 @@ mod tests {
         assert_eq!(taken, bag.items.len());
         step(&mut host);
         let nothing = Notice::Inv(InvReject::Nothing);
-        assert_eq!(news(&mut mine), (vec![None], vec![nothing; 3]));
+        assert_eq!(news(&mut mine), (vec![vec![]], vec![nothing; 3]));
 
         // When the pause is over, the other one goes as well.
-        while host.world.loot(OTHER).is_some() {
+        while !host.world.bags_for(OTHER).is_empty() {
             step(&mut host);
         }
-        assert_eq!(news(&mut theirs), (vec![None], vec![]));
+        assert_eq!(news(&mut theirs), (vec![vec![]], vec![]));
         assert_eq!(news(&mut mine), (vec![], vec![]));
         assert_eq!(changed(&mut their_events).len(), 0);
     }
@@ -829,8 +850,13 @@ mod tests {
         assert_eq!(places.available_permits(), 2);
         handle(&mut host, &places, ME, InvAction::Unequip(Slot::Weapon));
         assert_eq!(places.available_permits(), 1);
-        let Ok(WorldEvent::Changed { character, place }) = events.try_recv() else {
-            panic!("nothing to save");
+        let Ok(WorldEvent::Changed {
+            character,
+            place,
+            dropped: None,
+        }) = events.try_recv()
+        else {
+            panic!("nothing to save, or something was dropped");
         };
         assert!(character.gear[0].is_none() && character.bag[0].is_some());
         assert_eq!(places.available_permits(), 1);
@@ -855,6 +881,68 @@ mod tests {
         handle(&mut host, &places, ME, InvAction::Equip(0));
         assert_eq!(places.available_permits(), 2);
         assert!(events.try_recv().is_err() && messages.try_recv().is_err());
+    }
+
+    /// Whoever took it any earlier could have it together with the character that is on disk.
+    #[test]
+    fn a_dropped_thing_is_for_everyone_once_it_is_settled() {
+        let (mut host, content) = host(WorldKind::Town);
+        let (mut mine, mut my_events) = join(&mut host, &content, ME);
+        let (mut theirs, mut their_events) = join(&mut host, &content, OTHER);
+        let places = Arc::new(Semaphore::new(8));
+        let gear = host.world.character(ME).unwrap().gear.clone();
+        let [Some(first), Some(second), None, None] = gear else {
+            panic!("{gear:?} is not what a newcomer has");
+        };
+        let mut drop_it = |host: &mut Host, thing: &Item| {
+            handle(host, &places, ME, InvAction::Drop(thing.uid));
+            let Ok(WorldEvent::Changed {
+                character, dropped, ..
+            }) = my_events.try_recv()
+            else {
+                panic!("nothing to save");
+            };
+            assert!(character.items().all(|item| item != thing));
+            let (bag, uid) = dropped.expect("nobody is told what to settle");
+            assert_eq!(uid, thing.uid);
+            bag
+        };
+        let bag = drop_it(&mut host, &first);
+        assert_eq!(drop_it(&mut host, &second), bag);
+
+        // The things in the bag after the next step, place by place. `None` if there is no news.
+        let hears = |host: &mut Host, messages: &mut Receiver<Parcel>| {
+            host.step();
+            let (mut bags, notices) = news(messages);
+            assert!(bags.len() <= 1 && notices.is_empty(), "{notices:?}");
+            let bag = bags.pop()?.pop();
+            Some(bag.map_or(Vec::new(), |bag| bag.items))
+        };
+        let [one, two] = [&first, &second].map(|thing| Some(thing.clone()));
+        let both = Some(vec![one, two.clone()]);
+        assert_eq!(hears(&mut host, &mut mine), both);
+        assert_eq!(hears(&mut host, &mut theirs), None);
+        handle(&mut host, &places, OTHER, InvAction::TakeAll(bag));
+        let nothing = Notice::Inv(InvReject::Nothing);
+        assert_eq!(news(&mut theirs), (vec![], vec![nothing]));
+
+        // Each of them by itself.
+        host.obey(Command::Settled(bag, second.uid));
+        assert_eq!(hears(&mut host, &mut theirs), Some(vec![None, two]));
+        host.obey(Command::Settled(bag, first.uid));
+        assert_eq!(hears(&mut host, &mut theirs), both);
+        assert_eq!(hears(&mut host, &mut mine), None);
+
+        handle(&mut host, &places, OTHER, InvAction::TakeAll(bag));
+        let saved = changed(&mut their_events);
+        let [taker] = &saved[..] else {
+            panic!("{} saves of one change", saved.len());
+        };
+        assert_eq!(taker.bag[..2], [Some(first.clone()), Some(second)]);
+        assert_eq!(hears(&mut host, &mut mine), Some(vec![]));
+        // It may be gone by the time its write is done.
+        host.obey(Command::Settled(bag, first.uid));
+        assert_eq!(hears(&mut host, &mut mine), None);
     }
 
     /// By the time of the report, new content may not know the killer any more.
