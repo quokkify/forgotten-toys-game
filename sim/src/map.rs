@@ -1,14 +1,16 @@
 use std::collections::BTreeSet;
 
-use glam::{UVec2, Vec2, vec2};
+use glam::{IVec2, UVec2, Vec2, vec2};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Map {
     pub size: UVec2,
-    /// Sprite name of every tile, row by row. A solid tile carries the wall sprite. An empty name
-    /// is a tile where only the backdrop is.
-    pub floor: Vec<String>,
+    /// The sprite names of the tiles. The first is empty: it is that of a tile where only the
+    /// backdrop is.
+    pub names: Vec<String>,
+    /// Where the name of every tile is in `names`, row by row. A solid tile has the wall sprite.
+    pub tiles: Vec<u16>,
     pub solid: Vec<bool>,
     pub circle: Option<(Vec2, f32)>,
     pub spawn: Vec2,
@@ -22,19 +24,70 @@ pub struct Map {
 }
 
 impl Map {
+    /// A map without walls or anything else, with the sprite names tile by tile, row by row. For
+    /// tests and tools.
+    ///
+    /// # Panics
+    ///
+    /// If there is not one name for every tile, or more different ones than there are numbers.
+    pub fn tiled(size: UVec2, floor: &[&str]) -> Self {
+        assert_eq!(floor.len(), size.element_product() as usize);
+        let mut names = vec![String::new()];
+        let tiles = floor
+            .iter()
+            .map(|name| Self::number(&mut names, name).expect("too many names"))
+            .collect();
+        Self {
+            size,
+            names,
+            tiles,
+            solid: vec![false; floor.len()],
+            circle: None,
+            spawn: size.as_vec2() / 2.0,
+            portal: None,
+            decals: Vec::new(),
+            props: Vec::new(),
+            backdrop: None,
+        }
+    }
+
+    /// Where `name` is in `names`, at whose end it is put if it is new. `None` if there is no number
+    /// left for it.
+    pub fn number(names: &mut Vec<String>, name: &str) -> Option<u16> {
+        let at = names.iter().position(|known| known == name);
+        let at = at.unwrap_or_else(|| {
+            names.push(name.to_owned());
+            names.len() - 1
+        });
+        u16::try_from(at).ok()
+    }
+
+    /// The sprite name of a tile of the map.
+    pub fn name(&self, tile: UVec2) -> &str {
+        &self.names[usize::from(self.tiles[(tile.y * self.size.x + tile.x) as usize])]
+    }
+
+    /// Whether there is a wall on `tile`. There is none beyond the edge of the map.
+    pub fn is_solid(&self, tile: IVec2) -> bool {
+        let inside = tile.cmpge(IVec2::ZERO).all() && tile.cmplt(self.size.as_ivec2()).all();
+        inside && self.solid[(tile.y * self.size.x as i32 + tile.x) as usize]
+    }
+
     /// The names of all sprites that it is drawn with. A wall may have one of its own for the top, and
     /// that name is among them even if there is none.
     pub fn sprites(&self) -> BTreeSet<String> {
         let walls = self
-            .floor
+            .tiles
             .iter()
             .zip(&self.solid)
             .filter(|(_, solid)| **solid);
         // There are thousands of tiles, but only a few of them differ.
-        let walls: BTreeSet<_> = walls.map(|(name, _)| name).collect();
-        let tops = walls.into_iter().map(|name| format!("{name}.top"));
+        let walls: BTreeSet<_> = walls.map(|(number, _)| *number).collect();
+        let tops = walls
+            .into_iter()
+            .map(|number| format!("{}.top", self.names[usize::from(number)]));
         let things = self.decals.iter().chain(&self.props).map(|(_, name)| name);
-        let named = self.floor.iter().chain(things).chain(&self.backdrop);
+        let named = self.names.iter().chain(things).chain(&self.backdrop);
         let named: BTreeSet<_> = named.filter(|name| !name.is_empty()).collect();
         named.into_iter().cloned().chain(tops).collect()
     }
@@ -66,25 +119,28 @@ impl Map {
 
 #[cfg(test)]
 mod tests {
-    use glam::uvec2;
+    use glam::{ivec2, uvec2};
 
     use super::*;
 
     /// 5×4 tiles with one wall tile at (2, 1).
     fn room() -> Map {
-        let mut solid = vec![false; 20];
-        solid[7] = true;
-        Map {
-            size: uvec2(5, 4),
-            floor: vec!["floor".to_owned(); 20],
-            solid,
-            circle: None,
-            spawn: vec2(0.5, 0.5),
-            portal: None,
-            decals: Vec::new(),
-            props: Vec::new(),
-            backdrop: None,
-        }
+        let mut floor = ["floor"; 20];
+        floor[7] = "wall";
+        let mut room = Map::tiled(uvec2(5, 4), &floor);
+        room.solid[7] = true;
+        room
+    }
+
+    #[test]
+    fn a_tile_tells_its_picture() {
+        let m = room();
+        assert_eq!(m.name(uvec2(2, 1)), "wall");
+        assert_eq!(m.name(uvec2(0, 0)), "floor");
+        assert!(!m.is_solid(ivec2(-1, 0)));
+        // Neither is there a wall past the end of a row, where the next one starts.
+        assert!(!m.is_solid(ivec2(7, 0)));
+        assert!(m.is_solid(ivec2(2, 1)));
     }
 
     #[test]
@@ -98,9 +154,8 @@ mod tests {
             backdrop: Some("lawn".to_owned()),
             ..room()
         };
-        m.floor[7] = "wall".to_owned();
         // There, only the backdrop is.
-        m.floor[8] = String::new();
+        m.tiles[8] = 0;
         let sprites = m.sprites();
         let sprites: Vec<_> = sprites.iter().map(String::as_str).collect();
         assert_eq!(

@@ -20,7 +20,7 @@ use sim::{EntityId, Tick};
 
 pub use parts::{ContentPart, ContentParts, MAX_CONTENT, MAX_PART, PartError};
 
-pub const PROTOCOL_VERSION: u32 = 13;
+pub const PROTOCOL_VERSION: u32 = 14;
 /// The most frames that one `ClientMsg::Inputs` may carry: about a second of them.
 pub const MAX_FRAMES: usize = 64;
 /// The most living characters a profile may have.
@@ -375,7 +375,7 @@ pub fn is_profile_name(name: &str) -> bool {
 fn sound_bundle<'de, D: Deserializer<'de>>(d: D) -> Result<Box<Bundle>, D::Error> {
     let bundle = Box::<Bundle>::deserialize(d)?;
     if !bundle.maps.values().all(has_all_tiles) {
-        return Err(D::Error::custom("a map has the wrong number of tiles"));
+        return Err(D::Error::custom("a map has unsound tiles"));
     }
     let sizes: Option<Vec<_>> = bundle.pages.iter().map(page_size).collect();
     let sizes = sizes.ok_or_else(|| D::Error::custom("a page is not made of strips"))?;
@@ -469,7 +469,11 @@ fn webp_size(file: &[u8]) -> Option<[u32; 2]> {
 
 fn has_all_tiles(map: &Map) -> bool {
     let tiles = u64::from(map.size.x) * u64::from(map.size.y);
-    tiles > 0 && [map.floor.len(), map.solid.len()].map(|len| len as u64) == [tiles, tiles]
+    let numbered = |number: &u16| usize::from(*number) < map.names.len();
+    tiles > 0
+        && [map.tiles.len(), map.solid.len()].map(|len| len as u64) == [tiles, tiles]
+        && map.names.first().is_some_and(String::is_empty)
+        && map.tiles.iter().all(numbered)
 }
 
 #[cfg(test)]
@@ -629,7 +633,8 @@ mod tests {
     pub(crate) fn bundle(size: UVec2, floor: usize, solid: usize) -> ServerMsg {
         let map = Map {
             size,
-            floor: vec!["wood".to_owned(); floor],
+            names: vec![String::new(), "wood".to_owned()],
+            tiles: vec![1; floor],
             solid: vec![false; solid],
             circle: Some((vec2(1.0, 1.0), 1.0)),
             spawn: vec2(1.0, 1.0),
@@ -1038,6 +1043,29 @@ mod tests {
         }
     }
 
+    /// Whether a client takes the map of `bundle` after `change`.
+    fn takes_map(change: impl FnOnce(&mut Map)) -> bool {
+        let ServerMsg::Content(mut bundle) = bundle(uvec2(2, 3), 6, 6) else {
+            unreachable!();
+        };
+        change(bundle.maps.get_mut("town").unwrap());
+        decode::<ServerMsg>(&encode(&ServerMsg::Content(bundle))).is_ok()
+    }
+
+    #[test]
+    fn a_map_with_a_tile_beyond_its_names_is_not_taken() {
+        // The last name there is, and the first that there is not.
+        assert!(takes_map(|map| map.tiles[5] = 1));
+        assert!(!takes_map(|map| map.tiles[5] = map.names.len() as u16));
+    }
+
+    #[test]
+    fn a_map_without_the_empty_name_is_not_taken() {
+        assert!(takes_map(|_| {}));
+        assert!(!takes_map(|map| map.names[0] = "wood".to_owned()));
+        assert!(!takes_map(|map| map.names.clear()));
+    }
+
     /// Whoever is on a map has only the common pages and those of this map.
     #[test]
     fn a_map_without_its_pictures_is_refused() {
@@ -1047,7 +1075,7 @@ mod tests {
                 unreachable!();
             };
             let mut attic = bundle.maps["town"].clone();
-            attic.floor.fill("stone".to_owned());
+            attic.names[1] = "stone".to_owned();
             bundle.maps.insert("attic".to_owned(), attic);
             bundle.pages[1].map = place.map(str::to_owned);
             change(&mut bundle);
@@ -1061,7 +1089,9 @@ mod tests {
         // The town needs it, too.
         assert!(!accepts(Some("attic"), |_| {}));
         assert!(!accepts(Some("town"), |b| {
-            b.maps.get_mut("attic").unwrap().floor[5] = "wood".to_owned();
+            let attic = b.maps.get_mut("attic").unwrap();
+            attic.names.push("wood".to_owned());
+            attic.tiles[5] = 2;
         }));
         // The top of a wall, a decal, a prop and the backdrop.
         let others: [fn(&mut Bundle); 4] = [

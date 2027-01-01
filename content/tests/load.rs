@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use content::{ContentError, load};
-use glam::vec2;
+use glam::{uvec2, vec2};
 use image::{Rgba, RgbaImage};
 use sim::defs::{Bundle, OwnSprite, Sprite};
 use tempfile::TempDir;
@@ -815,7 +815,8 @@ fn empty_floor_needs_a_backdrop() {
     replace(dir.path(), arena, none, &backdrop("floor_tile"));
     let map = &load(dir.path()).unwrap().maps["arena"];
     assert_eq!(map.backdrop.as_deref(), Some("floor_tile"));
-    assert_eq!(map.floor[..3], ["floor_wood", "", "floor_wood"]);
+    let row = [0, 1, 2].map(|x| map.name(uvec2(x, 0)));
+    assert_eq!(row, ["floor_wood", "", "floor_wood"]);
     assert!(!map.solid[1]);
 
     let [from, to] = ["floor_tile", "no_such_floor"].map(backdrop);
@@ -830,7 +831,8 @@ fn empty_floor_needs_a_backdrop() {
 fn the_floor_of_the_arena_goes_on_beyond_the_map() {
     let map = &load(Path::new("../data")).unwrap().maps["arena"];
     let backdrop = map.backdrop.as_ref().expect("the void is black");
-    assert!(map.floor.iter().all(|floor| floor == backdrop));
+    let floor = |number: &u16| &map.names[usize::from(*number)] == backdrop;
+    assert!(map.tiles.iter().all(floor));
 }
 
 #[test]

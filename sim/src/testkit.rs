@@ -373,15 +373,8 @@ pub fn soldier() -> Character {
 /// 40×40 tiles of bare floor.
 pub fn field() -> Map {
     Map {
-        size: uvec2(40, 40),
-        floor: vec!["floor".to_owned(); 1600],
-        solid: vec![false; 1600],
-        circle: None,
         spawn: vec2(10.0, 10.0),
-        portal: None,
-        decals: Vec::new(),
-        props: Vec::new(),
-        backdrop: None,
+        ..Map::tiled(uvec2(40, 40), &["floor"; 1600])
     }
 }
 

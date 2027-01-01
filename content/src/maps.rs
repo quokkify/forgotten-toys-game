@@ -71,7 +71,8 @@ fn load_map(path: &Path) -> Result<Map, (String, String)> {
         Some(_) => return Err(fail("backdrop", "must be a string")),
     };
 
-    let mut floor = Vec::new();
+    let mut names = vec![String::new()];
+    let mut tiles = Vec::new();
     let mut solid = Vec::new();
     for y in 0..size.y as i32 {
         for x in 0..size.x as i32 {
@@ -88,7 +89,9 @@ fn load_map(path: &Path) -> Result<Map, (String, String)> {
                     }
                 },
             };
-            floor.push(sprite);
+            let number = Map::number(&mut names, &sprite)
+                .ok_or_else(|| fail("tileset", "has too many different tiles"))?;
+            tiles.push(number);
         }
     }
 
@@ -139,7 +142,8 @@ fn load_map(path: &Path) -> Result<Map, (String, String)> {
 
     Ok(Map {
         size,
-        floor,
+        names,
+        tiles,
         solid,
         circle,
         spawn: spawn.ok_or_else(|| fail("spawn", "object is missing"))?,

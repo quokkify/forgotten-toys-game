@@ -539,7 +539,7 @@ impl Check<'_> {
                 "spawn",
                 "is inside a wall or outside the map",
             );
-            let floors: BTreeSet<_> = map.floor.iter().filter(|s| !s.is_empty()).collect();
+            let floors: BTreeSet<_> = map.names.iter().filter(|s| !s.is_empty()).collect();
             for sprite in floors {
                 self.sprite(&file, "floor", sprite);
                 // A wall may have a sprite of its own for the top.

@@ -59,8 +59,7 @@ fn ways(map: &Map, radius: f32) -> BTreeMap<[i32; 2], f32> {
 }
 
 fn floor_at(map: &Map, place: Vec2) -> &str {
-    let tile = place.as_uvec2();
-    &map.floor[(tile.y * map.size.x + tile.x) as usize]
+    map.name(place.as_uvec2())
 }
 
 #[test]

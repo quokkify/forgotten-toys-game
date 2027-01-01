@@ -158,9 +158,9 @@ fn backdrop_covers_everything_in_view() {
     let mut map = map(size, "tile", &[]);
     map.backdrop = Some("lawn".to_owned());
     // A house in the middle of a garden.
-    for (i, floor) in (0..).zip(&mut map.floor) {
+    for (i, tile) in (0..).zip(&mut map.tiles) {
         if !((10..20).contains(&(i % size.x)) && (8..16).contains(&(i / size.x))) {
-            floor.clear();
+            *tile = 0;
         }
     }
     let far = size.as_vec2();
@@ -216,9 +216,9 @@ fn nothing_lies_under_a_house() {
     let wall: Vec<_> = (10..50).map(|x| uvec2(x, 28)).collect();
     let mut map = map(size, "tile", &wall);
     map.backdrop = Some("lawn".to_owned());
-    for (i, floor) in (0..).zip(&mut map.floor) {
+    for (i, tile) in (0..).zip(&mut map.tiles) {
         if !((10..50).contains(&(i % size.x)) && (10..50).contains(&(i / size.x))) {
-            floor.clear();
+            *tile = 0;
         }
     }
     // How many pieces there are, and how far to the right they reach.

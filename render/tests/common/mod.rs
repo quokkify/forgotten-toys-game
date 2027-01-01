@@ -138,16 +138,10 @@ pub fn map(size: UVec2, floor: &str, walls: &[UVec2]) -> Map {
         .map(|i| walls.contains(&at(i)))
         .collect();
     let sprite = |&solid: &bool| if solid { "wall_house" } else { floor };
+    let names: Vec<_> = solid.iter().map(sprite).collect();
     Map {
-        size,
-        floor: solid.iter().map(|s| sprite(s).to_owned()).collect(),
         solid,
-        circle: None,
-        spawn: size.as_vec2() / 2.0,
-        portal: None,
-        decals: Vec::new(),
-        props: Vec::new(),
-        backdrop: None,
+        ..Map::tiled(size, &names)
     }
 }
 

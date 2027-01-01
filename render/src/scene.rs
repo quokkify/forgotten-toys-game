@@ -197,13 +197,12 @@ impl<'a> Scene<'a> {
             for x in first.x..last.x {
                 let corner = |i, j| self.cam.to_view(uvec2(x + i, y + j).as_vec2());
                 let corners = [corner(0, 0), corner(1, 0), corner(1, 1), corner(0, 1)];
-                let index = (y * map.size.x + x) as usize;
-                let sprite = &map.floor[index];
-                if map.solid[index] {
+                let sprite = Name::of_tile(map, uvec2(x, y));
+                if map.is_solid(uvec2(x, y).as_ivec2()) {
                     if self.in_view(&corners, walls::HEIGHT) {
-                        self.wall(map, uvec2(x, y), sprite.into(), corners);
+                        self.wall(map, uvec2(x, y), sprite, corners);
                     }
-                } else if !sprite.is_empty() && self.in_view(&corners, 0.0) {
+                } else if !sprite.get().is_empty() && self.in_view(&corners, 0.0) {
                     self.push(Layer::Floor, 0.0, sprite, Shape::Quad(corners), PLAIN);
                 }
             }

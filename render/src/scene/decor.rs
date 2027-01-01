@@ -212,8 +212,7 @@ fn is_under_floor(map: &Map, part: Rect) -> bool {
     let last = (part.high + OVERLAP).ceil().as_ivec2();
     let size = map.size.as_ivec2();
     let inside = first.cmpge(IVec2::ZERO).all() && last.cmple(size).all();
-    inside
-        && grid(first, last).all(|tile| !map.floor[(tile.y * size.x + tile.x) as usize].is_empty())
+    inside && grid(first, last).all(|tile| !map.name(tile.as_uvec2()).is_empty())
 }
 
 #[cfg(test)]
