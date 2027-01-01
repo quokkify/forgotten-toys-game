@@ -1894,7 +1894,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_click_takes_wears_or_drinks() {
+    fn a_double_click_takes_wears_or_drinks() {
         for (world, map) in [(WorldKind::Town, "town"), (WorldKind::Arena, "arena")] {
             let (mut game, line) = in_world(world, map);
             let page = Page::new();
@@ -1994,8 +1994,10 @@ pub(crate) mod tests {
             page.draw(&mut game, Vec::new());
         }
         page.mouse(&mut game, place, MouseButton::Left, false);
-        // Whoever holds it that long has thought better of it.
+        // Whoever holds it that long has thought better of it: it is not the first of two clicks.
+        page.click_at(&mut game, place, MouseButton::Left);
         assert_eq!(asked(&line), []);
+        game.frame(game.now + 0.5);
         page.double_click(&mut game, place);
         game.key(KeyCode::KeyG, true);
         for _ in 0..180 {

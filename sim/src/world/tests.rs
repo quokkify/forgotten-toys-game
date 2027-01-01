@@ -2373,6 +2373,7 @@ fn things_are_neither_lost_nor_doubled_between_players() {
     };
     let start = all(&w);
     let (mut waiting, mut taken, mut merged, mut unseen) = (Vec::new(), 0, 0, 0);
+    let mut placed = 0;
     for _ in 0..20_000 {
         let id = PLAYERS[dice.random_range(0..3)];
         let to = w.map.spawn + Vec2::new(dice.random_range(0.0..4.0), 0.0);
@@ -2381,10 +2382,11 @@ fn things_are_neither_lost_nor_doubled_between_players() {
         let bags: Vec<_> = w.bags.keys().copied().collect();
         let bag = bags.get(dice.random_range(0..=bags.len())).copied();
         let bag = bag.unwrap_or(BagId(0));
-        let action = match dice.random_range(0..8) {
+        let action = match dice.random_range(0..9) {
             0..4 if !mine.is_empty() => InvAction::Drop(mine[dice.random_range(0..mine.len())]),
             4..6 => InvAction::Take(bag, dice.random_range(0..12)),
             6 => InvAction::TakeAll(bag),
+            7 => InvAction::TakeTo(bag, dice.random_range(0..12), dice.random_range(0..9)),
             _ if !waiting.is_empty() => {
                 let (_, (bag, uid)) = waiting.swap_remove(dice.random_range(0..waiting.len()));
                 w.settle(bag, uid);
@@ -2398,6 +2400,7 @@ fn things_are_neither_lost_nor_doubled_between_players() {
         waiting.extend(dropped.map(|dropped| (id, dropped)));
         unseen += hidden(&w, &waiting);
         taken += u32::from(done.is_ok() && !matches!(action, InvAction::Drop(_)));
+        placed += u32::from(done.is_ok() && matches!(action, InvAction::TakeTo(..)));
         merged += u32::from(
             w.bags
                 .values()
@@ -2411,7 +2414,7 @@ fn things_are_neither_lost_nor_doubled_between_players() {
         }
     }
     assert!(
-        taken > 1000 && merged > 1000 && unseen > 1000,
-        "{taken} taken, {merged} merged, {unseen} unseen"
+        taken > 1000 && placed > 50 && merged > 1000 && unseen > 1000,
+        "{taken} taken, {placed} placed, {merged} merged, {unseen} unseen"
     );
 }

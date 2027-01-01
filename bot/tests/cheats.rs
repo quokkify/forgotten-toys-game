@@ -38,7 +38,7 @@ const KEEPSAKE: (&str, &str, &str) = (
 const RACES: usize = 6;
 
 /// Everything there is to do with things and with this bag.
-fn actions(bag: BagId) -> [InvAction; 8] {
+fn actions(bag: BagId) -> [InvAction; 10] {
     [
         InvAction::Take(bag, 0),
         InvAction::Take(bag, u8::MAX),
@@ -48,6 +48,11 @@ fn actions(bag: BagId) -> [InvAction; 8] {
         InvAction::Unequip(Slot::Weapon),
         InvAction::Drop(0),
         InvAction::Drop(u64::MAX),
+        InvAction::Move {
+            from: Place::Worn(Slot::Weapon),
+            to: Place::Backpack(7),
+        },
+        InvAction::TakeTo(bag, 0, 7),
     ]
 }
 
