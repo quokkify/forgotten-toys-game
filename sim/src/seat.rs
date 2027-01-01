@@ -11,7 +11,6 @@ use glam::Vec2;
 use crate::Tick;
 use crate::character::{Character, effective_stats};
 use crate::defs::Content;
-use crate::loot::LootBag;
 use crate::player::{InputFrame, PlayerState};
 use crate::world::{
     FREEZE_AFTER, GONE_AFTER, GONE_TOTAL, GONE_WINDOW, InputReject, JOIN_GRACE, MAX_LEAD,
@@ -27,8 +26,6 @@ pub(crate) enum Turn {
 pub(crate) struct Seat {
     pub state: PlayerState,
     pub character: Character,
-    /// On the rug, for this player alone. It is never without any items.
-    pub loot: Option<LootBag>,
     /// How far the last tick with an input has carried the player.
     pub velocity: Vec2,
     joined: Tick,
@@ -60,7 +57,6 @@ pub(crate) struct Seat {
 impl Seat {
     pub fn new(state: PlayerState, character: Character) -> Self {
         Self {
-            loot: None,
             velocity: Vec2::ZERO,
             joined: state.tick,
             last_played: None,
@@ -161,7 +157,6 @@ impl Seat {
 
     pub fn give_up(&mut self) {
         self.gone = true;
-        self.loot = None;
     }
 
     pub fn is_gone(&self) -> bool {

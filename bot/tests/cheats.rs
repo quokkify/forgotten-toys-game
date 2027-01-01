@@ -6,14 +6,15 @@ mod common;
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
-use common::{CLOSE_AND_DEADLY, LEAD, NOTICE, Player, config, ring, write_content};
+use common::{CLOSE_AND_DEADLY, LEAD, NOTICE, Player, config, only, ring, write_content};
 use protocol::{ClientMsg, MAX_FRAMES, Notice, Refusal, ServerMsg, Snapshot};
+use rusqlite::Connection;
 use server::{FIXED, RunningServer, TestHooks};
 use sim::TICK_RATE;
 use sim::character::{Character, CharacterId, Item};
 use sim::defs::Slot;
 use sim::inventory::{InvAction, InvReject};
-use sim::loot::{BAG_REACH, LootBag};
+use sim::loot::{BAG_REACH, Bag, BagId};
 use sim::math::Angle;
 use sim::player::SHOOT;
 use sim::world::{CombatEvent, MAX_LEAD, WorldKind};
@@ -27,18 +28,28 @@ const NORTH: Angle = Angle(49152);
 /// Tiles in a tick, and ticks from one shot to the next, for a new character.
 const STRIDE: f32 = 4.0 / TICK_RATE as f32;
 const RELOAD: u32 = TICK_RATE / 3;
+/// The ability that everyone begins with is a unique thing here.
+const KEEPSAKE: (&str, &str, &str) = (
+    "items.ron",
+    "slot: Ability,\n            tier: T1",
+    "slot: Ability,\n            tier: Unique",
+);
+/// How often two reach for the same thing.
+const RACES: usize = 6;
 
-/// Everything there is to do with things.
-const ACTIONS: [InvAction; 8] = [
-    InvAction::Take(0),
-    InvAction::Take(u8::MAX),
-    InvAction::TakeAll,
-    InvAction::Use(0),
-    InvAction::Equip(0),
-    InvAction::Unequip(Slot::Weapon),
-    InvAction::Discard(0),
-    InvAction::Discard(u64::MAX),
-];
+/// Everything there is to do with things and with this bag.
+fn actions(bag: BagId) -> [InvAction; 8] {
+    [
+        InvAction::Take(bag, 0),
+        InvAction::Take(bag, u8::MAX),
+        InvAction::TakeAll(bag),
+        InvAction::Use(0),
+        InvAction::Equip(0),
+        InvAction::Unequip(Slot::Weapon),
+        InvAction::Drop(0),
+        InvAction::Drop(u64::MAX),
+    ]
+}
 
 /// Answers snapshots until the server has something to say about a thing.
 async fn outcome(player: &mut Player) -> Result<Character, InvReject> {
@@ -105,7 +116,7 @@ async fn inputs_do_not_outrun_the_clock(cheater: &mut Player) {
 
 /// The trigger is down on every tick, and every input comes twice. Ends when the round is won, with
 /// the bag, while `thief` stands there and gets nothing. Both have heard of the round by then.
-async fn shots_keep_their_pace(cheater: &mut Player, thief: &mut Player) -> LootBag {
+async fn shots_keep_their_pace(cheater: &mut Player, thief: &mut Player) -> Bag {
     let thief_told = Cell::new(false);
     let shoot = async {
         let (mut shots, mut bag, mut saved) = (Vec::new(), None, false);
@@ -131,7 +142,7 @@ async fn shots_keep_their_pace(cheater: &mut Player, thief: &mut Player) -> Loot
                         break (shots, bag);
                     }
                 }
-                ServerMsg::Loot(loot) => bag = loot,
+                ServerMsg::Loot(bags) => bag = only(bags),
                 ServerMsg::Character(_) => saved = true,
                 other => panic!("{other:?} instead of loot"),
             }
@@ -159,10 +170,14 @@ async fn shots_keep_their_pace(cheater: &mut Player, thief: &mut Player) -> Loot
     bag
 }
 
-/// `owner` has a bag at its feet, and `thief` stands right there too.
-async fn a_bag_is_only_for_its_owner(owner: &mut Player, thief: &mut Player) {
+/// `owner` has `bag` at its feet, and `thief`, who knows its number, stands right there too.
+async fn a_bag_is_only_for_its_owner(owner: &mut Player, bag: BagId, thief: &mut Player) {
     let steal = async {
-        for take in [InvAction::Take(0), InvAction::Take(1), InvAction::TakeAll] {
+        for take in [
+            InvAction::Take(bag, 0),
+            InvAction::Take(bag, 1),
+            InvAction::TakeAll(bag),
+        ] {
             thief.handle(take);
             assert_eq!(outcome(thief).await, Err(InvReject::Nothing));
         }
@@ -171,7 +186,7 @@ async fn a_bag_is_only_for_its_owner(owner: &mut Player, thief: &mut Player) {
     // In the name of the owner.
     let you = owner.you;
     let forge = async {
-        for action in ACTIONS {
+        for action in actions(bag) {
             thief.send(&ClientMsg::Inv { you, action });
         }
         let frames = (1..=60).map(|n| thief.input(thief.sent + n, Some(SOUTH), SHOOT));
@@ -192,10 +207,10 @@ async fn a_bag_is_only_for_its_owner(owner: &mut Player, thief: &mut Player) {
     undisturbed(owner, forge).await;
 }
 
-/// Neither what it wears, nor what still lies on the rug, nor what `victim` has, nor what is nowhere.
-async fn only_what_is_carried_can_be_thrown_away(
+/// Neither what still lies on the rug, nor what `victim` has, nor what is nowhere.
+async fn only_what_one_has_can_be_dropped(
     cheater: &mut Player,
-    bag: &LootBag,
+    bag: &Bag,
     victim: &mut Player,
     innocent: &Character,
 ) {
@@ -210,12 +225,12 @@ async fn only_what_is_carried_can_be_thrown_away(
     }
     let before = things(cheater).await;
     let lying = bag.items.iter().flatten();
-    let named = before.iter().chain(lying).chain(innocent.items());
+    let named = lying.chain(innocent.items());
     let named: Vec<_> = named.map(|item| item.uid).chain([0, u64::MAX]).collect();
-    assert!(named.len() > 6, "{named:?}");
+    assert!(named.len() > 4, "{named:?}");
     let throw = async {
         for uid in named {
-            cheater.handle(InvAction::Discard(uid));
+            cheater.handle(InvAction::Drop(uid));
             let refused = outcome(cheater).await;
             assert_eq!(refused, Err(InvReject::Nothing), "{uid}");
         }
@@ -228,10 +243,10 @@ async fn only_what_is_carried_can_be_thrown_away(
 }
 
 /// Neither from afar nor twice.
-async fn a_bag_has_to_be_in_reach(owner: &mut Player, bag: &LootBag) {
+async fn a_bag_has_to_be_in_reach(owner: &mut Player, bag: &Bag) {
     let far = |s: &Snapshot| s.me.pos.distance(bag.pos) > BAG_REACH + 1.0;
     owner.play(Some(SOUTH), 0, far).await;
-    for take in [InvAction::Take(0), InvAction::TakeAll] {
+    for take in [InvAction::Take(bag.id, 0), InvAction::TakeAll(bag.id)] {
         owner.handle(take);
         assert_eq!(outcome(owner).await, Err(InvReject::TooFar));
     }
@@ -247,7 +262,7 @@ async fn a_bag_has_to_be_in_reach(owner: &mut Player, bag: &LootBag) {
     // All of it, and the same again. What succeeds is told when it is on disk, so the refusal may
     // come first.
     for _ in 0..2 {
-        owner.handle(InvAction::TakeAll);
+        owner.handle(InvAction::TakeAll(bag.id));
     }
     let answers = [outcome(owner).await, outcome(owner).await];
     let (taken, refused): (Vec<_>, Vec<_>) = answers.into_iter().partition(Result::is_ok);
@@ -267,7 +282,7 @@ async fn nobody_plays_a_stranger(burglar: &mut Player, id: CharacterId, answer: 
     let refused = burglar.recv().await;
     assert_eq!(refused, Some(ServerMsg::Refused(answer)));
     // Nor its things.
-    for action in ACTIONS {
+    for action in actions(BagId(0)) {
         burglar.handle(action);
     }
     burglar.send(&ClientMsg::EnterPortal);
@@ -293,7 +308,7 @@ async fn the_dead_do_nothing(server: &RunningServer, name: &str) -> Player {
     let frames = (1..=30).map(|n| ghost.input(ghost.sent + n, Some(SOUTH), SHOOT));
     let frames = frames.collect();
     ghost.send_inputs(frames);
-    for action in ACTIONS {
+    for action in actions(BagId(0)) {
         ghost.handle(action);
     }
     for message in [
@@ -359,6 +374,111 @@ async fn endless_swaps_get_nowhere(swapper: &mut Player) {
     assert!(uids.iter().all(|things| *things == uids[0]), "{uids:?}");
 }
 
+/// Whether the thing lies in one of these.
+fn lies_in<'a>(bags: impl IntoIterator<Item = &'a Bag>, uid: u64) -> bool {
+    let mut things = bags.into_iter().flat_map(|bag| bag.items.iter().flatten());
+    things.any(|item| item.uid == uid)
+}
+
+/// The only bag that the player sees, as soon as the thing lies in it.
+async fn finds(player: &mut Player, uid: u64) -> Bag {
+    let mut found = None;
+    let lies = |message: &ServerMsg| match message {
+        ServerMsg::Loot(bags) if lies_in(bags, uid) => {
+            found = only(bags.clone());
+            true
+        }
+        _ => false,
+    };
+    player.play_until(lies).await;
+    found.unwrap()
+}
+
+/// Puts the thing down and returns its bag. By then, that is on disk.
+async fn puts_down(player: &mut Player, uid: u64) -> Bag {
+    player.handle(InvAction::Drop(uid));
+    let (mut bag, mut saved) = (None, false);
+    // Either of the two may come first.
+    let done = |message: &ServerMsg| {
+        match message {
+            ServerMsg::Loot(bags) => bag = only(bags.clone()),
+            ServerMsg::Character(left) => saved = left.items().all(|item| item.uid != uid),
+            ServerMsg::Notice(notice) => panic!("{notice:?}"),
+            _ => {}
+        }
+        saved && lies_in(&bag, uid)
+    };
+    player.play_until(done).await;
+    bag.unwrap()
+}
+
+/// Whoever knows the number of a bag gains nothing by it, and a thing that several ask for is only for
+/// one of them.
+async fn what_lies_there_is_for_one(server: &RunningServer, disk: &Connection) {
+    let (first, character) = Player::newcomer(server.addr, "first").await;
+    let (second, _) = Player::newcomer(server.addr, "second").await;
+    let (third, _) = Player::newcomer(server.addr, "third").await;
+    let mut players = [first, second, third];
+    let [Some(toy), Some(keepsake), ..] = &character.gear else {
+        panic!("{character:?}");
+    };
+    async fn nothing_to_take(player: &mut Player, bag: BagId) {
+        for take in [InvAction::Take(bag, 0), InvAction::TakeAll(bag)] {
+            player.handle(take);
+            assert_eq!(outcome(player).await, Err(InvReject::Nothing));
+        }
+    }
+
+    // Its owner sees it lie there, but the disk is busy until the transaction ends.
+    // A write that waits too long stops the server: then a `SaveFailed` notice comes instead of an
+    // answer.
+    disk.execute_batch("BEGIN IMMEDIATE").unwrap();
+    players[0].handle(InvAction::Drop(toy.uid));
+    let bag = finds(&mut players[0], toy.uid).await;
+    nothing_to_take(&mut players[1], bag.id).await;
+    disk.execute_batch("COMMIT").unwrap();
+    outcome(&mut players[0]).await.unwrap();
+    for player in &mut players[1..] {
+        assert_eq!(finds(player, toy.uid).await, bag);
+    }
+
+    let (mut bag, mut owner) = (bag, 0);
+    for _ in 0..RACES {
+        let others = [(owner + 1) % 3, (owner + 2) % 3];
+        for other in others {
+            players[other].handle(InvAction::Take(bag.id, 0));
+        }
+        let mut winners = Vec::new();
+        for other in others {
+            match outcome(&mut players[other]).await {
+                Ok(character) => {
+                    let found = character.items().filter(|item| item.uid == toy.uid);
+                    assert_eq!(found.count(), 1, "{character:?}");
+                    winners.push(other);
+                }
+                Err(reject) => assert_eq!(reject, InvReject::Nothing),
+            }
+        }
+        assert_eq!(winners.len(), 1, "{winners:?} have it");
+        owner = winners[0];
+        bag = puts_down(&mut players[owner], toy.uid).await;
+        for other in [(owner + 1) % 3, (owner + 2) % 3] {
+            assert_eq!(finds(&mut players[other], toy.uid).await, bag);
+        }
+    }
+    // The last one to put it down could have had it anyway.
+    a_bag_has_to_be_in_reach(&mut players[(owner + 1) % 3], &bag).await;
+
+    let bag = puts_down(&mut players[0], keepsake.uid).await;
+    assert!(bag.owner.is_some(), "{bag:?}");
+    for player in &mut players[1..] {
+        nothing_to_take(player, bag.id).await;
+    }
+    players[0].handle(InvAction::Take(bag.id, 0));
+    let character = outcome(&mut players[0]).await.unwrap();
+    assert!(character.items().any(|item| item == keepsake));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cheats_are_rejected() {
     let done = timeout(LIMIT, try_everything()).await;
@@ -367,7 +487,8 @@ async fn cheats_are_rejected() {
 
 async fn try_everything() {
     let dir = TempDir::new().unwrap();
-    write_content(FIXED, dir.path(), &CLOSE_AND_DEADLY);
+    let edits = [&CLOSE_AND_DEADLY[..], &[KEEPSAKE]].concat();
+    write_content(FIXED, dir.path(), &edits);
     let hooks = TestHooks {
         invulnerable: ["cheater", "thief"].map(str::to_owned).to_vec(),
         // One point.
@@ -396,8 +517,8 @@ async fn try_everything() {
     cheater.entered().await;
     thief.enter_arena().await;
     let bag = shots_keep_their_pace(&mut cheater, &mut thief).await;
-    a_bag_is_only_for_its_owner(&mut cheater, &mut thief).await;
-    only_what_is_carried_can_be_thrown_away(&mut cheater, &bag, &mut thief, &honest).await;
+    a_bag_is_only_for_its_owner(&mut cheater, bag.id, &mut thief).await;
+    only_what_one_has_can_be_dropped(&mut cheater, &bag, &mut thief, &honest).await;
     a_bag_has_to_be_in_reach(&mut cheater, &bag).await;
     check(&mut bystander).await;
 
@@ -414,6 +535,10 @@ async fn try_everything() {
 
     let (mut swapper, _) = Player::newcomer(server.addr, "swapper").await;
     endless_swaps_get_nowhere(&mut swapper).await;
+    check(&mut bystander).await;
+
+    let disk = Connection::open(dir.path().join("data/forgotten-toys.sqlite")).unwrap();
+    what_lies_there_is_for_one(&server, &disk).await;
     check(&mut bystander).await;
 
     // Nobody has lost the connection.

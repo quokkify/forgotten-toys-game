@@ -1,16 +1,18 @@
 //! A server that is killed in the middle of everything. Whatever it has confirmed must be on disk,
-//! nothing may be there twice, and nobody comes back from the dead.
+//! nothing may be there twice, not even when it changes hands, and nobody comes back from the dead.
 
 mod common;
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::env;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use common::{CLOSE_AND_DEADLY, NOTICE, PATIENCE, Player, config, ring, write_content};
+use common::{
+    CLOSE_AND_DEADLY, NOTICE, PATIENCE, Player, config, on_disk, only, ring, write_content,
+};
 use glam::{Vec2, vec2};
 use protocol::{ClientMsg, Notice, Refusal, ServerMsg};
 use rand::{RngExt, SeedableRng};
@@ -21,18 +23,22 @@ use sim::Tick;
 use sim::character::{Character, CharacterId};
 use sim::defs::{Content, Slot};
 use sim::inventory::{InvAction, apply};
-use sim::loot::LootBag;
+use sim::loot::Bag;
 use sim::world::WorldKind;
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::time::{sleep, timeout};
 
-const ROUNDS: usize = 30;
+const ROUNDS: usize = 50;
 const SEED: u64 = 16;
-/// One of the rounds to die in. In it, the server lives until the player has heard of its death, however
-/// slow the disk is. In the others, it may be gone before.
-const HEARD: usize = 2;
+/// One of the rounds to die in, and one to take in what another has dropped. In them, the server lives
+/// until the player has heard of it, however slow the disk is. In the others, it may be gone before.
+const HEARD: [usize; 2] = [2, 4];
+/// How often someone undresses and dresses again right before it drops something. Each is a write of
+/// its own that comes before that of the drop, so the thing lies there for a while before that is on
+/// disk.
+const SWAPS: usize = 10;
 /// With the folder of the server in it, this test is the server.
 const SERVER_IN: &str = "FORGOTTEN_TOYS_TEST_SERVER_IN";
 
@@ -42,26 +48,44 @@ enum Act {
     PickUp,
     Swap,
     Die,
+    /// Another player takes the thing as soon as it sees it.
+    Drop,
+    /// The same, but it is the other player that the server is killed for.
+    TakeDropped,
 }
 
 impl Act {
+    const ALL: [Self; 5] = [
+        Self::PickUp,
+        Self::Swap,
+        Self::Die,
+        Self::Drop,
+        Self::TakeDropped,
+    ];
+
     fn of(round: usize) -> Self {
-        [Self::PickUp, Self::Swap, Self::Die][round % 3]
+        Self::ALL[round % Self::ALL.len()]
     }
 
     /// The most milliseconds from the moment it begins until the server is killed. A save takes
     /// about ten.
     fn lasts(self) -> u64 {
         match self {
-            Self::PickUp => 60,
+            Self::PickUp | Self::TakeDropped => 60,
             Self::Swap => 200,
             Self::Die => 80,
+            Self::Drop => 200,
         }
     }
 }
 
 fn name_of(round: usize) -> String {
     format!("player-{round}")
+}
+
+/// Who takes what the one of this round drops.
+fn taker_of(round: usize) -> String {
+    format!("taker-{round}")
 }
 
 /// Nobody but those who are to die may be hurt.
@@ -154,57 +178,96 @@ struct Witness {
     confirmed: Character,
     /// All that it has asked for.
     asked: Vec<InvAction>,
-    /// The last of that, until it hears of it again.
-    pending: Option<InvAction>,
-    /// As it was at first. What is taken leaves its place empty, so no number ever changes.
-    bag: Option<LootBag>,
+    /// The last of that, as far as it has not heard of it again.
+    pending: VecDeque<InvAction>,
+    /// As it was before it has asked for anything. What is taken leaves its place empty, so no number
+    /// ever changes.
+    bag: Option<Bag>,
     told_dead: bool,
 }
 
 impl Witness {
+    fn new(act: Act, name: String, character: Character) -> Self {
+        Self {
+            act,
+            name,
+            id: character.id,
+            confirmed: character,
+            asked: Vec::new(),
+            pending: VecDeque::new(),
+            bag: None,
+            told_dead: false,
+        }
+    }
+
+    fn ask(&mut self, player: &mut Player, action: InvAction) {
+        player.handle(action);
+        self.asked.push(action);
+        self.pending.push_back(action);
+    }
+
+    /// Stands still, and hears all that has come.
+    fn listen(&mut self, player: &mut Player) {
+        while let Some(message) = player.next() {
+            if let ServerMsg::Snapshot(snapshot) = &message {
+                player.answer(snapshot, None, 0);
+            }
+            self.hear(&message);
+        }
+    }
+
     fn hear(&mut self, message: &ServerMsg) {
         match message {
+            // Either way, it is about the oldest: a refusal could overtake other answers, but whoever
+            // asks for something that may be refused asks for nothing else.
             ServerMsg::Character(character) => {
                 self.confirmed = character.clone();
-                self.pending = None;
+                self.pending.pop_front();
             }
-            ServerMsg::Notice(Notice::Inv(_)) => self.pending = None,
+            ServerMsg::Notice(Notice::Inv(_)) => {
+                self.pending.pop_front();
+            }
+            ServerMsg::Loot(bags) if self.asked.is_empty() => self.bag = only(bags.clone()),
             ServerMsg::Died(_) => self.told_dead = true,
             _ => {}
         }
     }
 
-    /// What the character can be if the server has done what it was asked for last.
-    fn next(&self, content: &Content) -> Option<Character> {
+    /// What the character can be if the server has done something of what is pending, one after another.
+    fn next(&self, content: &Content) -> Vec<Character> {
         let (mut next, mut bag) = (self.confirmed.clone(), self.bag.clone());
-        apply(&mut next, bag.as_mut(), self.pending?, content).ok()?;
-        Some(next)
+        let done = self.pending.iter().map_while(|action| {
+            apply(&mut next, bag.as_mut(), *action, content).ok()?;
+            Some(next.clone())
+        });
+        done.collect()
+    }
+}
+
+/// Kills the server. What was on its way to the players still arrives.
+async fn kill(server: Server, players: &mut [(Player, Witness)]) {
+    server.kill().await;
+    for (player, witness) in players {
+        while let Some(message) = player.recv().await {
+            witness.hear(&message);
+        }
     }
 }
 
 /// Brings a new character to the point where it does what this round is about, and kills the server at
 /// some moment of that.
-async fn play_and_kill(mut server: Server, round: usize, random: &mut Pcg32) -> Witness {
+async fn play_and_kill(mut server: Server, round: usize, random: &mut Pcg32) -> Vec<Witness> {
     let (act, name) = (Act::of(round), name_of(round));
     let (mut player, character) = Player::newcomer(server.addr, &name).await;
-    let mut witness = Witness {
-        act,
-        name,
-        id: character.id,
-        confirmed: character,
-        asked: Vec::new(),
-        pending: None,
-        bag: None,
-        told_dead: false,
-    };
+    let mut witness = Witness::new(act, name, character);
     let mut actions: Box<dyn Iterator<Item = InvAction>> = match act {
         Act::PickUp => {
             player.enter_arena().await;
             let (bag, character) = player.win().await;
             witness.confirmed = character;
-            let places = 0..bag.items.len() as u8;
+            let (id, places) = (bag.id, 0..bag.items.len() as u8);
             witness.bag = Some(bag);
-            Box::new(places.map(InvAction::Take))
+            Box::new(places.map(move |place| InvAction::Take(id, place)))
         }
         Act::Swap => {
             let swap = [InvAction::Unequip(Slot::Weapon), InvAction::Equip(0)];
@@ -219,46 +282,81 @@ async fn play_and_kill(mut server: Server, round: usize, random: &mut Pcg32) -> 
             player.play(None, 0, |s| s.tick + 2 >= tick).await;
             Box::new(std::iter::empty())
         }
+        Act::Drop | Act::TakeDropped => {
+            let giver = (player, witness);
+            return hand_over_and_kill(server, giver, round, random).await;
+        }
     };
 
-    let delay = Duration::from_micros(random.random_range(0..act.lasts() * 1000));
-    let end = Instant::now() + if round == HEARD { PATIENCE } else { delay };
+    let end = Instant::now() + time_left(round, random);
     // A death is over once it is told, and there is no better moment to see whether it is on disk.
     while Instant::now() < end && !witness.told_dead {
-        if witness.pending.is_none()
+        if witness.pending.is_empty()
             && let Some(action) = actions.next()
         {
-            player.handle(action);
-            witness.asked.push(action);
-            witness.pending = Some(action);
+            witness.ask(&mut player, action);
         }
-        while let Some(message) = player.next() {
-            if let ServerMsg::Snapshot(snapshot) = &message {
-                player.answer(snapshot, None, 0);
-            }
-            witness.hear(&message);
+        witness.listen(&mut player);
+        sleep(Duration::from_millis(1)).await;
+    }
+    let heard = !HEARD.contains(&round) || witness.told_dead;
+    assert!(heard, "{} waits too long for its death", witness.name);
+    let mut players = [(player, witness)];
+    kill(server, &mut players).await;
+    players.map(|(_, witness)| witness).into()
+}
+
+/// How long the server may go on once what this round is about has begun.
+fn time_left(round: usize, random: &mut Pcg32) -> Duration {
+    let lasts = Act::of(round).lasts() * 1000;
+    let delay = Duration::from_micros(random.random_range(0..lasts));
+    if HEARD.contains(&round) {
+        PATIENCE
+    } else {
+        delay
+    }
+}
+
+/// The giver drops a thing, and another new player takes it.
+async fn hand_over_and_kill(
+    server: Server,
+    giver: (Player, Witness),
+    round: usize,
+    random: &mut Pcg32,
+) -> Vec<Witness> {
+    let (act, name) = (Act::of(round), taker_of(round));
+    let (player, character) = Player::newcomer(server.addr, &name).await;
+    let mut players = [giver, (player, Witness::new(act, name, character))];
+    let [(giver, gives), (taker, takes)] = &mut players;
+    let thing = gives.confirmed.gear[Slot::Ability as usize].clone();
+    let thing = thing.expect("everyone begins with an ability");
+    let swap = [InvAction::Unequip(Slot::Weapon), InvAction::Equip(0)];
+    for action in swap.repeat(SWAPS) {
+        gives.ask(giver, action);
+    }
+    gives.ask(giver, InvAction::Drop(thing.uid));
+
+    let start = Instant::now();
+    let mut end = (act == Act::Drop).then(|| start + time_left(round, random));
+    while end.is_none_or(|end| Instant::now() < end) {
+        assert!(start.elapsed() < PATIENCE, "{} gets nothing", takes.name);
+        gives.listen(giver);
+        takes.listen(taker);
+        if let (Some(bag), true) = (&takes.bag, takes.asked.is_empty()) {
+            assert_eq!(bag.items, [Some(thing.clone())]);
+            takes.ask(taker, InvAction::Take(bag.id, 0));
+            end = end.or_else(|| Some(Instant::now() + time_left(round, random)));
+        }
+        if HEARD.contains(&round) && takes.confirmed.items().any(|item| *item == thing) {
+            break;
         }
         sleep(Duration::from_millis(1)).await;
     }
-    let heard = round != HEARD || witness.told_dead;
-    assert!(heard, "{} waits too long for its death", witness.name);
-    server.kill().await;
-    // What was on its way still arrives.
-    while let Some(message) = player.recv().await {
-        witness.hear(&message);
-    }
-    witness
+    kill(server, &mut players).await;
+    players.map(|(_, witness)| witness).into()
 }
 
 // --- The disk ------------------------------------------------------------------------------------
-
-/// The living characters of `name`.
-fn on_disk(store: &Store, name: &str) -> Vec<Character> {
-    let profile = store.profile(name).unwrap();
-    let ids = store.list(profile).unwrap().into_iter().map(|c| c.id);
-    ids.map(|id| store.load(profile, id).unwrap().unwrap())
-        .collect()
-}
 
 /// How often the server was killed while it owed the player an answer, and how often the outcome was
 /// on disk already.
@@ -287,12 +385,12 @@ fn judge(
     };
     assert!(!witness.told_dead, "{name} is back from the dead");
     let next = witness.next(content);
-    if witness.pending.is_some() {
+    if !witness.pending.is_empty() {
         count.asked += 1;
-        count.written += usize::from(next.as_ref() == Some(character));
+        count.written += usize::from(next.contains(character));
     }
     assert!(
-        *character == witness.confirmed || Some(character) == next.as_ref(),
+        *character == witness.confirmed || next.contains(character),
         "{name} has {character:?}, but was told {:?} and has asked for {:?}",
         witness.confirmed,
         witness.pending
@@ -325,24 +423,30 @@ async fn killed_server_keeps_items_consistent() {
     write_content(FIXED, dir.path(), &CLOSE_AND_DEADLY);
     let content = content::load(&dir.path().join("content")).unwrap().content;
     let mut random = Pcg32::seed_from_u64(SEED);
-    let mut counts = [(); 3].map(|()| Between::default());
+    let mut counts = Act::ALL.map(|_| Between::default());
     // Everyone so far, and the character if it is alive.
     let mut known: Vec<(Witness, Option<Character>)> = Vec::new();
+    // Where those of the last round begin.
+    let mut last = 0;
     for round in 0..=ROUNDS {
         let server = Server::start(dir.path()).await;
-        if let Some((witness, expected)) = known.last() {
+        for (witness, expected) in &known[last..] {
             ask_the_server(server.addr, witness, expected.as_ref()).await;
         }
         if round == ROUNDS {
             server.kill().await;
             break;
         }
-        let witness = play_and_kill(server, round, &mut random).await;
+        let witnesses = play_and_kill(server, round, &mut random).await;
 
         let store = Store::open(&dir.path().join("data")).unwrap();
-        let found = on_disk(&store, &witness.name);
-        let character = judge(&witness, found, &content, &mut counts[round % 3]);
-        known.push((witness, character));
+        last = known.len();
+        for witness in witnesses {
+            let found = on_disk(&store, &witness.name);
+            let count = &mut counts[witness.act as usize];
+            let character = judge(&witness, found, &content, count);
+            known.push((witness, character));
+        }
         let mut uids = HashSet::new();
         for (witness, expected) in &known {
             let found = on_disk(&store, &witness.name);
@@ -355,12 +459,37 @@ async fn killed_server_keeps_items_consistent() {
     let dead = known.iter().filter(|(_, character)| character.is_none());
     let told = known.iter().filter(|(witness, _)| witness.told_dead);
     let (dead, told) = (dead.count(), told.count());
-    let asked = || known.iter().flat_map(|(witness, _)| &witness.asked);
-    let taken = asked().filter(|action| matches!(action, InvAction::Take(_)));
-    let equipped = asked().filter(|action| matches!(action, InvAction::Equip(_)));
+    let asked = |act| {
+        let witnesses = known.iter().filter(move |(witness, _)| witness.act == act);
+        witnesses.flat_map(|(witness, _)| &witness.asked)
+    };
+    let taken = asked(Act::PickUp).filter(|action| matches!(action, InvAction::Take(..)));
+    let equipped = asked(Act::Swap).filter(|action| matches!(action, InvAction::Equip(_)));
     let (taken, equipped) = (taken.count(), equipped.count());
     println!("dead: {dead}, of whom {told} were told. Asked to take {taken}, to equip {equipped}");
-    println!("picking up, swapping, dying: {counts:?}");
+
+    // By what is on disk. Whoever drops something is followed by the one who waits for it.
+    let has = |character: &Option<Character>, uid| {
+        let mut things = character.iter().flat_map(Character::items);
+        things.any(|item| item.uid == uid)
+    };
+    let (mut kept, mut lost, mut handed_over) = (0, 0, 0);
+    for pair in known.windows(2) {
+        let [(giver, left), (_, taker)] = pair else {
+            unreachable!();
+        };
+        let Some(InvAction::Drop(uid)) = giver.asked.last() else {
+            continue;
+        };
+        match (has(left, *uid), has(taker, *uid)) {
+            (true, _) => kept += 1,
+            (false, false) => lost += 1,
+            (false, true) => handed_over += 1,
+        }
+    }
+    println!("things to drop: {kept} kept, {lost} lost, {handed_over} with another player");
+    let acts = Act::ALL.iter().zip(&counts);
+    acts.for_each(|(act, count)| println!("{act:?}: {count:?}"));
     assert!(
         counts.iter().any(|count| count.asked > 0),
         "always too late"
@@ -368,4 +497,6 @@ async fn killed_server_keeps_items_consistent() {
     // Or the rounds of that kind have shown nothing.
     assert!(taken > 0, "nobody has asked to pick anything up");
     assert!(equipped > 0, "nobody has asked to put anything on");
+    assert!(lost + handed_over > 0, "nobody has dropped anything");
+    assert!(handed_over > 0, "nobody has taken what another has dropped");
 }

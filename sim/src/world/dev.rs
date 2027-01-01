@@ -76,7 +76,15 @@ impl World {
                 if !content.items.contains_key(item) {
                     return Err(DevReject::Unknown);
                 }
-                let uid = new_uid(&seat.character, &[], &mut self.random);
+                // Also none of what lies on the floor: the player may take that as well.
+                let uid = new_uid(&mut self.random, |uid| {
+                    let lying = self
+                        .bags
+                        .values()
+                        .flat_map(|bag| bag.items.iter().flatten());
+                    let mut known = seat.character.items().chain(lying);
+                    known.any(|item| item.uid == uid)
+                });
                 let def = item.clone();
                 let stowed = stow(&mut seat.character.bag, &mut Some(Item { uid, def }));
                 stowed.map_err(|_| DevReject::BagFull)?;

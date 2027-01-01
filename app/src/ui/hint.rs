@@ -150,10 +150,16 @@ pub(super) fn thing(ui: &mut Ui, shown: &Shown, spot: Spot) {
         ui.colored_label(ACCENT, click);
     }
     if shown.hands.is_marked(spot) {
-        let again = RichText::new("Ещё раз – выбросить насовсем");
+        let again = RichText::new("Ещё раз – выбросить на пол");
         ui.label(again.family(bold()).color(WARNING));
+        let gone = format!("Исчезнет с пола через {}", time(rules.drop_life));
+        ui.colored_label(WARNING, gone);
+        // As `sim` puts it down.
+        if matches!(kind, Some(ItemKind::Gear { tier, .. }) if *tier == Tier::Unique) {
+            ui.colored_label(WARNING, "Увидите её только вы");
+        }
     } else if matches!(spot, Spot::Backpack(_)) {
-        ui.colored_label(DIM, "Правая кнопка дважды – выбросить");
+        ui.colored_label(DIM, "Правая кнопка дважды – выбросить на пол");
     }
 }
 
@@ -304,6 +310,15 @@ fn number(value: f32) -> String {
     let tenths = (value * 10.0).round() / 10.0;
     // As it is written in Russian.
     format!("{tenths}").replace('.', ",")
+}
+
+/// In minutes if there is nothing left over.
+fn time(seconds: f32) -> String {
+    if seconds % 60.0 == 0.0 {
+        format!("{} мин", number(seconds / 60.0))
+    } else {
+        format!("{} с", number(seconds))
+    }
 }
 
 fn shot_of<'a>(item: &Item, content: &'a Content) -> Option<&'a ShotDef> {

@@ -15,6 +15,7 @@ sim = { path = "../sim" }
 
 [dev-dependencies]
 content = { path = "../content" }
+rusqlite = { version = "0.44", features = ["bundled"] }
 server = { path = "../server", features = ["dev", "test-hooks"] }
 sim = { path = "../sim", features = ["test-hooks"] }
 tempfile = "3"

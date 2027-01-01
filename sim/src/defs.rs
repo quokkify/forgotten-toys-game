@@ -218,6 +218,8 @@ pub struct PlayerRules {
     pub pot_points: u32,
     /// The same for health and mana.
     pub pot_vitals: u32,
+    /// For how many seconds a bag stays after the last thing that was dropped into it.
+    pub drop_life: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

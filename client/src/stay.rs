@@ -7,7 +7,7 @@ use sim::arena::ArenaPhase;
 use sim::bullets::bullet_pos;
 use sim::character::Character;
 use sim::defs::{Action, Bundle, Content, EnemyDefId};
-use sim::loot::LootBag;
+use sim::loot::Bag;
 use sim::map::Map;
 use sim::math::{Angle, secs};
 use sim::player::{Hit, InputFrame, PlayerShot, PlayerState, shot_def, shot_pos};
@@ -36,7 +36,7 @@ pub(crate) struct Stay {
     map: String,
     /// As it is on disk. What it wears in the world is in the prediction.
     character: Character,
-    loot: Option<LootBag>,
+    loot: Vec<Bag>,
     clock: Clock,
     prediction: Prediction,
     /// The enemies and their bullets.
@@ -87,7 +87,7 @@ impl Stay {
             world: entry.world,
             map: entry.map,
             character: entry.character,
-            loot: None,
+            loot: Vec::new(),
             settled: entry.state.tick,
             last_tick: clock.tick() as Tick,
             clock,
@@ -146,7 +146,7 @@ impl Stay {
         self.character = character;
     }
 
-    pub fn hear_loot(&mut self, loot: Option<LootBag>) {
+    pub fn hear_loot(&mut self, loot: Vec<Bag>) {
         self.loot = loot;
     }
 

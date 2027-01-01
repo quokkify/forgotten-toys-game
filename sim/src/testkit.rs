@@ -35,6 +35,7 @@ pub fn rules() -> Rules {
             hits_per_volley: 2,
             pot_points: 1,
             pot_vitals: 5,
+            drop_life: 60.0,
         },
         arena: ArenaRules {
             rounds: Vec::new(),

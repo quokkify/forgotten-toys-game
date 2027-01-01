@@ -306,6 +306,7 @@ dependencies = [
  "protocol",
  "rand 0.10.5",
  "rand_pcg",
+ "rusqlite",
  "server",
  "sim",
  "tempfile",

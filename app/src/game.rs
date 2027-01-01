@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use client::{Camera, Client, Driver, Screen, Sight, Socket, ViewState};
+use client::{Camera, Client, Driver, Screen, Sight, Socket, ViewState, nearest_bag};
 use glam::Vec2;
 use protocol::ClientMsg;
 use protocol::bench::SCENE;
@@ -545,7 +545,8 @@ impl Game {
 
     fn handle(&mut self, press: Press) {
         let client = &self.driver.client;
-        let action = things(client).and_then(|things| self.hands.press(press, things));
+        let loot = &client.view().loot;
+        let action = things(client).and_then(|things| self.hands.press(press, things, loot));
         if let Some(request) = action.and_then(|action| client.handle(action)) {
             self.driver.send(request);
         }
@@ -574,7 +575,7 @@ fn things(client: &Client) -> Option<Things<'_>> {
     Some(Things {
         you: client.you()?,
         character: client.character()?,
-        bag: client.view().loot.as_ref(),
+        bag: nearest_bag(client.view()),
         content: &client.bundle()?.content,
     })
 }
@@ -593,13 +594,14 @@ pub(crate) mod tests {
     use sim::character::{Character, CharacterSummary, Item};
     use sim::defs::{EnemyDefId, Slot};
     use sim::inventory::InvAction;
-    use sim::loot::LootBag;
+    use sim::loot::{Bag, BagId};
     use sim::math::Angle;
     use sim::player::{ABILITY, HEAL, InputFrame, PlayerState, SHOOT};
     use sim::world::{DevReject, Switches};
 
     use super::*;
     use crate::bench::{Bench, Frame};
+    use crate::hands::tests::{BAG, bag};
     use crate::settings::USUAL_PROFILE;
     use crate::settings::tests::{FORBIDDEN, kept};
     use crate::ui::settings;
@@ -1844,7 +1846,7 @@ pub(crate) mod tests {
         let items = (100..).zip(things).map(|(uid, def)| item(uid, def));
         let pos = game.view().me.pos;
         let items = items.collect();
-        say(line, ServerMsg::Loot(Some(LootBag { pos, items })));
+        say(line, ServerMsg::Loot(vec![bag(pos, items)]));
         game.frame(game.now + 1.0 / 60.0);
         line.borrow_mut().sent.clear();
     }
@@ -1887,8 +1889,8 @@ pub(crate) mod tests {
             });
             put_down(&mut game, &line, &["armor_t2", "pot_hp"]);
             for (picture, action) in [
-                ("armor_t2", InvAction::Take(0)),
-                ("pot_hp", InvAction::Take(1)),
+                ("armor_t2", InvAction::Take(BAG, 0)),
+                ("pot_hp", InvAction::Take(BAG, 1)),
                 ("musket_t3", InvAction::Equip(1)),
                 ("pot_def", InvAction::Use(4)),
                 ("volley", InvAction::Unequip(Slot::Ability)),
@@ -1907,7 +1909,7 @@ pub(crate) mod tests {
                 line.borrow_mut().sent.clear();
             }
             page.click(&mut game, "Взять всё");
-            assert_eq!(asked(&line), [InvAction::TakeAll]);
+            assert_eq!(asked(&line), [InvAction::TakeAll(BAG)]);
         }
     }
 
@@ -1921,16 +1923,45 @@ pub(crate) mod tests {
         put_down(&mut game, &line, &things);
         let place = page.find(&mut game, "king_pillow");
         page.click_at(&mut game, place, MouseButton::Left);
-        assert_eq!(asked(&line), [InvAction::Take(10)]);
-        let mut bag = game.view().loot.clone().unwrap();
-        bag.items[10] = None;
-        say(&line, ServerMsg::Loot(Some(bag)));
+        assert_eq!(asked(&line), [InvAction::Take(BAG, 10)]);
+        let mut bags = game.view().loot.clone();
+        bags[0].items[10] = None;
+        say(&line, ServerMsg::Loot(bags));
         game.frame(game.now + 0.1);
         page.click_at(&mut game, place, MouseButton::Left);
         assert_eq!(asked(&line), []);
         game.frame(game.now + 0.5);
         page.click_at(&mut game, place, MouseButton::Left);
-        assert_eq!(asked(&line), [InvAction::Take(7)]);
+        assert_eq!(asked(&line), [InvAction::Take(BAG, 7)]);
+    }
+
+    /// And the requests are for that one.
+    #[test]
+    fn the_panel_shows_one_bag_after_the_other() {
+        let (mut game, line) = in_town();
+        let page = Page::new();
+        let pos = game.view().me.pos;
+        let mine = bag(pos + vec2(1.0, 0.0), vec![item(100, "armor_t2")]);
+        let common = Bag {
+            id: BagId(2),
+            owner: None,
+            until: Some(900),
+            ..bag(pos, vec![None, item(100, "pot_hp")])
+        };
+        let mut bags = vec![common.clone(), mine];
+        for (id, place, picture) in [(BAG, 0, "armor_t2"), (common.id, 1, "pot_hp")] {
+            say(&line, ServerMsg::Loot(bags.clone()));
+            game.frame(game.now + 1.0 / 60.0);
+            page.draw(&mut game, Vec::new());
+            game.frame(game.now + 1.0);
+            asked(&line);
+            let there = page.find(&mut game, picture);
+            page.click_at(&mut game, there, MouseButton::Left);
+            assert_eq!(asked(&line), [InvAction::Take(id, place)]);
+            page.click(&mut game, "Взять всё");
+            assert_eq!(asked(&line), [InvAction::TakeAll(id)]);
+            bags.pop();
+        }
     }
 
     #[test]
@@ -1953,14 +1984,39 @@ pub(crate) mod tests {
             game.frame(game.now + 1.0 / 60.0);
             page.draw(&mut game, Vec::new());
         }
-        assert_eq!(asked(&line), [InvAction::Take(0), InvAction::TakeAll]);
+        assert_eq!(
+            asked(&line),
+            [InvAction::Take(BAG, 0), InvAction::TakeAll(BAG)]
+        );
         game.key(KeyCode::KeyG, false);
         press(&mut game, KeyCode::KeyG);
-        assert_eq!(asked(&line), [InvAction::TakeAll]);
+        assert_eq!(asked(&line), [InvAction::TakeAll(BAG)]);
     }
 
     #[test]
-    fn throwing_away_takes_two_clicks() {
+    fn the_key_tells_of_a_bag_out_of_reach() {
+        let (mut game, line) = in_town();
+        let page = Page::new();
+        let closer = protocol::Notice::Inv(sim::inventory::InvReject::TooFar).text();
+        let pos = game.view().me.pos;
+        for (bags, told) in [
+            (vec![], false),
+            (
+                vec![bag(pos + vec2(5.0, 0.0), vec![item(100, "tea")])],
+                true,
+            ),
+        ] {
+            say(&line, ServerMsg::Loot(bags));
+            game.frame(game.now + 1.0);
+            press(&mut game, KeyCode::KeyG);
+            let texts = page.draw(&mut game, Vec::new());
+            assert_eq!(texts.iter().any(|(text, _)| text == closer), told);
+            assert_eq!(asked(&line), []);
+        }
+    }
+
+    #[test]
+    fn dropping_takes_two_clicks() {
         let (mut game, line) = in_town();
         let page = Page::new();
         give(&mut game, &line, |character| {
@@ -1972,7 +2028,7 @@ pub(crate) mod tests {
             page.click_at(game, place, MouseButton::Right);
             let texts = page.draw(game, Vec::new());
             game.frame(game.now + wait);
-            let more = "Ещё раз – выбросить насовсем";
+            let more = "Ещё раз – выбросить на пол";
             (asked(&line), texts.iter().any(|(text, _)| text == more))
         };
         assert_eq!(right(&mut game, "musket_t3", 2.1), (vec![], true));
@@ -1981,7 +2037,7 @@ pub(crate) mod tests {
         // Another thing.
         assert_eq!(right(&mut game, "pot_def", 0.5), (vec![], true));
         assert_eq!(right(&mut game, "musket_t3", 1.5), (vec![], true));
-        let gone = (vec![InvAction::Discard(11)], false);
+        let gone = (vec![InvAction::Drop(11)], false);
         assert_eq!(right(&mut game, "musket_t3", 0.5), gone);
         // The key of the mouse may have a command, but not here.
         game.change(Change::Bind(

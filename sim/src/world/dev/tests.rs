@@ -343,7 +343,7 @@ fn what_was_taken_from_the_boss_counts_for_the_loot() {
     let boss = boss(&w);
     w.hurt(boss, ME, 1000, w.tick());
     play(&mut w, 1);
-    assert!(w.loot(ME).is_some());
+    assert_eq!(w.bags_for(ME).len(), 1);
 }
 
 #[test]

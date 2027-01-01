@@ -1,13 +1,15 @@
 use std::collections::VecDeque;
+use std::time::{Duration, Instant};
 
 use glam::Vec2;
+use rand::RngExt;
 
 use super::*;
 use crate::bullets::Emission;
 use crate::character::Item;
-use crate::defs::{Action, Aim, ItemDefId, ItemKind, LootId, PatternId, Slot, StatBonus};
-use crate::inventory::{InvAction, InvReject};
-use crate::loot::LootBag;
+use crate::defs::{Action, Aim, ItemDefId, ItemKind, LootId, PatternId, Slot, StatBonus, Tier};
+use crate::inventory::{Done, InvAction, InvReject};
+use crate::loot::{BAG_REACH, Bag, BagId};
 use crate::math::{Angle, secs};
 use crate::player::{ABILITY, HEAL, SHOOT};
 use crate::testkit;
@@ -1325,7 +1327,16 @@ fn being_late_never_costs_a_hit() {
     assert!(spared > 0);
 }
 
+/// The only bag that `id` sees, if there is any.
+#[track_caller]
+fn bag_of(w: &World, id: EntityId) -> Option<Bag> {
+    let mut bags = w.bags_for(id);
+    assert!(bags.len() <= 1, "{bags:?}");
+    bags.pop()
+}
+
 /// An arena without rounds, where `players` stand on a boss that waits to be shot and leaves a chest.
+/// Each is the character with the number of its entity.
 fn hoard(players: &[EntityId]) -> (World, EntityId) {
     let mut content = testkit::content();
     let mut def = testkit::enemy(1000, vec![(0.0, vec![Action::Wait(60.0)])]);
@@ -1336,7 +1347,9 @@ fn hoard(players: &[EntityId]) -> (World, EntityId) {
     let place = map.spawn;
     let mut w = World::new(WorldKind::Arena, map.into(), content.into(), 7);
     for id in players {
-        w.join(*id, testkit::soldier()).unwrap();
+        let mut soldier = testkit::soldier();
+        soldier.id = id.0.into();
+        w.join(*id, soldier).unwrap();
     }
     let boss = w.spawn(&boss, place, 1.0, 1.0).unwrap();
     play(&mut w, PLAN_AHEAD);
@@ -1352,13 +1365,146 @@ fn finish(w: &mut World, boss: EntityId) {
         buttons: SHOOT,
         ..stand(w.tick() + 1, last_event(w))
     };
-    let before = w.loot(ME).cloned();
+    let before = w.bags_for(ME);
     w.push_input(ME, input).unwrap();
     w.step();
     assert!(w.enemies.contains_key(&boss));
-    assert_eq!(w.loot(ME), before.as_ref());
+    assert_eq!(w.bags_for(ME), before);
     play(w, 1);
     assert!(!w.enemies.contains_key(&boss));
+}
+
+#[test]
+fn everyone_sees_only_their_own_boss_bag() {
+    let (mut w, boss) = hoard(&[ME, OTHER]);
+    w.enemies.get_mut(&boss).unwrap().hurt(OTHER, 400);
+    finish(&mut w, boss);
+    let [mine, theirs] = [ME, OTHER].map(|id| bag_of(&w, id).unwrap());
+    assert_ne!(mine.id, theirs.id);
+    for (bag, id) in [(&mine, ME), (&theirs, OTHER)] {
+        assert_eq!(bag.owner, Some(w.character(id).unwrap().id));
+        assert_eq!((bag.until, &bag.pending[..]), (None, &[][..]));
+        assert!(bag.has_any());
+    }
+    // To everyone else, it is as if there was none.
+    for action in [InvAction::Take(theirs.id, 0), InvAction::TakeAll(theirs.id)] {
+        assert_eq!(w.inventory(ME, action), Err(InvReject::Nothing));
+    }
+    assert_eq!(bag_of(&w, OTHER), Some(theirs));
+    assert_eq!(w.bags_for(EntityId(3)), []);
+}
+
+/// What was put down stays, and so does what belongs to others.
+#[test]
+fn only_the_boss_bag_goes_with_its_owner() {
+    type Way = fn(&mut World);
+    let ways: [(&str, Way); 3] = [
+        ("leaves", |w| assert!(w.leave(ME).is_some())),
+        ("is silent", |w| while silence(w, 1) != [[ME]] {}),
+        ("dies", |w| {
+            w.players.get_mut(&ME).unwrap().state.hp = 1.0;
+            let tick = w.tick() + 1;
+            let bullet = drop_bullet(w, "dot", tick);
+            w.push_input(ME, stand(tick, bullet)).unwrap();
+            assert_eq!(w.step().deaths.len(), 1);
+        }),
+    ];
+    for (name, go) in ways {
+        let (mut w, boss) = hoard(&[ME, OTHER]);
+        w.enemies.get_mut(&boss).unwrap().hurt(OTHER, 400);
+        finish(&mut w, boss);
+        let theirs = bag_of(&w, OTHER).unwrap();
+        let dropped = Bag {
+            id: BagId(77),
+            until: Some(Tick::MAX),
+            ..bag_of(&w, ME).unwrap()
+        };
+        w.bags.insert(dropped.id, dropped.clone());
+        go(&mut w);
+        let left: Vec<_> = w.bags.values().cloned().collect();
+        assert_eq!(left, [theirs, dropped], "{name}");
+    }
+}
+
+/// For `ME`, as if it had put it down.
+fn put_down(w: &mut World, id: BagId) -> Bag {
+    let bag = Bag {
+        id,
+        pos: w.map.spawn,
+        items: vec![testkit::item("locket")],
+        owner: Some(1),
+        until: Some(Tick::MAX),
+        pending: Vec::new(),
+    };
+    w.bags.insert(id, bag.clone());
+    bag
+}
+
+#[test]
+fn a_countdown_takes_only_what_the_bosses_have_left() {
+    let mut content = testkit::content();
+    content.rules.arena.rounds = vec![EnemyDefId("moody".to_owned())];
+    let mut w = World::new(WorldKind::Arena, testkit::rug().into(), content.into(), 7);
+    w.join(ME, testkit::soldier()).unwrap();
+    let dropped = put_down(&mut w, BagId(77));
+    let left = Bag {
+        id: BagId(78),
+        until: None,
+        ..dropped.clone()
+    };
+    w.bags.insert(left.id, left.clone());
+    let counts = |w: &World| {
+        let mut events = w.events_since(0).iter();
+        events.any(|(_, event)| {
+            let CombatEvent::Arena { phase, .. } = event else {
+                return false;
+            };
+            matches!(phase, ArenaPhase::Countdown { .. })
+        })
+    };
+    assert_eq!(w.bags_for(ME), [dropped.clone(), left]);
+    while !counts(&w) {
+        play(&mut w, 1);
+    }
+    assert_eq!(w.bags_for(ME), [dropped]);
+}
+
+#[test]
+fn what_a_boss_leaves_does_not_join_what_was_put_down() {
+    let (mut w, boss) = hoard(&[ME]);
+    let dropped = put_down(&mut w, BagId(77));
+    finish(&mut w, boss);
+    let [loot, other] = &w.bags_for(ME)[..] else {
+        panic!("{:?}", w.bags_for(ME));
+    };
+    assert_eq!((loot.until, loot.items.len()), (None, 4));
+    assert_eq!(other, &dropped);
+}
+
+#[test]
+fn only_what_is_seen_can_be_taken() {
+    let (mut w, boss) = hoard(&[ME, OTHER]);
+    finish(&mut w, boss);
+    let full = bag_of(&w, ME).unwrap();
+    let hidden = full.items[0].clone().unwrap();
+    let bag = w.bags.get_mut(&full.id).unwrap();
+    bag.owner = None;
+    bag.pending = vec![(hidden.uid, 1)];
+    assert_eq!(bag_of(&w, ME).unwrap().items, full.items);
+    assert_eq!(bag_of(&w, OTHER).unwrap().items[0], None);
+    let take = InvAction::Take(full.id, 0);
+    assert_eq!(w.inventory(OTHER, take), Err(InvReject::Nothing));
+    assert_eq!(
+        w.inventory(OTHER, InvAction::TakeAll(full.id)),
+        Ok(Done::default())
+    );
+    assert_eq!(w.bags_for(OTHER), []);
+    assert_eq!(w.inventory(OTHER, take), Err(InvReject::Nothing));
+    let left = bag_of(&w, ME).unwrap().items;
+    assert_eq!(left, [Some(hidden.clone()), None, None, None]);
+    assert_eq!(w.inventory(ME, take), Ok(Done::default()));
+    assert_eq!(w.character(ME).unwrap().bag[0], Some(hidden));
+    assert!(w.bags.is_empty());
 }
 
 #[test]
@@ -1378,23 +1524,24 @@ fn below_five_percent_gets_nothing() {
     finish(&mut w, boss);
 
     // Two potions, tea and a piece of gear.
-    let mine = w.loot(ME).unwrap().clone();
+    let mine = bag_of(&w, ME).unwrap();
     assert_eq!((mine.pos, mine.items.len()), (place, 4));
-    let theirs = w.loot(enough).unwrap().clone();
+    let theirs = bag_of(&w, enough).unwrap();
     assert_eq!((theirs.pos, theirs.items.len()), (place, 4));
     for id in [little, away, back] {
-        assert_eq!(w.loot(id), None);
-        assert_eq!(w.inventory(id, InvAction::TakeAll), Err(InvReject::Nothing));
+        assert_eq!(w.bags_for(id), []);
+        for bag in [mine.id, theirs.id] {
+            let refused = w.inventory(id, InvAction::TakeAll(bag));
+            assert_eq!(refused, Err(InvReject::Nothing));
+        }
     }
     // To each their own.
-    let uids = |bag: &LootBag| Vec::from_iter(bag.items.iter().flatten().map(|item| item.uid));
+    let uids = |bag: &Bag| Vec::from_iter(bag.items.iter().flatten().map(|item| item.uid));
     assert!(uids(&mine).iter().all(|uid| !uids(&theirs).contains(uid)));
-    assert_eq!(w.inventory(enough, InvAction::TakeAll), Ok(()));
-    assert_eq!((w.loot(enough), w.loot(ME)), (None, Some(&mine)));
-    assert_eq!(
-        w.inventory(enough, InvAction::TakeAll),
-        Err(InvReject::Nothing)
-    );
+    let take_all = InvAction::TakeAll(theirs.id);
+    assert_eq!(w.inventory(enough, take_all), Ok(Done::default()));
+    assert_eq!((bag_of(&w, enough), bag_of(&w, ME)), (None, Some(mine)));
+    assert_eq!(w.inventory(enough, take_all), Err(InvReject::Nothing));
     let theirs = w.character(enough).unwrap();
     assert_eq!((theirs.bag.iter().flatten().count(), theirs.heals), (3, 3));
     assert_eq!(w.player(enough).unwrap().heals, 3);
@@ -1402,7 +1549,7 @@ fn below_five_percent_gets_nothing() {
     // Whoever goes leaves it behind.
     w.leave(ME).unwrap();
     w.join(ME, testkit::soldier()).unwrap();
-    assert_eq!(w.loot(ME), None);
+    assert_eq!(w.bags_for(ME), []);
 }
 
 /// No enemy of the game can do it today, but the content may give a minion a loot table too.
@@ -1410,16 +1557,21 @@ fn below_five_percent_gets_nothing() {
 fn what_two_leave_is_in_one_bag() {
     let (mut w, boss) = hoard(&[ME]);
     let def = EnemyDefId("boss".to_owned());
-    let second = w.spawn(&def, w.map.spawn, 1.0, 1.0).unwrap();
+    let beside = w.map.spawn + Vec2::new(0.3, 0.0);
+    let second = w.spawn(&def, beside, 1.0, 1.0).unwrap();
     play(&mut w, PLAN_AHEAD);
     finish(&mut w, boss);
-    let first = w.loot(ME).unwrap().items.clone();
+    let first = bag_of(&w, ME).unwrap();
     // Until the musket is ready again.
     play(&mut w, 60);
+    let place = w.timeline.pos(second, f64::from(w.tick())).unwrap();
     finish(&mut w, second);
-    let both = &w.loot(ME).unwrap().items;
-    assert_eq!((first.len(), both.len()), (4, 8));
-    assert_eq!(both[..4], first[..]);
+    let both = bag_of(&w, ME).unwrap();
+    assert_eq!((first.items.len(), both.items.len()), (4, 8));
+    assert_eq!(both.items[..4], first.items[..]);
+    // It is where the second one has fallen.
+    assert_ne!(first.pos, place);
+    assert_eq!((both.id, both.pos), (first.id, place));
 }
 
 #[test]
@@ -1429,45 +1581,49 @@ fn what_nobody_has_beaten_leaves_nothing() {
     w.set_content(Arc::new(testkit::field()), Arc::new(testkit::content()));
     assert!(!w.enemies.contains_key(&boss));
     play(&mut w, 5);
-    assert_eq!(w.loot(ME), None);
+    assert_eq!(w.bags_for(ME), []);
 }
 
 #[test]
 fn a_bag_can_be_reached_from_one_and_a_half_tiles() {
     let (mut w, boss) = hoard(&[ME]);
     finish(&mut w, boss);
-    let bag = w.loot(ME).unwrap().clone();
+    let bag = bag_of(&w, ME).unwrap();
+    let take = |place| InvAction::Take(bag.id, place);
     let go = |w: &mut World, away: f32| {
         w.players.get_mut(&ME).unwrap().state.pos = bag.pos + Vec2::new(0.0, away);
     };
     go(&mut w, 1.51);
-    for action in [InvAction::Take(0), InvAction::TakeAll, InvAction::Take(99)] {
+    for action in [take(0), InvAction::TakeAll(bag.id), take(99)] {
         assert_eq!(w.inventory(ME, action), Err(InvReject::TooFar));
     }
-    assert_eq!(
-        (w.loot(ME), w.character(ME)),
-        (Some(&bag), Some(&testkit::soldier()))
-    );
+    assert_eq!(bag_of(&w, ME).as_ref(), Some(&bag));
+    assert_eq!(w.character(ME), Some(&testkit::soldier()));
     go(&mut w, 1.5);
-    assert_eq!(w.inventory(ME, InvAction::Take(1)), Ok(()));
+    assert_eq!(w.inventory(ME, take(1)), Ok(Done::default()));
     assert_eq!(w.character(ME).unwrap().bag[0], bag.items[1]);
     // The others lie where they lay. What has been taken cannot be taken again.
-    let left = &w.loot(ME).unwrap().items;
+    let left = bag_of(&w, ME).unwrap().items;
     assert_eq!(
         (&left[0], &left[1], &left[2..]),
         (&bag.items[0], &None, &bag.items[2..])
     );
-    assert_eq!(w.inventory(ME, InvAction::Take(1)), Err(InvReject::Nothing));
+    assert_eq!(w.inventory(ME, take(1)), Err(InvReject::Nothing));
+    let other = InvAction::Take(BagId(bag.id.0 + 1), 0);
+    assert_eq!(w.inventory(ME, other), Err(InvReject::Nothing));
     // Everything else works anywhere.
     go(&mut w, 9.0);
-    assert_eq!(w.inventory(ME, InvAction::Unequip(Slot::Weapon)), Ok(()));
-    assert_eq!(w.inventory(ME, InvAction::Equip(1)), Ok(()));
+    assert_eq!(
+        w.inventory(ME, InvAction::Unequip(Slot::Weapon)),
+        Ok(Done::default())
+    );
+    assert_eq!(w.inventory(ME, InvAction::Equip(1)), Ok(Done::default()));
     go(&mut w, 1.0);
     for place in [0, 2, 3] {
-        assert_eq!(w.inventory(ME, InvAction::Take(place)), Ok(()));
+        assert_eq!(w.inventory(ME, take(place)), Ok(Done::default()));
     }
     // An empty bag is none.
-    assert_eq!(w.loot(ME), None);
+    assert!(w.bags.is_empty());
 }
 
 #[test]
@@ -1482,21 +1638,24 @@ fn equip_swaps_and_clamps_health() {
     };
     assert_eq!(state(&w), (FULL, 200, 100.0, 100, 10));
     // The limit rises at once, and the health does not.
-    assert_eq!(w.inventory(ME, InvAction::Equip(0)), Ok(()));
+    assert_eq!(w.inventory(ME, InvAction::Equip(0)), Ok(Done::default()));
     assert_eq!(state(&w), (FULL, 240, 100.0, 120, 10));
     play(&mut w, 60 * 60);
     assert_eq!(state(&w), (240.0, 240, 120.0, 120, 10));
     // One for the other.
-    assert_eq!(w.inventory(ME, InvAction::Equip(1)), Ok(()));
+    assert_eq!(w.inventory(ME, InvAction::Equip(1)), Ok(Done::default()));
     assert_eq!(state(&w), (FULL, 200, 100.0, 100, 45));
     let c = w.character(ME).unwrap();
     assert_eq!((&c.gear[3], &c.bag[0]), (&testkit::item("skates"), &None));
     assert_eq!(c.bag[1], testkit::item("locket"));
     // Back and forth does not heal.
-    assert_eq!(w.inventory(ME, InvAction::Equip(1)), Ok(()));
+    assert_eq!(w.inventory(ME, InvAction::Equip(1)), Ok(Done::default()));
     assert_eq!(state(&w), (FULL, 240, 100.0, 120, 10));
     play(&mut w, 60 * 60);
-    assert_eq!(w.inventory(ME, InvAction::Unequip(Slot::Ring)), Ok(()));
+    assert_eq!(
+        w.inventory(ME, InvAction::Unequip(Slot::Ring)),
+        Ok(Done::default())
+    );
     assert_eq!(state(&w), (FULL, 200, 100.0, 100, 10));
     assert_eq!(w.character(ME).unwrap().bag[0], testkit::item("locket"));
 }
@@ -1507,9 +1666,9 @@ fn a_potion_counts_at_once() {
     c.bag[4] = testkit::item("pot_hp");
     c.bag[5] = testkit::item("tea");
     let mut w = joined(WorldKind::Town, c);
-    assert_eq!(w.inventory(ME, InvAction::Use(4)), Ok(()));
+    assert_eq!(w.inventory(ME, InvAction::Use(4)), Ok(Done::default()));
     assert_eq!((me(&w).stats.hp, me(&w).hp), (205, FULL));
-    assert_eq!(w.inventory(ME, InvAction::Use(5)), Ok(()));
+    assert_eq!(w.inventory(ME, InvAction::Use(5)), Ok(Done::default()));
     assert_eq!((me(&w).heals, w.character(ME).unwrap().heals), (3, 3));
     // The step does not ask for a save of what the action has changed.
     let input = stand(w.tick() + 1, 0);
@@ -1532,7 +1691,7 @@ fn a_new_weapon_counts_from_the_next_tick() {
         w.step();
     };
     shoot(&mut w);
-    assert_eq!(w.inventory(ME, InvAction::Equip(0)), Ok(()));
+    assert_eq!(w.inventory(ME, InvAction::Equip(0)), Ok(Done::default()));
     let changed = w.tick();
     (0..60).for_each(|_| shoot(&mut w));
     let (mut fired, mut lost) = (Vec::new(), Vec::new());
@@ -1556,12 +1715,12 @@ fn a_new_weapon_counts_from_the_next_tick() {
 #[test]
 fn whoever_is_not_there_has_no_hands() {
     let everything = [
-        InvAction::Take(0),
-        InvAction::TakeAll,
+        InvAction::Take(BagId(0), 0),
+        InvAction::TakeAll(BagId(0)),
         InvAction::Use(0),
         InvAction::Equip(1),
         InvAction::Unequip(Slot::Weapon),
-        InvAction::Discard(testkit::item("cannon").unwrap().uid),
+        InvAction::Drop(testkit::item("cannon").unwrap().uid),
     ];
     let refuses = |w: &mut World| {
         for action in everything {
@@ -1590,9 +1749,606 @@ fn whoever_is_not_there_has_no_hands() {
 
     let (mut w, boss) = hoard(&[ME]);
     finish(&mut w, boss);
-    assert!(w.loot(ME).is_some());
+    assert_eq!(bag_of(&w, ME).unwrap().id, BagId(0));
     while silence(&mut w, 1) != [[ME]] {}
     refuses(&mut w);
-    assert_eq!(w.loot(ME), None);
+    assert_eq!(w.bags_for(ME), []);
     assert_eq!(w.leave(ME), Some(testkit::soldier()));
+}
+
+fn thing(uid: u64, def: &str) -> Option<Item> {
+    let def = ItemDefId(def.to_owned());
+    Some(Item { uid, def })
+}
+
+/// A town where `players` stand at the spawn. Each is the character with the number of its entity, and
+/// character 2 has the things 201 and 202 on and carries 210 to 214. The locket is a unique thing.
+fn market(players: &[EntityId]) -> World {
+    let mut content = testkit::content();
+    let locket = content.items.get_mut(&ItemDefId("locket".to_owned()));
+    let ItemKind::Gear { tier, .. } = &mut locket.unwrap().kind else {
+        panic!("the locket is not gear");
+    };
+    *tier = Tier::Unique;
+    let map = testkit::field();
+    let mut w = World::new(WorldKind::Town, map.into(), content.into(), 7);
+    for id in players {
+        w.join(*id, trader(*id)).unwrap();
+    }
+    w
+}
+
+fn trader(id: EntityId) -> Character {
+    let mut c = testkit::soldier();
+    c.id = id.0.into();
+    let from = u64::from(id.0) * 100;
+    let [worn, carried] = [&mut c.gear[..], &mut c.bag[..]];
+    for (uid, (place, def)) in (from + 1..).zip(worn.iter_mut().zip(["musket", "volley"])) {
+        *place = thing(uid, def);
+    }
+    let things = ["skates", "pot_atk", "tea", "lost", "locket"];
+    for (uid, (place, def)) in (from + 10..).zip(carried.iter_mut().zip(things)) {
+        *place = thing(uid, def);
+    }
+    c
+}
+
+fn go(w: &mut World, id: EntityId, to: Vec2) {
+    w.players.get_mut(&id).unwrap().state.pos = to;
+}
+
+/// The bag for everyone that the thing with this number lies in now.
+#[track_caller]
+fn drop_common(w: &mut World, id: EntityId, uid: u64) -> BagId {
+    let (bag, number) = w
+        .inventory(id, InvAction::Drop(uid))
+        .unwrap()
+        .dropped
+        .unwrap();
+    assert_eq!(number, uid);
+    bag
+}
+
+/// The numbers of what `id` sees in the bag, place by place. Empty if it does not see the bag.
+fn seen(w: &World, id: EntityId, bag: BagId) -> Vec<Option<u64>> {
+    let bag = w.bags_for(id).into_iter().find(|seen| seen.id == bag);
+    let items = bag.into_iter().flat_map(|bag| bag.items);
+    items.map(|item| item.map(|item| item.uid)).collect()
+}
+
+#[test]
+fn a_dropped_thing_lies_under_the_feet() {
+    for (place, def) in ["skates", "pot_atk", "tea", "lost"].into_iter().enumerate() {
+        let mut w = market(&[ME]);
+        w.step();
+        let here = Vec2::new(12.5, 9.25);
+        go(&mut w, ME, here);
+        // What the player does not have.
+        for uid in [0, 209, u64::MAX] {
+            let refused = w.inventory(ME, InvAction::Drop(uid));
+            assert_eq!(refused, Err(InvReject::Nothing));
+        }
+        assert_eq!(w.character(ME), Some(&trader(ME)));
+        assert!(w.bags.is_empty());
+
+        let uid = 110 + place as u64;
+        let dropped = Some((BagId(0), uid));
+        let done = w.inventory(ME, InvAction::Drop(uid));
+        assert_eq!(done, Ok(Done { dropped }), "{def}");
+        let mut left = trader(ME);
+        left.bag[place] = None;
+        assert_eq!(w.character(ME), Some(&left));
+        let bag = Bag {
+            id: BagId(0),
+            pos: here,
+            items: vec![thing(uid, def)],
+            owner: None,
+            until: Some(w.tick() + 3600),
+            pending: vec![(uid, 1)],
+        };
+        assert_eq!(w.bags.values().collect::<Vec<_>>(), [&bag]);
+        // It is not there twice.
+        let again = w.inventory(ME, InvAction::Drop(uid));
+        assert_eq!(again, Err(InvReject::Nothing));
+    }
+}
+
+#[test]
+fn a_keepsake_stays_its_owners() {
+    let mut w = market(&[ME, OTHER]);
+    assert_eq!(w.inventory(ME, InvAction::Drop(114)), Ok(Done::default()));
+    let bag = bag_of(&w, ME).unwrap();
+    assert_eq!(bag.items, [thing(114, "locket")]);
+    assert_eq!((bag.owner, bag.until), (Some(1), Some(w.tick() + 3600)));
+    assert_eq!(w.bags[&bag.id].pending, []);
+    // Whatever is on disk.
+    w.settle(bag.id, 114);
+    assert_eq!(w.bags_for(OTHER), []);
+    for action in [InvAction::Take(bag.id, 0), InvAction::TakeAll(bag.id)] {
+        assert_eq!(w.inventory(OTHER, action), Err(InvReject::Nothing));
+    }
+    assert_eq!(w.character(OTHER), Some(&trader(OTHER)));
+    let back = w.inventory(ME, InvAction::Take(bag.id, 0));
+    assert_eq!(back, Ok(Done::default()));
+    assert_eq!(w.character(ME), Some(&trader(ME)));
+}
+
+#[test]
+fn an_unsettled_thing_is_its_droppers_only() {
+    let mut w = market(&[ME, OTHER]);
+    let bag = drop_common(&mut w, ME, 110);
+    assert_eq!(seen(&w, ME, bag), [Some(110)]);
+    assert_eq!(w.bags_for(OTHER), []);
+    let take = InvAction::Take(bag, 0);
+    for action in [take, InvAction::TakeAll(bag)] {
+        assert_eq!(w.inventory(OTHER, action), Err(InvReject::Nothing));
+    }
+    // Who has put it down may have thought better of it.
+    assert_eq!(w.inventory(ME, take), Ok(Done::default()));
+    assert_eq!(w.character(ME), Some(&trader(ME)));
+    assert!(w.bags.is_empty());
+
+    let bag = drop_common(&mut w, ME, 110);
+    // What is not there, or not any more, changes nothing.
+    w.settle(BagId(bag.0 - 1), 110);
+    w.settle(BagId(bag.0 + 1), 110);
+    w.settle(bag, 111);
+    assert_eq!(w.bags_for(OTHER), []);
+    w.settle(bag, 110);
+    assert_eq!(w.bags_for(OTHER), w.bags_for(ME));
+    let take = InvAction::Take(bag, 0);
+    assert_eq!(w.inventory(OTHER, take), Ok(Done::default()));
+    assert_eq!(w.character(OTHER).unwrap().bag[5], thing(110, "skates"));
+    w.settle(bag, 110);
+    assert!(w.bags.is_empty());
+}
+
+#[test]
+fn a_settled_thing_does_not_hide_when_another_joins_it() {
+    let mut w = market(&[ME, OTHER]);
+    let bag = drop_common(&mut w, ME, 110);
+    w.settle(bag, 110);
+    assert_eq!(drop_common(&mut w, ME, 111), bag);
+    assert_eq!(seen(&w, ME, bag), [Some(110), Some(111)]);
+    assert_eq!(seen(&w, OTHER, bag), [Some(110), None]);
+    let hidden = w.inventory(OTHER, InvAction::Take(bag, 1));
+    assert_eq!(hidden, Err(InvReject::Nothing));
+    w.settle(bag, 110);
+    assert_eq!(seen(&w, OTHER, bag), [Some(110), None]);
+    w.settle(bag, 111);
+    assert_eq!(seen(&w, OTHER, bag), [Some(110), Some(111)]);
+}
+
+/// The world is told of the first time only after the thing was dropped for the second time. Whoever
+/// took it then would have it together with the character that is on disk.
+#[test]
+fn a_thing_dropped_again_waits_for_its_own_write() {
+    let mut w = market(&[ME, OTHER]);
+    let bag = drop_common(&mut w, ME, 111);
+    drop_common(&mut w, ME, 110);
+    let back = w.inventory(ME, InvAction::Take(bag, 1));
+    assert_eq!(back, Ok(Done::default()));
+    let dropped = w.inventory(ME, InvAction::Drop(110)).unwrap().dropped;
+    let (same, uid) = dropped.unwrap();
+    assert_eq!(same, bag);
+    w.settle(bag, 111);
+    w.settle(bag, 110);
+    let others = |w: &World| {
+        seen(w, OTHER, bag)
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(others(&w), [111]);
+    w.settle(bag, uid);
+    assert_eq!(others(&w), [111, uid]);
+}
+
+#[test]
+fn drops_nearby_share_a_bag() {
+    let mut w = market(&[ME, OTHER]);
+    let spawn = w.map.spawn;
+    let loot = Bag {
+        until: None,
+        ..put_down(&mut w, BagId(77))
+    };
+    w.bags.insert(loot.id, loot.clone());
+
+    // Not what is for one with what is for all, and nothing with what a boss has left.
+    let common = drop_common(&mut w, ME, 110);
+    w.inventory(ME, InvAction::Drop(114)).unwrap();
+    assert_eq!(w.bags.len(), 3);
+    assert_eq!(w.bags[&loot.id], loot);
+    let (_, own) = w.bags.iter().find(|(_, bag)| bag.owner == Some(1)).unwrap();
+    assert_eq!(
+        (own.pos, &own.items[..]),
+        (spawn, &[thing(114, "locket")][..])
+    );
+    let own = own.id;
+    // What is for one is not for another one.
+    w.inventory(OTHER, InvAction::Drop(214)).unwrap();
+    assert_eq!(w.bags.len(), 4);
+    assert_eq!(w.bags[&own].items.len(), 1);
+
+    // From the edge of its reach, the time begins anew, and the bag stays where it is.
+    (0..100).for_each(|_| drop(w.step()));
+    go(&mut w, OTHER, spawn + Vec2::new(BAG_REACH, 0.0));
+    assert_eq!(drop_common(&mut w, OTHER, 210), common);
+    let bag = &w.bags[&common];
+    assert_eq!(bag.items, [thing(110, "skates"), thing(210, "skates")]);
+    assert_eq!((bag.pos, bag.until), (spawn, Some(w.tick() + 3600)));
+    assert_eq!(bag.pending, [(110, 1), (210, 2)]);
+    assert_eq!(w.bags[&own].until, Some(3600));
+
+    // Further away, there is another one.
+    let there = spawn + Vec2::new(BAG_REACH + 0.5, 0.0);
+    go(&mut w, OTHER, there);
+    let second = drop_common(&mut w, OTHER, 211);
+    assert_ne!(second, common);
+    assert_eq!(w.bags[&second].pos, there);
+    // Of two, the nearer one, and then the older one.
+    for (away, is_second) in [(1.1, true), (0.9, false), (1.0, false)] {
+        let mut w = market(&[ME, OTHER]);
+        drop_common(&mut w, ME, 110);
+        go(&mut w, OTHER, spawn + Vec2::new(2.0, 0.0));
+        let second = drop_common(&mut w, OTHER, 210);
+        go(&mut w, ME, spawn + Vec2::new(away, 0.0));
+        let nearest = drop_common(&mut w, ME, 111);
+        assert_eq!(w.bags.len(), 2);
+        assert_eq!(nearest == second, is_second, "from {away}");
+    }
+}
+
+/// `Take` can name no more places than that.
+#[test]
+fn everything_in_a_bag_can_be_taken() {
+    let mut w = market(&[ME]);
+    let bag = drop_common(&mut w, ME, 110);
+    for uid in 1000..1255 {
+        w.players.get_mut(&ME).unwrap().character.bag[0] = thing(uid, "skates");
+        assert_eq!(drop_common(&mut w, ME, uid), bag);
+    }
+    assert_eq!(
+        w.inventory(ME, InvAction::Take(bag, 255)),
+        Ok(Done::default())
+    );
+    assert_eq!(w.character(ME).unwrap().bag[0], thing(1254, "skates"));
+    // A place that has been emptied may still be asked for.
+    let other = drop_common(&mut w, ME, 1254);
+    assert_ne!(other, bag);
+    assert_eq!(
+        (w.bags[&bag].items.len(), w.bags[&other].items.len()),
+        (256, 1)
+    );
+}
+
+#[test]
+fn a_dropped_bag_ends_on_its_tick() {
+    let mut w = market(&[ME]);
+    let loot = Bag {
+        until: None,
+        ..put_down(&mut w, BagId(77))
+    };
+    w.bags.insert(loot.id, loot.clone());
+    let end = w.tick() + 3600;
+    let common = drop_common(&mut w, ME, 110);
+    w.inventory(ME, InvAction::Drop(114)).unwrap();
+    while w.tick() < end - 1 {
+        w.step();
+    }
+    assert_eq!(w.bags_for(ME).len(), 3);
+    w.step();
+    assert_eq!(w.bags_for(ME), [loot]);
+    let late = w.inventory(ME, InvAction::Take(common, 0));
+    assert_eq!(late, Err(InvReject::Nothing));
+}
+
+/// Each of them at its own time, however often that was put off.
+#[test]
+fn every_dropped_bag_ends_by_itself() {
+    let mut w = market(&[ME]);
+    let spawn = w.map.spawn;
+    let drop_at = |w: &mut World, tick, x, uid| {
+        while w.tick() < tick {
+            w.step();
+        }
+        go(w, ME, spawn + Vec2::new(x, 0.0));
+        drop_common(w, ME, uid)
+    };
+    let first = drop_at(&mut w, 10, 0.0, 110);
+    let second = drop_at(&mut w, 20, 5.0, 111);
+    let third = drop_at(&mut w, 30, 10.0, 112);
+    assert_eq!(drop_at(&mut w, 40, 0.0, 113), first);
+    for (end, bag) in [(3620, second), (3630, third), (3640, first)] {
+        while w.tick() < end - 1 {
+            w.step();
+        }
+        assert!(w.bags.contains_key(&bag), "{bag:?} is gone too early");
+        w.step();
+        assert!(!w.bags.contains_key(&bag), "{bag:?} is still there");
+    }
+    assert!(w.bags.is_empty());
+}
+
+/// Everyone may drop all they have, and the server takes a step 60 times a second. On a busy computer
+/// one measurement may go wrong, but hardly three.
+#[test]
+fn bags_that_lie_still_do_not_slow_a_step() {
+    let is_fast = |_| {
+        let [without, with] = times_of_steps();
+        with <= without * 11 / 10
+    };
+    assert!((0..3).any(is_fast), "the bags slow it down every time");
+}
+
+/// How long steps take without bags and with many. Both worlds take turns, and it is the middle of many
+/// times: whatever else the computer does hits both alike, and only some of the steps.
+fn times_of_steps() -> [Duration; 2] {
+    const BAGS: u32 = 200;
+    /// At once, or the clock would be too coarse.
+    const STEPS: Tick = 10;
+    const TIMES: usize = 301;
+    let players: Vec<_> = (1..=9).map(EntityId).collect();
+    let mut bare = market(&players);
+    let mut full = market(&players);
+    for n in 0..BAGS {
+        go(
+            &mut full,
+            ME,
+            2.0 * Vec2::new((n % 19 + 1) as f32, (n / 19 + 1) as f32),
+        );
+        let uid = 1000 + u64::from(n);
+        full.players.get_mut(&ME).unwrap().character.bag[0] = thing(uid, "skates");
+        let bag = drop_common(&mut full, ME, uid);
+        full.settle(bag, uid);
+    }
+    let spawn = full.map.spawn;
+    go(&mut full, ME, spawn);
+    assert_eq!(full.bags_for(OTHER).len(), BAGS as usize);
+
+    let version = full.bags_version();
+    let mut took = [&mut bare, &mut full].map(|w| (w, Vec::new()));
+    for _ in 0..TIMES {
+        for (w, took) in &mut took {
+            for tick in w.tick() + 1..=w.tick() + STEPS {
+                for id in &players {
+                    w.push_input(*id, walk(tick, 0)).unwrap();
+                }
+            }
+            let start = Instant::now();
+            for _ in 0..STEPS {
+                w.step();
+            }
+            took.push(start.elapsed());
+        }
+    }
+    let times = took.map(|(_, mut took)| {
+        took.sort_unstable();
+        took[TIMES / 2]
+    });
+    println!("{STEPS} steps without and with {BAGS} bags: {times:?}");
+    // And nobody has to be shown them again.
+    assert_eq!(full.bags.len(), BAGS as usize);
+    assert_eq!(full.bags_version(), version);
+    times
+}
+
+#[test]
+fn the_first_to_ask_gets_it() {
+    let mut w = market(&[ME, OTHER]);
+    let bag = drop_common(&mut w, ME, 110);
+    drop_common(&mut w, ME, 111);
+    w.settle(bag, 110);
+    w.settle(bag, 111);
+    let take = InvAction::Take(bag, 0);
+    assert_eq!(w.inventory(OTHER, take), Ok(Done::default()));
+    assert_eq!(w.inventory(ME, take), Err(InvReject::Nothing));
+    let has = |w: &World, id| w.character(id).unwrap().items().any(|item| item.uid == 110);
+    assert!(has(&w, OTHER) && !has(&w, ME));
+    assert_eq!(seen(&w, ME, bag), [None, Some(111)]);
+}
+
+fn numbers(c: &Character) -> Vec<u64> {
+    c.items().map(|item| item.uid).collect()
+}
+
+#[test]
+fn a_taken_thing_gets_a_number_of_its_own() {
+    for all in [false, true] {
+        let mut w = market(&[ME, OTHER]);
+        // What the other one has on and carries has the numbers of what lies there.
+        let theirs = &mut w.players.get_mut(&OTHER).unwrap().character;
+        theirs.gear[0] = thing(110, "musket");
+        theirs.bag[0] = thing(111, "skates");
+        let before = theirs.clone();
+        let bag = drop_common(&mut w, ME, 110);
+        for uid in [111, 113] {
+            drop_common(&mut w, ME, uid);
+        }
+        for uid in [110, 111, 113] {
+            w.settle(bag, uid);
+        }
+        if all {
+            let all = w.inventory(OTHER, InvAction::TakeAll(bag));
+            assert_eq!(all, Ok(Done::default()));
+        } else {
+            for place in 0..3 {
+                let one = w.inventory(OTHER, InvAction::Take(bag, place));
+                assert_eq!(one, Ok(Done::default()));
+            }
+        }
+        let after = w.character(OTHER).unwrap();
+        // What was there has kept its number, and so has what nothing else is like.
+        assert_eq!(
+            (&after.gear, &after.bag[..5]),
+            (&before.gear, &before.bag[..5])
+        );
+        let taken = after.bag[5..].iter().flatten();
+        let taken: Vec<_> = taken.map(|item| (&*item.def.0, item.uid == 113)).collect();
+        assert_eq!(
+            taken,
+            [("skates", false), ("pot_atk", false), ("lost", true)]
+        );
+        let mut all = numbers(after);
+        all.extend([0]);
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), 2 + 5 + 3 + 1);
+    }
+}
+
+#[test]
+fn a_dropped_thing_gets_a_number_of_its_own() {
+    let mut w = market(&[ME, OTHER]);
+    w.players.get_mut(&OTHER).unwrap().character.bag[0] = thing(110, "cannon");
+    let bag = drop_common(&mut w, ME, 110);
+    let done = w.inventory(OTHER, InvAction::Drop(110)).unwrap();
+    let (same, uid) = done.dropped.unwrap();
+    assert_eq!(same, bag);
+    assert!(uid != 110 && uid != 0);
+    assert_eq!(
+        w.bags[&bag].items,
+        [thing(110, "skates"), thing(uid, "cannon")]
+    );
+    assert_eq!(w.bags[&bag].pending, [(110, 1), (uid, 2)]);
+    // So that each of them waits for its own player.
+    w.settle(bag, uid);
+    assert_eq!(seen(&w, ME, bag), [Some(110), Some(uid)]);
+    assert_eq!(seen(&w, OTHER, bag), [None, Some(uid)]);
+    // The same if the first one does not wait any more.
+    w.settle(bag, 110);
+    w.players.get_mut(&OTHER).unwrap().character.bag[0] = thing(110, "cannon");
+    let done = w.inventory(OTHER, InvAction::Drop(110)).unwrap();
+    let (same, third) = done.dropped.unwrap();
+    assert_eq!(same, bag);
+    assert_eq!(seen(&w, OTHER, bag), [110, uid, third].map(Some));
+    assert!(![110, uid, 0].contains(&third));
+}
+
+#[test]
+fn a_dropped_bag_outlives_its_dropper() {
+    let (mut w, boss) = hoard(&[ME]);
+    finish(&mut w, boss);
+    let loot = bag_of(&w, ME).unwrap();
+    let c = &mut w.players.get_mut(&ME).unwrap().character;
+    *c = trader(ME);
+    let common = drop_common(&mut w, ME, 110);
+    let own = put_down(&mut w, BagId(77));
+    assert_eq!(w.bags.len(), 3);
+    let c = w.leave(ME).unwrap();
+    assert!(!w.bags.contains_key(&loot.id));
+    assert_eq!(w.bags.keys().collect::<Vec<_>>(), [&common, &own.id]);
+    // It is another entity now.
+    w.join(OTHER, c).unwrap();
+    assert_eq!(seen(&w, OTHER, common), [Some(110)]);
+    assert!(w.bags_for(OTHER).contains(&own));
+}
+
+#[test]
+fn drop_takes_off_what_is_worn() {
+    let mut w = market(&[ME]);
+    assert_eq!(w.inventory(ME, InvAction::Equip(4)), Ok(Done::default()));
+    play(&mut w, 60 * 60);
+    assert_eq!((me(&w).hp, me(&w).stats.hp), (240.0, 240));
+    assert_eq!(w.inventory(ME, InvAction::Drop(114)), Ok(Done::default()));
+    assert_eq!((me(&w).hp, me(&w).stats.hp), (FULL, 200));
+    assert_eq!(w.character(ME).unwrap().gear[3], None);
+
+    assert_eq!(w.inventory(ME, InvAction::Equip(0)), Ok(Done::default()));
+    assert_eq!(me(&w).stats.spd, 45);
+    play(&mut w, 1);
+    assert!(!w.players[&ME].diverged);
+    drop_common(&mut w, ME, 110);
+    assert_eq!(me(&w).stats.spd, 10);
+    assert!(w.players[&ME].diverged);
+    drop_common(&mut w, ME, 101);
+    assert_eq!(w.character(ME).unwrap().gear[0], None);
+}
+
+/// However wildly they drop and take, each thing is in one place, nobody has two of a number, and
+/// what is not settled yet is hidden from everyone but its dropper.
+#[test]
+fn things_are_neither_lost_nor_doubled_between_players() {
+    const PLAYERS: [EntityId; 3] = [ME, OTHER, EntityId(3)];
+    let mut dice = Pcg32::seed_from_u64(3);
+    let mut w = market(&PLAYERS);
+    // All of them have things with the same numbers.
+    for id in PLAYERS {
+        let c = &mut w.players.get_mut(&id).unwrap().character;
+        *c = Character {
+            id: c.id,
+            ..trader(ME)
+        };
+        c.bag[2] = None;
+    }
+    let all = |w: &World| {
+        let carried = w.players.values().flat_map(|seat| seat.character.items());
+        let lying = w.bags.values().flat_map(|bag| bag.items.iter().flatten());
+        let mut all: Vec<_> = carried.chain(lying).map(|item| item.def.clone()).collect();
+        all.sort();
+        all
+    };
+    let differ = |mut uids: Vec<u64>| {
+        let count = uids.len();
+        uids.sort_unstable();
+        uids.dedup();
+        uids.len() == count && !uids.contains(&0)
+    };
+    // Returns how many things there are that only their droppers see.
+    let hidden = |w: &World, waiting: &[(EntityId, (BagId, u64))]| {
+        let mut count = 0;
+        for &(by, (bag, uid)) in waiting {
+            let sees = |id: &EntityId| seen(w, *id, bag).contains(&Some(uid));
+            let who: Vec<_> = PLAYERS.into_iter().filter(sees).collect();
+            assert!(
+                who.iter().all(|id| *id == by),
+                "{who:?} see {uid} of {by:?}"
+            );
+            count += who.len();
+        }
+        count
+    };
+    let start = all(&w);
+    let (mut waiting, mut taken, mut merged, mut unseen) = (Vec::new(), 0, 0, 0);
+    for _ in 0..20_000 {
+        let id = PLAYERS[dice.random_range(0..3)];
+        let to = w.map.spawn + Vec2::new(dice.random_range(0.0..4.0), 0.0);
+        go(&mut w, id, to);
+        let mine = numbers(w.character(id).unwrap());
+        let bags: Vec<_> = w.bags.keys().copied().collect();
+        let bag = bags.get(dice.random_range(0..=bags.len())).copied();
+        let bag = bag.unwrap_or(BagId(0));
+        let action = match dice.random_range(0..8) {
+            0..4 if !mine.is_empty() => InvAction::Drop(mine[dice.random_range(0..mine.len())]),
+            4..6 => InvAction::Take(bag, dice.random_range(0..12)),
+            6 => InvAction::TakeAll(bag),
+            _ if !waiting.is_empty() => {
+                let (_, (bag, uid)) = waiting.swap_remove(dice.random_range(0..waiting.len()));
+                w.settle(bag, uid);
+                hidden(&w, &waiting);
+                continue;
+            }
+            _ => continue,
+        };
+        let done = w.inventory(id, action);
+        let dropped = done.ok().and_then(|done| done.dropped);
+        waiting.extend(dropped.map(|dropped| (id, dropped)));
+        unseen += hidden(&w, &waiting);
+        taken += u32::from(done.is_ok() && !matches!(action, InvAction::Drop(_)));
+        merged += u32::from(
+            w.bags
+                .values()
+                .any(|bag| bag.items.iter().flatten().count() > 2),
+        );
+        assert_eq!(all(&w), start, "{action:?}");
+        assert!(differ(numbers(w.character(id).unwrap())), "{action:?}");
+        for bag in w.bags.values() {
+            let lying = bag.items.iter().flatten().map(|item| item.uid);
+            assert!(bag.has_any() && differ(lying.collect()), "{action:?}");
+        }
+    }
+    assert!(
+        taken > 1000 && merged > 1000 && unseen > 1000,
+        "{taken} taken, {merged} merged, {unseen} unseen"
+    );
 }
