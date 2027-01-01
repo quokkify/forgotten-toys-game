@@ -979,8 +979,8 @@ fn only_icons_lose_a_little() {
     }
     for figure in [
         "loot_bag",
-        "loot_bag_rare",
-        "loot_bag_unique",
+        "loot_bag_potion",
+        "loot_bag_keepsake",
         "shot_player",
         "toy_soldier",
     ] {
@@ -1001,8 +1001,8 @@ fn bags_and_bullets_are_exact() {
     let pages = pages(&bundle);
     for name in [
         "loot_bag",
-        "loot_bag_rare",
-        "loot_bag_unique",
+        "loot_bag_potion",
+        "loot_bag_keepsake",
         "bullet_enemy",
         "shot_player",
         "shot_volley",
@@ -1227,7 +1227,7 @@ fn what_is_needed_elsewhere_too_is_on_a_common_page() {
         "floor_tile",
         "portal",
         "digit_7",
-        "loot_bag_unique",
+        "loot_bag_keepsake",
         "toy_soldier",
         "plush_king",
         "jack_box.box",

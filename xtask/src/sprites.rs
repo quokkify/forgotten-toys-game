@@ -31,15 +31,16 @@ pub fn all() -> Vec<(String, RgbaImage)> {
         ("boss_mark", boss_mark()),
         (
             "loot_bag",
-            loot_bag([0x7a4f2a, 0xa8733f, 0xc99257], 0xe05a4a),
+            loot_bag([0x7a4f2a, 0xa8733f, 0xc99257], 0xe05a4a, None),
+        ),
+        // It lies on a blue rug, so its outline is light.
+        (
+            "loot_bag_potion",
+            loot_bag([0x1f4f9a, 0x2f6fc8, 0x6fa8ee], 0xffd23f, Some(0xf2efe6)),
         ),
         (
-            "loot_bag_rare",
-            loot_bag([0xa89a78, 0xd8c8a0, 0xeee2c4], 0xe05a4a),
-        ),
-        (
-            "loot_bag_unique",
-            loot_bag([0x3a2060, 0x5a3490, 0x7a50b4], 0xe8b83a),
+            "loot_bag_keepsake",
+            loot_bag([0xb8b8c0, 0xe6e6ea, 0xffffff], 0xe8b83a, None),
         ),
         ("musket", musket(0x6b4022, 0xc8d2de)),
         ("musket_t2", musket(0x98a0aa, 0xc8d2de)),
@@ -437,7 +438,7 @@ fn boss_mark() -> Pen {
     p
 }
 
-fn loot_bag(cloth: [u32; 3], ribbon: u32) -> Pen {
+fn loot_bag(cloth: [u32; 3], ribbon: u32, edge: Option<u32>) -> Pen {
     let [dark, middle, light] = cloth.map(hex);
     let mut p = Pen::new(21, 22);
     p.ellipse(dark, 10.0, 14.0, 8.0, 6.0);
@@ -447,7 +448,10 @@ fn loot_bag(cloth: [u32; 3], ribbon: u32) -> Pen {
     p.rect(light, 12.0, 2.0, 3.0, 4.0);
     p.rect(hex(ribbon), 6.0, 8.0, 9.0, 2.0);
     p.disc(hex(0xffd23f), 10.0, 14.0, 2.0);
-    p.outline();
+    match edge {
+        Some(edge) => p.outline_of(hex(edge)),
+        None => p.outline(),
+    }
     p
 }
 
