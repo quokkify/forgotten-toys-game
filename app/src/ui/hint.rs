@@ -190,12 +190,9 @@ fn thing(ui: &mut Ui, shown: &Shown, spot: Spot) {
     if let Some(click) = click {
         ui.colored_label(ACCENT, click);
     }
-    if shown.hands.is_marked(spot) {
-        let again = RichText::new("Ещё раз – выбросить на пол");
-        ui.label(again.family(bold()).color(WARNING));
-        lost(ui, things, item);
-    } else if matches!(spot, Spot::Backpack(_)) {
-        ui.colored_label(DIM, "Правая кнопка дважды – выбросить на пол");
+    // What lies on the floor is there already.
+    if !matches!(spot, Spot::Bag(_)) {
+        ui.colored_label(DIM, "Потяните на поле – выбросить");
     }
 }
 

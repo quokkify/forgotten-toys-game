@@ -2054,71 +2054,28 @@ pub(crate) mod tests {
         assert_eq!(asked(&line), [InvAction::Take(BAG, 0)]);
     }
 
+    /// Things are dropped by hand alone, and the button has no command of its own over them.
     #[test]
-    fn dropping_takes_two_clicks() {
+    fn the_right_button_drops_nothing() {
         let (mut game, line) = in_town();
         let page = Page::new();
         give(&mut game, &line, |character| {
             character.bag[0] = item(11, "musket_t3");
-            character.bag[1] = item(12, "pot_def");
         });
-        let right = |game: &mut Game, picture: &str, wait: f64| {
-            let place = page.find(game, picture);
-            page.click_at(game, place, MouseButton::Right);
-            let texts = page.draw(game, Vec::new());
-            game.frame(game.now + wait);
-            let more = "Ещё раз – выбросить на пол";
-            (asked(&line), texts.iter().any(|(text, _)| text == more))
-        };
-        assert_eq!(right(&mut game, "musket_t3", 2.1), (vec![], true));
-        // Too late.
-        assert_eq!(right(&mut game, "musket_t3", 0.5), (vec![], true));
-        // Another thing.
-        assert_eq!(right(&mut game, "pot_def", 0.5), (vec![], true));
-        assert_eq!(right(&mut game, "musket_t3", 1.5), (vec![], true));
-        let gone = (vec![InvAction::Drop(11)], false);
-        assert_eq!(right(&mut game, "musket_t3", 0.5), gone);
-        // The key of the mouse may have a command, but not here.
+        put_down(&mut game, &line, &["ring_t1"]);
         game.change(Change::Bind(
             Command::Hints,
             Binding::Mouse(MouseKey::Right),
         ));
-        put_down(&mut game, &line, &["ring_t1"]);
-        for picture in ["ring_t1", "ring_t1", "volley", "volley"] {
-            assert_eq!(right(&mut game, picture, 0.5), (vec![], false), "{picture}");
+        for picture in ["musket_t3", "ring_t1", "volley"] {
+            for wait in [0.1, 0.5, 2.1] {
+                let place = page.find(&mut game, picture);
+                page.click_at(&mut game, place, MouseButton::Right);
+                game.frame(game.now + wait);
+                assert_eq!(asked(&line), [], "{picture}");
+            }
         }
         assert!(game.input.settings().hints);
-    }
-
-    /// After a portal, the same things are with another entity.
-    #[test]
-    fn a_mark_does_not_go_through_a_portal() {
-        let (mut game, line) = in_town();
-        let page = Page::new();
-        give(&mut game, &line, |character| {
-            character.bag[0] = item(11, "musket_t3");
-        });
-        let right = |game: &mut Game| {
-            let place = page.find(game, "musket_t3");
-            page.click_at(game, place, MouseButton::Right);
-            game.frame(game.now + 0.5);
-        };
-        right(&mut game);
-        let bundle = game.bundle().unwrap().clone();
-        let mut arrival = enter(&bundle, WorldKind::Town, "town");
-        if let ServerMsg::Enter { you, character, .. } = &mut arrival {
-            *you = EntityId(2);
-            *character = game.driver.client.character().unwrap().clone();
-        }
-        say(&line, arrival);
-        game.frame(game.now + 1.0 / 60.0);
-        line.borrow_mut().sent.clear();
-        right(&mut game);
-        let sent = line.borrow().sent.clone();
-        let asked = sent
-            .iter()
-            .any(|message| matches!(message, ClientMsg::Inv { .. }));
-        assert!(!asked, "{sent:?}");
     }
 
     #[test]

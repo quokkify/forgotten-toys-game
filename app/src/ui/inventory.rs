@@ -224,8 +224,9 @@ fn thing(ui: &mut Ui, shown: &Shown, place: &Place, held: Option<Dragged>, touch
     let slot = slot.inner;
     let you = shown.things.map(|things| things.you);
     let below: Below = you.zip(place.thing.map(|(_, item)| item.uid));
-    let [left, right] = [PointerButton::Primary, PointerButton::Secondary]
-        .map(|button| is_pressed_for(ui, &slot, button, below) && slot.clicked_by(button));
+    let left = PointerButton::Primary;
+    let pressed_for = pressed_for(ui, &slot, below);
+    let left = slot.clicked_by(left) && pressed_for;
     if let Some(what) = held
         && ui
             .input(|input| input.pointer.latest_pos())
@@ -242,15 +243,12 @@ fn thing(ui: &mut Ui, shown: &Shown, place: &Place, held: Option<Dragged>, touch
         return;
     };
     if slot.drag_started_by(PointerButton::Primary)
-        && is_held_for(ui, &slot, below)
+        && pressed_for
         && !waits
         && let Some(you) = you
     {
         let what = place.thing.map(taken);
         ui.data_mut(|data| what.map(|what| data.insert_temp(held_id(), Held { what, you })));
-    }
-    if shown.hands.is_marked(spot) {
-        frame_around(ui, slot.rect, WARNING);
     }
     if slot.hovered() {
         touched.pointed = Some(Pointed {
@@ -260,16 +258,14 @@ fn thing(ui: &mut Ui, shown: &Shown, place: &Place, held: Option<Dragged>, touch
     }
     if left {
         touched.press = Some(Press::Left(spot));
-    } else if right {
-        touched.press = Some(Press::Right(spot));
     }
 }
 
-/// Whether the press of `button` on `at` that lasts or ends in this frame began when `below` was
-/// there. A click is reported when the button is let go, and by then something else may be there. What
-/// the press was for is forgotten then, or it would also do for a click that began elsewhere.
-fn is_pressed_for(ui: &Ui, at: &Response, button: PointerButton, below: Below) -> bool {
-    let id = at.id.with(button as usize);
+/// Whether the press of the left button on `at` that lasts or ends in this frame began when `below`
+/// was there. A click is reported when the button is let go, and by then something else may be there.
+/// What the press was for is forgotten then, or it would also do for a click that began elsewhere.
+fn pressed_for(ui: &Ui, at: &Response, below: Below) -> bool {
+    let (id, button) = (at.id.with("pressed for"), PointerButton::Primary);
     let mut pressed_for = ui.data(|data| data.get_temp::<Below>(id));
     if at.contains_pointer() && ui.input(|input| input.pointer.button_pressed(button)) {
         ui.data_mut(|data| data.insert_temp(id, below));
@@ -280,10 +276,4 @@ fn is_pressed_for(ui: &Ui, at: &Response, button: PointerButton, below: Below) -
         ui.data_mut(|data| data.remove::<Below>(id));
     }
     pressed_for == Some(below)
-}
-
-/// The same for the left button while it is down, after `is_pressed_for` has been asked.
-fn is_held_for(ui: &Ui, at: &Response, below: Below) -> bool {
-    let id = at.id.with(PointerButton::Primary as usize);
-    ui.data(|data| data.get_temp::<Below>(id)) == Some(below)
 }

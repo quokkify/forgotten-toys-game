@@ -117,19 +117,6 @@ fn hint(stage: &Stage, picture: &str) -> (Painted, Vec<String>) {
     (painted, said)
 }
 
-/// The first click of the right button on what is there in the backpack.
-fn mark(stage: &Stage, place: u8) {
-    let things = Things {
-        you: stage.you,
-        character: &stage.character,
-        bag: None,
-        content: &stage.bundle.content,
-    };
-    let press = Press::Right(Backpack(place));
-    let pressed = stage.hands.borrow_mut().press(press, things);
-    assert_eq!(pressed, None);
-}
-
 /// What a thing adds to the stats of whoever wears it.
 fn bonus(stage: &Stage, id: &str) -> StatBonus {
     match &stage.bundle.content.items[&ItemDefId(id.to_owned())].kind {
@@ -335,7 +322,7 @@ fn a_click_tells_which_place_it_was() {
         let down = stage.pass(vec![button(pos, PointerButton::Secondary, true)]);
         assert_eq!(down.press, None);
         let up = stage.pass(vec![button(pos, PointerButton::Secondary, false)]);
-        assert_eq!(up.press, Some(Press::Right(spot)), "{picture}");
+        assert_eq!(up.press, None, "{picture}");
         assert!(stage.covers(pos));
     }
     // Nothing takes more than one of them: what is said of the bag is no button.
@@ -367,10 +354,7 @@ fn a_click_is_for_what_was_there_when_the_button_went_down() {
     let mut stage = stage();
     let place = stage.settled().picture("armor_t4") / viewport(stage.window).scale;
     let pos = place.center();
-    for (which, press) in [
-        (PointerButton::Primary, Press::Left(Backpack(2))),
-        (PointerButton::Secondary, Press::Right(Backpack(2))),
-    ] {
+    for (which, press) in [(PointerButton::Primary, Press::Left(Backpack(2)))] {
         let button = |pressed| Event::PointerButton {
             pos,
             button: which,
@@ -445,8 +429,9 @@ fn a_click_counts_whatever_else_comes_to_the_panel_meanwhile() {
 fn each_button_remembers_for_itself_what_it_was_for() {
     use PointerButton::{Primary, Secondary};
     for (first, second, press) in [
-        (Primary, Secondary, Press::Left(Backpack(2))),
-        (Secondary, Primary, Press::Right(Backpack(2))),
+        (Primary, Secondary, Some(Press::Left(Backpack(2)))),
+        // The right one is for nothing here.
+        (Secondary, Primary, None),
     ] {
         for changes in [false, true] {
             let mut stage = stage();
@@ -465,7 +450,7 @@ fn each_button_remembers_for_itself_what_it_was_for() {
             }
             stage.pass(vec![button(second, true)]);
             let up = stage.pass(vec![button(first, false)]);
-            assert_eq!(up.press, (!changes).then_some(press), "{first:?} {changes}");
+            assert_eq!(up.press, press.filter(|_| !changes), "{first:?} {changes}");
         }
     }
 }
@@ -492,7 +477,7 @@ fn what_a_press_was_for_is_forgotten_once_the_button_is_up() {
             let end = if lets_go_outside { field } else { thing };
             stage.pass(vec![Event::PointerMoved(end)]);
             let up = stage.pass(vec![button(end, other, false)]);
-            assert_eq!(up.press.is_some(), !lets_go_outside);
+            assert_eq!(up.press.is_some(), other == Primary && !lets_go_outside);
             stage.wait();
 
             stage.pass(vec![Event::PointerMoved(thing)]);
@@ -791,7 +776,7 @@ fn an_unknown_item_has_a_name() {
     assert_eq!(places.len(), 3);
     for (place, click) in places.iter().zip([
         "Двойной щелчок – снять",
-        "Правая кнопка дважды – выбросить на пол",
+        "Потяните на поле – выбросить",
         "Двойной щелчок – взять",
     ]) {
         stage.pass(vec![Event::PointerMoved(place.center())]);
@@ -845,69 +830,6 @@ fn a_hint_belongs_to_the_mouse() {
     stage.open = settings(Place::Town, None).open;
     let painted = stage.point_at("armor_t4");
     assert!(!painted.text().contains("Парадный мундир"));
-}
-
-#[test]
-fn the_right_button_marks_a_thing_before_it_is_dropped() {
-    let mut stage = stage();
-    let (painted, _) = hint(&stage, "armor_t4");
-    let calm = painted.rects.len();
-    painted.find("Правая кнопка дважды – выбросить на пол");
-    mark(&stage, 2);
-    let painted = stage.settled();
-    let more = "Ещё раз – выбросить на пол";
-    assert_eq!(painted.colour(more), WARNING);
-    // It is marked itself, too.
-    assert!(painted.rects.len() > calm);
-    // Nothing worn or lying on the rug can be dropped this way.
-    stage.view.loot = vec![heap(stage.view.me.pos)];
-    for picture in ["armor_t2", "musket_t4"] {
-        let (_, said) = hint(&stage, picture);
-        assert!(
-            !said.iter().any(|said| said.contains("выбросить")),
-            "{said:?}"
-        );
-    }
-}
-
-/// Whoever drops a thing for a friend has to know of both before the second click.
-#[test]
-fn what_will_happen_on_the_floor_is_told_before_the_drop() {
-    let mut stage = stage();
-    let alone = "Увидите её только вы";
-    for (life, time) in [
-        (60.0, "1 мин"),
-        (180.0, "3 мин"),
-        (90.0, "90 с"),
-        (2.5, "2,5 с"),
-    ] {
-        stage.bundle.content.rules.player.drop_life = life;
-        let gone = format!("Исчезнет с пола через {time}");
-        for (place, picture, unique) in [
-            (0, "musket_spring", true),
-            (1, "king_pillow", true),
-            (2, "armor_t4", false),
-            (4, "pot_wis", false),
-        ] {
-            let (_, said) = hint(&stage, picture);
-            let told = |said: &[String], text: &str| said.iter().any(|said| said == text);
-            assert!(!told(&said, &gone) && !told(&said, alone), "{said:?}");
-            mark(&stage, place);
-            let painted = stage.settled();
-            assert_eq!(painted.colour(&gone), WARNING);
-            let said = card_of(&stage, &painted);
-            assert_eq!(told(&said, alone), unique, "{said:?}");
-        }
-    }
-    // Whatever it is.
-    let unknown = stage.settled().find("?").center();
-    stage.pass(vec![Event::PointerMoved(unknown)]);
-    mark(&stage, 6);
-    let said = card(&stage);
-    assert!(
-        said.contains(&"Исчезнет с пола через 2,5 с".to_owned()),
-        "{said:?}"
-    );
 }
 
 /// What the player sees while the answer is on its way.
@@ -1069,15 +991,9 @@ fn every_thing_has_a_hint_that_fits() {
                 stage.character.gear[slot as usize] = item(52, id);
                 places.push(slot as usize);
             }
-            // Once more with what is told before it is dropped.
-            let places = places.into_iter().map(|place| (place, false));
-            for (place, marked) in places.chain([(4, true)]) {
+            for place in places {
                 stage.pass(vec![Event::PointerMoved(slots[place].center())]);
-                if marked {
-                    mark(&stage, 0);
-                }
                 let painted = stage.pass(Vec::new());
-                assert_eq!(painted.text().contains("Ещё раз"), marked);
                 let name = &stage.bundle.content.items[&ItemDefId(id.clone())].name;
                 // The other one is the message, which is too long for the line.
                 let [message, card] = stage.cards(&painted)[..] else {
@@ -1090,6 +1006,13 @@ fn every_thing_has_a_hint_that_fits() {
                 assert_eq!(&said[0], name);
                 assert!(said.len() > 3, "{said:?}");
             }
+            // And what is told before it is dropped.
+            let field = stage.field().center();
+            let painted = carry(&stage, slots[4].center(), field);
+            assert!(painted.text().contains("Исчезнет с пола"), "{id}");
+            assert_tidy(&stage, &painted);
+            stage.pass(vec![left(field, false)]);
+            stage.wait();
             (stage.character.gear, stage.character.bag) = (gear, bag);
         }
     }
@@ -1441,12 +1364,26 @@ fn the_floor_tells_what_is_lost() {
     let places = places(&stage);
     let alone = "Увидите её только вы";
     let field = stage.field();
-    for (life, time) in [(60.0, "1 мин"), (90.0, "90 с")] {
+    for (life, time) in [
+        (60.0, "1 мин"),
+        (180.0, "3 мин"),
+        (90.0, "90 с"),
+        (2.5, "2,5 с"),
+    ] {
         stage.bundle.content.rules.player.drop_life = life;
         let gone = format!("Исчезнет с пола через {time}");
         let told =
             |painted: &Painted, text: &str| painted.texts.iter().any(|(said, _)| said == text);
-        for (from, unique) in [(4, true), (5, true), (6, false), (8, false), (0, false)] {
+        // The last but one is a thing that the game does not know.
+        let things = [
+            (4, true),
+            (5, true),
+            (6, false),
+            (8, false),
+            (10, false),
+            (0, false),
+        ];
+        for (from, unique) in things {
             let from = places[from].center();
             for to in [
                 field.center(),
@@ -1458,7 +1395,8 @@ fn the_floor_tells_what_is_lost() {
                 assert_eq!(painted.colour(&gone), WARNING);
                 assert_eq!(told(&painted, alone), unique);
                 let screen = stage.screen();
-                for (text, place) in &painted.texts {
+                // The thing itself is where the mouse is, and a nameless one is a text.
+                for (text, place) in painted.texts.iter().filter(|(text, _)| text != "?") {
                     assert!(screen.contains_rect(*place), "{text:?} at {place}");
                 }
                 assert_eq!(painted.cut, [""; 0]);
@@ -1476,5 +1414,59 @@ fn the_floor_tells_what_is_lost() {
         assert!(!told(&painted, &gone));
         stage.pass(vec![left(field.center(), false)]);
         stage.wait();
+    }
+}
+
+/// Things are dropped by hand alone.
+#[test]
+fn the_right_button_does_nothing_to_a_thing() {
+    let mut stage = stage();
+    stage.view.loot = vec![heap(stage.view.me.pos)];
+    let places = places(&stage);
+    let right = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    // What is worn, carried, and on the floor.
+    for place in [0, 6, 12] {
+        let calm = frames(&stage.settled(), places[place]);
+        let pos = places[place].center();
+        stage.pass(vec![Event::PointerMoved(pos)]);
+        for _ in 0..3 {
+            for pressed in [true, false] {
+                let painted = stage.pass(vec![right(pos, pressed)]);
+                assert_eq!((painted.press, painted.drag), (None, None));
+                assert_eq!(frames(&painted, places[place]), calm);
+            }
+        }
+        // Nor is it carried with that button.
+        stage.pass(vec![right(pos, true)]);
+        let field = stage.field().center();
+        for to in [pos + (field - pos) / 2.0, field] {
+            stage.pass(vec![Event::PointerMoved(to)]);
+        }
+        let painted = stage.pass(vec![right(field, false)]);
+        assert_eq!((painted.press, painted.drag), (None, None));
+        stage.wait();
+    }
+}
+
+#[test]
+fn the_card_tells_how_to_drop() {
+    let mut stage = stage();
+    stage.view.loot = vec![heap(stage.view.me.pos)];
+    let how = "Потяните на поле – выбросить";
+    for (picture, told) in [
+        ("armor_t4", true),
+        ("pot_wis", true),
+        ("armor_t2", true),
+        ("musket_t4", false),
+    ] {
+        let (painted, said) = hint(&stage, picture);
+        assert_eq!(said.iter().any(|said| said == how), told, "{said:?}");
+        assert_eq!(painted.cut, [""; 0]);
+        assert!(!said.iter().any(|said| said.contains("кнопк")), "{said:?}");
     }
 }
