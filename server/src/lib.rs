@@ -57,7 +57,8 @@ pub struct ServerConfig {
     pub web_dir: Option<PathBuf>,
     /// Stops the server once nobody has been connected for this long.
     pub exit_when_idle: Option<Duration>,
-    /// Applies changes in `content_dir` without a restart.
+    /// Applies changes in `content_dir` without a restart. Built for it, the server also obeys the
+    /// developer panel.
     pub dev: bool,
     /// Puts the scene for measurements into the arena and takes the report of one.
     pub bench: bool,
@@ -250,6 +251,9 @@ struct Shared {
     stop: Stop,
     /// `None` without `--bench`.
     bench: Option<Bench>,
+    /// Whether it obeys the developer panel.
+    #[cfg(feature = "dev")]
+    dev: bool,
     #[cfg(feature = "test-hooks")]
     test: TestHooks,
 }
@@ -275,6 +279,8 @@ impl Shared {
             connections: watch::Sender::new(0),
             stop,
             bench: None,
+            #[cfg(feature = "dev")]
+            dev: false,
             #[cfg(feature = "test-hooks")]
             test: TestHooks::default(),
         };
@@ -369,6 +375,10 @@ pub async fn start(cfg: ServerConfig) -> anyhow::Result<RunningServer> {
         if cfg.bench {
             shared.world(WorldKind::Arena).send(Command::Measure);
             shared.bench = Some(Bench::new(&cfg.data_dir));
+        }
+        #[cfg(feature = "dev")]
+        {
+            shared.dev = cfg.dev;
         }
         #[cfg(feature = "test-hooks")]
         let shared = Shared {

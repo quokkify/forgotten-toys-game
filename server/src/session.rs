@@ -19,6 +19,8 @@ use sim::EntityId;
 use sim::character::{Character, CharacterId};
 use sim::defs::{ClassDef, ClassId};
 use sim::loot::BagId;
+#[cfg(feature = "dev")]
+use sim::world::DevCommand;
 use sim::world::{Death, WorldKind};
 use tokio::sync::mpsc::{self, UnboundedReceiver};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, oneshot};
@@ -384,12 +386,16 @@ impl<'a> Session<'a> {
                 self.tell_world(|id| Command::Inputs(id, frames))?;
             }
             ClientMsg::Inv { action, .. } => {
-                let place = self.actions.clone().try_acquire_owned().ok();
-                match place.filter(|_| self.pace.allows_one()) {
-                    Some(place) => self.tell_world(|id| Command::Inv(id, action, place))?,
-                    None => self.tell_too_fast(),
+                if let Some(place) = self.place_for_action() {
+                    self.tell_world(|id| Command::Inv(id, action, place))?;
                 }
             }
+            #[cfg(feature = "dev")]
+            ClientMsg::Dev { .. } if !self.server.dev => self.refuse(Refusal::NoDev),
+            #[cfg(feature = "dev")]
+            ClientMsg::Dev { you, .. } if self.stay.as_ref().is_none_or(|s| s.id != you) => {}
+            #[cfg(feature = "dev")]
+            ClientMsg::Dev { command, .. } => self.develop(command).await?,
             ClientMsg::EnterPortal => {
                 if self.is_locked_out().await? {
                     self.refuse(Refusal::ArenaLocked);
@@ -416,6 +422,30 @@ impl<'a> Session<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Whoever calls a boss from town goes to the rug for it, even if it has left others there. So may
+    /// everyone else who has.
+    #[cfg(feature = "dev")]
+    async fn develop(&mut self, command: DevCommand) -> Result<(), End> {
+        // A switch is no action: the panel shows it as it was asked for, so it must never get lost.
+        let place = match command {
+            DevCommand::Switches(_) => None,
+            _ => match self.place_for_action() {
+                None => return Ok(()),
+                place => place,
+            },
+        };
+        tracing::info!("developer command");
+        let in_town = |stay: &Stay| stay.world == WorldKind::Town;
+        if matches!(command, DevCommand::Fight { .. }) && self.stay.as_ref().is_some_and(in_town) {
+            let Some((character, claim)) = self.leave_world().await? else {
+                return Ok(());
+            };
+            self.server.world(WorldKind::Arena).send(Command::Unlock);
+            self.enter(WorldKind::Arena, character, claim);
+        }
+        self.tell_world(|id| Command::Dev(id, command, place))
     }
 
     async fn greet(&mut self, version: u32, name: String) -> Result<(), End> {
@@ -734,6 +764,16 @@ impl<'a> Session<'a> {
         let world = self.server.world(stay.world);
         world.send_for_client(command(stay.id), place);
         Ok(())
+    }
+
+    /// `None` if the player has done too much at once. It is told so.
+    fn place_for_action(&mut self) -> Option<OwnedSemaphorePermit> {
+        let place = self.actions.clone().try_acquire_owned().ok();
+        let place = place.filter(|_| self.pace.allows_one());
+        if place.is_none() {
+            self.tell_too_fast();
+        }
+        place
     }
 
     fn tell_too_fast(&mut self) {

@@ -100,6 +100,11 @@ impl InputState {
         self.cursor = cursor;
     }
 
+    #[cfg(feature = "dev")]
+    pub fn cursor(&self) -> Vec2 {
+        self.cursor
+    }
+
     /// As if the player had let go of everything.
     pub fn release(&mut self) {
         self.presses.clear();

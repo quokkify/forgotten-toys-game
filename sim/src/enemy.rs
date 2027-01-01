@@ -29,7 +29,7 @@ pub(crate) struct Enemy {
     /// How much of its health each player has taken.
     pub damage: BTreeMap<EntityId, u32>,
     /// `None` until it has begun.
-    phase: Option<usize>,
+    pub phase: Option<usize>,
     /// The next one of the phase.
     action: usize,
     /// The last tick on which a round of actions has begun.
@@ -42,6 +42,9 @@ pub(crate) struct Enemy {
     attack: Option<Attack>,
     invulnerable: bool,
     pose: String,
+    /// It stands still and begins no attack for as long as the developer wants.
+    #[cfg(any(test, feature = "dev"))]
+    pub held: bool,
 }
 
 /// The attack that is under way.
@@ -129,6 +132,8 @@ impl Enemy {
             attack: None,
             invulnerable: false,
             pose: String::new(),
+            #[cfg(any(test, feature = "dev"))]
+            held: false,
         }
     }
 
@@ -145,11 +150,21 @@ impl Enemy {
         self.phase = None;
     }
 
+    /// The phase that it is in with `hp` left.
+    pub fn phase_at(&self, hp: u32, def: &EnemyDef) -> Option<usize> {
+        let left = hp as f32 / self.max_hp as f32;
+        def.phases.iter().position(|p| left > p.until_hp)
+    }
+
     /// The next thing to do on tick `sight.at`, `None` when that was all. Every deed has to be carried
     /// out before the next question: the one after it may depend on where it has left the enemy.
     pub fn plan(&mut self, sight: &Sight, random: &mut Pcg32) -> Option<Deed> {
         let at = sight.at;
-        if at < self.settled {
+        let waits = at < self.settled;
+        // A held one waits for the first shot of an attack, but not for the end of its way.
+        #[cfg(any(test, feature = "dev"))]
+        let waits = waits && !(self.held && self.attack.is_none());
+        if waits {
             return None;
         }
         let def = sight.content.enemies.get(&self.def)?;
@@ -158,8 +173,7 @@ impl Enemy {
         if let Some(angle) = promised {
             return self.shoot(at, here, angle);
         }
-        let left = self.hp as f32 / self.max_hp as f32;
-        let phase = def.phases.iter().position(|p| left > p.until_hp)?;
+        let phase = self.phase_at(self.hp, def)?;
         // An attack that is under way was announced as a whole.
         let busy = self.phase.is_some() && self.attack.is_some();
         if self.phase != Some(phase) && !busy {
@@ -173,6 +187,14 @@ impl Enemy {
             if let Some(deed) = self.show(at, false, String::new()) {
                 return Some(deed);
             }
+        }
+        #[cfg(any(test, feature = "dev"))]
+        if self.held {
+            if sight.timeline.pos(self.id, f64::from(at) + 1.0) != Some(here) {
+                return Some(self.go(at, at, here, here));
+            }
+            // An attack that is under way was announced as a whole.
+            self.attack.as_ref()?;
         }
         let actions = &def.phases[phase].actions;
         while at >= self.free {

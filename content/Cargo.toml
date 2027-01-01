@@ -19,4 +19,5 @@ webp = { version = "0.3.1", default-features = false }
 glam.workspace = true
 postcard.workspace = true
 rand_pcg = "0.10.3"
+sim = { path = "../sim", features = ["dev", "test-hooks"] }
 tempfile = "3"

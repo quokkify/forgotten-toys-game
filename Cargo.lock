@@ -98,6 +98,7 @@ name = "app"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "app",
  "bot",
  "client",
  "content",
@@ -421,6 +422,7 @@ dependencies = [
 name = "client"
 version = "0.1.0"
 dependencies = [
+ "client",
  "content",
  "futures-util",
  "glam",
@@ -2393,6 +2395,7 @@ version = "0.1.0"
 dependencies = [
  "glam",
  "postcard",
+ "protocol",
  "serde",
  "sim",
  "thiserror 2.0.30",

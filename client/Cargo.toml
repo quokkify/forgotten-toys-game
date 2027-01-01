@@ -4,6 +4,10 @@ version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
 
+[features]
+# The requests of the developer panel. Never for players.
+dev = ["protocol/dev", "sim/dev"]
+
 [dependencies]
 glam.workspace = true
 protocol = { path = "../protocol" }
@@ -24,4 +28,5 @@ tokio = { version = "1.55", features = ["macros", "net", "rt", "sync"] }
 tokio-tungstenite = "0.30"
 
 [dev-dependencies]
+client = { path = ".", features = ["dev"] }
 content = { path = "../content" }
