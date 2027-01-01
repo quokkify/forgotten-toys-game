@@ -37,6 +37,8 @@ fn with_nothing_drawn_it_is_what_the_game_loads() {
     );
 }
 
+/// Their names are not those of anything that will ever be drawn: the pictures of `art/` come into
+/// the game one day.
 #[test]
 fn a_drawn_picture_goes_to_the_page_that_it_will_be_on() {
     let data = Path::new("../data");
@@ -44,9 +46,9 @@ fn a_drawn_picture_goes_to_the_page_that_it_will_be_on() {
     let (bundle, alone) = weigh(
         data,
         &[
-            drawn("figure", false, None),
-            drawn("icon", true, None),
-            drawn("book", false, Some("attic")),
+            drawn("probe_figure", false, None),
+            drawn("probe_icon", true, None),
+            drawn("probe_book", false, Some("attic")),
             // The game knows better than the folder where it belongs.
             drawn("hedgehog", true, None),
         ],
@@ -54,9 +56,9 @@ fn a_drawn_picture_goes_to_the_page_that_it_will_be_on() {
     .unwrap();
     assert_eq!(bundle.sprites.len(), before.sprites.len() + 3);
     for (name, map, quality) in [
-        ("figure", None, Quality::Exact),
-        ("icon", None, Quality::Fine),
-        ("book", Some("attic"), Quality::Exact),
+        ("probe_figure", None, Quality::Exact),
+        ("probe_icon", None, Quality::Fine),
+        ("probe_book", Some("attic"), Quality::Exact),
         ("hedgehog", Some("town"), Quality::Exact),
     ] {
         let sprite = bundle.sprites[name];

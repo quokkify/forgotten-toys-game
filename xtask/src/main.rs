@@ -11,6 +11,7 @@ mod weight;
 
 use std::io::read_to_string;
 use std::path::Path;
+use std::process::exit;
 
 use anyhow::{Context, anyhow, bail};
 
@@ -18,7 +19,7 @@ const USAGE: &str = "usage: cargo run -p xtask -- sprites
        cargo run -p xtask -- backgrounds <folder>
        cargo run -p xtask -- changed-crates < <list of files>
        cargo run -p xtask -- content-size
-       cargo run -p xtask -- weight <page> <limit> <total> [--all] [--with <path> ...]
+       cargo run -p xtask -- weight <check | page limit total> [--all] [--with <path> ...]
        cargo run -p xtask -- gallery [--open]
        cargo run -p xtask -- shot [--map town] [--at 24.5,30] [--angle 0] [--size 1920x1080] <out.png>
        cargo run -p xtask -- bench <app|safari|safari-webgl2> <report> <processes> <commit> <out.json>";
@@ -60,8 +61,14 @@ fn main() -> anyhow::Result<()> {
             println!("{}", weight::content_size(bundle));
             Ok(())
         }
-        // For `./size why`.
-        Some("weight") => weight::run(&data, &args[1..]),
+        // For `./size why`. What goes wrong is told to the owner, and not in the way of Rust.
+        Some("weight") => {
+            if let Err(error) = weight::run(&data, &args[1..]) {
+                eprintln!("{error:#}");
+                exit(1);
+            }
+            Ok(())
+        }
         Some("gallery") => gallery::run(&data, &args[1..]),
         Some("shot") => shot::run(&data, &args[1..]),
         Some("bench") => bench::run(&args[1..]),

@@ -3,7 +3,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::Cursor;
+use std::io::{Cursor, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -18,19 +18,25 @@ const USAGE: &str = "Как спросить: ./size why [--all] [--with <фай
   --with   посчитать, сколько станет вместе с этими картинками";
 /// How many pictures are shown without `--all`.
 const HEAVIEST: usize = 20;
+/// How many bytes of a font are looked for in the program. The sums of its tables are among them, and
+/// those no other font has. All of it is not to be found: long zeros are left out of the program.
+const START: usize = 64;
 
 /// `weight <page> <limit> <total> [--all] [--with <path> ...]`, where `./size` has counted `total`.
-/// All of it is only an answer: whether it fits or not, this is no error.
+/// All of it is only an answer: whether it fits or not, this is no error. `weight check [--all] ...`
+/// only refuses wrong options, so that nobody waits for the page to hear of them.
 pub fn run(data: &Path, args: &[String]) -> anyhow::Result<()> {
-    let [page, limit, total, options @ ..] = args else {
-        bail!(USAGE);
+    let (page, limit, total, options) = match args {
+        [check, options @ ..] if check == "check" => return Options::read(options).map(drop),
+        [page, limit, total, options @ ..] => (page, limit, total, options),
+        _ => bail!(USAGE),
     };
     let limit: i64 = limit.parse().context("limit")?;
     let counted: i64 = total.parse().context("total")?;
     let Options { all, with } = Options::read(options)?;
 
-    let files = files_of(Path::new(page), &data.join("../art/fonts"))?;
-    let now = Weight::of(data, &[])?;
+    let files = files_of(Path::new(page), &data.join("../art"))?;
+    let now = Weight::of(data, &[]).context("папка data не загружается")?;
     let total = sum(&files) + now.content;
     ensure!(
         total == counted,
@@ -39,7 +45,7 @@ pub fn run(data: &Path, args: &[String]) -> anyhow::Result<()> {
     print!("{}", report(&files, &now, limit, all));
     if !with.is_empty() {
         let drawn = || with.iter().flat_map(|named| &named.drawn);
-        let then = Weight::of(data, drawn()).context("с этими картинками игра не соберётся")?;
+        let then = Weight::with(data, drawn())?;
         let added = added(&now, &then, drawn());
         let total = total - now.content + then.content;
         print!("\n{}", answer(&with, &added, &now, total, limit));
@@ -84,24 +90,29 @@ impl Options {
 /// A file or a folder that stands after `--with`.
 struct Named {
     path: String,
+    is_folder: bool,
     drawn: Vec<Drawn>,
-    /// The pictures of the folder that are none of the game, such as an overview of the others.
+    /// What else is in the folder, such as an overview of its pictures.
     skipped: Vec<String>,
 }
 
 impl Named {
     fn read(path: &str) -> anyhow::Result<Self> {
+        let is_folder = match fs::metadata(path) {
+            Ok(found) => found.is_dir(),
+            Err(error) if error.kind() == ErrorKind::NotFound => bail!(
+                "{path}: нет такого файла или папки. Пути считаются от корня репозитория, например art/attic"
+            ),
+            Err(error) => bail!("{path}: не открывается: {error}"),
+        };
         let (mut files, mut skipped) = (Vec::new(), Vec::new());
-        if Path::new(path).is_dir() {
+        if is_folder {
             for entry in fs::read_dir(path).with_context(|| path.to_owned())? {
                 let file = entry.with_context(|| path.to_owned())?.path();
-                if !file.is_file() || file.extension().is_none_or(|e| e != "png") {
-                    continue;
-                }
                 let name = file.file_name().unwrap_or_default().to_string_lossy();
-                if name.contains('@') {
+                if file.is_file() && name.contains('@') && name.ends_with(".png") {
                     files.push(file);
-                } else {
+                } else if !name.starts_with('.') {
                     skipped.push(name.into_owned());
                 }
             }
@@ -114,6 +125,7 @@ impl Named {
         let drawn = files.iter().map(|file| draw(file));
         Ok(Self {
             path: path.to_owned(),
+            is_folder,
             drawn: drawn.collect::<Result<_, _>>()?,
             skipped,
         })
@@ -124,12 +136,13 @@ impl Named {
 fn draw(file: &Path) -> anyhow::Result<Drawn> {
     let shown = file.display();
     let full = fs::canonicalize(file).with_context(|| shown.to_string())?;
-    let stem = full.file_stem().unwrap_or_default().to_string_lossy();
+    let name = full.file_name().unwrap_or_default().to_string_lossy();
     let mut known = Sprite::DENSITIES[1..].iter();
     let known =
-        known.find_map(|density| Some((stem.strip_suffix(&format!("@{density}x"))?, density)));
-    let (name, &density) =
-        known.with_context(|| format!("{shown}: имя должно кончаться на @2x, @4x или @8x"))?;
+        known.find_map(|density| Some((name.strip_suffix(&format!("@{density}x.png"))?, density)));
+    let (name, &density) = known.with_context(|| {
+        format!("{shown}: имя должно кончаться на @2x.png, @4x.png или @8x.png")
+    })?;
     // What a picture is for, its folder says.
     let folder = full.parent().and_then(Path::file_name);
     let folder = folder.unwrap_or_default().to_string_lossy();
@@ -138,7 +151,7 @@ fn draw(file: &Path) -> anyhow::Result<Drawn> {
         "{shown}: это рисунок интерфейса. Он встроен в саму игру, здесь его вес не посчитать"
     );
 
-    let image = image::open(&full).with_context(|| shown.to_string())?;
+    let image = image::open(&full).with_context(|| format!("{shown}: картинка не читается"))?;
     let image = image.into_rgba8();
     let (width, height) = image.dimensions();
     ensure!(
@@ -191,9 +204,10 @@ struct Shared {
 impl Weight {
     fn of<'a>(data: &Path, drawn: impl IntoIterator<Item = &'a Drawn>) -> anyhow::Result<Self> {
         let (bundle, alone) = content::weigh(data, drawn).map_err(|errors| {
-            let errors = errors
-                .iter()
-                .map(|e| format!("{} {}: {}", e.file, e.field, e.reason));
+            let errors = errors.iter().map(|error| {
+                let field = if error.field.is_empty() { "" } else { ", " };
+                format!("{}{field}{}: {}", error.file, error.field, error.reason)
+            });
             anyhow!("{}", errors.collect::<Vec<_>>().join("\n"))
         })?;
         let mut sheets = Vec::new();
@@ -231,6 +245,13 @@ impl Weight {
             alone,
             content: content_size(bundle) as i64,
         })
+    }
+
+    fn with<'a>(data: &Path, drawn: impl IntoIterator<Item = &'a Drawn>) -> anyhow::Result<Self> {
+        Self::of(data, drawn).context(
+            "С этими картинками игра не соберётся. Обычно это значит, что им не хватает места на листах. \
+             Подробнее",
+        )
     }
 
     /// What is not a picture.
@@ -294,8 +315,15 @@ fn added<'a>(now: &Weight, then: &Weight, drawn: impl Iterator<Item = &'a Drawn>
 struct File {
     name: String,
     bytes: i64,
-    /// About how much of it is what.
-    inside: Vec<(&'static str, i64)>,
+    inside: Vec<Part>,
+}
+
+/// About how much of the program is what.
+struct Part {
+    what: &'static str,
+    bytes: i64,
+    /// Why the number may be wrong.
+    note: Option<String>,
 }
 
 fn sum(files: &[File]) -> i64 {
@@ -303,7 +331,7 @@ fn sum(files: &[File]) -> i64 {
 }
 
 /// The same files that `./size` counts, the heaviest first.
-fn files_of(page: &Path, fonts: &Path) -> anyhow::Result<Vec<File>> {
+fn files_of(page: &Path, art: &Path) -> anyhow::Result<Vec<File>> {
     let (mut files, mut folders) = (Vec::new(), vec![page.to_owned()]);
     while let Some(folder) = folders.pop() {
         for entry in fs::read_dir(&folder).with_context(|| folder.display().to_string())? {
@@ -314,7 +342,7 @@ fn files_of(page: &Path, fonts: &Path) -> anyhow::Result<Vec<File>> {
             } else if kind.is_file() && !entry.file_name().to_string_lossy().starts_with('.') {
                 let bytes = gzip(&path)?;
                 let inside = match path.extension() {
-                    Some(end) if end == "wasm" => inside(&path, bytes, fonts)?,
+                    Some(end) if end == "wasm" => inside(&path, bytes, art)?,
                     _ => Vec::new(),
                 };
                 files.push(File {
@@ -344,26 +372,63 @@ fn gzip(file: &Path) -> anyhow::Result<i64> {
 
 /// What is known of the program of `bytes` compressed bytes. Only about: nothing in it is compressed
 /// by itself.
-fn inside(program: &Path, bytes: i64, fonts: &Path) -> anyhow::Result<Vec<(&'static str, i64)>> {
-    let pieces = pieces(&fs::read(program)?);
-    let mut letters = 0;
-    for entry in fs::read_dir(fonts).with_context(|| fonts.display().to_string())? {
-        let file = entry?.path();
-        if file.extension().is_some_and(|end| end == "ttf") {
-            letters += gzip(&file)?;
+fn inside(program: &Path, bytes: i64, art: &Path) -> anyhow::Result<Vec<Part>> {
+    let program = fs::read(program)?;
+    let note = |folder: &str, files: usize, found: usize| {
+        let text =
+            || format!("в {folder} их {files}, а в игре нашлось {found}: посчитаны только они");
+        (files != found).then(text)
+    };
+    // As `app/build.rs` chooses them.
+    let drawn = files_in(&art.join("ui"), "@8x.png")?;
+    let pieces = pieces(&program);
+    let size = pieces.iter().sum();
+
+    let fonts = files_in(&art.join("fonts"), ".ttf")?;
+    let (mut found, mut letters) = (0, 0);
+    for font in &fonts {
+        let start = fs::read(font)?;
+        let start = &start[..START.min(start.len())];
+        if program.windows(START).any(|bytes| bytes == start) {
+            found += 1;
+            letters += gzip(font)?;
         }
     }
     Ok(vec![
-        ("рисунки интерфейса", pieces),
-        ("шрифты из art/fonts", letters),
-        ("код игры и остальное", bytes - pieces - letters),
+        Part {
+            what: "рисунки интерфейса",
+            bytes: size,
+            note: note("art/ui", drawn.len(), pieces.len()),
+        },
+        Part {
+            what: "шрифты из art/fonts",
+            bytes: letters,
+            note: note("art/fonts", fonts.len(), found),
+        },
+        Part {
+            what: "код игры и остальное",
+            bytes: bytes - size - letters,
+            note: None,
+        },
     ])
 }
 
-/// The bytes of the WebP files in the program: those that `app/build.rs` has packed. They hardly get
+/// The files of a folder whose names end like this.
+fn files_in(folder: &Path, end: &str) -> anyhow::Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(folder).with_context(|| folder.display().to_string())? {
+        let entry = entry?;
+        if entry.file_name().to_string_lossy().ends_with(end) {
+            files.push(entry.path());
+        }
+    }
+    Ok(files)
+}
+
+/// The sizes of the WebP files in the program: those that `app/build.rs` has packed. They hardly get
 /// any smaller.
-fn pieces(program: &[u8]) -> i64 {
-    let (mut rest, mut bytes) = (program, 0);
+fn pieces(program: &[u8]) -> Vec<i64> {
+    let (mut rest, mut sizes) = (program, Vec::new());
     while let Some(start) = rest
         .windows(12)
         .position(|w| &w[..4] == b"RIFF" && &w[8..] == b"WEBP")
@@ -372,10 +437,12 @@ fn pieces(program: &[u8]) -> i64 {
         let size = 8 + u32::from_le_bytes([rest[4], rest[5], rest[6], rest[7]]) as usize;
         // The code that looks for such files has the same letters, but no file behind them.
         let is_file = size > 12 && size <= rest.len();
-        bytes += if is_file { size as i64 } else { 0 };
+        if is_file {
+            sizes.push(size as i64);
+        }
         rest = &rest[if is_file { size } else { 12 }..];
     }
-    bytes
+    sizes
 }
 
 fn report(files: &[File], now: &Weight, limit: i64, all: bool) -> String {
@@ -396,8 +463,11 @@ fn report(files: &[File], now: &Weight, limit: i64, all: bool) -> String {
     );
     for file in files {
         text += &line(&file.name, file.bytes);
-        for (what, bytes) in &file.inside {
-            text += &line(&format!("    примерно: {what}"), *bytes);
+        for part in &file.inside {
+            text += &line(&format!("    примерно: {}", part.what), part.bytes);
+            if let Some(note) = &part.note {
+                text += &format!("          {note}\n");
+            }
         }
     }
 
@@ -407,6 +477,7 @@ fn report(files: &[File], now: &Weight, limit: i64, all: bool) -> String {
             None => "нужен везде",
             Some("arena") => "только ковёр",
             Some("town") => "только город",
+            Some("attic") => "только чердак",
             Some(map) => map,
         };
         let quality = match sheet.quality {
@@ -456,20 +527,19 @@ fn answer(with: &[Named], added: &[i64], now: &Weight, total: i64, limit: i64) -
     for named in with {
         let pictures: Vec<_> = named.drawn.iter().zip(added.by_ref()).collect();
         // A single file has nothing below it.
-        let is_folder = !named.path.ends_with(".png");
-        if is_folder {
+        if named.is_folder {
             let sum = pictures.iter().map(|(_, bytes)| **bytes).sum();
             text += &format!("  {:<46}{:>11}\n", named.path, signed(sum));
         }
         for (drawn, bytes) in pictures {
             let name = &drawn.picture.name;
             let known = now.pictures.iter().any(|picture| picture.name == *name);
-            let note = if known {
-                "  уже есть в игре"
-            } else {
-                ""
+            let note = match (known, bytes) {
+                (false, _) => "",
+                (true, 0) => "  уже есть в игре",
+                (true, _) => "  уже есть в игре, размер не сверен с заглушкой",
             };
-            let what = if is_folder {
+            let what = if named.is_folder {
                 format!("    {name}")
             } else {
                 named.path.clone()
@@ -478,7 +548,8 @@ fn answer(with: &[Named], added: &[i64], now: &Weight, total: i64, limit: i64) -
         }
         if !named.skipped.is_empty() {
             let skipped = named.skipped.join(", ");
-            text += &format!("      не для игры, не считаются: {skipped}\n");
+            text +=
+                &format!("      не посчитано, картинка игры – файл вида box@8x.png: {skipped}\n");
         }
     }
     let verdict = if total <= limit {
@@ -523,10 +594,6 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../data")
     }
 
-    fn art(folder: &str) -> String {
-        format!("{}/../art/{folder}", env!("CARGO_MANIFEST_DIR"))
-    }
-
     /// The tables and maps of the game with the placeholders of its pictures, and a few large ones,
     /// so that there is a page of every kind but the one of the rug.
     fn small_content() -> TempDir {
@@ -551,7 +618,8 @@ mod tests {
         dir
     }
 
-    /// A figure in a folder of its own, as in `art/`.
+    /// A figure in a folder like those of `art/`. The real ones change whenever something is drawn, so
+    /// no test looks into them. For the same reason the names here are none that anyone would draw.
     fn figure(art: &TempDir, file: &str, width: u32, height: u32) -> String {
         let path = art.path().join(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -566,6 +634,10 @@ mod tests {
     fn drawn(paths: &[&str]) -> Vec<Drawn> {
         let named = paths.iter().map(|path| Named::read(path).unwrap());
         named.flat_map(|named| named.drawn).collect()
+    }
+
+    fn folder(art: &TempDir, name: &str) -> String {
+        art.path().join(name).to_str().unwrap().to_owned()
     }
 
     fn refusal(path: &str) -> String {
@@ -638,7 +710,7 @@ mod tests {
             assert_eq!(added.iter().sum::<i64>(), then.content - now.content);
             (added, then.pictures.len() - now.pictures.len())
         };
-        let dog = figure(&art, "enemies/toy_dog@8x.png", 160, 192);
+        let dog = figure(&art, "enemies/probe@8x.png", 160, 192);
         let (added, more) = grows(&[&dog]);
         assert!(added[0] > 1000, "{added:?}");
         assert_eq!(more, 1);
@@ -658,93 +730,174 @@ mod tests {
     fn a_wrong_file_is_refused_by_its_name() {
         let art = TempDir::new().unwrap();
         for (file, width, height, reason) in [
-            ("heroes/dog@8x.png", 150, 192, "150×192"),
-            ("heroes/dog@4x.png", 160, 190, "160×190"),
-            ("heroes/dog@3x.png", 150, 192, "@8x"),
-            ("heroes/dog.png", 160, 192, "@8x"),
-            ("heroes/giant@2x.png", LARGEST + 2, 2, "длиннее"),
-            ("ui/dog@8x.png", 160, 192, "интерфейс"),
+            ("heroes/probe@8x.png", 150, 192, "150×192"),
+            ("heroes/probe@4x.png", 160, 190, "160×190"),
+            ("heroes/probe@3x.png", 150, 192, "@8x.png"),
+            ("heroes/probe.png", 160, 192, "@8x.png"),
+            ("heroes/probe@8x.webp", 160, 192, "@8x.png"),
+            ("heroes/probe_giant@2x.png", LARGEST + 2, 2, "длиннее"),
+            ("ui/probe@8x.png", 160, 192, "интерфейс"),
         ] {
             let path = figure(&art, file, width, height);
             let refusal = refusal(&path);
             assert!(refusal.contains(file), "{refusal}");
             assert!(refusal.contains(reason), "{refusal}");
         }
-        let folder = art.path().join("heroes");
-        assert!(refusal(folder.to_str().unwrap()).contains("dog"));
-        assert!(refusal("art/nothing").contains("art/nothing"));
+        assert!(refusal(&folder(&art, "heroes")).contains("probe"));
         let empty = TempDir::new().unwrap();
         let empty = empty.path().to_str().unwrap();
         assert!(refusal(empty).contains(empty));
     }
 
+    /// The likeliest mistake, also because `./size` can be started from any folder.
+    #[test]
+    fn a_path_that_leads_nowhere_is_explained() {
+        for path in ["art/probe", "art/heroes/probe@8x.png"] {
+            let refusal = refusal(path);
+            assert!(refusal.starts_with(path), "{refusal}");
+            assert!(refusal.contains("нет такого файла или папки"), "{refusal}");
+            assert!(refusal.contains("от корня репозитория"), "{refusal}");
+            assert!(!refusal.contains("No such file"), "{refusal}");
+        }
+    }
+
+    #[test]
+    fn pictures_that_the_atlas_cannot_hold_are_explained() {
+        let (small, art) = (small_content(), TempDir::new().unwrap());
+        for number in 0..5 {
+            let path = figure(&art, &format!("heroes/probe_{number}@8x.png"), 8, 8);
+            RgbaImage::new(2048, 2048).save(path).unwrap();
+        }
+        let drawn = drawn(&[&folder(&art, "heroes")]);
+        let error = Weight::with(small.path(), &drawn).err().unwrap();
+        let error = format!("{error:#}");
+        assert!(error.starts_with("С этими картинками"), "{error}");
+        assert!(error.contains("не хватает места"), "{error}");
+        // What exactly does not fit, for whoever changes the engine.
+        assert!(error.contains("sprites: do not fit on one page"), "{error}");
+    }
+
     #[test]
     fn the_folder_says_what_a_picture_is_for() {
-        for (folder, is_icon, map) in [
+        let art = TempDir::new().unwrap();
+        for (name, is_icon, map) in [
             ("items", true, None),
             ("attic", false, Some("attic")),
             ("town", false, Some("town")),
             ("enemies", false, None),
             ("heroes", false, None),
         ] {
-            let drawn = drawn(&[&art(folder)]);
-            assert!(drawn.len() > 10, "{folder}");
-            for drawn in drawn {
-                let name = &drawn.picture.name;
-                assert_eq!(drawn.is_icon, is_icon, "{name}");
-                assert_eq!(drawn.map.as_deref(), map, "{name}");
-            }
+            figure(&art, &format!("{name}/probe@8x.png"), 192, 192);
+            let drawn = drawn(&[&folder(&art, name)]);
+            assert_eq!(drawn.len(), 1, "{name}");
+            assert_eq!(drawn[0].picture.name, "probe");
+            assert_eq!(drawn[0].is_icon, is_icon, "{name}");
+            assert_eq!(drawn[0].map.as_deref(), map, "{name}");
         }
         // Like the icons of the game, a new one may lose a little.
-        let (small, art) = (small_content(), TempDir::new().unwrap());
-        let sword = figure(&art, "items/sword@8x.png", 192, 192);
-        let weight = Weight::of(small.path(), &drawn(&[&sword])).unwrap();
-        let sword = weight.pictures.iter().find(|p| p.name == "sword").unwrap();
-        assert_eq!(weight.sheets[sword.sheet].quality, Quality::Fine);
+        let small = small_content();
+        let weight = Weight::of(small.path(), &drawn(&[&folder(&art, "items")])).unwrap();
+        let probe = weight.pictures.iter().find(|p| p.name == "probe").unwrap();
+        assert_eq!(weight.sheets[probe.sheet].quality, Quality::Fine);
     }
 
     #[test]
-    fn overviews_are_no_pictures_of_the_game() {
-        let town = Named::read(&art("town")).unwrap();
-        assert_eq!(town.skipped, ["sheet.png", "yard.png"]);
-        let names: Vec<_> = town.drawn.iter().map(|d| &*d.picture.name).collect();
-        // Two pictures that only sound like an overview.
-        assert!(names.contains(&"sheet_big") && names.contains(&"sheet_small"));
-        for folder in ["attic", "enemies", "heroes", "items"] {
-            let named = Named::read(&art(folder)).unwrap();
-            assert_eq!(named.skipped, ["sheet.png"], "{folder}");
+    fn what_a_folder_has_besides_pictures_of_the_game_is_named() {
+        let art = TempDir::new().unwrap();
+        for file in [
+            "sheet.png",
+            "yard.png",
+            "preview.png",
+            "probe@8x.webp",
+            "mockups/probe@8x.png",
+            // It only sounds like an overview.
+            "sheet_big@8x.png",
+        ] {
+            figure(&art, &format!("town/{file}"), 192, 192);
         }
+        for file in ["preview.jpg", ".DS_Store"] {
+            fs::write(art.path().join("town").join(file), "").unwrap();
+        }
+        let town = Named::read(&folder(&art, "town")).unwrap();
+        let names: Vec<_> = town.drawn.iter().map(|d| &*d.picture.name).collect();
+        assert_eq!(names, ["sheet_big"]);
+        let skipped = [
+            "mockups",
+            "preview.jpg",
+            "preview.png",
+            "probe@8x.webp",
+            "sheet.png",
+            "yard.png",
+        ];
+        assert_eq!(town.skipped, skipped);
     }
 
     #[test]
     fn the_same_picture_cannot_be_added_twice() {
         let art = TempDir::new().unwrap();
-        let dog = figure(&art, "enemies/dog@8x.png", 160, 192);
-        let options = ["--with", &dog, &dog].map(str::to_owned);
+        let probe = figure(&art, "enemies/probe@8x.png", 160, 192);
+        let options = ["--with", &probe, &probe].map(str::to_owned);
         let error = Options::read(&options).err().unwrap();
-        assert!(format!("{error:#}").contains("dog"), "{error:#}");
+        assert!(format!("{error:#}").contains("probe"), "{error:#}");
     }
 
     #[test]
     fn only_known_options_are_taken() {
+        let art = TempDir::new().unwrap();
+        let one = figure(&art, "heroes/probe_a@8x.png", 160, 192);
+        let other = figure(&art, "heroes/probe_b@8x.png", 160, 192);
         let read = |options: &[&str]| {
             let options: Vec<_> = options.iter().map(|option| option.to_string()).collect();
             Options::read(&options).map(|options| (options.all, options.with.len()))
         };
         assert_eq!(read(&[]).unwrap(), (false, 0));
         assert_eq!(read(&["--all"]).unwrap(), (true, 0));
-        let (one, other) = (art("heroes"), art("items"));
         assert_eq!(read(&["--with", &one, &other]).unwrap(), (false, 2));
         assert_eq!(read(&["--with", &one, "--all"]).unwrap(), (true, 1));
-        for wrong in [&["--with"][..], &["--al"], &["art/heroes"]] {
+        for wrong in [&["--with"][..], &["--al"], &[&one]] {
             let error = read(wrong).unwrap_err();
             assert!(format!("{error:#}").contains("./size why"), "{error:#}");
         }
     }
 
+    /// `./size` asks for this before it builds the page.
+    #[test]
+    fn wrong_options_are_refused_without_a_page() {
+        let run = |args: &[&str]| {
+            let args: Vec<_> = args.iter().map(|arg| arg.to_string()).collect();
+            run(&data(), &args).map_err(|error| format!("{error:#}"))
+        };
+        assert_eq!(run(&["check"]), Ok(()));
+        assert_eq!(run(&["check", "--all"]), Ok(()));
+        let refusal = run(&["check", "--with", "art/probe"]).unwrap_err();
+        assert!(refusal.contains("нет такого файла"), "{refusal}");
+    }
+
+    const PIECE: &[u8] = b"RIFF\x0c\0\0\0WEBPpictures";
+
+    /// A page with a program in it, and the folder `art/` with the fonts and pieces for it.
+    fn page_of(program: &[&[u8]]) -> (TempDir, TempDir) {
+        let (page, art) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        fs::write(page.path().join("app.wasm"), program.concat()).unwrap();
+        for (file, bytes) in [
+            ("ui/probe@8x.png", "packed by build.rs"),
+            ("ui/background@4x.png", "no piece"),
+            ("fonts/Probe.ttf", FONT),
+            ("fonts/Probe-OFL.txt", "a licence"),
+        ] {
+            let path = art.path().join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
+        }
+        (page, art)
+    }
+
+    /// Longer than what is looked for of it.
+    const FONT: &str = "the tables of a font, the first of which have sums that no other font has";
+
     #[test]
     fn the_page_is_counted_as_the_script_does() {
-        let page = TempDir::new().unwrap();
+        let (page, art) = page_of(&[b"code", PIECE, FONT.as_bytes(), &[7; 5000]]);
         fs::create_dir(page.path().join("more")).unwrap();
         for (file, bytes) in [
             (".lock", &b"not of the page"[..]),
@@ -753,27 +906,44 @@ mod tests {
         ] {
             fs::write(page.path().join(file), bytes).unwrap();
         }
-        // A picture of the interface between other things, and what only looks like the start of one.
-        let mut program = b"codeRIFF\0\0\0\0WEBPmore".to_vec();
-        program.extend(b"RIFF\x0c\0\0\0WEBPpictures");
-        program.extend([7; 5000]);
-        fs::write(page.path().join("app.wasm"), &program).unwrap();
-        assert_eq!(pieces(&program), 20);
-
-        let files = files_of(page.path(), Path::new(&art("fonts"))).unwrap();
-        let names: Vec<_> = files.iter().map(|file| &*file.name).collect();
-        assert_eq!(names.len(), 3, "{names:?}");
+        let files = files_of(page.path(), art.path()).unwrap();
+        assert_eq!(files.len(), 3);
         assert!(files.is_sorted_by_key(|file| -file.bytes));
         let script = "find \"$0\" -type f ! -name '.*' -exec gzip -9 -c {} + | wc -c";
         let mut counted = Command::new("sh");
         let counted = counted.args(["-c", script]).arg(page.path()).output();
         let counted = String::from_utf8(counted.unwrap().stdout).unwrap();
-        let sum: i64 = files.iter().map(|file| file.bytes).sum();
-        assert_eq!(sum, counted.trim().parse::<i64>().unwrap());
+        assert_eq!(sum(&files), counted.trim().parse::<i64>().unwrap());
+    }
 
-        let program = files.iter().find(|file| file.name == "app.wasm").unwrap();
-        let inside: i64 = program.inside.iter().map(|(_, bytes)| bytes).sum();
-        assert_eq!(inside, program.bytes);
+    #[test]
+    fn the_program_says_what_is_in_it() {
+        let parts = |program: &[&[u8]]| {
+            let (page, art) = page_of(program);
+            let files = files_of(page.path(), art.path()).unwrap();
+            let [program] = &files[..] else {
+                panic!("{} files", files.len());
+            };
+            let inside: i64 = program.inside.iter().map(|part| part.bytes).sum();
+            assert_eq!(inside, program.bytes);
+            let parts = program.inside.iter();
+            let parts: Vec<_> = parts.map(|part| (part.bytes, part.note.clone())).collect();
+            <[_; 3]>::try_from(parts).unwrap()
+        };
+        // With what only looks like the start of a picture.
+        let magic = b"RIFF\0\0\0\0WEBP";
+        let [pieces, letters, _] = parts(&[b"code", magic, PIECE, FONT.as_bytes(), &[7; 5000]]);
+        assert_eq!(pieces, (20, None));
+        assert!(letters.0 > 0 && letters.1.is_none(), "{letters:?}");
+
+        // Nothing is counted that is not there, and it is said.
+        let [pieces, letters, _] = parts(&[b"code", magic, &[7; 5000]]);
+        for (part, folder) in [(pieces, "art/ui"), (letters, "art/fonts")] {
+            assert_eq!(part.0, 0);
+            let note = part.1.unwrap();
+            assert!(note.contains(folder), "{note}");
+            assert!(note.contains('1') && note.contains('0'), "{note}");
+        }
     }
 
     #[test]
@@ -803,7 +973,11 @@ mod tests {
         });
         Weight {
             content: 2_600,
-            sheets: vec![sheet(None, 1_300), sheet(Some("town"), 1_200)],
+            sheets: vec![
+                sheet(None, 1_300),
+                sheet(Some("town"), 1_200),
+                sheet(Some("attic"), 0),
+            ],
             pictures: pictures.collect(),
             alone: BTreeMap::new(),
         }
@@ -814,7 +988,11 @@ mod tests {
         let files = [File {
             name: "app.wasm".to_owned(),
             bytes: 7_400,
-            inside: vec![("шрифты", 400)],
+            inside: vec![Part {
+                what: "шрифты",
+                bytes: 400,
+                note: Some("нашлось 2 из 3".to_owned()),
+            }],
         }];
         let text = report(&files, &weight(), 12_000, false);
         for part in [
@@ -826,7 +1004,9 @@ mod tests {
             "app.wasm",
             "шрифты",
             "примерно",
-            "город",
+            "нашлось 2 из 3",
+            "только город",
+            "только чердак",
             "везде",
             "320×200",
             "без потерь",
@@ -849,8 +1029,8 @@ mod tests {
     #[test]
     fn the_answer_says_whether_it_fits() {
         let art = TempDir::new().unwrap();
-        figure(&art, "heroes/dog@8x.png", 160, 192);
-        figure(&art, "heroes/cat@8x.png", 160, 192);
+        figure(&art, "heroes/probe_dog@8x.png", 160, 192);
+        figure(&art, "heroes/probe_cat@8x.png", 160, 192);
         figure(&art, "heroes/sheet.png", 16, 16);
         let folder = art.path().join("heroes");
         let with = [Named::read(folder.to_str().unwrap()).unwrap()];
@@ -877,5 +1057,22 @@ mod tests {
             let text = answer(&with, &[700, 300], &weight(), total, 12_000);
             assert!(text.contains(verdict), "{text}");
         }
+    }
+    #[test]
+    fn a_picture_that_the_game_has_is_marked() {
+        let art = TempDir::new().unwrap();
+        figure(&art, "town.png/toy_1@8x.png", 160, 192);
+        // A folder, whatever its name looks like.
+        let with = [Named::read(&folder(&art, "town.png")).unwrap()];
+        let text = answer(&with, &[-50], &weight(), 11_000, 12_000);
+        let line = |name: &str| text.lines().find(|line| line.contains(name)).unwrap();
+        assert!(line("town.png").contains("−50"), "{text}");
+        let toy = line("    toy_1");
+        assert!(toy.contains("−50  уже есть в игре"), "{text}");
+        // The game refuses another size than that of its placeholder.
+        assert!(toy.contains("размер не сверен"), "{text}");
+        let text = answer(&with, &[0], &weight(), 10_000, 12_000);
+        assert!(text.contains("уже есть в игре"), "{text}");
+        assert!(!text.contains("размер"), "{text}");
     }
 }
