@@ -7,6 +7,8 @@ publish.workspace = true
 [features]
 # Lets the tests of other crates put bullets into a world.
 test-hooks = []
+# The commands of the developer panel. Never for players.
+dev = []
 
 [dependencies]
 glam.workspace = true

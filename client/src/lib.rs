@@ -4,6 +4,8 @@
 
 mod camera;
 mod clock;
+#[cfg(feature = "dev")]
+mod dev;
 mod driver;
 mod numbers;
 mod others;
@@ -25,6 +27,8 @@ use sim::defs::Bundle;
 use sim::inventory::InvAction;
 use sim::map::Map;
 use sim::player::{Hit, PlayerShot};
+#[cfg(feature = "dev")]
+use sim::world::{DevCommand, Switches};
 use sim::{EntityId, Tick};
 
 pub use camera::{Camera, HALF, PANEL_WIDTH, Sight, TILE};
@@ -104,6 +108,8 @@ pub struct Client {
     asked_at: Option<f64>,
     notice_until: f64,
     view: ViewState,
+    #[cfg(feature = "dev")]
+    wishes: dev::Wishes,
 }
 
 impl Client {
@@ -121,6 +127,8 @@ impl Client {
             asked_at: None,
             notice_until: 0.0,
             view: ViewState::default(),
+            #[cfg(feature = "dev")]
+            wishes: dev::Wishes::default(),
         }
     }
 
@@ -131,6 +139,8 @@ impl Client {
         self.up_to_date = false;
         self.early_list = None;
         self.pings = Pings::default();
+        #[cfg(feature = "dev")]
+        self.wishes.on_open();
         self.turn_to(self.link.screen());
         vec![ClientMsg::Hello {
             version: PROTOCOL_VERSION,
@@ -152,8 +162,13 @@ impl Client {
         // connection is over.
         if self.link == Link::Open {
             // Everything else was about what is over now.
-            let lasts = Notice::SaveFailed.text();
-            self.view.notice.take_if(|notice| notice != lasts);
+            let lasts = [
+                Notice::SaveFailed.text(),
+                #[cfg(feature = "dev")]
+                Refusal::NoDev.text(),
+            ];
+            let notice = &mut self.view.notice;
+            notice.take_if(|notice| !lasts.contains(&notice.as_str()));
         }
         if !self.has_given_up() {
             self.link = link;
@@ -176,6 +191,8 @@ impl Client {
             }
             return false;
         }
+        #[cfg(feature = "dev")]
+        self.wishes.take_note(message);
         match message {
             ClientMsg::Create { .. } | ClientMsg::Play { .. } | ClientMsg::ToMenu => {
                 let goes = !self.is_waiting(now);
@@ -225,6 +242,8 @@ impl Client {
             }
             ServerMsg::Refused(Refusal::Version { .. }) => self.end(Link::WrongVersion),
             ServerMsg::Refused(refusal) => {
+                #[cfg(feature = "dev")]
+                let refusal = self.wishes.explain(refusal);
                 self.asked_at = None;
                 self.notify(now, refusal.text());
             }
@@ -250,6 +269,8 @@ impl Client {
                     seen_event,
                 };
                 self.stay = Some(Stay::new(now, entry, self.pings.middle()));
+                #[cfg(feature = "dev")]
+                self.wishes.on_enter();
                 self.view.notice = None;
                 self.turn_to(Screen::World);
                 self.show(now, &Intent::NOTHING);
@@ -299,6 +320,11 @@ impl Client {
             // News may be about something that is still on its way.
             if !self.parts.is_underway() {
                 stay.confirm_events();
+            }
+            #[cfg(feature = "dev")]
+            {
+                messages.extend(self.wishes.renew(stay.you()));
+                stay.set_safe(self.wishes.switches.safe);
             }
             let frames = stay.frame(now, intent, bundle, &mut self.news);
             if !frames.is_empty() {
@@ -382,6 +408,18 @@ impl Client {
     pub fn handle(&self, action: InvAction) -> Option<ClientMsg> {
         let you = self.you()?;
         Some(ClientMsg::Inv { you, action })
+    }
+
+    /// The request of the developer panel to do this in the world that the character is in now.
+    #[cfg(feature = "dev")]
+    pub fn develop(&self, command: DevCommand) -> Option<ClientMsg> {
+        let you = self.you()?;
+        Some(ClientMsg::Dev { you, command })
+    }
+
+    #[cfg(feature = "dev")]
+    pub fn switches(&self) -> Switches {
+        self.wishes.switches
     }
 
     /// What the last frame has predicted to hit the player, and on which tick. Every tick is

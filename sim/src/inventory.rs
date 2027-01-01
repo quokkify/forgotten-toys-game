@@ -152,7 +152,7 @@ fn take(c: &mut Character, from: &mut Option<Item>, content: &Content) -> Result
 }
 
 /// Into the first free place of the backpack.
-fn stow(bag: &mut [Option<Item>], from: &mut Option<Item>) -> Result<(), InvReject> {
+pub(crate) fn stow(bag: &mut [Option<Item>], from: &mut Option<Item>) -> Result<(), InvReject> {
     if from.is_none() {
         return Err(InvReject::Nothing);
     }

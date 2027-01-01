@@ -136,6 +136,34 @@ impl Arena {
         self.boss.take()
     }
 
+    /// The next fight is against `boss`, as soon as it can appear, and the rounds go on from its own. If
+    /// it is in none of them, it stands in for the boss of this one. Returns where it appears.
+    #[cfg(any(test, feature = "dev"))]
+    pub fn call(
+        &mut self,
+        boss: &EnemyDefId,
+        radius: f32,
+        stage: &Stage,
+        random: &mut Pcg32,
+    ) -> Vec2 {
+        let mut own = (1..).zip(&stage.content.rules.arena.rounds);
+        let own = own.find_map(|(round, id)| (id == boss).then_some(round));
+        let round = own.unwrap_or(match self.phase {
+            ArenaPhase::Empty => 1,
+            ArenaPhase::Countdown { round, .. }
+            | ArenaPhase::Fight { round, .. }
+            | ArenaPhase::Loot { round, .. } => round,
+        });
+        let boss_at = place(radius, stage, random);
+        self.boss = None;
+        self.phase = ArenaPhase::Countdown {
+            round,
+            boss_at,
+            until: stage.now.saturating_add(PLAN_AHEAD),
+        };
+        boss_at
+    }
+
     /// Whether the boss of this round has fallen and the arena has not taken notice of it yet.
     fn is_won(&self, enemies: &BTreeMap<EntityId, Enemy>) -> bool {
         let fighting = matches!(

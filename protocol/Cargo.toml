@@ -4,9 +4,16 @@ version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
 
+[features]
+# What the developer panel asks for. Never for players.
+dev = ["sim/dev"]
+
 [dependencies]
 glam.workspace = true
 postcard.workspace = true
 serde.workspace = true
 sim = { path = "../sim" }
 thiserror.workspace = true
+
+[dev-dependencies]
+protocol = { path = ".", features = ["dev"] }

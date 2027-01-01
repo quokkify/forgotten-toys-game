@@ -6,7 +6,8 @@ set -eu
 usage() {
     cat <<'USAGE'
 ./play [ключи приложения]        играть; ещё один игрок: ./play --profile друг
-./play dev [ключи приложения]    то же, и сервер сразу подхватывает правки в data/
+./play dev [ключи приложения]    то же, и сервер сразу подхватывает правки в data/,
+                                 а F1 открывает панель разработчика
 ./play web                       играть в Safari
 ./play stop                      остановить сервер
 ./play bench [web|webgl2]        измерить скорость за две минуты: приложение или Safari
@@ -285,7 +286,8 @@ if [ -n "$WEB" ] && ! command -v trunk >/dev/null 2>&1; then
 fi
 # Always by itself: built together with the app or the bot, it would get other features of the
 # libraries they share. That is another program, and a running server would be stopped for it.
-cargo build --locked --release -p server
+# Only `./play dev` has the developer panel and obeys it.
+cargo build --locked --release -p server ${DEV:+--features dev}
 if [ -n "$BENCH" ]; then
     cargo build --locked --release -p bot -p xtask
     mkdir -p target/bench
@@ -293,7 +295,7 @@ fi
 if [ -n "$WEB" ]; then
     (cd app && trunk build --release ${BENCH:+--dist "$BENCH_PAGE"})
 else
-    cargo build --locked --release -p app
+    cargo build --locked --release -p app ${DEV:+--features dev}
 fi
 if [ -n "$BENCH" ]; then
     # The build may have taken minutes.

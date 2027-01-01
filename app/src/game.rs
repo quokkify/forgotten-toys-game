@@ -9,6 +9,8 @@ use protocol::ClientMsg;
 use protocol::bench::SCENE;
 use render::{DrawItem, Field, Viewport, build_scene};
 use sim::defs::Bundle;
+#[cfg(feature = "dev")]
+use sim::world::DevCommand;
 use sim::world::WorldKind;
 use sim::{EntityId, Tick};
 use winit::event::MouseButton;
@@ -75,6 +77,8 @@ pub struct Game {
     auto_for: Option<EntityId>,
     mixer: Mixer,
     heard: Vec<Played>,
+    #[cfg(feature = "dev")]
+    dev: ui::dev::Panel,
 }
 
 impl Game {
@@ -108,6 +112,8 @@ impl Game {
             auto_for: None,
             mixer: Mixer::default(),
             heard: Vec::new(),
+            #[cfg(feature = "dev")]
+            dev: ui::dev::Panel::default(),
         }
     }
 
@@ -132,18 +138,50 @@ impl Game {
 
     /// Without the repetitions of a key that is held.
     pub fn key(&mut self, key: KeyCode, down: bool) {
+        #[cfg(feature = "dev")]
+        if key == ui::dev::KEY && self.can_develop() {
+            self.dev.open ^= down;
+            self.dev.placing = false;
+            return;
+        }
         self.press(key.into(), down);
     }
 
     /// `on_panel` if something of the interface is under the mouse: what begins there is not for
     /// the game.
     pub fn mouse_button(&mut self, button: MouseButton, down: bool, on_panel: bool) {
+        #[cfg(feature = "dev")]
+        if button == MouseButton::Left
+            && down
+            && !on_panel
+            && self.dev.placing
+            && self.can_develop()
+        {
+            self.dev.placing = false;
+            self.develop(DevCommand::Move(
+                self.camera().to_world(self.input.cursor()),
+            ));
+            return;
+        }
         match Binding::of_mouse(button) {
             // There, any place is right to choose a button, except for the left one.
             Some(binding) if self.open.is_some() => self.press(binding, down),
             Some(binding) => self.press(binding, down && !on_panel),
             None if down => self.refuse(),
             None => {}
+        }
+    }
+
+    /// Whether the developer panel is there when it is open.
+    #[cfg(feature = "dev")]
+    fn can_develop(&self) -> bool {
+        self.open.is_none() && !self.stale && self.view().screen == Screen::World
+    }
+
+    #[cfg(feature = "dev")]
+    fn develop(&mut self, command: DevCommand) {
+        if let Some(request) = self.driver.client.develop(command) {
+            self.driver.send(request);
         }
     }
 
@@ -483,6 +521,8 @@ impl Game {
     pub fn ui(&mut self, ui: &mut egui::Ui, viewport: Viewport) {
         let answer = ui::show(ui, ui::field(viewport), &self.shown());
         self.columns = answer.columns;
+        #[cfg(feature = "dev")]
+        let wish = self.show_dev(ui, ui::field(viewport));
         if std::mem::take(&mut self.stale) {
             // Or a button of the mouse that is down by now would click as soon as it is let go.
             ui.input_mut(|input| input.pointer = egui::PointerState::default());
@@ -497,6 +537,23 @@ impl Game {
         if let Some(press) = answer.press {
             self.handle(press);
         }
+        #[cfg(feature = "dev")]
+        if let Some(command) = wish {
+            self.develop(command);
+        }
+    }
+
+    #[cfg(feature = "dev")]
+    fn show_dev(&mut self, ui: &egui::Ui, field: egui::Rect) -> Option<DevCommand> {
+        if !self.dev.open || !self.can_develop() {
+            return None;
+        }
+        let mut panel = std::mem::take(&mut self.dev);
+        let (switches, beneath) = (self.driver.client.switches(), self.columns[1]);
+        let (wish, height) = ui::dev::show(ui, field, &self.shown(), switches, &mut panel, beneath);
+        self.dev = panel;
+        self.columns[1] = height;
+        wish
     }
 
     fn handle(&mut self, press: Press) {
@@ -545,7 +602,7 @@ pub(crate) mod tests {
     use egui::{Event, Modifiers, PointerButton, Pos2, Rect, Shape};
     use glam::vec2;
     use protocol::bench::{BULLETS, Display, ENEMIES};
-    use protocol::{ContentPart, ServerMsg, Snapshot, decode, encode};
+    use protocol::{ContentPart, Notice, Refusal, ServerMsg, Snapshot, decode, encode};
     use sim::EntityId;
     use sim::bullets::Emission;
     use sim::character::{Character, CharacterSummary, Item};
@@ -554,7 +611,7 @@ pub(crate) mod tests {
     use sim::loot::{Bag, BagId};
     use sim::math::Angle;
     use sim::player::{ABILITY, HEAL, InputFrame, PlayerState, SHOOT};
-    use sim::world::CombatEvent;
+    use sim::world::{CombatEvent, DevReject, Switches};
 
     use super::*;
     use crate::bench::{Bench, Frame};
@@ -2162,6 +2219,15 @@ pub(crate) mod tests {
             let pos = self.place_of(game, text);
             self.click_at(game, pos, MouseButton::Left);
         }
+
+        /// The same if the text is there several times.
+        fn click_last(&self, game: &mut Game, text: &str) {
+            self.draw(game, Vec::new());
+            let mut texts = self.draw(game, Vec::new());
+            texts.retain(|(found, _)| found == text);
+            let (_, place) = texts.last().unwrap_or_else(|| panic!("no {text:?}"));
+            self.click_at(game, place.center(), MouseButton::Left);
+        }
     }
 
     fn press(game: &mut Game, key: KeyCode) {
@@ -2745,6 +2811,219 @@ pub(crate) mod tests {
             game.mouse_button(MouseButton::Right, false, true);
             let inputs = play(&mut game, &line, 60, 0.1);
             assert!(!inputs.iter().flatten().any(does_something));
+        }
+    }
+
+    // --- The developer panel -----------------------------------------------------------------------
+
+    /// With the panel open.
+    fn developing(kind: WorldKind, map: &str) -> (Game, Rc<RefCell<Line>>, Page) {
+        let (mut game, line) = in_world(kind, map);
+        press(&mut game, KeyCode::F1);
+        (game, line, Page::new())
+    }
+
+    /// What the panel has asked for since the last time.
+    fn wishes(line: &RefCell<Line>) -> Vec<DevCommand> {
+        let sent = std::mem::take(&mut line.borrow_mut().sent);
+        let wishes = sent.into_iter().filter_map(|message| match message {
+            ClientMsg::Dev { you, command } => {
+                assert_eq!(you, EntityId(1));
+                Some(command)
+            }
+            ClientMsg::Inputs { .. } | ClientMsg::Ping(_) => None,
+            other => panic!("{other:?}"),
+        });
+        wishes.collect()
+    }
+
+    fn says(page: &Page, game: &mut Game, text: &str) -> bool {
+        page.draw(game, Vec::new());
+        let texts = page.draw(game, Vec::new());
+        texts.iter().any(|(found, _)| found == text)
+    }
+
+    const PANEL: &str = "Панель разработчика";
+
+    #[test]
+    fn f1_opens_the_panel_in_the_world_alone() {
+        let (mut game, line) = in_town();
+        let page = Page::new();
+        assert!(!says(&page, &mut game, PANEL));
+        press(&mut game, KeyCode::F1);
+        assert!(says(&page, &mut game, PANEL));
+        press(&mut game, KeyCode::F1);
+        assert!(!says(&page, &mut game, PANEL));
+        assert_eq!(line.borrow().sent, []);
+
+        // The settings are over everything, and there it is a key like any other.
+        press(&mut game, KeyCode::F1);
+        page.click(&mut game, "Настройки");
+        assert!(!says(&page, &mut game, PANEL));
+        choose(&mut game, Command::Hints);
+        press(&mut game, KeyCode::F1);
+        let hints = game.input.settings().hints;
+        assert_eq!(
+            game.input.settings().keys[&Command::Hints],
+            KeyCode::F1.into()
+        );
+        page.click(&mut game, "Готово");
+        assert!(says(&page, &mut game, PANEL));
+        press(&mut game, KeyCode::F1);
+        assert!(!says(&page, &mut game, PANEL));
+        assert_eq!(game.input.settings().hints, hints);
+
+        let (mut game, _line) = at_the_list();
+        press(&mut game, KeyCode::F1);
+        assert!(!says(&page, &mut game, PANEL));
+    }
+
+    #[test]
+    fn any_boss_is_called_in_any_phase() {
+        for (kind, map) in [(WorldKind::Town, "town"), (WorldKind::Arena, "arena")] {
+            let (mut game, line, page) = developing(kind, map);
+            let fight = |boss: &str, phase| DevCommand::Fight {
+                boss: EnemyDefId(boss.to_owned()),
+                phase,
+            };
+            page.click(&mut game, "Начать");
+            assert_eq!(wishes(&line), [fight("windup_mouse", 0)]);
+
+            let enemies = game.bundle().unwrap().content.enemies.clone();
+            let mut before = enemies[&EnemyDefId("windup_mouse".to_owned())].name.clone();
+            for (id, def) in enemies {
+                page.click(&mut game, &before);
+                // The names stand below the one that is chosen.
+                page.click_last(&mut game, &def.name);
+                for phase in 0..def.phases.len() {
+                    page.click(&mut game, &(phase + 1).to_string());
+                    page.click(&mut game, "Начать");
+                    assert_eq!(wishes(&line), [fight(&id.0, phase as u8)]);
+                }
+                assert!(!says(&page, &mut game, &(def.phases.len() + 1).to_string()));
+                before = def.name;
+            }
+        }
+    }
+
+    #[test]
+    fn everything_else_is_one_click_away() {
+        let (mut game, line, page) = developing(WorldKind::Town, "town");
+        for (percent, text) in [(100, "100%"), (50, "50%"), (25, "25%"), (1, "1%")] {
+            page.click(&mut game, text);
+            page.click_last(&mut game, text);
+            let health = [
+                DevCommand::OwnHealth(percent),
+                DevCommand::BossHealth(percent),
+            ];
+            assert_eq!(wishes(&line), health);
+        }
+        for (text, safe, still) in [
+            ("Меня не ранят", true, false),
+            ("Заморозить врага", true, true),
+            ("Меня не ранят", false, true),
+            ("Заморозить врага", false, false),
+        ] {
+            page.click(&mut game, text);
+            let switches = Switches { safe, still };
+            assert_eq!(wishes(&line), [DevCommand::Switches(switches)]);
+            assert_eq!(game.driver.client.switches(), switches);
+        }
+
+        let items = game.bundle().unwrap().content.items.clone();
+        let (first, def) = items.first_key_value().unwrap();
+        page.click(&mut game, "Взять");
+        assert_eq!(wishes(&line), [DevCommand::Give(first.clone())]);
+        page.click(&mut game, &def.name);
+        let (second, def) = items.iter().nth(1).unwrap();
+        page.click_last(&mut game, &def.name);
+        page.click(&mut game, "Взять");
+        assert_eq!(wishes(&line), [DevCommand::Give(second.clone())]);
+
+        let door = game.driver.client.map().unwrap().portal.unwrap().0;
+        page.click(&mut game, "К порталу");
+        assert_eq!(wishes(&line), [DevCommand::Move(door)]);
+        // There is none on the rug.
+        let (mut game, line, page) = developing(WorldKind::Arena, "arena");
+        page.click(&mut game, "К порталу");
+        assert_eq!(wishes(&line), []);
+    }
+
+    #[test]
+    fn the_next_click_on_the_floor_is_where_the_player_goes() {
+        let (mut game, line, page) = developing(WorldKind::Arena, "arena");
+        let floor = ui::field(page.viewport).center() + egui::vec2(60.0, 48.0);
+        let shoots = |game: &mut Game, line: &Rc<RefCell<Line>>| {
+            page.mouse(game, floor, MouseButton::Left, true);
+            let inputs = play(game, line, 60, 0.05);
+            page.mouse(game, floor, MouseButton::Left, false);
+            play(game, line, 60, 0.05);
+            inputs.iter().flatten().any(|input| input.buttons == SHOOT)
+        };
+        assert!(shoots(&mut game, &line));
+
+        page.click(&mut game, "По щелчку");
+        // That was not it, and neither is a click on something else of the panel.
+        page.click(&mut game, "50%");
+        assert_eq!(wishes(&line), [DevCommand::OwnHealth(50)]);
+        let there = game.camera().to_world(glam::vec2(60.0, 48.0));
+        page.mouse(&mut game, floor, MouseButton::Left, true);
+        assert_eq!(wishes(&line), [DevCommand::Move(there)]);
+        let inputs = play(&mut game, &line, 60, 0.05);
+        assert!(!inputs.iter().flatten().any(does_something));
+        page.mouse(&mut game, floor, MouseButton::Left, false);
+        // One click, one way.
+        assert!(shoots(&mut game, &line));
+
+        // The player has thought better of it.
+        for change_of_mind in [
+            (&|game: &mut Game| page.click(game, "По щелчку")) as &dyn Fn(&mut Game),
+            &|game| press(game, KeyCode::F1),
+        ] {
+            page.click(&mut game, "По щелчку");
+            change_of_mind(&mut game);
+            assert!(shoots(&mut game, &line));
+        }
+    }
+
+    /// Where the right column ends, and no lower than the field, whatever it has to say.
+    #[test]
+    fn the_panel_hides_neither_the_fight_nor_what_the_server_says() {
+        for (kind, map) in [(WorldKind::Town, "town"), (WorldKind::Arena, "arena")] {
+            let (mut game, line, page) = developing(kind, map);
+            let king = "Плюшевый король";
+            page.click(&mut game, "Заводная мышь");
+            page.click_last(&mut game, king);
+            let reject = Notice::Dev(DevReject::Blocked);
+            for message in [
+                ServerMsg::Notice(reject),
+                ServerMsg::Refused(Refusal::NoDev),
+            ] {
+                let text = match &message {
+                    ServerMsg::Notice(notice) => notice.text(),
+                    _ => Refusal::NoDev.text(),
+                };
+                say(&line, message);
+                game.frame(game.now + 0.01);
+                page.draw(&mut game, Vec::new());
+                let texts = page.draw(&mut game, Vec::new());
+                let field = ui::field(page.viewport);
+                let column = field.with_min_x(field.right() - 130.0);
+                let begin = texts.iter().position(|(text, _)| text == PANEL).unwrap();
+                let mut panel = texts[begin..].iter();
+                assert!(panel.clone().any(|(found, _)| found == king));
+                assert!(panel.clone().any(|(found, _)| found == text), "{texts:?}");
+                let cut = panel.find(|(_, place)| !column.contains_rect(*place));
+                assert_eq!(cut, None);
+                // What lies beneath it does not stick out.
+                let beneath = &texts[..begin];
+                let lowest = beneath
+                    .iter()
+                    .filter(|(_, place)| column.intersects(*place));
+                let lowest = lowest.fold(0.0f32, |low, (_, place)| low.max(place.bottom()));
+                assert!(game.columns[1] <= field.height(), "{:?}", game.columns);
+                assert!(game.columns[1] > lowest, "{:?} {lowest}", game.columns);
+            }
         }
     }
 }
