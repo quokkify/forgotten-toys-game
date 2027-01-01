@@ -159,7 +159,7 @@ impl World {
         let seat = self.players.get_mut(&id).filter(|seat| !seat.is_gone());
         let seat = seat.ok_or(InvReject::Nothing)?;
         let seen = match action {
-            InvAction::Take(bag, _) | InvAction::TakeAll(bag) | InvAction::TakeTo(bag, ..) => {
+            InvAction::Take(bag, _) | InvAction::TakeTo(bag, ..) => {
                 // Whoever asks for what it cannot see is told that there is nothing.
                 let bag = self.bags.get(&bag);
                 let seen = bag.and_then(|bag| bag.seen_by(seat.character.id));

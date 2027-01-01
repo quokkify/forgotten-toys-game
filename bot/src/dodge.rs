@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::f32::consts::TAU;
 use std::mem;
 
-use client::{Camera, ENEMY_FOOT, HALF, Intent, PANEL_WIDTH, Screen, Sight, ViewState, in_sight};
+use client::{Camera, ENEMY_FOOT, HALF, Intent, Screen, Sight, ViewState, in_sight};
 use glam::{Vec2, vec2};
 use rand::{RngExt, SeedableRng};
 use rand_pcg::Pcg32;
@@ -36,7 +36,7 @@ const DIRECTIONS: u16 = 16;
 /// How near it lets a bullet come, in tiles. Nobody dodges to the pixel.
 const MARGIN: f32 = 0.15;
 /// How far from the boss it likes to be, in tiles: in reach of the musket, with room for the gaps
-/// between the bullets to open. With the boss right behind the player, that is where the screen ends
+/// between the bullets to open. With the boss right behind the player, that is where the field ends
 /// for whoever sees further ahead; to any other side it is well in sight.
 const DISTANCE: f32 = 5.0;
 /// The same while the frame of its portrait warns of an attack.
@@ -48,26 +48,16 @@ const HABIT: f32 = 0.2;
 /// The share of health at which it drinks tea.
 const THIRSTY: f32 = 0.5;
 
-/// How far below the middle of the screen the left and the right panel reach in a fight, in points.
-/// The things of the player are on the left. A test in `app` compares it with the real ones.
-const PANELS: [f32; 2] = [54.0, 0.0];
-
 /// Whether everyone sees something of what is `radius` around `at`, in points from the middle of
-/// the screen.
+/// the field.
 pub fn on_screen(at: Vec2, radius: f32) -> bool {
-    let free = HALF.x - PANEL_WIDTH;
-    let [left, right] = PANELS;
-    let between = (vec2(-free, -HALF.y), vec2(free, HALF.y));
-    let below_left = (vec2(-HALF.x, left), vec2(free, HALF.y));
-    let below_right = (vec2(-free, right), HALF);
-    let near = |(low, high): (Vec2, Vec2)| at.distance(at.clamp(low, high)) <= radius;
-    [between, below_left, below_right].into_iter().any(near)
+    at.distance(at.clamp(-HALF, HALF)) <= radius
 }
 
 /// Keeps its distance from the boss, shoots at it, and goes where no bullet will be.
 pub struct DodgeBrain<'a> {
     content: &'a Content,
-    /// Only to know how large the boss and its mark are on the screen.
+    /// Only to know how large the boss and its mark are on the field.
     sprites: &'a BTreeMap<String, Sprite>,
     map: &'a Map,
     /// Stands in for the player when it thinks about where a direction leads.
@@ -100,7 +90,7 @@ struct Bullet {
 /// The boss, or the mark where it will appear.
 #[derive(Clone, Copy)]
 struct Boss {
-    /// Off the screen there is only a portrait, so this is the right way and a guess how far.
+    /// Off the field there is only a portrait, so this is the right way and a guess how far.
     pos: Vec2,
     there: bool,
     warning: bool,
@@ -186,10 +176,9 @@ impl<'a> DodgeBrain<'a> {
             (mark, size, size.y / 2.0, false, false)
         });
         let boss = boss.or(mark).map(|(pos, size, foot, there, warning)| {
-            let columns = PANELS.map(|below| HALF.y + below);
             let shows = |pos: Vec2| {
                 let foot = camera.to_view(pos) + vec2(0.0, foot);
-                in_sight(foot, size, HALF, columns)
+                in_sight(foot, size, HALF)
             };
             let seen = shows(pos);
             Boss {
@@ -202,7 +191,7 @@ impl<'a> DodgeBrain<'a> {
                     places.find(|place| !shows(*place)).unwrap_or(pos)
                 },
                 there,
-                // On the screen, nothing tells of it.
+                // On the field, nothing tells of it.
                 warning: warning && !seen,
             }
         });
@@ -351,6 +340,7 @@ mod tests {
     use std::sync::LazyLock;
 
     use client::{BulletView, EnemyView};
+    use glam::vec2;
     use sim::defs::{Bundle, EnemyDefId};
 
     use super::*;
@@ -387,35 +377,31 @@ mod tests {
     }
 
     #[test]
-    fn the_upper_corners_are_covered() {
+    fn everyone_sees_the_field_up_to_its_corners_and_nothing_beside_it() {
         for (x, y, seen) in [
             (0.0, -179.0, true),
             (0.0, -181.0, false),
-            (189.0, -20.0, true),
-            (191.0, -1.0, false),
-            (191.0, 1.0, true),
-            // The things of the player stand on the left.
-            (-189.0, -20.0, true),
-            (-191.0, -20.0, false),
-            (-191.0, 53.0, false),
-            (-191.0, 55.0, true),
-            (319.0, 179.0, true),
-            (321.0, 90.0, false),
             (0.0, 181.0, false),
+            (244.0, -179.0, true),
+            (-244.0, -179.0, true),
+            (244.0, 179.0, true),
+            (-246.0, 0.0, false),
+            // There is the panel.
+            (246.0, 0.0, false),
         ] {
             assert_eq!(on_screen(vec2(x, y), 0.0), seen, "{x}, {y}");
         }
         assert!(on_screen(vec2(0.0, -184.0), 5.0));
         assert!(!on_screen(vec2(0.0, -186.0), 5.0));
-        // As near to the free part beside the column as to that below.
-        assert!(on_screen(vec2(-194.0, 50.0), 5.0));
-        assert!(!on_screen(vec2(-196.0, 48.0), 5.0));
+        // Beyond a corner, it is the way to the corner that counts.
+        assert!(on_screen(vec2(248.0, 183.0), 5.0));
+        assert!(!on_screen(vec2(249.0, 184.0), 5.0));
     }
 
     /// Regression guard for the judge: it must not get better than a person.
     #[test]
     fn a_bullet_is_noticed_late_and_only_on_the_screen() {
-        // The edge of the screen is 10 tiles ahead of the player and 5 behind. On tick 7, the bullet
+        // The edge of the field is 10 tiles ahead of the player and 5 behind. On tick 7, the bullet
         // is 0.03 tiles nearer than that. It flies 5 tiles a second.
         for (side, edge) in [(-1.0, 10.0), (1.0, 5.0)] {
             let way = |tick: Tick| vec2(0.0, side * (edge + 0.55 - tick as f32 / 12.0));
@@ -430,10 +416,10 @@ mod tests {
                 }
             }
         }
-        // Under the panel in the corner.
+        // Beside the field, which reaches 10.2 tiles to either side.
         let mut brain = brain();
         for tick in 0..60 {
-            brain.think(&view(tick, &[vec2(-9.0, tick as f32 / 12.0 - 8.0)]));
+            brain.think(&view(tick, &[vec2(10.4, tick as f32 / 12.0 - 8.0)]));
             assert!(brain.noticed_bullets().is_empty());
         }
     }
@@ -492,16 +478,16 @@ mod tests {
         }
     }
 
-    /// The view ends 10 tiles ahead of the player and 5 behind, and beside the panels sooner. A boss is
-    /// off the screen once nothing of it is seen, so it is further away than that.
+    /// The view ends 10 tiles ahead of the player and 5 behind. A boss is off the field once nothing of it
+    /// is seen, so it is further away than that.
     #[test]
     fn a_boss_off_the_screen_is_looked_for_at_the_edge() {
         for (way, edge) in [
             (vec2(0.0, -14.0), 10.0 + 10.0 / 24.0),
             (vec2(0.0, 14.0), 5.0 + (42.0 - 10.0) / 24.0),
-            (vec2(16.0, 0.0), (320.0 + 22.5) / 24.0),
-            (vec2(-16.0, 0.0), (320.0 + 22.5) / 24.0),
-            (vec2(-16.0, -8.0), (190.0 + 22.5) / 24.0 * 1.25_f32.sqrt()),
+            (vec2(14.0, 0.0), (245.0 + 22.5) / 24.0),
+            (vec2(-14.0, 0.0), (245.0 + 22.5) / 24.0),
+            (vec2(-14.0, -7.0), (245.0 + 22.5) / 24.0 * 1.25_f32.sqrt()),
         ] {
             let mut brain = brain();
             let mut view = view(0, &[]);
@@ -521,8 +507,8 @@ mod tests {
         assert_eq!(seen.unwrap().pos, vec2(20.0, 24.9));
     }
 
-    /// Regression guard for the judge: on the screen, nothing tells a person of an attack. Off the
-    /// screen, the frame of the portrait does.
+    /// Regression guard for the judge: on the field, nothing tells a person of an attack. Off the
+    /// field, the frame of the portrait does.
     #[test]
     fn an_attack_is_announced_only_by_a_boss_off_the_screen() {
         for (kind, way, told) in [
@@ -531,18 +517,17 @@ mod tests {
             ("windup_mouse", vec2(0.0, -10.5), true),
             ("windup_mouse", vec2(0.0, 6.2), false),
             ("windup_mouse", vec2(0.0, 6.4), true),
-            ("windup_mouse", vec2(14.2, 2.0), false),
-            ("windup_mouse", vec2(14.4, 2.0), true),
+            ("windup_mouse", vec2(11.1, 2.0), false),
+            ("windup_mouse", vec2(11.2, 2.0), true),
             // This one 63 x 64.
             ("plush_king", vec2(0.0, -10.3), false),
             ("plush_king", vec2(0.0, -10.5), true),
             ("plush_king", vec2(0.0, 7.2), false),
             ("plush_king", vec2(0.0, 7.3), true),
-            ("plush_king", vec2(14.6, 2.0), false),
-            ("plush_king", vec2(14.7, 2.0), true),
-            // Under the panel in the corner, and when it looks out from under it.
-            ("windup_mouse", vec2(-9.0, -7.0), true),
-            ("windup_mouse", vec2(-8.8, -7.0), false),
+            ("plush_king", vec2(11.5, 2.0), false),
+            ("plush_king", vec2(11.6, 2.0), true),
+            ("plush_king", vec2(-11.5, 2.0), false),
+            ("plush_king", vec2(-11.6, 2.0), true),
         ] {
             for warning in [false, true] {
                 let mut brain = brain();

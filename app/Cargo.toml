@@ -76,7 +76,6 @@ web-time = "1.1"
 
 [dev-dependencies]
 app = { path = ".", features = ["dev"] }
-bot = { path = "../bot" }
 content = { path = "../content" }
 sha2 = "0.11.3"
 tempfile = "3"

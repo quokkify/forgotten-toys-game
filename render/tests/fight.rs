@@ -56,52 +56,17 @@ fn all<'a>(scene: &[DrawItem<'a>], sprite: &str) -> Vec<DrawItem<'a>> {
 
 /// `half` of the narrowest window, of the usual one, of the one of the owner and of the widest.
 const FIELDS: [Vec2; 4] = [
-    vec2(320.0, 240.0),
+    vec2(245.0, 240.0),
     HALF,
-    vec2(334.88, 180.0),
-    vec2(432.0, 180.0),
+    vec2(259.88, 180.0),
+    vec2(357.0, 180.0),
 ];
 
-/// The columns of the app in all of these: as high as they may be, short ones, and none.
-fn fields() -> impl Iterator<Item = Field> {
-    let columns = [
-        [180.0, 180.0],
-        [100.0, 150.0],
-        [180.0, 0.0],
-        [0.0, 60.0],
-        // The things of the player reach down below the middle.
-        [234.0, 177.0],
-        // As high as with all that can be told at once.
-        [325.0, 315.0],
-    ];
-    let fields = FIELDS.into_iter();
-    fields.flat_map(move |half| {
-        columns.map(|columns| Field {
-            columns,
-            ..half.into()
-        })
-    })
-}
-
-/// How far down the column beside `at` reaches.
-fn below_column(at: Vec2, field: Field) -> f32 {
-    field.columns[usize::from(at.x > 0.0)] - field.half.y
-}
-
-/// How far from the middle to the side it is free at `at`. The columns are 130 points wide.
-fn free(at: Vec2, field: Field) -> f32 {
-    let beside_a_column = at.y < below_column(at, field);
-    field.half.x - if beside_a_column { 130.0 } else { 0.0 }
-}
-
 /// `at` is the middle of something upright of `size`.
-fn assert_whole((at, size): (Vec2, Vec2), field: Field) {
+fn assert_whole((at, size): (Vec2, Vec2), half: Vec2) {
     let reach = at.abs() + size / 2.0;
-    // Where it only touches a column, the last digit may say otherwise.
-    let free = free(at - vec2(0.0, size.y / 2.0 - 1e-3), field) + 1e-3;
-    assert!(reach.x <= free, "{size} at {at} on {field:?}");
-    let half = field.half.y + 1e-3;
-    assert!(reach.y <= half, "{size} at {at} on {field:?}");
+    // Where it only touches the edge, the last digit may say otherwise.
+    assert!(reach.cmple(half + 1e-3).all(), "{size} at {at} on {half}");
 }
 
 /// Angles of the world.
@@ -475,11 +440,12 @@ fn no_sign_and_no_arrow_tell_of_an_attack() {
     }
 }
 
-/// Wherever it is, and whatever the window, the columns, the sight and the angle of the view are.
+/// Wherever it is, and whatever the window, the sight and the angle of the view are.
 #[test]
-fn a_portrait_leads_to_a_boss_off_the_screen() {
+fn a_portrait_leads_to_a_boss_off_the_field() {
     let (map, middle) = rug();
-    for (field, sight) in fields().flat_map(|f| [(f, Sight::Ahead), (f, Sight::Centered)]) {
+    let fields = FIELDS.into_iter();
+    for (half, sight) in fields.flat_map(|f| [(f, Sight::Ahead), (f, Sight::Centered)]) {
         for (degrees, step) in turns().flat_map(|d| (0..24).map(move |step| (d, step))) {
             let way = Vec2::from_angle(step as f32 * 0.27) * 22.0;
             let boss = mouse(middle + way);
@@ -490,7 +456,7 @@ fn a_portrait_leads_to_a_boss_off_the_screen() {
                     enemies: vec![boss],
                     ..alone(middle)
                 };
-                let shown = build_scene(&view, &map, bundle(), &camera, field);
+                let shown = build_scene(&view, &map, bundle(), &camera, half);
                 let Some(square) = portrait(&shown) else {
                     panic!("no portrait towards {way}");
                 };
@@ -498,20 +464,15 @@ fn a_portrait_leads_to_a_boss_off_the_screen() {
                 assert_eq!(square.frame, frame);
                 assert!((square.side - side).abs() < 1e-3, "{}", square.side);
                 let at = square.at;
-                assert_whole((at, Vec2::splat(square.side)), field);
+                assert_whole((at, Vec2::splat(square.side)), half);
                 // It is on the line from the player to the boss.
                 let from_player = (at - camera.player).normalize();
                 assert!(from_player.distance(on_screen) < 1e-3, "{at} to {way}");
-                // And 3 points from an edge: of the field or of a column, from the side or from below.
-                let reach = side / 2.0 + 3.0;
-                let beside = free(at - vec2(0.0, reach - 1e-3), field) - at.x.abs();
-                let mut gap = beside.min(field.half.y - at.y.abs());
-                if at.x.abs() + reach > field.half.x - 130.0 + 1e-3 {
-                    gap = gap.min(at.y - below_column(at, field));
-                }
+                // And 3 points from the nearest edge.
+                let gap = (half - at.abs()).min_element() - side / 2.0;
                 assert!(
-                    (gap - reach).abs() < 1e-2,
-                    "{at} is {gap} points from the edge of {field:?}"
+                    (gap - 3.0).abs() < 1e-2,
+                    "{at} is {gap} points from the edge of {half}"
                 );
             }
         }
@@ -726,11 +687,6 @@ fn the_bot_is_told_of_an_attack_by_the_portrait_alone() {
     let character = Character::new(class.clone(), def, || 1);
     let arena = &bundle().maps["arena"];
     let mut brain = DodgeBrain::new(&character, content, &bundle().sprites, arena, 7);
-    // What it takes for the columns. A test in `app` compares them with the real ones.
-    let field = Field {
-        columns: [234.0, 180.0],
-        ..HALF.into()
-    };
     let camera = camera_of(Sight::Ahead, middle, 0.0);
     let (mut tick, mut told) = (0.0, 0);
     for (kind, pose) in [
@@ -753,7 +709,7 @@ fn the_bot_is_told_of_an_attack_by_the_portrait_alone() {
                 ..alone(middle)
             };
             brain.think(&view);
-            let shown = build_scene(&view, &map, bundle(), &camera, field);
+            let shown = build_scene(&view, &map, bundle(), &camera, HALF);
             let red = portrait(&shown).is_some_and(|square| square.frame == RED);
             assert_eq!(brain.is_warned(), red, "{kind} {pose} at {way}");
             told += u32::from(red);
@@ -762,34 +718,23 @@ fn the_bot_is_told_of_an_attack_by_the_portrait_alone() {
     assert!((1000..8000).contains(&told), "{told} of {tick}");
 }
 
-/// Under a column of the app, it is as good as gone. Each window has them somewhere else.
-///
-/// Regression guard: all of them counted as 180 points high, so an arrow lay on a boss that was in
-/// plain sight below a shorter one.
+/// The panel stands right behind that edge.
 #[test]
-fn a_boss_under_a_column_has_a_portrait() {
+fn a_portrait_keeps_to_the_field_beside_the_panel() {
     let (map, middle) = rug();
-    let portraits = |on_screen: Vec2, field: Field| {
-        let view = ViewState {
-            enemies: vec![mouse(middle + on_screen / 24.0)],
-            ..alone(middle)
-        };
-        usize::from(portrait(&scene(&view, &map, 0.0, field)).is_some())
-    };
-    for field in fields() {
-        for (side, height) in [-1.0, 1.0].into_iter().zip(field.columns) {
-            let (half, inner) = (field.half, field.half.x - 130.0);
-            // How far from the middle the mouse begins, and how far down it ends.
-            let at = |begins: f32, ends: f32| {
-                let pos = vec2((begins + 22.5) * side, ends - 10.0 - half.y);
-                portraits(pos, field)
-            };
-            assert_eq!(at(inner - 1.0, 43.0), 0, "{field:?}");
-            assert_eq!(at(inner + 1.0, height + 1.0), 0, "{field:?}");
-            assert_eq!(at(half.x - 10.0, 2.0 * half.y - 30.0), 0, "{field:?}");
-            if height > 0.0 {
-                assert_eq!(at(inner + 1.0, height - 1.0), 1, "{field:?}");
-                assert_eq!(at(inner + 1.0, 43.0), 1, "{field:?}");
+    for sight in [Sight::Ahead, Sight::Centered] {
+        // Just out of sight, and far away. Half of the mouse is 22.5 points.
+        for x in [HALF.x + 23.5, 400.0] {
+            let camera = camera_of(sight, middle, 0.0);
+            for boss in [mouse, |pos| warned(mouse(pos))] {
+                let view = ViewState {
+                    enemies: vec![boss(camera.to_world(vec2(x, 0.0)))],
+                    ..alone(middle)
+                };
+                let shown = build_scene(&view, &map, bundle(), &camera, HALF);
+                let square = portrait(&shown).expect("a portrait");
+                let edge = square.at.x + square.side / 2.0;
+                assert!((edge - 242.0).abs() < 1e-3, "{edge} of {x}");
             }
         }
     }
@@ -887,7 +832,8 @@ fn a_portrait_tells_who_will_appear_and_when() {
         // Of a content that this client does not know yet.
         (4, "boss_mark"),
     ];
-    for (field, sight) in fields().flat_map(|f| [(f, Sight::Ahead), (f, Sight::Centered)]) {
+    let fields = FIELDS.into_iter();
+    for (half, sight) in fields.flat_map(|f| [(f, Sight::Ahead), (f, Sight::Centered)]) {
         for (degrees, step) in turns().flat_map(|d| (0..24).map(move |step| (d, step))) {
             let (round, figure) = bosses[step % 4];
             let seconds = [5, 12][step / 4 % 2];
@@ -903,20 +849,20 @@ fn a_portrait_tells_who_will_appear_and_when() {
                 ..alone(middle)
             };
             let camera = camera_of(sight, middle, degrees);
-            let shown = build_scene(&view, &map, bundle(), &camera, field);
+            let shown = build_scene(&view, &map, bundle(), &camera, half);
             let square = portrait(&shown).expect("a portrait");
             assert_eq!((square.figure, square.frame), (figure, WOOD));
-            assert_whole((square.at, Vec2::splat(40.0)), field);
+            assert_whole((square.at, Vec2::splat(40.0)), half);
             let way = (camera.to_view(boss_at) - camera.player).normalize();
             let from_player = square.at - camera.player;
             assert!(from_player.normalize().distance(way) < 1e-3);
 
             let (text, (at, size)) = written(&shown);
             assert_eq!(text, seconds.to_string());
-            assert_whole((at, size), field);
+            assert_whole((at, size), half);
             let gap = (at - square.at).abs() - (size + square.side) / 2.0;
             let gap = gap.max_element();
-            assert!((gap - 3.0).abs() < 1e-3, "{gap} points apart on {field:?}");
+            assert!((gap - 3.0).abs() < 1e-3, "{gap} points apart on {half}");
             assert!(at.distance(camera.player) < from_player.length() + 1e-3);
         }
     }
@@ -926,30 +872,22 @@ fn a_portrait_tells_who_will_appear_and_when() {
 #[test]
 fn a_mark_is_in_sight_until_all_of_it_is_gone() {
     let (map, middle) = rug();
-    for field in fields() {
-        let half = field.half;
+    for half in FIELDS {
         // The mark reaches 36 points to every side. Where its middle is:
-        let mut places = vec![
+        let places = [
             (vec2(0.0, -half.y - 35.0), true),
             (vec2(0.0, -half.y - 37.0), false),
             (vec2(0.0, half.y + 35.0), true),
             (vec2(0.0, half.y + 37.0), false),
+            (vec2(-half.x - 35.0, 0.0), true),
+            (vec2(-half.x - 37.0, 0.0), false),
+            (vec2(half.x + 35.0, 0.0), true),
+            (vec2(half.x + 37.0, 0.0), false),
+            // Over two edges at once.
+            (half + 35.0, true),
+            (vec2(half.x + 35.0, -half.y - 35.0), true),
+            (vec2(half.x + 37.0, -half.y - 35.0), false),
         ];
-        for (side, height) in [-1.0, 1.0].into_iter().zip(field.columns) {
-            let inner = half.x - 130.0;
-            let mut at = |x: f32, from_top: f32, seen| {
-                places.push((vec2(x * side, from_top - half.y), seen));
-            };
-            at(half.x + 35.0, 2.0 * half.y - 1.0, true);
-            at(half.x + 37.0, 2.0 * half.y - 1.0, false);
-            // It looks out from under a column, to the side or below.
-            at(inner + 35.0, 37.0, true);
-            at(half.x - 40.0, height - 35.0, true);
-            if height > 73.0 {
-                at(inner + 37.0, 36.0, false);
-                at(half.x - 40.0, height - 37.0, false);
-            }
-        }
         for (at, seen) in places {
             let view = ViewState {
                 phase: ArenaPhase::Countdown {
@@ -959,14 +897,14 @@ fn a_mark_is_in_sight_until_all_of_it_is_gone() {
                 },
                 ..alone(middle)
             };
-            let shown = scene(&view, &map, 0.0, field);
-            assert_eq!(portrait(&shown).is_none(), seen, "{at} on {field:?}");
+            let shown = scene(&view, &map, 0.0, half);
+            assert_eq!(portrait(&shown).is_none(), seen, "{at} on {half}");
             let (text, place) = written(&shown);
             assert_eq!(text, "12");
-            assert_whole(place, field);
+            assert_whole(place, half);
             if seen {
                 let off = place.0.distance(at);
-                assert!(off < 80.0, "{off} points from {at} on {field:?}");
+                assert!(off < 80.0, "{off} points from {at} on {half}");
             }
         }
     }
@@ -1005,7 +943,7 @@ fn what_is_written_is_whole_at_the_sides() {
         {
             let (text, place) = written(&scene(view, &map, 0.0, half));
             assert_eq!(text, expected);
-            assert_whole(place, half.into());
+            assert_whole(place, half);
             assert!(place.0.x * side > half.x - 30.0, "{place:?} on {half}");
         }
     }

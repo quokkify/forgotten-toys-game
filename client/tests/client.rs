@@ -1246,10 +1246,11 @@ fn a_character_has_what_is_on_disk() {
     let mut game = Game::start(WorldKind::Town);
     let mut character = starter(&game.bundle);
     assert_eq!(game.client.character(), Some(&character));
-    let request = game.client.handle(InvAction::TakeAll(BagId(0)));
+    let take = InvAction::Take(BagId(0), 0);
+    let request = game.client.handle(take);
     let expected = ClientMsg::Inv {
         you: ME,
-        action: InvAction::TakeAll(BagId(0)),
+        action: take,
     };
     assert_eq!(request, Some(expected));
 
@@ -1258,7 +1259,7 @@ fn a_character_has_what_is_on_disk() {
     assert_eq!(game.client.character(), Some(&character));
     game.client.on_close();
     assert_eq!(game.client.character(), None);
-    assert_eq!(game.client.handle(InvAction::TakeAll(BagId(0))), None);
+    assert_eq!(game.client.handle(take), None);
 }
 
 // --- The boss ------------------------------------------------------------------------------------

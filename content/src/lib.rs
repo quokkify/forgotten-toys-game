@@ -1,4 +1,5 @@
 mod atlas;
+pub mod ground;
 mod maps;
 mod page;
 mod table;
@@ -46,6 +47,7 @@ impl ContentError {
 /// only once every file parses, so that a broken file does not cascade into reference errors.
 pub fn load(dir: &Path) -> Result<Bundle, Vec<ContentError>> {
     let (content, maps, pictures) = read(dir)?;
+    let grounds = ground::all(&maps, &pictures).map_err(|error| vec![error])?;
     let atlas = atlas::pack(pictures, &icons(&content.items), &places(&content, &maps));
     let atlas = atlas.map_err(|error| vec![error])?;
     let bundle = Bundle {
@@ -53,6 +55,7 @@ pub fn load(dir: &Path) -> Result<Bundle, Vec<ContentError>> {
         pages: atlas.pages,
         sprites: atlas.sprites,
         maps,
+        grounds,
     };
     let errors = validate::check(&bundle, &atlas.see_through);
     if errors.is_empty() {
@@ -99,6 +102,7 @@ pub fn weigh<'a>(
             places.insert(picture.name.clone(), map.clone());
         }
     }
+    let grounds = ground::all(&maps, &pictures).map_err(|error| vec![error])?;
     let alone = atlas::alone(&pictures, &icons).map_err(|error| vec![error])?;
     let atlas = atlas::pack(pictures, &icons, &places).map_err(|error| vec![error])?;
     let bundle = Bundle {
@@ -106,6 +110,7 @@ pub fn weigh<'a>(
         pages: atlas.pages,
         sprites: atlas.sprites,
         maps,
+        grounds,
     };
     Ok((bundle, alone))
 }

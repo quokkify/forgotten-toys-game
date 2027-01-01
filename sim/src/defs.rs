@@ -3,7 +3,7 @@ use std::fmt;
 use std::marker::PhantomData;
 
 use glam::{Vec2, vec2};
-use serde::de::{Error as _, SeqAccess, Visitor};
+use serde::de::{Error as _, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::map::Map;
@@ -476,6 +476,26 @@ impl Page {
     }
 }
 
+/// The most grounds that a `Bundle` may have: one for every map, and there are only a few.
+pub const MAX_GROUNDS: usize = 16;
+/// The most bytes of one of them. Those of today have a few thousand.
+pub const MAX_GROUND_BYTES: usize = 1 << 20;
+
+/// A small picture of the floor and the walls of a map, for the minimap.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ground {
+    /// Pixels along the side of a tile.
+    pub per_tile: u8,
+    /// A WebP file, `per_tile` times `Map::size`.
+    #[serde(deserialize_with = "at_most::<MAX_GROUND_BYTES, _, _>")]
+    pub picture: Vec<u8>,
+}
+
+impl Ground {
+    /// Where there is nothing to see: on it, around it, and behind the portrait of a boss.
+    pub const DARK: [u8; 3] = [0x1b, 0x0f, 0x11];
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Bundle {
     pub content: Content,
@@ -484,6 +504,9 @@ pub struct Bundle {
     pub pages: Vec<Page>,
     pub sprites: BTreeMap<String, Sprite>,
     pub maps: BTreeMap<String, Map>,
+    /// By the names of the maps, within `MAX_GROUNDS`.
+    #[serde(deserialize_with = "at_most_entries::<MAX_GROUNDS, _, _>")]
+    pub grounds: BTreeMap<String, Ground>,
 }
 
 /// Reads a list, but no further than to the first item over `MOST`: whoever sent it may have made it
@@ -515,4 +538,56 @@ where
     }
 
     list.deserialize_seq(AtMost::<MOST, T>(PhantomData))
+}
+
+/// The same for a map with names as keys. A name that comes twice counts twice.
+fn at_most_entries<'de, const MOST: usize, T, D>(map: D) -> Result<BTreeMap<String, T>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: Deserializer<'de>,
+{
+    struct AtMost<const MOST: usize, T>(PhantomData<T>);
+
+    impl<'de, const MOST: usize, T: Deserialize<'de>> Visitor<'de> for AtMost<MOST, T> {
+        type Value = BTreeMap<String, T>;
+
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            write!(f, "a map of at most {MOST} entries")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut entries = BTreeMap::new();
+            let mut count = 0;
+            while let Some((name, value)) = map.next_entry()? {
+                if count == MOST {
+                    return Err(A::Error::invalid_length(MOST + 1, &self));
+                }
+                count += 1;
+                entries.insert(name, value);
+            }
+            Ok(entries)
+        }
+    }
+
+    map.deserialize_map(AtMost::<MOST, T>(PhantomData))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde::de::value::{Error, MapDeserializer};
+
+    use super::*;
+
+    /// If only the names that are kept counted, such a list could go on forever.
+    #[test]
+    fn a_name_that_comes_again_counts_again() {
+        let read = |entries: usize| {
+            let same = (0..entries).map(|number| ("town", number));
+            at_most_entries::<MAX_GROUNDS, usize, _>(MapDeserializer::<_, Error>::new(same))
+        };
+        let last = ("town".to_owned(), MAX_GROUNDS - 1);
+        assert_eq!(read(MAX_GROUNDS), Ok(BTreeMap::from([last])));
+        let error = read(MAX_GROUNDS + 1).unwrap_err().to_string();
+        assert!(error.contains("at most 16 entries"), "{error}");
+    }
 }

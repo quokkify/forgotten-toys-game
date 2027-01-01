@@ -100,7 +100,6 @@ impl InputState {
         self.cursor = cursor;
     }
 
-    #[cfg(feature = "dev")]
     pub fn cursor(&self) -> Vec2 {
         self.cursor
     }

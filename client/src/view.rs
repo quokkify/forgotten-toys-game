@@ -10,7 +10,7 @@ use sim::defs::{ClassId, Content, EnemyDefId, Sprite};
 use sim::loot::{BAG_REACH, Bag};
 use sim::math::Angle;
 use sim::world::WorldKind;
-use sim::{EntityId, TICK_RATE};
+use sim::{EntityId, TICK_RATE, Tick};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Screen {
@@ -86,7 +86,7 @@ pub struct EnemyView {
     /// Whether it is the one that this round is about.
     pub boss: bool,
     /// Whether an attack is on its way, up to its last shot. Players see it only in the portrait of a boss
-    /// that is off the screen. What they hear of it is in `Client::warnings`.
+    /// that is off the field. What they hear of it is in `Client::warnings`.
     pub warning: bool,
 }
 
@@ -158,8 +158,13 @@ impl ViewState {
         else {
             return None;
         };
-        let left = (f64::from(until) - self.tick) / f64::from(TICK_RATE);
-        Some(left.ceil().max(0.0) as u32)
+        Some(self.seconds_until(until))
+    }
+
+    /// Whole seconds, the one that is running included.
+    pub fn seconds_until(&self, tick: Tick) -> u32 {
+        let left = (f64::from(tick) - self.tick) / f64::from(TICK_RATE);
+        left.ceil().max(0.0) as u32
     }
 }
 

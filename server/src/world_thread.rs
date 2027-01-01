@@ -851,24 +851,20 @@ mod tests {
         }
         news(&mut mine);
         // A quick hand, or two of them: all of it comes between the same two steps.
-        for action in [
-            InvAction::TakeAll(bag.id),
-            InvAction::TakeAll(bag.id),
-            InvAction::Take(bag.id, 0),
-            InvAction::TakeAll(bag.id),
-        ] {
-            handle(&mut host, &places, ME, action);
+        let count = bag.items.len();
+        for place in (0..count).flat_map(|place| [place; 2]) {
+            let take = InvAction::Take(bag.id, place as u8);
+            handle(&mut host, &places, ME, take);
         }
         let saved = changed(&mut my_events);
-        let [character] = &saved[..] else {
-            panic!("{} saves of one change", saved.len());
-        };
+        assert_eq!(saved.len(), count);
+        let character = saved.last().unwrap();
         // The tea has gone to the tea.
         let taken = character.bag.iter().flatten().count() + usize::from(character.heals) - 2;
-        assert_eq!(taken, bag.items.len());
+        assert_eq!(taken, count);
         step(&mut host);
         let nothing = Notice::Inv(InvReject::Nothing);
-        assert_eq!(news(&mut mine), (vec![vec![]], vec![nothing; 3]));
+        assert_eq!(news(&mut mine), (vec![vec![]], vec![nothing; count]));
 
         // When the pause is over, the other one goes as well.
         while !host.world.bags_for(OTHER).is_empty() {
@@ -1003,7 +999,7 @@ mod tests {
         let both = Some(vec![one, two.clone()]);
         assert_eq!(hears(&mut host, &mut mine), both);
         assert_eq!(hears(&mut host, &mut theirs), None);
-        handle(&mut host, &places, OTHER, InvAction::TakeAll(bag));
+        handle(&mut host, &places, OTHER, InvAction::Take(bag, 0));
         let nothing = Notice::Inv(InvReject::Nothing);
         assert_eq!(news(&mut theirs), (vec![], vec![nothing]));
 
@@ -1014,10 +1010,12 @@ mod tests {
         assert_eq!(hears(&mut host, &mut theirs), both);
         assert_eq!(hears(&mut host, &mut mine), None);
 
-        handle(&mut host, &places, OTHER, InvAction::TakeAll(bag));
+        for place in [0, 1] {
+            handle(&mut host, &places, OTHER, InvAction::Take(bag, place));
+        }
         let saved = changed(&mut their_events);
-        let [taker] = &saved[..] else {
-            panic!("{} saves of one change", saved.len());
+        let [_, taker] = &saved[..] else {
+            panic!("{} saves of two changes", saved.len());
         };
         assert_eq!(taker.bag[..2], [Some(first.clone()), Some(second)]);
         assert_eq!(hears(&mut host, &mut mine), Some(vec![]));

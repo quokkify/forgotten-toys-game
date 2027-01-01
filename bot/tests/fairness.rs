@@ -36,7 +36,7 @@ static BUNDLE: LazyLock<Bundle> = LazyLock::new(|| {
 const UNFAIR: &str = "Нечестно:";
 /// There is no game to look at. Why not follows.
 const BROKEN: &str = "Неизвестно, честно ли:";
-/// How long a bullet that comes from off the screen has to be seen before it can hit, in seconds.
+/// How long a bullet that comes from off the field has to be seen before it can hit, in seconds.
 const SEEN_FOR: f32 = 0.6;
 /// The same for one that comes from behind while the player runs back, if the sight is `Ahead`.
 const SEEN_FOR_IN_FLIGHT: f32 = 0.35;
@@ -128,8 +128,8 @@ struct Watcher {
 }
 
 /// How long the first bullet of `pattern` is seen before it hits, when it was fired so far away that
-/// nothing of it was on the screen. The least of all distances: of those bullets that come into
-/// sight over the lower edge of the screen, behind the player, and of all others. `None` if there
+/// nothing of it was on the field. The least of all distances: of those bullets that come into
+/// sight over the lower edge of the field, behind the player, and of all others. `None` if there
 /// are none that fly that far.
 fn seen_before_the_hit(
     pattern: &PatternDef,
@@ -185,7 +185,7 @@ fn seen_before_the_hit(
         Some((before.y > HALF.y, hit - since))
     };
     // Up to the other end of the rug. Never a whole number of ticks away from the edge of the
-    // screen, or rounding would decide on which tick a bullet comes into sight.
+    // field, or rounding would decide on which tick a bullet comes into sight.
     let distances = (0..280).map(|i| i as f32 * 0.13 + 0.005);
     let seen: Vec<_> = distances.filter_map(fired_from).collect();
     [true, false].map(|behind| {
@@ -232,7 +232,7 @@ fn offscreen_bullets_are_seen_in_time() {
                         if ticks < secs(needed) && unfair.as_ref().is_none_or(|(t, _)| ticks < *t) {
                             println!("at {speed_mul} times its speed, {watcher:?}: {ticks} ticks");
                             let text = format!(
-                                "пули «{}» ({}) прилетают из-за края экрана слишком быстро: их видно \
+                                "пули «{}» ({}) прилетают из-за края поля слишком быстро: их видно \
                                  {:.2} с, а нужно {needed}. Их скорость – в data/patterns.ron, и во \
                                  сколько раз она растёт – в data/rules.ron (bullet_speed_cap).",
                                 enemy.name,
@@ -254,7 +254,7 @@ fn offscreen_bullets_are_seen_in_time() {
             }
         }
     }
-    assert_eq!(measured, [true; 2], "no bullet comes from off the screen");
+    assert_eq!(measured, [true; 2], "no bullet comes from off the field");
     if let Some((_, text)) = unfair {
         panic!("{UNFAIR} {text}");
     }

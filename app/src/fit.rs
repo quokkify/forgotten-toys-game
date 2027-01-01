@@ -138,25 +138,29 @@ mod tests {
     #[test]
     fn the_mouse_and_the_panels_fit_a_picture_smaller_than_the_window() {
         for (window, picture, scale, half) in [
-            (uvec2(2560, 1440), uvec2(2560, 1440), 4.0, 320.0),
+            (uvec2(2560, 1440), uvec2(2560, 1440), 4.0, 245.0),
             (
                 uvec2(2560, 1376),
                 uvec2(2560, 1376),
                 1376.0 / 360.0,
-                334.884,
+                259.884,
             ),
             // As on a screen of 5K with a graphics card that takes 4096 pixels.
-            (uvec2(5120, 2880), uvec2(4096, 2304), 6.4, 320.0),
+            (uvec2(5120, 2880), uvec2(4096, 2304), 6.4, 245.0),
             // And one with bars.
-            (uvec2(7680, 2160), uvec2(4096, 1152), 3.2, 432.0),
+            (uvec2(7680, 2160), uvec2(4096, 1152), 3.2, 357.0),
         ] {
             let fit = Fit::new(window, picture);
             assert_eq!(fit.field.scale, scale);
             let window = window.as_vec2();
+            // The panel of 150 points takes the middle of the field to the left.
             let middle = fit.to_points(window / 2.0);
-            assert!(middle.length() < 1e-3, "{window}: {middle}");
+            assert!(
+                middle.distance(vec2(75.0, 0.0)) < 1e-3,
+                "{window}: {middle}"
+            );
             // The right edge of the field.
-            let edge = (picture.x as f32 / 2.0 + half * scale) / picture.x as f32;
+            let edge = (picture.x as f32 / 2.0 + (half - 75.0) * scale) / picture.x as f32;
             let edge = fit.to_points(vec2(edge, 0.5) * window);
             assert!(edge.distance(vec2(half, 0.0)) < 1e-2, "{window}: {edge}");
 

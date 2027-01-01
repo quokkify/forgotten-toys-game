@@ -7,9 +7,14 @@ use super::inventory::{SLOT_GAP, SLOTS};
 use super::widgets::{SLOT_SIZE, background, button, panel_at, row, slot};
 use super::{DIM, MENU_WIDTH, Shown, item_name, title};
 
-pub(super) fn show(ui: &Ui, field: Rect, report: &DeathReport, shown: &Shown) -> Option<ClientMsg> {
+pub(super) fn show(
+    ui: &Ui,
+    screen: Rect,
+    report: &DeathReport,
+    shown: &Shown,
+) -> Option<ClientMsg> {
     background(ui, "bg_death");
-    let middle = field.center();
+    let middle = screen.center();
     let back = panel_at(
         ui,
         "dead",

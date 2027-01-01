@@ -22,7 +22,7 @@ use crate::sound::Speaker;
 
 const TITLE: &str = "Забытые игрушки";
 const SIZE: LogicalSize<u32> = LogicalSize::new(1280, 720);
-/// One pixel per point of the field.
+/// One pixel per point of the field and the panel.
 const MIN_SIZE: PhysicalSize<u32> = PhysicalSize::new(640, 360);
 /// How often the game goes on while there is nothing to draw on. Often enough to miss no tick.
 const UNSEEN_FRAME: Duration = Duration::from_millis(50);

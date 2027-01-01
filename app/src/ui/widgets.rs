@@ -3,12 +3,14 @@
 //! egui draws a mesh where it is told to, even between two pixels. Here, all of them are put on
 //! whole ones, or they would be blurred.
 
+use std::sync::Arc;
+
 use egui::emath::GuiRounding;
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{
-    Align, Align2, Area, Color32, FontId, Frame, Id, LayerId, Layout, Margin, Mesh, Pos2, Rect,
-    Response, Role, Sense, Shape, StrokeKind, TextStyle, TextureHandle, Ui, UiBuilder, Vec2,
-    WidgetInfo, pos2, vec2,
+    Align, Align2, Area, Color32, FontFamily, FontId, Frame, Galley, Id, LayerId, Layout, Margin,
+    Mesh, Pos2, Rect, Response, Role, Sense, Shape, StrokeKind, TextStyle, TextureHandle, Ui,
+    UiBuilder, Vec2, WidgetInfo, pos2, vec2,
 };
 use sim::character::Item;
 use sim::defs::{Bundle, ItemKind, Slot, Tier};
@@ -27,15 +29,23 @@ const BUTTON_ENDS: Vec2 = vec2(10.0, 0.0);
 const BUTTON_HEIGHT: f32 = 20.0;
 const BUTTON_MIN_WIDTH: f32 = 66.0;
 const BUTTON_MARGIN: f32 = 19.0;
+const SMALL_BUTTON_FONT: f32 = 6.5;
 const BAR_ENDS: Vec2 = vec2(6.0, 0.0);
-const BAR_HEIGHT: f32 = 12.0;
 const BAR_EDGE: f32 = 3.0;
 const BAR_BACK: Color32 = Color32::from_rgb(0x12, 0x0a, 0x08);
+const TUBE_WIDTH: f32 = 12.0;
+const TUBE_ENDS: Vec2 = vec2(0.0, 6.0);
+const TUBE_EDGE: f32 = 3.0;
+const MAP_ENDS: Vec2 = Vec2::splat(12.0);
 const KEY_ENDS: Vec2 = vec2(6.0, 0.0);
 const KEY_SIZE: f32 = 16.0;
 const KEY_MARGIN: f32 = 7.0;
 const KEY_FONT: f32 = 7.5;
 const KEY_TEXT: Color32 = Color32::from_rgb(0xf3, 0xe4, 0xc6);
+/// The smallest letters that can be read.
+const LEAST: f32 = 6.0;
+/// The same for the name of a key, which the player knows.
+const LEAST_KEY: f32 = 5.0;
 const DIVIDER_ENDS: Vec2 = vec2(8.0, 0.0);
 const DIVIDER_HEIGHT: f32 = 4.0;
 /// Above and below, besides the usual space between two things.
@@ -45,6 +55,16 @@ pub(super) const SLOT_SIZE: f32 = 26.0;
 const ITEM_SIZE: f32 = 24.0;
 /// From the corner of a slot to the mark of the tier.
 const TIER_MARGIN: f32 = 1.5;
+/// All of a texture.
+const WHOLE: Rect = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
+
+/// Whom a press of the mouse on an area is for.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Mouse {
+    Area,
+    /// What lies below.
+    Below,
+}
 
 /// A panel over everything else, with that side or corner of it at `pos`.
 pub(super) fn panel_at<R>(
@@ -55,12 +75,27 @@ pub(super) fn panel_at<R>(
     width: f32,
     content: impl FnOnce(&mut Ui) -> R,
 ) -> R {
+    area_at(ui, name, side, pos, Mouse::Area, |ui| {
+        panel(ui, width, content)
+    })
+}
+
+/// The same without the panel.
+pub(super) fn area_at<R>(
+    ui: &Ui,
+    name: &str,
+    side: Align2,
+    pos: Pos2,
+    mouse: Mouse,
+    content: impl FnOnce(&mut Ui) -> R,
+) -> R {
     let id = Id::unique(name);
     let size = || ui.memory(|memory| memory.area_rect(id).map(|rect| rect.size()));
     let before = size();
     let area = Area::new(id).pivot(side).fixed_pos(pos);
-    let area = area.movable(false).constrain(false).fade_in(false);
-    let shown = area.show(ui.ctx(), |ui| panel(ui, width, content)).inner;
+    let area = area.movable(false).interactable(mouse == Mouse::Area);
+    let area = area.constrain(false).fade_in(false);
+    let shown = area.show(ui.ctx(), content).inner;
     if size() != before {
         // It has been put where its last size belongs.
         ui.ctx().request_discard("a panel has another size");
@@ -81,7 +116,14 @@ pub(super) fn panel<R>(ui: &mut Ui, width: f32, content: impl FnOnce(&mut Ui) ->
         ui.set_width(width - PANEL_MARGIN.sum().x);
         content(ui)
     });
-    let rect = snap(ui, inside.response.rect);
+    let back_of_panel = back_of_panel(ui, inside.response.rect);
+    ui.painter().set(back, back_of_panel);
+    inside.inner
+}
+
+/// Paper in a frame of wood.
+pub(super) fn back_of_panel(ui: &Ui, rect: Rect) -> Shape {
+    let rect = snap(ui, rect);
     let fill = piece(ui, "panel_fill");
     let inner = snap(ui, rect.shrink(PANEL_EDGE));
     let repeats = inner.size() / size_of(ui, &fill);
@@ -89,9 +131,12 @@ pub(super) fn panel<R>(ui: &mut Ui, width: f32, content: impl FnOnce(&mut Ui) ->
     let uv = Rect::from_min_size(Pos2::ZERO, repeats);
     paper.add_rect_with_uv(inner, uv, Color32::WHITE);
     let frame = stretched(ui, "panel", rect, PANEL_ENDS);
-    ui.painter()
-        .set(back, Shape::Vec(vec![paper.into(), frame]));
-    inside.inner
+    Shape::Vec(vec![paper.into(), frame])
+}
+
+/// Its middle is clear, so it comes over the map.
+pub(super) fn map_frame(ui: &Ui, rect: Rect) -> Shape {
+    stretched(ui, "map_frame", rect, MAP_ENDS)
 }
 
 /// A row of a list, as wide as there is room.
@@ -125,6 +170,18 @@ fn push_button(ui: &mut Ui, id: Id, text: &str, down: bool) -> Response {
     let text = ui.painter().layout_no_wrap(text.to_owned(), font, TEXT);
     let width = (text.size().x + 2.0 * BUTTON_MARGIN).max(BUTTON_MIN_WIDTH);
     let (_, rect) = ui.allocate_space(vec2(width, BUTTON_HEIGHT));
+    button_at(ui, id, rect, text, down)
+}
+
+/// One that is narrower than its text would have it, in a place of its own.
+pub(super) fn small_button(ui: &Ui, rect: Rect, text: &str) -> Response {
+    let id = ui.make_persistent_id(text);
+    let font = FontId::new(SMALL_BUTTON_FONT, bold());
+    let text = ui.painter().layout_no_wrap(text.to_owned(), font, TEXT);
+    button_at(ui, id, rect, text, false)
+}
+
+fn button_at(ui: &Ui, id: Id, rect: Rect, text: Arc<Galley>, down: bool) -> Response {
     let button = ui.interact(rect, id, Sense::click());
     button.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), text.text()));
     let (piece, colour) = if !ui.is_enabled() {
@@ -154,20 +211,100 @@ pub(super) fn row<R>(ui: &mut Ui, height: f32, content: impl FnOnce(&mut Ui) -> 
 }
 
 /// `share` of it is full, from 0 to 1.
-pub(super) fn bar(ui: &mut Ui, fill: &str, share: f32, width: f32) {
-    let (_, rect) = ui.allocate_space(vec2(width, BAR_HEIGHT));
+pub(super) fn bar(ui: &Ui, fill: &str, share: f32, rect: Rect) {
     let rect = snap(ui, rect);
     let window = snap(ui, rect.shrink(BAR_EDGE));
     ui.painter().rect_filled(window, 0.0, BAR_BACK);
-    // The last bit is not nothing.
-    let scale = ui.pixels_per_point();
-    let full = window.width() * share.max(0.0);
-    let full = full.round_to_pixels(scale).max(1.0 / scale);
-    if share > 0.0 {
-        let full = window.with_max_x((window.left() + full).min(window.right()));
+    if let Some(full) = filled(ui, share, window.width()) {
+        let full = window.with_max_x(window.left() + full);
         ui.painter().add(stretched(ui, fill, full, Vec2::ZERO));
     }
     ui.painter().add(stretched(ui, "bar", rect, BAR_ENDS));
+}
+
+/// The same upright. It fills from below. The wood of a narrower one is thinner, too.
+pub(super) fn tube(ui: &Ui, fill: &str, share: f32, rect: Rect) {
+    // The place on the screen leaves its marks in the last digits of the width.
+    let zoom = (rect.width() / TUBE_WIDTH * 100.0).round() / 100.0;
+    let (wood, fill) = (piece_sized(ui, "tube", zoom), piece_sized(ui, fill, zoom));
+    let rect = snap(ui, rect);
+    let rect = rect.with_max_x(rect.left() + size_of(ui, &wood).x);
+    let width = size_of(ui, &fill).x;
+    let window = rect.shrink2(vec2((rect.width() - width) / 2.0, TUBE_EDGE * zoom));
+    let window = snap(ui, window);
+    let window = window.with_max_x(window.left() + width);
+    ui.painter().rect_filled(window, 0.0, BAR_BACK);
+    if let Some(full) = filled(ui, share, window.height()) {
+        let full = window.with_min_y(window.bottom() - full);
+        let mut mesh = Mesh::with_texture(fill.id());
+        mesh.add_rect_with_uv(full, WHOLE, Color32::WHITE);
+        ui.painter().add(mesh);
+    }
+    ui.painter()
+        .add(stretched_piece(ui, &wood, rect, TUBE_ENDS * zoom));
+}
+
+/// How much of `length` is full. The last bit is not nothing.
+fn filled(ui: &Ui, share: f32, length: f32) -> Option<f32> {
+    let scale = ui.pixels_per_point();
+    let full = (length * share).round_to_pixels(scale);
+    (share > 0.0).then(|| full.max(1.0 / scale).min(length))
+}
+
+/// In one line of at most `width` points. What is too long is written in smaller letters, and cut off
+/// if these would be smaller than `least`.
+pub(super) fn fitted(
+    ui: &Ui,
+    text: &str,
+    font: FontId,
+    least: f32,
+    width: f32,
+    colour: Color32,
+) -> Arc<Galley> {
+    let whole = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font.clone(), colour);
+    if whole.size().x <= width {
+        return whole;
+    }
+    // In steps, or there would be letters of every size.
+    let size = (font.size * width / whole.size().x * 4.0).floor() / 4.0;
+    let font = FontId::new(size.max(least), font.family);
+    let mut text = LayoutJob::simple_singleline(text.to_owned(), font, colour);
+    text.wrap = TextWrapping::truncate_at_width(width);
+    ui.painter().layout_job(text)
+}
+
+/// A line of text of at most `width` points, in smaller letters if there is no room.
+pub(super) fn line_of(
+    ui: &Ui,
+    text: &str,
+    width: f32,
+    colour: Color32,
+    family: FontFamily,
+) -> Arc<Galley> {
+    let size = TextStyle::Body.resolve(ui.style()).size;
+    fitted(ui, text, FontId::new(size, family), LEAST, width, colour)
+}
+
+/// The same at that side of `rect`.
+pub(super) fn text_at(
+    ui: &Ui,
+    rect: Rect,
+    side: Align2,
+    text: &str,
+    colour: Color32,
+    family: FontFamily,
+) {
+    let text = line_of(ui, text, rect.width(), colour, family);
+    galley_at(ui, rect, side, text);
+}
+
+/// Returns where the text is.
+pub(super) fn galley_at(ui: &Ui, rect: Rect, side: Align2, text: Arc<Galley>) -> Rect {
+    let place = side.align_size_within_rect(text.size(), rect);
+    ui.painter().galley(place.min, text, TEXT);
+    place
 }
 
 /// A place for `item`. If only one kind belongs there, a pale shape of it stands in for one that is
@@ -238,19 +375,25 @@ fn mark_of(tier: Tier) -> &'static str {
     }
 }
 
-/// A key of the keyboard. A name that is too long for the room is cut off.
+/// A key of the keyboard. A name that is too long for the room is written in smaller letters.
 pub(super) fn key(ui: &mut Ui, text: &str) {
-    let font = FontId::new(KEY_FONT, bold());
-    let mut text = LayoutJob::simple_singleline(text.to_owned(), font, KEY_TEXT);
-    text.wrap = TextWrapping::truncate_at_width(ui.available_width() - 2.0 * KEY_MARGIN);
-    let text = ui.painter().layout_job(text);
+    key_sized(ui, text, 1.0);
+}
+
+pub(super) fn key_sized(ui: &mut Ui, text: &str, zoom: f32) {
+    let (size, margin) = (KEY_SIZE * zoom, KEY_MARGIN * zoom);
+    let font = FontId::new(KEY_FONT * zoom, bold());
+    let room = ui.available_width() - 2.0 * margin;
+    let text = fitted(ui, text, font, LEAST_KEY, room, KEY_TEXT);
     let width = match text.size().x {
         // One letter.
-        text if text <= KEY_SIZE - KEY_MARGIN => KEY_SIZE,
-        text => text + 2.0 * KEY_MARGIN,
+        text if text <= size - margin => size,
+        text => text + 2.0 * margin,
     };
-    let (_, rect) = ui.allocate_space(vec2(width, KEY_SIZE));
-    ui.painter().add(stretched(ui, "key", rect, KEY_ENDS));
+    let (_, rect) = ui.allocate_space(vec2(width, size));
+    let key = piece_sized(ui, "key", zoom);
+    ui.painter()
+        .add(stretched_piece(ui, &key, rect, KEY_ENDS * zoom));
     let corner = rect.center() - text.size() / 2.0;
     ui.painter().galley(corner, text, KEY_TEXT);
 }
@@ -289,7 +432,11 @@ pub(super) fn background(ui: &Ui, name: &str) {
 }
 
 pub(super) fn piece(ui: &Ui, name: &str) -> TextureHandle {
-    Skin::of(ui.ctx()).piece(ui.ctx(), name)
+    piece_sized(ui, name, 1.0)
+}
+
+pub(super) fn piece_sized(ui: &Ui, name: &str, zoom: f32) -> TextureHandle {
+    Skin::of(ui.ctx()).piece(ui.ctx(), name, zoom)
 }
 
 pub(super) fn size_of(ui: &Ui, texture: &TextureHandle) -> Vec2 {
@@ -302,8 +449,18 @@ pub(super) fn draw_at(ui: &Ui, texture: &TextureHandle, side: Align2, rect: Rect
     let corner = side.align_size_within_rect(size, rect).min;
     let corner = corner.round_to_pixels(ui.pixels_per_point());
     let mut mesh = Mesh::with_texture(texture.id());
-    let whole = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
-    mesh.add_rect_with_uv(Rect::from_min_size(corner, size), whole, Color32::WHITE);
+    mesh.add_rect_with_uv(Rect::from_min_size(corner, size), WHOLE, Color32::WHITE);
+    ui.painter().add(mesh);
+}
+
+/// Draws all of a picture, with its corners where `place` puts them. That gets each as a share of the
+/// picture: the first is (0, 0), the last (1, 1).
+pub(super) fn draw_turned(ui: &Ui, texture: &TextureHandle, place: impl Fn(Pos2) -> Pos2) {
+    let mut mesh = Mesh::with_texture(texture.id());
+    mesh.add_rect_with_uv(WHOLE, WHOLE, Color32::WHITE);
+    for corner in &mut mesh.vertices {
+        corner.pos = place(corner.uv);
+    }
     ui.painter().add(mesh);
 }
 
@@ -311,8 +468,11 @@ pub(super) fn draw_at(ui: &Ui, texture: &TextureHandle, side: Align2, rect: Rect
 /// `ends` is the size of a corner. Without a height, there are only the two ends of a row, and it
 /// keeps its own height.
 fn stretched(ui: &Ui, name: &str, rect: Rect, ends: Vec2) -> Shape {
-    let texture = piece(ui, name);
-    let (size, mut rect) = (size_of(ui, &texture), snap(ui, rect));
+    stretched_piece(ui, &piece(ui, name), rect, ends)
+}
+
+fn stretched_piece(ui: &Ui, texture: &TextureHandle, rect: Rect, ends: Vec2) -> Shape {
+    let (size, mut rect) = (size_of(ui, texture), snap(ui, rect));
     if ends.y == 0.0 {
         rect.set_height(size.y);
     }

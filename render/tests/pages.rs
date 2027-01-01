@@ -4,7 +4,8 @@ mod common;
 
 use client::{BulletView, EnemyView, NumberView, ViewState};
 use common::{
-    HALF, ODD_ANGLES, PLAIN, alone, bundle, camera, floor_of, map, mouse, on_page, packed,
+    HALF, ODD_ANGLES, PLAIN, alone, bundle, camera, floor_of, map, middle_of, mouse, on_page,
+    packed,
 };
 use glam::{uvec2, vec2};
 use image::{Rgba, RgbaImage, imageops};
@@ -42,8 +43,9 @@ fn a_bright_neighbour_is_never_touched() {
         for size in [uvec2(1280, 720), uvec2(1920, 1080)] {
             let picture = draw_offscreen(size, &scene, &bundle, None).unwrap();
             let background = *picture.get_pixel(0, 0);
+            let middle = middle_of(size);
             assert_eq!(
-                *picture.get_pixel(size.x / 2 - 5, size.y / 2 - 5),
+                *picture.get_pixel(middle.x - 5, middle.y - 5),
                 Rgba([0, 255, 0, 255])
             );
             for (x, y, colour) in picture.enumerate_pixels() {
@@ -84,7 +86,9 @@ fn pages_keep_the_order_of_the_scene() {
         });
         let scene: Vec<_> = items.collect();
         let picture = draw_offscreen(uvec2(640, 360), &scene, &bundle, None).unwrap();
-        let seen = (0..order.len() as u32).map(|i| *picture.get_pixel(326 - 12 * i, 180));
+        let middle = middle_of(uvec2(640, 360));
+        let seen = (0..order.len() as u32).map(|i| middle.x + 6 - 12 * i);
+        let seen = seen.map(|x| *picture.get_pixel(x, middle.y));
         seen.collect::<Vec<_>>()
     };
     assert_eq!(draw(&names), [red, green, blue]);
@@ -245,7 +249,7 @@ fn strips_make_up_one_picture() {
             let size = uvec2(640, 360) * zoom;
             let picture = draw_offscreen(size, &scene, &bundle, None).unwrap();
             let there = uvec2(width, height) * zoom;
-            let corner = (size - there) / 2;
+            let corner = middle_of(size) - there / 2;
             let picture = imageops::crop_imm(&picture, corner.x, corner.y, there.x, there.y);
             for (x, y, seen) in picture.to_image().enumerate_pixels() {
                 let expected = colour(x / zoom, y / zoom);
@@ -277,6 +281,6 @@ fn a_page_may_be_too_small_for_all_its_levels() {
             tint: PLAIN,
         }];
         let picture = draw_offscreen(uvec2(640, 360), &scene, &bundle, None).unwrap();
-        assert_eq!(*picture.get_pixel(320, 180), Rgba([255; 4]));
+        assert_eq!(*picture.get_pixel(245, 180), Rgba([255; 4]));
     }
 }

@@ -7,11 +7,10 @@ use client::{EnemyView, NumberView, TILE, ViewState};
 use glam::{Vec2, vec2};
 use sim::TICK_RATE;
 use sim::arena::ArenaPhase;
-use sim::defs::{Action, ClassId, OwnSprite};
+use sim::defs::{Action, ClassId, Ground, OwnSprite};
 
 use super::name::Name;
 use super::{ENEMY_FOOT, Layer, PLAIN, PLAYER_FOOT, Scene, Shape, square};
-use crate::viewport::Viewport;
 
 /// How far below its point the bars of a player and of an enemy begin.
 const PLAYER_BARS: f32 = 11.0;
@@ -27,7 +26,7 @@ const ENEMY_HEALTH: [u8; 4] = [0xe0, 0x5a, 0x4a, 255];
 /// Between what is written or a portrait and the edge of the field, and between the two of them.
 const GAP: f32 = 3.0;
 
-/// The square with the figure of a boss that is off the screen.
+/// The square with the figure of a boss that is off the field.
 struct Look {
     side: f32,
     frame: [u8; 3],
@@ -42,13 +41,13 @@ const WARNING: Look = Look {
     side: 46.0,
     frame: [0xe2, 0x3a, 0x30],
 };
-const GROUND: [u8; 3] = [0x1b, 0x0f, 0x11];
 const FRAME: f32 = 2.0;
 /// Between the frame and the figure.
 const MARGIN: f32 = 4.0;
-/// Seconds from one moment of full strength to the next, whatever the boss does: with a second rhythm, the
-/// jumps between the two would add up to more than three flashes a second, which is dangerous with
-/// photosensitive epilepsy.
+/// Seconds from one moment of full strength to the next, whatever the boss does: with a second
+/// rhythm, the jumps between the two would add up to more than three flashes a second, which is
+/// dangerous with photosensitive epilepsy. The map on the panel blinks at the same time, once a second
+/// (`BLINK` in `app/src/ui/map.rs`). Together, they flash 2.25 times a second.
 const BLINK: f64 = 0.8;
 /// How much covers what is behind at the faintest moment.
 const FAINTEST: f64 = 0.35;
@@ -88,7 +87,7 @@ impl<'a> Scene<'a> {
         self.bar(pos, ENEMY_BARS, ENEMY_BAR_WIDTH, sort, enemy.hp, colour);
     }
 
-    /// The portrait of the nearest boss, if that one is off the screen. There is never more than one,
+    /// The portrait of the nearest boss, if that one is off the field. There is never more than one,
     /// and of two that are equally near it is always the same, or it would flicker.
     pub(super) fn lead(&mut self, v: &'a ViewState) {
         let way = |boss: &EnemyView| boss.pos.distance_squared(v.me.pos);
@@ -143,7 +142,7 @@ impl<'a> Scene<'a> {
         ] {
             rect(white, from, to, look.frame);
         }
-        rect(white, Vec2::splat(-inner), Vec2::splat(inner), GROUND);
+        rect(white, Vec2::splat(-inner), Vec2::splat(inner), Ground::DARK);
         rect(figure, -size / 2.0, size / 2.0, [255; 3]);
         at
     }
@@ -152,15 +151,7 @@ impl<'a> Scene<'a> {
     fn beside(&self, at: Vec2, size: Vec2) -> Vec2 {
         let way = (at - self.cam.player).normalize();
         let apart = (size + CALM.side) / 2.0 + GAP;
-        let beside = at - way * (apart / way.abs()).min_element();
-        if beside.x.abs() + size.x / 2.0 <= self.half.x - Viewport::PANEL_WIDTH {
-            return beside;
-        }
-        // Below a column, it may be higher than the portrait.
-        if beside.y < self.below_column(beside) + GAP + size.y / 2.0 {
-            return at - Vec2::X * apart.x.copysign(at.x);
-        }
-        beside
+        at - way * (apart / way.abs()).min_element()
     }
 
     /// The figure of the boss of `round`, who has not appeared yet: in the first look that is painted
@@ -206,18 +197,7 @@ impl<'a> Scene<'a> {
         let middle = if self.in_sight(at + vec2(0.0, size.y / 2.0), size) {
             let top = GAP + written.y / 2.0 - self.half.y;
             let above = at.y - (size.y + written.y) / 2.0 - GAP;
-            let middle = at.with_y(above.max(top));
-            // Out from under a column, the shorter way.
-            let down = self.below_column(at) + GAP + written.y / 2.0 - middle.y;
-            let free = self.half.x - Viewport::PANEL_WIDTH;
-            let aside = at.x.abs() + written.x / 2.0 + GAP - free;
-            if down <= 0.0 || aside <= 0.0 {
-                middle
-            } else if down < aside {
-                middle + vec2(0.0, down)
-            } else {
-                middle - vec2(aside.copysign(at.x), 0.0)
-            }
+            at.with_y(above.max(top))
         } else if v.enemies.iter().any(|enemy| enemy.boss) {
             // There is one already, and it has the portrait if that is needed.
             return;
@@ -276,33 +256,14 @@ impl<'a> Scene<'a> {
 
     /// Whether anything is seen of what stands on `foot`.
     fn in_sight(&self, foot: Vec2, size: Vec2) -> bool {
-        client::in_sight(foot, size, self.half, self.columns)
+        client::in_sight(foot, size, self.half)
     }
 
-    /// Where the column on the side of `at` ends. Below that, the field is free up to its edge.
-    fn below_column(&self, at: Vec2) -> f32 {
-        self.columns[usize::from(at.x > 0.0)] - self.half.y
-    }
-
-    /// The last place on the way from the player that is `margin` points away from all that is out
-    /// of sight.
+    /// The last place on the way from the player that is `margin` points away from every edge of
+    /// the field.
     fn edge(&self, way: Vec2, margin: f32) -> Vec2 {
         let from = self.cam.player;
-        let within = |half: Vec2| {
-            let corner = (half - margin).copysign(way);
-            from + way * ((corner - from) / way).min_element()
-        };
-        let below = self.below_column(way) + margin;
-        let at = within(self.half);
-        // At the upper edge, the last digit may say that it is under a column that is not there.
-        if at.y >= below || self.below_column(way) <= -self.half.y {
-            return at;
-        }
-        let beside = within(self.half - Vec2::X * Viewport::PANEL_WIDTH);
-        if beside.y <= below {
-            return beside;
-        }
-        // It comes to the panel from below.
-        from + way * ((below - from.y) / way.y)
+        let corner = (self.half - margin).copysign(way);
+        from + way * ((corner - from) / way).min_element()
     }
 }
