@@ -6,24 +6,32 @@ use std::mem;
 use glam::{UVec2, Vec2, uvec2};
 use sim::map::Map;
 
-/// The free tiles where a way is narrower than three tiles, row by row. Those are the ones that are in
-/// no square of 3×3 free tiles, and any two side by side that are each in such a square, but in none
-/// together: the line between them is where two obstacles moved against each other leave a gap.
+/// The free tiles where a way is narrower than three tiles, whichever way it goes, row by row. Those
+/// are:
+///
+/// - the ones that are in no square of 3×3 free tiles;
+/// - any two side by side that are each in such a square, but in none together: the line between them
+///   is where two obstacles moved against each other leave a gap;
+/// - the ones in both the rows and the columns between two corners that pinch a way aslant, which
+///   `pinched` finds.
 pub fn narrow(map: &Map) -> Vec<UVec2> {
     let roomy = roomy(map);
+    let pinched = pinched(map);
     // By their middles.
     let squares = |tile: UVec2| {
         let middles = around(map.size, tile);
         middles.filter(|middle| roomy[index(map.size, *middle)])
     };
     let is_narrow = |tile: &UVec2| {
-        if map.solid[index(map.size, *tile)] {
+        let i = index(map.size, *tile);
+        if map.solid[i] {
             return false;
         }
         let in_none = squares(*tile).next().is_none();
         let mut beside =
             around(map.size, *tile).filter(|other| tile.manhattan_distance(*other) == 1);
-        in_none
+        pinched[i]
+            || in_none
             || beside.any(|other| {
                 let together = |middle: UVec2| middle.chebyshev_distance(other) <= 1;
                 squares(other).next().is_some() && !squares(*tile).any(together)
@@ -100,6 +108,31 @@ fn roomy(map: &Map) -> Vec<bool> {
     tiles(map.size).map(roomy).collect()
 }
 
+/// Whether a tile is where two solid ones pinch a way that goes aslant between them, row by row. Those
+/// two are at opposite corners of a rectangle that is free otherwise. Between them are one or two rows
+/// and one or two columns, so they are at most 2.83 tiles apart. The tiles in both those rows and those
+/// columns are pinched: one, two or four of them.
+///
+/// What is beyond the edge of the map is never one of the two: it would fill a whole side of the
+/// rectangle.
+fn pinched(map: &Map) -> Vec<bool> {
+    let solid = |tile: UVec2| map.solid[index(map.size, tile)];
+    let mut pinched = vec![false; map.solid.len()];
+    for far in [uvec2(2, 2), uvec2(3, 2), uvec2(2, 3), uvec2(3, 3)] {
+        for low in tiles(map.size.saturating_sub(far)) {
+            let high = low + far;
+            let falls = solid(low) && solid(high);
+            let rises = solid(uvec2(low.x, high.y)) && solid(uvec2(high.x, low.y));
+            if (falls || rises) && between(low, high).filter(|tile| solid(*tile)).count() == 2 {
+                for tile in between(low + 1, high - 1) {
+                    pinched[index(map.size, tile)] = true;
+                }
+            }
+        }
+    }
+    pinched
+}
+
 /// Row by row.
 fn tiles(size: UVec2) -> impl Iterator<Item = UVec2> {
     (0..size.y).flat_map(move |y| (0..size.x).map(move |x| uvec2(x, y)))
@@ -107,7 +140,11 @@ fn tiles(size: UVec2) -> impl Iterator<Item = UVec2> {
 
 /// A tile of the map and those beside it, up to eight.
 fn around(size: UVec2, tile: UVec2) -> impl Iterator<Item = UVec2> {
-    let (low, high) = (tile.saturating_sub(UVec2::ONE), (tile + 1).min(size - 1));
+    between(tile.saturating_sub(UVec2::ONE), (tile + 1).min(size - 1))
+}
+
+/// All tiles from one corner to the other, row by row.
+fn between(low: UVec2, high: UVec2) -> impl Iterator<Item = UVec2> {
     (low.y..=high.y).flat_map(move |y| (low.x..=high.x).map(move |x| uvec2(x, y)))
 }
 
@@ -177,13 +214,21 @@ mod tests {
         (0..rows[0].len()).map(|x| column(x).collect()).collect()
     }
 
+    /// The same with left for right.
+    fn mirrored(rows: &[String]) -> Vec<String> {
+        let mirrored = rows.iter().map(|row| row.chars().rev().collect());
+        mirrored.collect()
+    }
+
+    fn narrow_in(rows: &[String]) -> Vec<[u32; 2]> {
+        let rows: Vec<_> = rows.iter().map(String::as_str).collect();
+        let narrow = narrow(&map(&rows)).into_iter();
+        narrow.map(|tile| tile.to_array()).collect()
+    }
+
     #[test]
     fn a_way_between_obstacles_moved_against_each_other_has_three_tiles() {
-        let narrow = |rows: &[String]| {
-            let rows: Vec<_> = rows.iter().map(String::as_str).collect();
-            let narrow = narrow(&map(&rows)).into_iter();
-            narrow.map(|tile| tile.to_array()).collect::<Vec<_>>()
-        };
+        let narrow = narrow_in;
         // Each tile is in a square on its side of the line, but in none across it.
         let one = moved("####....#");
         assert_eq!(narrow(&one), [[4, 3], [4, 4]]);
@@ -196,6 +241,97 @@ mod tests {
         assert_eq!(narrow(&turned(&three)), [[0; 2]; 0]);
         // Where they touch, there is no way.
         assert_eq!(narrow(&moved("#####...#")), [[0; 2]; 0]);
+    }
+
+    fn layout(rows: &[&str]) -> Vec<String> {
+        rows.iter().map(|row| (*row).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_way_pinched_between_two_corners_is_narrow() {
+        // The corners are at (4, 2) and (2, 4), at (4, 2) and (1, 4), and at (4, 2) and (1, 5).
+        let one = layout(&[
+            "#######", "#...###", "#...###", "#.....#", "###...#", "###...#", "#######",
+        ]);
+        let two = layout(&[
+            "######", "#...##", "#...##", "#....#", "##...#", "##...#", "######",
+        ]);
+        let four = layout(&[
+            "#######", "#...###", "#...###", "#.....#", "#.....#", "##....#", "##....#", "#######",
+        ]);
+        let inside = [[2, 3], [3, 3], [2, 4], [3, 4]];
+        for (layout, pinch) in [(one, &[[3, 3]][..]), (two, &inside[..2]), (four, &inside)] {
+            assert_eq!(narrow_in(&layout), pinch, "{layout:#?}");
+            // The other way aslant, and the two sides of the gap for each other.
+            let last = layout[0].len() as u32 - 1;
+            let mut other: Vec<_> = pinch.iter().map(|[x, y]| [last - x, *y]).collect();
+            other.sort_by_key(|[x, y]| [*y, *x]);
+            assert_eq!(narrow_in(&mirrored(&layout)), other, "{layout:#?}");
+            let mut other: Vec<_> = pinch.iter().map(|[x, y]| [*y, *x]).collect();
+            other.sort_by_key(|[x, y]| [*y, *x]);
+            assert_eq!(narrow_in(&turned(&layout)), other, "{layout:#?}");
+        }
+    }
+
+    #[test]
+    fn a_way_aslant_or_around_a_corner_may_be_three_tiles_wide() {
+        let clean = |layout: &[String]| {
+            for layout in [layout, &turned(layout), &mirrored(layout)] {
+                assert_eq!(narrow_in(layout), [[0; 2]; 0], "{layout:#?}");
+            }
+        };
+        // Between the corners are 3×3 tiles, and then 1×3, which is a little wider than three.
+        clean(&layout(&[
+            "#########",
+            "#....####",
+            "#....####",
+            "#....####",
+            "#.......#",
+            "#.......#",
+            "#.......#",
+            "##......#",
+            "##......#",
+            "##......#",
+            "#########",
+        ]));
+        clean(&layout(&[
+            "########", "#...####", "#...####", "#...####", "#......#", "#......#", "#......#",
+            "###....#", "###....#", "###....#", "########",
+        ]));
+        // An obstacle with room on every side of it.
+        clean(&layout(&[
+            ".......", ".......", ".......", "...#...", ".......", ".......", ".......",
+        ]));
+        clean(&layout(&[
+            "........", "........", "........", "...##...", "...##...", "........", "........",
+            "........",
+        ]));
+        // A passage with a turn, one with two, and a room around a corner.
+        clean(&layout(&[
+            "########", "#......#", "#......#", "#......#", "####...#", "####...#", "########",
+        ]));
+        clean(&layout(&[
+            "###########",
+            "#......####",
+            "#......####",
+            "#......####",
+            "####...####",
+            "####......#",
+            "####......#",
+            "####......#",
+            "###########",
+        ]));
+        clean(&layout(&[
+            "##########",
+            "#........#",
+            "#........#",
+            "#........#",
+            "#........#",
+            "#....#####",
+            "#....#####",
+            "#....#####",
+            "##########",
+        ]));
     }
 
     #[test]
