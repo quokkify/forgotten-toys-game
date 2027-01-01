@@ -1,1 +1,1 @@
-{"id":"a248e509b53bfca8ae2b5fcd0acd70c1.d41d8cd98f00b204e9800998ecf8427e","fullName":"dev.quokkify.toys.test.image.SpriteMatchTest.backgroundDoesNotCount","name":"Фон вокруг фигурки не считается","status":"passed","testResultsByEnv":{"ubuntu-24-04":"c1f8feba65d49b9dfec06d8b72adc504"}}
+{"id":"a248e509b53bfca8ae2b5fcd0acd70c1.d41d8cd98f00b204e9800998ecf8427e","fullName":"dev.quokkify.toys.test.image.SpriteMatchTest.backgroundDoesNotCount","name":"Фон вокруг фигурки не считается","status":"passed","testResultsByEnv":{"ubuntu-24-04":"f17fd5a2c4ef659fcb735eea5e44ad5e"}}
