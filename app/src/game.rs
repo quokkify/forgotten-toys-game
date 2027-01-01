@@ -2649,12 +2649,40 @@ pub(crate) mod tests {
         assert!(Sound::Hit.takes().contains(&file));
     }
 
-    /// Until there is a sound for it that the owner has approved.
+    /// Seven bullets are one sound, and not that of the musket.
     #[test]
-    fn the_volley_is_not_heard_as_a_shot() {
+    fn every_volley_is_heard_once() {
         let (mut game, _line) = armed_with("musket_t1");
-        assert_eq!(heard_within_a_second(&mut game, KeyCode::Space), 0);
-        assert!(game.view().bullets.len() > 6, "there was no volley");
+        game.key(KeyCode::Space, true);
+        let start = game.now;
+        let mut heard = Vec::new();
+        for frame in 1..=60 {
+            game.frame(start + f64::from(frame) / 60.0);
+            heard.extend(game.heard().iter().map(|played| played.file));
+        }
+        // It takes half a second until the next one.
+        let [first, second] = heard[..] else {
+            panic!("two sounds expected, got {heard:?}");
+        };
+        let takes = Sound::Volley.takes();
+        assert!(
+            takes.contains(&first) && takes.contains(&second),
+            "{heard:?}"
+        );
+    }
+
+    #[test]
+    fn a_volley_and_a_shot_at_the_same_time_are_both_heard() {
+        let (mut game, _line) = armed_with("musket_t1");
+        game.key(KeyCode::Space, true);
+        game.key(KeyCode::KeyJ, true);
+        let now = game.now;
+        game.frame(now + 0.05);
+        let [volley, shot] = game.heard() else {
+            panic!("two sounds expected, got {:?}", game.heard());
+        };
+        assert!(Sound::Volley.takes().contains(&volley.file));
+        assert!(Sound::Shot.takes().contains(&shot.file));
     }
 
     #[test]
