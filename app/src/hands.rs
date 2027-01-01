@@ -15,7 +15,7 @@ const LONGEST_LOCK: f64 = 1.0;
 /// For how many seconds it is still told what is left of a bag that was to be emptied.
 const LONGEST_TRIP: f64 = 5.0;
 /// So soon after the first, in seconds, a second click on a thing makes a double one. A second
-/// `TakeAll` is then by mistake.
+/// `TakeAll` is then by mistake. After a double click, only a pause this long ends the run of clicks.
 const DOUBLE_CLICK: f64 = 0.4;
 /// A worn button gives two clicks for one. None that drops something comes sooner after the first.
 const BOUNCE: f64 = 0.15;
@@ -100,6 +100,8 @@ pub(crate) struct Hands {
     marked: Option<Marked>,
     /// The last press, with the `Item::uid` of the thing if it was a click on one.
     last: Option<(Press, Option<u64>, f64)>,
+    /// The places a double click has acted on, with when each was clicked last.
+    acted: Vec<(Spot, f64)>,
     /// With the time it was said.
     notice: Option<(&'static str, f64)>,
     /// What the server has said last.
@@ -186,6 +188,13 @@ impl Hands {
                 (InvAction::TakeAll(bag.id), spots.collect())
             }
             Press::Left(spot) => {
+                // However long a run of quick clicks is, it acts once.
+                let now = self.now;
+                self.acted.retain(|(_, at)| now - at < DOUBLE_CLICK);
+                if let Some((_, at)) = self.acted.iter_mut().find(|(place, _)| *place == spot) {
+                    *at = now;
+                    return None;
+                }
                 let item = things.at(spot)?;
                 if self.is_waiting(spot) {
                     self.last = None;
@@ -194,8 +203,6 @@ impl Hands {
                 if !again {
                     return None;
                 }
-                // The next click is a first one.
-                self.last = None;
                 match (spot, things.content.items.get(&item.def)) {
                     (Spot::Bag(place), _) => (InvAction::Take(things.bag?.id, place), vec![spot]),
                     (Spot::Worn(slot), _) => (InvAction::Unequip(slot), vec![spot]),
@@ -236,6 +243,9 @@ impl Hands {
                 (InvAction::Drop(item.uid), vec![spot])
             }
         };
+        if let Press::Left(spot) = press {
+            self.acted.push((spot, self.now));
+        }
         self.waiting.push(Waiting {
             press,
             was: spots
@@ -479,7 +489,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn one_press_is_one_request() {
+    fn a_place_asks_once_until_it_is_answered() {
         for (spot, twin) in [
             (Bag(0), Bag(0)),
             (Backpack(0), Backpack(0)),
@@ -579,16 +589,78 @@ pub(crate) mod tests {
         assert_eq!(world.press(1.2, spot), Some(InvAction::Equip(0)));
     }
 
-    /// Here, the server answers before the third click.
+    /// Here, the server answers at once: a third and a fourth click, or a button that bounces, would
+    /// swap the two weapons back.
     #[test]
-    fn a_third_click_begins_anew() {
+    fn a_run_of_quick_clicks_acts_once() {
+        let spot = Press::Left(Backpack(0));
+        for run in [
+            &[1.0, 1.15, 1.3, 1.45][..],
+            &[1.0, 1.001, 1.2, 1.201],
+            // It ends only with a pause, however long it lasts.
+            &[1.0, 1.15, 1.45, 1.75, 2.05],
+        ] {
+            let mut world = World::rich();
+            let mut actions = Vec::new();
+            for &now in run {
+                if let Some(action) = world.press(now, spot) {
+                    world.answer(now, action);
+                    actions.push(action);
+                }
+            }
+            assert_eq!(actions, [InvAction::Equip(0)], "{run:?}");
+        }
+    }
+
+    #[test]
+    fn after_a_pause_a_double_click_acts_again() {
         let spot = Press::Left(Backpack(0));
         let mut world = World::rich();
         assert_eq!(world.twice(1.0, spot), Some(InvAction::Equip(0)));
         world.answer(1.03, InvAction::Equip(0));
-        assert_eq!(world.character.bag[0], item(1, "musket_t1"));
-        assert_eq!(world.press(1.1, spot), None);
-        assert_eq!(world.press(1.2, spot), Some(InvAction::Equip(0)));
+        assert_eq!(world.press(1.2, spot), None);
+        assert_eq!(world.twice(1.7, spot), Some(InvAction::Equip(0)));
+    }
+
+    #[test]
+    fn a_run_on_one_place_does_not_hold_another() {
+        let mut world = World::rich();
+        let equip = world.twice(1.0, Press::Left(Backpack(0)));
+        assert_eq!(equip, Some(InvAction::Equip(0)));
+        let drink = world.twice(1.05, Press::Left(Backpack(1)));
+        assert_eq!(drink, Some(InvAction::Use(1)));
+        // The first run goes on all the same.
+        world.view.notice = Some("Нет".to_owned());
+        assert_eq!(world.twice(1.1, Press::Left(Backpack(0))), None);
+    }
+
+    /// The refusal leaves the same thing in the same place, and nothing waits any more.
+    #[test]
+    fn a_refused_double_click_is_not_repeated_by_the_next_click() {
+        let backpack = std::array::from_fn(|place| item(10 + place as u64, "ring_t1"));
+        let mut world = World::new(backpack, vec![item(99, "king_pillow")]);
+        let spot = Press::Left(Bag(0));
+        let take = world.twice(1.0, spot).unwrap();
+        world.answer(1.05, take);
+        assert!(!world.hands.is_waiting(Bag(0)));
+        for now in [1.1, 1.11] {
+            assert_eq!(world.press(now, spot), None, "at {now}");
+        }
+        assert_eq!(world.twice(1.6, spot), Some(take));
+    }
+
+    /// The thing that has come to a free cell takes no click at first.
+    #[test]
+    fn a_click_while_waiting_is_not_the_first_of_two() {
+        let things = (20..29).map(|uid| item(uid, "pot_def")).collect();
+        let mut world = World::new(Default::default(), things);
+        let take = world.twice(1.0, Press::Left(Bag(3))).unwrap();
+        world.answer(1.1, take);
+        let spot = Press::Left(Bag(8));
+        assert!(world.hands.is_waiting(Bag(8)));
+        assert_eq!(world.press(1.4, spot), None);
+        assert_eq!(world.press(1.55, spot), None);
+        assert_eq!(world.press(1.6, spot), Some(InvAction::Take(BAG, 8)));
     }
 
     #[test]
@@ -890,10 +962,8 @@ pub(crate) mod tests {
             world.twice(1.45, Press::Left(Bag(4))),
             Some(InvAction::Take(BAG, 4))
         );
-        // A click while it was waiting is not the first of the two.
-        assert_eq!(world.press(1.55, Press::Left(Bag(8))), None);
         assert_eq!(
-            world.press(1.6, Press::Left(Bag(8))),
+            world.twice(1.9, Press::Left(Bag(8))),
             Some(InvAction::Take(BAG, 8))
         );
 
