@@ -670,6 +670,8 @@ pub(crate) mod tests {
             bag: Default::default(),
             heals: def.heals,
             rounds_cleared: 0,
+            level: 1,
+            xp: 0,
         }
     }
 
@@ -683,6 +685,7 @@ pub(crate) mod tests {
             base,
             gear,
             rounds_cleared,
+            level,
             ..
         } = newcomer(&bundle);
         let character = CharacterSummary {
@@ -691,6 +694,7 @@ pub(crate) mod tests {
             base,
             gear,
             rounds_cleared,
+            level,
         };
         let list = ServerMsg::Welcome {
             characters: vec![character],

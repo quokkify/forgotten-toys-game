@@ -396,6 +396,8 @@ pub fn soldier() -> Character {
         bag: Default::default(),
         heals: 2,
         rounds_cleared: 0,
+        level: 1,
+        xp: 0,
     }
 }
 

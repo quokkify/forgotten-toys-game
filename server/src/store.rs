@@ -460,6 +460,8 @@ mod tests {
             bag,
             heals: 4,
             rounds_cleared: 7,
+            level: 1,
+            xp: 0,
         }
     }
 
@@ -515,6 +517,7 @@ mod tests {
                 base: saved.base,
                 gear: saved.gear,
                 rounds_cleared: 7,
+                level: 1,
             }]
         );
     }

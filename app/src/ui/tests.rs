@@ -430,6 +430,7 @@ fn soldier(id: i64, rounds_cleared: u32) -> CharacterSummary {
         base: def.base,
         gear: Default::default(),
         rounds_cleared,
+        level: 1,
     }
 }
 

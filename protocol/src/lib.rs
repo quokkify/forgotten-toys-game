@@ -712,6 +712,8 @@ mod tests {
             bag: Default::default(),
             heals: 2,
             rounds_cleared: 1,
+            level: 1,
+            xp: 0,
         }
     }
 

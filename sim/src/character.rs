@@ -20,6 +20,16 @@ pub struct Character {
     pub bag: [Option<Item>; 8],
     pub heals: u8,
     pub rounds_cleared: u32,
+    #[serde(default = "first_level")]
+    pub level: u8,
+    /// The experience gathered at this level.
+    #[serde(default)]
+    pub xp: u32,
+}
+
+/// The level of a newcomer, and of a character that was saved before there were levels.
+fn first_level() -> u8 {
+    1
 }
 
 impl Character {
@@ -37,6 +47,8 @@ impl Character {
             bag: Default::default(),
             heals: def.heals,
             rounds_cleared: 0,
+            level: first_level(),
+            xp: 0,
         }
     }
 
@@ -53,6 +65,8 @@ pub struct CharacterSummary {
     pub base: Stats,
     pub gear: [Option<Item>; 4],
     pub rounds_cleared: u32,
+    #[serde(default = "first_level")]
+    pub level: u8,
 }
 
 impl From<Character> for CharacterSummary {
@@ -63,6 +77,7 @@ impl From<Character> for CharacterSummary {
             base: c.base,
             gear: c.gear,
             rounds_cleared: c.rounds_cleared,
+            level: c.level,
         }
     }
 }
@@ -91,6 +106,16 @@ pub fn effective_stats(base: &Stats, gear: &[Option<Item>; 4], content: &Content
 mod tests {
     use super::*;
     use crate::testkit;
+
+    #[test]
+    fn a_save_from_before_levels_is_of_a_newcomer() {
+        let mut saved = serde_json::to_value(testkit::soldier()).unwrap();
+        let fields = saved.as_object_mut().unwrap();
+        fields.remove("level");
+        fields.remove("xp");
+        let read: Character = serde_json::from_value(saved).unwrap();
+        assert_eq!((read.level, read.xp), (1, 0));
+    }
 
     #[test]
     fn gear_bonuses_add_up_and_unknown_items_give_nothing() {
