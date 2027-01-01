@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use glam::{IVec2, UVec2, Vec2, ivec2, vec2};
+use glam::{IVec2, UVec2, Vec2, ivec2, uvec2, vec2};
 use image::{Rgba, RgbaImage};
 use sim::defs::{Ground, MAX_GROUND_BYTES, MAX_GROUNDS};
 use sim::map::Map;
@@ -51,7 +51,7 @@ fn per_tile(map: &Map) -> u8 {
     }
 }
 
-/// Every tile in one colour, walls darker, and what lies on the floor shrunk on top of it.
+/// Every tile in one colour, walls darker, and what lies on the floor shrunk on top of the floor.
 pub fn draw(map: &Map, pictures: &[Picture]) -> RgbaImage {
     let pictures: BTreeMap<_, _> = pictures.iter().map(|p| (p.name.as_str(), p)).collect();
     let colour_of = |name: &str| pictures.get(name).and_then(|p| average(&p.image));
@@ -117,6 +117,16 @@ pub fn draw(map: &Map, pictures: &[Picture]) -> RgbaImage {
             .entry(key)
             .or_insert_with(|| Shrunk::new(picture, within, step));
         lay(&mut ground, small, whole.as_ivec2());
+    }
+    // In the game, whatever lies on the floor is under what stands on it.
+    for (at, &[r, g, b]) in tiles.iter().enumerate() {
+        if !map.solid[at] {
+            continue;
+        }
+        let corner = uvec2(at as u32 % map.size.x, at as u32 / map.size.x) * side;
+        for (x, y) in (0..side).flat_map(|y| (0..side).map(move |x| (x, y))) {
+            ground.put_pixel(corner.x + x, corner.y + y, Rgba([r, g, b, 255]));
+        }
     }
     ground
 }
@@ -372,6 +382,37 @@ mod tests {
         assert_eq!(ground.get_pixel(0, 0).0, [50, 50, 50, 255]);
         assert_eq!(ground.get_pixel(7, 7).0, [50, 50, 50, 255]);
         assert_eq!(ground.get_pixel(8, 8).0, [0, 0, 0, 255]);
+    }
+
+    /// In the game they lie under whatever stands there.
+    #[test]
+    fn an_obstacle_and_a_wall_cover_what_lies_on_the_floor() {
+        let mut map = map(uvec2(4, 2));
+        map.put_block(uvec2(1, 0), uvec2(1, 2), "trunk").unwrap();
+        rename(&mut map, 2, "wall");
+        map.solid[2] = true;
+        // Over all of the map.
+        map.decals = MapPicture::sorted([(vec2(2.0, 1.0), "light")]);
+        let pictures = [
+            plain("floor", 24, FLOOR),
+            plain("trunk.top", 24, [200, 100, 50]),
+            plain("wall.top", 24, [50, 100, 200]),
+            plain("light", 96, [255, 255, 255]),
+        ];
+        let ground = draw(&map, &pictures);
+        for (x, y) in (0..2).flat_map(|y| (0..4).map(move |x| (x, y))) {
+            let expected = match (x, y) {
+                (1, _) => [120, 60, 30, 255],
+                (2, 0) => [30, 60, 120, 255],
+                _ => [255, 255, 255, 255],
+            };
+            assert_eq!(tile(&ground, x, y), expected, "at {x}, {y}");
+        }
+        // Up to the very edge of the tile.
+        assert_eq!(ground.get_pixel(7, 0).0, [255, 255, 255, 255]);
+        assert_eq!(ground.get_pixel(8, 0).0, [120, 60, 30, 255]);
+        assert_eq!(ground.get_pixel(15, 15).0, [120, 60, 30, 255]);
+        assert_eq!(ground.get_pixel(16, 8).0, [255, 255, 255, 255]);
     }
 
     /// A picture is shrunk once for all the places where it lies the same way within a pixel.
