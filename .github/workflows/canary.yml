@@ -45,23 +45,21 @@ jobs:
         run: cargo build --locked --release -p bot
       - name: Let the bot play
         run: mac/test canary/forgotten-toys-canary-mac.zip target/release/bot
+      # The bot has no window, so this is the only look at it. The server writes down that the app has
+      # left, which it does only for somebody who was connected.
       - name: Open the window
         run: |
           ditto -xk canary/forgotten-toys-canary-mac.zip "$RUNNER_TEMP/window"
           open "$RUNNER_TEMP/window/Forgotten Toys Canary.app"
           sleep 20
-          screencapture -x "$RUNNER_TEMP/window.png" || true
-          saves="$HOME/Library/Application Support/forgotten-toys-canary"
-          pgrep -fl 'Forgotten Toys' || true
-          pkill -f 'Forgotten Toys Canary.app/Contents/MacOS/app' || echo "no window"
+          open=yes
+          pkill -f 'Forgotten Toys Canary.app/Contents/MacOS/app' || open=no
           sleep 3
-          tail -n 20 "$saves"/*.log
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: window
-          path: ${{ runner.temp }}/window.png
-          retention-days: 1
+          cd "$HOME/Library/Application Support/forgotten-toys-canary"
+          tail -n 20 ./*.log
+          [ "$open" = yes ]
+          grep -q 'disconnected reason=Closed' server-*.log
+          grep -q 'stopping reason=Requested' server-*.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: canary
