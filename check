@@ -39,6 +39,9 @@ WASM_CRATES="sim protocol client render app"
 # The tests of a part. Those of every other crate are in `rest`, so a new one is not forgotten.
 PLAY="app client"
 NET="bot server"
+# What only the developer panel says, and only the log of a server that obeys it.
+PANEL="Вещи остаются у персонажа"
+COMMAND="developer command"
 
 style() {
     cargo fmt --check
@@ -46,20 +49,64 @@ style() {
     # The server by itself, the way it is built for players: together with the others it gets what
     # their tests ask for.
     cargo clippy --locked -p server -- -D warnings
+    # The way `./play dev` builds them.
+    cargo clippy --locked -p server -p app --features server/dev,app/dev -- -D warnings
     no_hooks -p server
     no_hooks --workspace
 }
 
 # Crates that are built together share the features of what they use, so one of them could bring the
-# hooks of the tests to the server and the app. Only the page has those of `sim`, for `?selftest`.
+# hooks of the tests or the developer panel to the server and the app. Only the page has those of
+# `sim`, for `?selftest`.
 no_hooks() {
-    features=$(cargo tree --locked "$@" --edges no-dev --format '{p} {f}')
+    features=$(cargo tree --locked "$@" --edges no-dev --format '{p} ,{f},')
     case "$features" in
+        *,dev,*)
+            echo "check: with $*, the game for players has the developer panel" >&2
+            exit 1
+            ;;
         *test-hooks*)
             echo "check: with $*, the game for players has the hooks of the tests" >&2
             exit 1
             ;;
     esac
+}
+
+has() {
+    LC_ALL=C grep -rqaF -- "$2" "$1"
+}
+
+# $1 is what players get. It has the word $2, or this cannot search in it.
+no_panel() {
+    if ! has "$1" "$2"; then
+        echo "check: the search for the developer panel does not work: no \"$2\" in $1" >&2
+        exit 1
+    fi
+    for word in "$PANEL" "$COMMAND"; do
+        if has "$1" "$word"; then
+            echo "check: $1 is for players, but it has \"$word\" of the developer panel" >&2
+            exit 1
+        fi
+    done
+}
+
+# The same for the program $1. The one of `./play dev` has the word $3.
+no_panel_in() {
+    cargo build --locked -p "$1" --features dev
+    if ! has "target/debug/$1" "$3"; then
+        echo "check: the search for the developer panel does not work: \"$3\" is not even in $1 with it" >&2
+        exit 1
+    fi
+    cargo build --locked -p "$1"
+    no_panel "target/debug/$1" "$2"
+}
+
+no_panel_in_server() {
+    no_panel_in server "backup made" "$COMMAND"
+}
+
+no_panel_in_app() {
+    no_panel_in app "Новый заход" "$PANEL"
 }
 
 tests() {
@@ -108,6 +155,7 @@ page() {
 
     # Builds the page, which takes a while, so it comes last.
     ./size
+    no_panel target/page "Новый заход"
 }
 
 # shellcheck disable=SC2046,SC2086 # Several arguments.
@@ -116,6 +164,8 @@ case "$*" in
     "")
         style
         tests --workspace
+        no_panel_in_server
+        no_panel_in_app
         page
         ;;
     fair) fair ;;
@@ -141,7 +191,13 @@ case "$*" in
         style
         page
         ;;
-    "part play") tests $(each -p $PLAY) ;;
-    "part net") tests $(each -p $NET) ;;
+    "part play")
+        tests $(each -p $PLAY)
+        no_panel_in_app
+        ;;
+    "part net")
+        tests $(each -p $NET)
+        no_panel_in_server
+        ;;
     "part rest") tests --workspace $(each --exclude $PLAY $NET) ;;
 esac
