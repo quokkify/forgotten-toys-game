@@ -20,7 +20,7 @@ use sim::{EntityId, Tick};
 
 pub use parts::{ContentPart, ContentParts, MAX_CONTENT, MAX_PART, PartError};
 
-pub const PROTOCOL_VERSION: u32 = 13;
+pub const PROTOCOL_VERSION: u32 = 14;
 /// The most frames that one `ClientMsg::Inputs` may carry: about a second of them.
 pub const MAX_FRAMES: usize = 64;
 /// The most living characters a profile may have.
@@ -308,6 +308,7 @@ impl Notice {
             Self::Inv(InvReject::WrongSlot) => "Так не получится: вещи надевают, а зелья пьют",
             Self::Inv(InvReject::Nothing) => "Здесь уже пусто. Выберите другую вещь",
             Self::Inv(InvReject::TooFar) => "Подойдите ближе к мешку",
+            Self::Inv(InvReject::WrongPlace) => "Сюда эту вещь не положить",
             Self::TooFast => "Слишком много действий сразу. Подождите секунду",
             #[cfg(feature = "dev")]
             Self::Dev(reject) => match reject {
@@ -484,6 +485,7 @@ mod tests {
         ArenaRules, Content, EnemyDefId, ItemDefId, MAX_PAGES, MAX_STRIPS, PatternId, PlayerRules,
         Rules, STRIP, Slot, Sprite, Stats,
     };
+    use sim::inventory::Place;
     use sim::loot::BagId;
     use sim::math::Angle;
 
@@ -818,7 +820,18 @@ mod tests {
             you: EntityId(5),
             action: InvAction::Drop(u64::MAX - 7),
         };
-        for message in [inputs(1), take, take_all, drop] {
+        let put = ClientMsg::Inv {
+            you: EntityId(5),
+            action: InvAction::Move {
+                from: Place::Backpack(7),
+                to: Place::Worn(Slot::Ring),
+            },
+        };
+        let take_to = ClientMsg::Inv {
+            you: EntityId(5),
+            action: InvAction::TakeTo(BagId(70_003), 3, 7),
+        };
+        for message in [inputs(1), take, take_all, drop, put, take_to] {
             assert_eq!(decode(&encode(&message)), Ok(message));
         }
     }
@@ -896,6 +909,7 @@ mod tests {
             Notice::Inv(InvReject::WrongSlot),
             Notice::Inv(InvReject::Nothing),
             Notice::Inv(InvReject::TooFar),
+            Notice::Inv(InvReject::WrongPlace),
             Notice::TooFast,
             Notice::Dev(DevReject::Unknown),
             Notice::Dev(DevReject::NoBoss),

@@ -2198,6 +2198,69 @@ fn a_taken_thing_gets_a_number_of_its_own() {
 }
 
 #[test]
+fn take_to_reaches_only_what_the_player_may_see() {
+    let mut w = market(&[ME, OTHER]);
+    #[track_caller]
+    fn refused(w: &mut World, bag: BagId, place: u8, reason: InvReject) {
+        let before = (w.character(OTHER).cloned(), w.bags[&bag].clone());
+        let refused = w.inventory(OTHER, InvAction::TakeTo(bag, place, 6));
+        assert_eq!(refused, Err(reason));
+        assert_eq!((w.character(OTHER).cloned(), w.bags[&bag].clone()), before);
+    }
+    // A keepsake is in a bag that is only its owner's.
+    assert_eq!(w.inventory(ME, InvAction::Drop(114)), Ok(Done::default()));
+    let own = bag_of(&w, ME).unwrap().id;
+    refused(&mut w, own, 0, InvReject::Nothing);
+    // The second of these is not saved yet.
+    let bag = drop_common(&mut w, ME, 110);
+    drop_common(&mut w, ME, 111);
+    w.settle(bag, 110);
+    refused(&mut w, bag, 1, InvReject::Nothing);
+    let here = w.map.spawn;
+    go(&mut w, OTHER, here + Vec2::X * (BAG_REACH + 0.1));
+    refused(&mut w, bag, 0, InvReject::TooFar);
+    go(&mut w, OTHER, here);
+    let take = InvAction::TakeTo(bag, 0, 6);
+    assert_eq!(w.inventory(OTHER, take), Ok(Done::default()));
+    assert_eq!(w.character(OTHER).unwrap().bag[6], thing(110, "skates"));
+    assert_eq!(seen(&w, ME, bag), [None, Some(111)]);
+}
+
+#[test]
+fn a_thing_taken_to_a_place_gets_a_number_of_its_own() {
+    let mut w = market(&[ME, OTHER]);
+    w.players.get_mut(&OTHER).unwrap().character.gear[0] = thing(110, "musket");
+    let before = w.character(OTHER).unwrap().clone();
+    let bag = drop_common(&mut w, ME, 110);
+    w.settle(bag, 110);
+    let take = InvAction::TakeTo(bag, 0, 6);
+    assert_eq!(w.inventory(OTHER, take), Ok(Done::default()));
+    let after = w.character(OTHER).unwrap();
+    assert_eq!(
+        (&after.gear, &after.bag[..5]),
+        (&before.gear, &before.bag[..5])
+    );
+    let taken = after.bag[6].as_ref().unwrap();
+    assert_eq!(taken.def.0, "skates");
+    assert!(![110, 0].contains(&taken.uid));
+    let mut all = numbers(after);
+    all.sort_unstable();
+    all.dedup();
+    assert_eq!(all.len(), 2 + 5 + 1);
+}
+
+#[test]
+fn a_bag_emptied_by_take_to_is_gone() {
+    let mut w = market(&[ME]);
+    let bag = drop_common(&mut w, ME, 110);
+    let take = InvAction::TakeTo(bag, 0, 0);
+    assert_eq!(w.inventory(ME, take), Ok(Done::default()));
+    assert_eq!(w.character(ME), Some(&trader(ME)));
+    assert!(w.bags.is_empty());
+    assert_eq!(w.inventory(ME, take), Err(InvReject::Nothing));
+}
+
+#[test]
 fn a_dropped_thing_gets_a_number_of_its_own() {
     let mut w = market(&[ME, OTHER]);
     w.players.get_mut(&OTHER).unwrap().character.bag[0] = thing(110, "cannon");
