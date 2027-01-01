@@ -10,8 +10,8 @@ use anyhow::{Context, bail};
 use sim::defs::{Action, Bundle, ItemKind, OwnSprite, Sprite};
 
 const USAGE: &str = "usage: cargo run -p xtask -- gallery [--open]";
-/// From the page to the pictures: it is two folders deep, in `target/gallery`.
-const SPRITES: &str = "../../data/sprites";
+/// From a page to the pictures: it is two folders deep, as in `target/gallery`.
+pub const SPRITES: &str = "../../data/sprites";
 
 /// `gallery [--open]`: writes `target/gallery/index.html` and prints where it is.
 pub fn run(data: &Path, args: &[String]) -> anyhow::Result<()> {
@@ -26,17 +26,23 @@ pub fn run(data: &Path, args: &[String]) -> anyhow::Result<()> {
     fs::write(&file, build(data, SPRITES)?).context("target/gallery/index.html")?;
     println!("target/gallery/index.html");
     if open {
-        let (program, before): (&str, &[&str]) = if cfg!(target_os = "macos") {
-            ("open", &[])
-        } else if cfg!(windows) {
-            ("cmd", &["/C", "start", ""])
-        } else {
-            ("xdg-open", &[])
-        };
-        let status = Command::new(program).args(before).arg(&file).status();
-        if !status.with_context(|| program)?.success() {
-            bail!("{program} could not open the page");
-        }
+        show(&file)?;
+    }
+    Ok(())
+}
+
+/// Opens a page in the browser of whoever sits here.
+pub fn show(file: &Path) -> anyhow::Result<()> {
+    let (program, before): (&str, &[&str]) = if cfg!(target_os = "macos") {
+        ("open", &[])
+    } else if cfg!(windows) {
+        ("cmd", &["/C", "start", ""])
+    } else {
+        ("xdg-open", &[])
+    };
+    let status = Command::new(program).args(before).arg(file).status();
+    if !status.with_context(|| program)?.success() {
+        bail!("{program} could not open the page");
     }
     Ok(())
 }
@@ -520,7 +526,7 @@ fn text(text: &str) -> String {
 }
 
 /// The name of a file as a part of a link.
-fn in_url(file: &str) -> String {
+pub fn in_url(file: &str) -> String {
     let mut safe = String::with_capacity(file.len());
     for byte in file.bytes() {
         if byte.is_ascii_alphanumeric() || b"-_.@".contains(&byte) {
