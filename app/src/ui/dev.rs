@@ -1,7 +1,7 @@
 //! The developer panel: asks the server for what a player has to fight for. It is a tool, so it is
 //! made of the plain widgets of egui. A game for players is built without it.
 
-use egui::{Align2, Button, ComboBox, LayerId, Order, Rect, Response, RichText, Ui};
+use egui::{Align2, Button, ComboBox, LayerId, Order, Rect, Response, RichText, TextEdit, Ui};
 use render::Viewport;
 use sim::defs::{Content, EnemyDefId, ItemDefId};
 use sim::world::{DevCommand, Switches};
@@ -28,6 +28,8 @@ pub(crate) struct Panel {
     boss: Option<EnemyDefId>,
     phase: usize,
     item: Option<ItemDefId>,
+    /// As it is typed.
+    xp: String,
 }
 
 /// Over the right column, which is as high as `beneath`. Returns what the developer asks for, and how
@@ -54,6 +56,7 @@ pub(crate) fn show(
             health(ui, "Здоровье босса", DevCommand::BossHealth),
             switch(ui, switches),
             content.and_then(|content| thing(ui, content, panel)),
+            experience(ui, panel),
             way(ui, shown, panel),
         ];
         if panel.placing {
@@ -143,6 +146,17 @@ fn thing(ui: &mut Ui, content: &Content, panel: &mut Panel) -> Option<DevCommand
     let take = clicked(ui.button("Взять"));
     ui.colored_label(DIM, "Вещи остаются у персонажа");
     take.then(|| DevCommand::Give(item.clone()))
+}
+
+/// Without a line above it: one more, and the panel would not fit into the column.
+fn experience(ui: &mut Ui, panel: &mut Panel) -> Option<DevCommand> {
+    let give = ui.horizontal(|ui| {
+        let field = TextEdit::singleline(&mut panel.xp).hint_text("Сколько");
+        ui.add(field.desired_width(48.0));
+        clicked(ui.button("Дать опыт"))
+    });
+    let xp = panel.xp.parse().ok().filter(|_| give.inner);
+    xp.map(DevCommand::Xp)
 }
 
 fn way(ui: &mut Ui, shown: &Shown, panel: &mut Panel) -> Option<DevCommand> {

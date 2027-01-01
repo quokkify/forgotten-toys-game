@@ -2719,6 +2719,7 @@ async fn without_its_flag_the_server_refuses_a_developer() {
         DevCommand::Give(ItemDefId("tea".to_owned())),
         DevCommand::Switches(switches),
         DevCommand::Move(aside),
+        DevCommand::Xp(60),
     ] {
         client.develop(command).await;
         assert_eq!(client.refusal().await, Refusal::NoDev);

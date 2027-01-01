@@ -408,6 +408,37 @@ fn a_thing_goes_into_the_backpack_if_there_is_room() {
     assert_eq!(Character { bag, ..full }, before);
 }
 
+/// Without the limit of a kill. It is saved with the next step.
+#[test]
+fn experience_is_given_as_it_is() {
+    let mut w = rug();
+    let heard = w.last_event();
+    w.dev(ME, &DevCommand::Xp(60)).unwrap();
+    let c = w.character(ME).unwrap();
+    assert_eq!((c.level, c.xp), (2, 0));
+    let level_up = CombatEvent::LevelUp {
+        who: ME,
+        level: 2,
+        tick: w.tick(),
+    };
+    assert!(
+        w.events_since(heard)
+            .iter()
+            .any(|(_, event)| *event == level_up)
+    );
+    assert_eq!(play(&mut w, 1).dirty, [ME]);
+
+    w.dev(ME, &DevCommand::Xp(u32::MAX)).unwrap();
+    let c = w.character(ME).unwrap();
+    assert_eq!((c.level, c.xp), (20, 0));
+
+    let last = c.clone();
+    let heard = w.last_event();
+    assert_eq!(w.dev(ME, &DevCommand::Xp(1)), Ok(()));
+    assert_eq!(*w.character(ME).unwrap(), last);
+    assert_eq!(w.last_event(), heard);
+}
+
 /// Also among what the player has put down and may take again.
 #[test]
 fn a_given_thing_has_a_number_of_its_own() {
