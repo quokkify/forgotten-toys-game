@@ -1608,6 +1608,8 @@ async fn the_attic_has_a_door_in_town_and_doors_home() {
     // On disk it has no number of its own before the first save.
     let mut character = living(&data).remove(0);
     character.id = id;
+    // Its way to town takes a slow machine longer than the attic puts up with a silent player.
+    let (mut other, _) = Client::newcomer(server.addr, "other").await;
     for way in [ClientMsg::EnterPortal, ClientMsg::Escape] {
         client.send(&ClientMsg::EnterPortal).await;
         let attic = client.entered().await;
@@ -1616,14 +1618,12 @@ async fn the_attic_has_a_door_in_town_and_doors_home() {
             (WorldKind::Attic, "attic")
         );
         assert_eq!(attic.character, character);
-        client.play(None, 0, |s| !s.frozen).await;
 
         // There is no room for anyone else meanwhile.
-        let (mut other, _) = Client::newcomer(server.addr, "other").await;
         other.send(&ClientMsg::EnterPortal).await;
         assert_eq!(other.notice().await, Notice::AtticFull);
-        other.close().await;
 
+        client.play(None, 0, |s| !s.frozen).await;
         client.send(&way).await;
         let home = client.entered().await;
         assert_eq!((home.world, home.state.pos), (WorldKind::Town, town));
