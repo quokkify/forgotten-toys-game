@@ -671,6 +671,25 @@ fn the_left_column_tells_of_the_character_and_the_place() {
     }
 }
 
+/// Regression guard: only the doors of the town told of their key.
+#[test]
+fn the_doors_of_the_attic_tell_of_their_key_too() {
+    let mut stage = without_hints(WorldKind::Attic);
+    let doors = stage.bundle.maps["attic"].portals.clone();
+    assert!(!doors.is_empty());
+    for door in doors {
+        stage.view.me.pos = door.centre;
+        let at_the_door = stage.settled();
+        assert_says(&at_the_door, &["Чердак", "вернуться домой"]);
+        at_the_door.find("X");
+        // A step away from it there is only the key that works anywhere.
+        stage.view.me.pos = door.centre + vec2(0.0, door.radius + 0.1);
+        let beside = stage.settled();
+        beside.find("R");
+        assert!(!beside.texts.iter().any(|(text, _)| text == "X"));
+    }
+}
+
 /// Regression guard: where there are several doors, the key was said to lead to the rug.
 #[test]
 fn the_key_of_the_doors_is_told_for_all_of_them() {

@@ -154,18 +154,18 @@ fn level(ui: &mut Ui, fill: &str, share: f32, number: String) {
 
 /// Where the player is and how to get on from there.
 fn place(ui: &mut Ui, shown: &Shown) {
+    let door = shown
+        .map
+        .and_then(|map| map.portal_at(shown.view.me.pos, 0.0));
+    let onward = door.map(|door| match door.to {
+        WorldKind::Town => "вернуться домой",
+        WorldKind::Arena => "выйти на ковёр",
+        WorldKind::Attic => "подняться на чердак",
+    });
     match shown.view.world {
         WorldKind::Town => {
             headline(ui, "icon_home", "Кукольный дом");
-            let here = shown
-                .map
-                .and_then(|map| map.portal_at(shown.view.me.pos, 0.0));
-            if let Some(portal) = here {
-                let onward = match portal.to {
-                    WorldKind::Town => "вернуться домой",
-                    WorldKind::Arena => "выйти на ковёр",
-                    WorldKind::Attic => "подняться на чердак",
-                };
+            if let Some(onward) = onward {
                 way(ui, shown, Command::Portal, onward);
             } else {
                 let key = name_of(shown, Command::Portal);
@@ -179,7 +179,10 @@ fn place(ui: &mut Ui, shown: &Shown) {
         }
         WorldKind::Attic => {
             headline(ui, "icon_home", "Чердак");
-            way(ui, shown, Command::Escape, "вернуться домой");
+            match onward {
+                Some(onward) => way(ui, shown, Command::Portal, onward),
+                None => way(ui, shown, Command::Escape, "вернуться домой"),
+            }
         }
     }
 }

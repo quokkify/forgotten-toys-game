@@ -2335,7 +2335,7 @@ fn what_the_server_has_confirmed_is_not_what_is_predicted() {
     assert_eq!(game.client.confirmed(), None);
 }
 
-/// Regression guard: «Подойдите ближе к порталу» was still there after the way through it.
+/// Regression guard: «Подойдите ближе к дверце» was still there after the way through it.
 #[test]
 fn what_was_said_in_one_world_is_not_shown_in_the_next() {
     let list = || ServerMsg::Welcome {

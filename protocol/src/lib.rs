@@ -296,8 +296,8 @@ pub enum Notice {
 impl Notice {
     pub fn text(self) -> &'static str {
         match self {
-            Self::PortalTooFar => "Подойдите ближе к порталу",
-            Self::NoPortal => "Здесь нет портала",
+            Self::PortalTooFar => "Подойдите ближе к дверце",
+            Self::NoPortal => "Здесь нет дверцы",
             Self::AtticFull => "На чердаке нет места",
             Self::SaveFailed => {
                 "Не удалось сохранить персонажа, сервер остановлен. \
@@ -957,6 +957,14 @@ mod tests {
             assert!(!texts[..i].contains(text), "{text}");
         }
         assert!(texts[1].ends_with("можно выбросить на пол"), "{}", texts[1]);
+    }
+
+    /// The list of the keys and the hints call it that. «Портал» was a second name for the same thing.
+    #[test]
+    fn what_is_said_of_a_door_calls_it_a_door() {
+        for notice in [Notice::PortalTooFar, Notice::NoPortal] {
+            assert!(notice.text().contains("дверц"), "{}", notice.text());
+        }
     }
 
     #[test]
