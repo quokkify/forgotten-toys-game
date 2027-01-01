@@ -44,13 +44,18 @@ pub fn run(data: &Path, args: &[String]) -> anyhow::Result<()> {
     let bundle = content::load(data).map_err(|errors| anyhow!("invalid content: {errors:?}"))?;
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/boss");
     let file = folder.join("index.html");
-    let html = build(&bundle, &options)?;
+    let (html, failed) = build(&bundle, &options)?;
     fs::create_dir_all(&folder).context("target/boss")?;
     fs::write(&file, html).context("target/boss/index.html")?;
     println!("target/boss/index.html");
     if options.open {
         gallery::show(&file)?;
     }
+    ensure!(
+        failed.is_empty(),
+        "these could not be recorded:\n{}",
+        failed.join("\n")
+    );
     Ok(())
 }
 
@@ -77,8 +82,8 @@ fn parse(args: &[String]) -> anyhow::Result<Options> {
     Ok(options)
 }
 
-/// The whole page.
-fn build(bundle: &Bundle, options: &Options) -> anyhow::Result<String> {
+/// The whole page, and what could not be recorded, each with its reason.
+fn build(bundle: &Bundle, options: &Options) -> anyhow::Result<(String, Vec<String>)> {
     let content = &bundle.content;
     let rounds = &content.rules.arena.rounds;
     // One may come twice.
@@ -106,16 +111,23 @@ fn build(bundle: &Bundle, options: &Options) -> anyhow::Result<String> {
     for (title, enemies) in [("Боссы", &bosses), ("Другие враги", &others)] {
         let enemies = enemies.iter().filter(|id| wanted(id));
         let subjects = enemies.map(|id| enemy(id, ticks, options.seed, bundle));
-        let subjects = subjects.collect::<anyhow::Result<Vec<_>>>()?;
+        let subjects: Vec<_> = subjects.collect();
         if !subjects.is_empty() {
             groups.push(json!({ "title": title, "subjects": subjects }));
         }
     }
     if options.names.is_empty() {
         let order: Vec<_> = bosses.iter().chain(&others).copied().collect();
-        let subjects = patterns(&order, options.seed, bundle)?;
+        let subjects = patterns(&order, options.seed, bundle);
         groups.push(json!({ "title": "Узоры пуль", "subjects": subjects }));
     }
+
+    let subjects = groups.iter().flat_map(|group| group["subjects"].as_array());
+    let failed = subjects.flatten().filter_map(|subject| {
+        let error = subject["error"].as_str()?;
+        Some(format!("{}: {error}", subject["file"].as_str()?))
+    });
+    let failed = failed.collect();
 
     let class = content.classes.values().next().context("no classes")?;
     let map = bundle.maps.get("arena").context("no map of the arena")?;
@@ -134,7 +146,7 @@ fn build(bundle: &Bundle, options: &Options) -> anyhow::Result<String> {
     });
     // Within a script, this is the only letter that could end it.
     let data = serde_json::to_string(&data)?.replace('<', "\\u003c");
-    Ok(PAGE.replace(DATA, &data))
+    Ok((PAGE.replace(DATA, &data), failed))
 }
 
 /// By the name of the sprite: those of the enemies with all their poses, of the player, and the sign of
@@ -173,36 +185,53 @@ fn picture(sprite: &str, pose: &str) -> String {
     }
 }
 
+/// An entry of the menu. `file` is what `data/` calls it. Without phases, the page tells why.
+fn subject(
+    id: &str,
+    name: &str,
+    file: &str,
+    facts: &[String],
+    phases: anyhow::Result<Vec<Value>>,
+) -> Value {
+    let (phases, error) = match phases {
+        Ok(phases) => (phases, None),
+        Err(error) => (Vec::new(), Some(format!("{error:#}"))),
+    };
+    json!({
+        "id": id,
+        "name": name,
+        "file": file,
+        "facts": facts,
+        "phases": phases,
+        "error": error,
+    })
+}
+
 /// An enemy with each of its phases.
-fn enemy(id: &EnemyDefId, ticks: Tick, seed: u64, bundle: &Bundle) -> anyhow::Result<Value> {
+fn enemy(id: &EnemyDefId, ticks: Tick, seed: u64, bundle: &Bundle) -> Value {
     let def = &bundle.content.enemies[id];
     let mut from = 1.0;
-    let mut phases = Vec::new();
-    for (i, phase) in def.phases.iter().enumerate() {
+    let phases = def.phases.iter().enumerate().map(|(i, phase)| {
         let scene = Scene::phase(bundle, id, i, ticks)?;
-        let fights = fights(&scene, seed, bundle).with_context(|| format!("{} {}", id.0, i + 1))?;
+        let fights = fights(&scene, seed, bundle).with_context(|| format!("phase {}", i + 1))?;
         let actions = phase
             .actions
             .iter()
             .map(|action| told(action, &def.sprite, bundle));
-        phases.push(json!({
-            "from": (from * 100.0_f32).round() as u32,
+        let begins = std::mem::replace(&mut from, phase.until_hp);
+        Ok(json!({
+            "from": (begins * 100.0_f32).round() as u32,
             "actions": actions.collect::<Vec<_>>(),
             "fights": fights,
-        }));
-        from = phase.until_hp;
-    }
-    Ok(json!({
-        "id": id.0,
-        "name": def.name,
-        "file": id.0,
-        "facts": [format!("{} здоровья", def.hp)],
-        "phases": phases,
-    }))
+        }))
+    });
+    let phases = phases.collect();
+    let facts = [format!("{} здоровья", def.hp)];
+    subject(&id.0, &def.name, &id.0, &facts, phases)
 }
 
 /// Every pattern by itself, in the order in which `enemies` fire them, and at last those nobody fires.
-fn patterns(enemies: &[&EnemyDefId], seed: u64, bundle: &Bundle) -> anyhow::Result<Vec<Value>> {
+fn patterns(enemies: &[&EnemyDefId], seed: u64, bundle: &Bundle) -> Vec<Value> {
     let content = &bundle.content;
     let fired = |enemy: &EnemyDefId| {
         let phases = content.enemies[enemy].phases.iter();
@@ -228,8 +257,6 @@ fn patterns(enemies: &[&EnemyDefId], seed: u64, bundle: &Bundle) -> anyhow::Resu
         let def = &content.patterns[id];
         let who = enemies.iter().filter(|enemy| fired(enemy).contains(&id));
         let who: Vec<_> = who.copied().collect();
-        let shooter = who.first().or(enemies.first()).context("no enemies")?;
-        let scene = Scene::pattern(bundle, id, shooter)?;
         let names = who.iter().map(|who| content.enemies[*who].name.as_str());
         let names = names.collect::<Vec<_>>().join(", ");
         let facts = [
@@ -246,21 +273,19 @@ fn patterns(enemies: &[&EnemyDefId], seed: u64, bundle: &Bundle) -> anyhow::Resu
             format!("летит {} с", number(def.life)),
             format!("урон {}", def.damage),
         ];
-        let sprite = &content.enemies[*shooter].sprite;
-        let actions = scene
-            .actions()
-            .iter()
-            .map(|action| told(action, sprite, bundle));
-        Ok(json!({
-            "id": format!("pattern:{}", id.0),
-            "name": pattern_name(def),
-            "file": id.0,
-            "facts": facts,
-            "phases": [{
+        let phases = || {
+            let shooter = who.first().or(enemies.first()).context("no enemies")?;
+            let scene = Scene::pattern(bundle, id, shooter)?;
+            let sprite = &content.enemies[*shooter].sprite;
+            let actions = scene.actions().iter();
+            let actions = actions.map(|action| told(action, sprite, bundle));
+            Ok(vec![json!({
                 "actions": actions.collect::<Vec<_>>(),
-                "fights": fights(&scene, seed, bundle).with_context(|| id.0.clone())?,
-            }],
-        }))
+                "fights": fights(&scene, seed, bundle)?,
+            })])
+        };
+        let menu = format!("pattern:{}", id.0);
+        subject(&menu, &pattern_name(def), &id.0, &facts, phases())
     });
     subjects.collect()
 }
@@ -304,6 +329,7 @@ fn fight(r: &Recording, bundle: &Bundle) -> Value {
         "rounds": r.rounds(),
         "air": changes(&r.air),
         "near": changes(&r.near),
+        "upTo": of_bullets(most(&r.air).0),
         "mostAir": most(&r.air),
         "mostNear": most(&r.near),
     })
@@ -402,7 +428,7 @@ fn action_name(action: &Action, bundle: &Bundle) -> String {
 
 fn pattern_name(def: &PatternDef) -> String {
     let count = u32::from(def.count);
-    let bullets = plural(count, ["пули", "пуль", "пуль"]);
+    let bullets = of_bullets(count);
     if def.arc_deg >= 360.0 {
         format!("Кольцо из {bullets}")
     } else if count > 1 {
@@ -410,6 +436,11 @@ fn pattern_name(def: &PatternDef) -> String {
     } else {
         "Одна пуля".to_owned()
     }
+}
+
+/// As in «до 91 пули».
+fn of_bullets(count: u32) -> String {
+    plural(count, ["пули", "пуль", "пуль"])
 }
 
 /// As numbers are written in Russian.
@@ -489,7 +520,7 @@ mod tests {
 
     use glam::vec2;
     use serde_json::Value;
-    use sim::defs::{Aim, EnemyDefId, PatternId, Target};
+    use sim::defs::{EnemyDef, Phase, Sprite};
 
     use super::*;
 
@@ -505,6 +536,63 @@ mod tests {
             seed: 1,
             open: false,
         }
+    }
+
+    /// The page without what has failed.
+    fn page(bundle: &Bundle, options: &Options) -> String {
+        let (html, failed) = build(bundle, options).unwrap();
+        assert!(failed.is_empty(), "{failed:?}");
+        html
+    }
+
+    fn id(name: &str) -> EnemyDefId {
+        EnemyDefId(name.to_owned())
+    }
+
+    fn attack(pattern: &str) -> Action {
+        Action::Attack {
+            telegraph: 0.5,
+            pattern: PatternId(pattern.to_owned()),
+            aim: Aim::AtPlayer,
+            times: 1,
+            every: 0.0,
+            spin_deg: 0.0,
+        }
+    }
+
+    /// The game with enemies and patterns of the tests' own, whatever the numbers in `data/` are. Each
+    /// enemy has its phases: until which share of health, and what it fires.
+    fn game(enemies: &[(&str, &[(f32, &str)])], patterns: &[&str]) -> Bundle {
+        let mut bundle = BUNDLE.clone();
+        let content = &mut bundle.content;
+        let usual = content.enemies.values().next().unwrap().clone();
+        let enemies = enemies.iter().map(|&(name, phases)| {
+            let phases = phases.iter().map(|&(until_hp, pattern)| Phase {
+                until_hp,
+                actions: vec![attack(pattern), Action::Wait(1.0)],
+            });
+            let def = EnemyDef {
+                name: name.to_uppercase(),
+                phases: phases.collect(),
+                ..usual.clone()
+            };
+            (id(name), def)
+        });
+        content.enemies = enemies.collect();
+        let ring = PatternDef {
+            count: 4,
+            arc_deg: 360.0,
+            speed: 4.0,
+            life: 1.0,
+            damage: 10,
+            radius: 0.2,
+            sprite: String::new(),
+        };
+        let patterns = patterns.iter();
+        content.patterns = patterns
+            .map(|&name| (PatternId(name.to_owned()), ring.clone()))
+            .collect();
+        bundle
     }
 
     /// What the page is told.
@@ -527,26 +615,39 @@ mod tests {
 
     #[test]
     fn bosses_come_first_then_the_others_then_the_patterns() {
-        let page = told(&build(&BUNDLE, &options(&[])).unwrap());
-        let groups = groups(&page);
-        assert_eq!(
-            groups[0],
-            ("Боссы", vec!["windup_mouse", "jack_box", "plush_king"])
+        let mut bundle = game(
+            &[
+                ("bear", &[(0.0, "ring")]),
+                ("lump", &[(0.0, "fan")]),
+                ("mouse", &[(0.0, "spiral")]),
+            ],
+            &["fan", "nobody", "ring", "spiral"],
         );
-        assert_eq!(groups[1], ("Другие враги", vec!["cotton_lump"]));
-        assert_eq!(groups[2].0, "Узоры пуль");
-        // By who fires them, in the same order.
-        assert_eq!(groups[2].1[0], "pattern:mouse_ring");
-        assert_eq!(groups[2].1.len(), BUNDLE.content.patterns.len());
-        assert_eq!(groups.len(), 3);
+        bundle.content.rules.arena.rounds = ["mouse", "bear", "mouse"].map(id).into();
+        let page = told(&page(&bundle, &options(&[])));
+        // The patterns by who fires them, in the same order.
+        let patterns = ["spiral", "ring", "fan", "nobody"].map(|name| format!("pattern:{name}"));
+        assert_eq!(
+            groups(&page),
+            [
+                ("Боссы", vec!["mouse", "bear"]),
+                ("Другие враги", vec!["lump"]),
+                ("Узоры пуль", patterns.iter().map(String::as_str).collect()),
+            ]
+        );
     }
 
     #[test]
     fn a_phase_begins_where_the_one_before_it_ends() {
-        let page = told(&build(&BUNDLE, &options(&["plush_king"])).unwrap());
-        assert_eq!(groups(&page), [("Боссы", vec!["plush_king"])]);
+        let mut bundle = game(
+            &[("king", &[(0.66, "ring"), (0.33, "ring"), (0.0, "ring")])],
+            &["ring"],
+        );
+        bundle.content.rules.arena.rounds = vec![id("king")];
+        let page = told(&page(&bundle, &options(&["king"])));
+        assert_eq!(groups(&page), [("Боссы", vec!["king"])]);
         let king = &page["groups"][0]["subjects"][0];
-        assert_eq!(king["name"], "Плюшевый король");
+        assert_eq!(king["name"], "KING");
         let phases = king["phases"].as_array().unwrap();
         let from: Vec<_> = phases.iter().map(|p| p["from"].as_u64().unwrap()).collect();
         assert_eq!(from, [100, 66, 33]);
@@ -556,16 +657,27 @@ mod tests {
     }
 
     #[test]
+    fn all_the_game_is_there() {
+        let page = told(&page(&BUNDLE, &options(&[])));
+        let groups = groups(&page);
+        let there: BTreeSet<_> = groups.iter().flat_map(|(_, ids)| ids.clone()).collect();
+        let content = &BUNDLE.content;
+        let patterns = content
+            .patterns
+            .keys()
+            .map(|id| format!("pattern:{}", id.0));
+        let all: Vec<_> = content.enemies.keys().map(|id| id.0.clone()).collect();
+        let all: Vec<_> = all.into_iter().chain(patterns).collect();
+        assert_eq!(there, all.iter().map(String::as_str).collect());
+    }
+
+    #[test]
     fn an_unknown_name_says_which_are_known() {
-        let error = build(&BUNDLE, &options(&["jack_box", "dragon"])).unwrap_err();
+        let known = BUNDLE.content.enemies.keys().map(|id| id.0.as_str());
+        let known: Vec<_> = known.collect();
+        let error = build(&BUNDLE, &options(&[known[0], "nobody"])).unwrap_err();
         let error = error.to_string();
-        for name in [
-            "dragon",
-            "windup_mouse",
-            "jack_box",
-            "plush_king",
-            "cotton_lump",
-        ] {
+        for name in known.into_iter().chain(["nobody"]) {
             assert!(error.contains(name), "{error}");
         }
     }
@@ -574,28 +686,61 @@ mod tests {
     fn a_new_enemy_needs_no_code() {
         let mut bundle = BUNDLE.clone();
         let enemies = &mut bundle.content.enemies;
-        let mut dragon = enemies[&EnemyDefId("jack_box".to_owned())].clone();
+        let mut dragon = enemies.values().next().unwrap().clone();
         dragon.name = "Дракон".to_owned();
-        enemies.insert(EnemyDefId("dragon".to_owned()), dragon);
+        enemies.insert(id("dragon"), dragon);
 
-        let page = told(&build(&bundle, &options(&["dragon"])).unwrap());
-        assert_eq!(groups(&page), [("Другие враги", vec!["dragon"])]);
-        assert_eq!(page["groups"][0]["subjects"][0]["name"], "Дракон");
+        let html = page(&bundle, &options(&["dragon"]));
+        let first = told(&html);
+        assert_eq!(groups(&first), [("Другие враги", vec!["dragon"])]);
+        assert_eq!(first["groups"][0]["subjects"][0]["name"], "Дракон");
 
-        let rounds = &mut bundle.content.rules.arena.rounds;
-        rounds.push(EnemyDefId("dragon".to_owned()));
-        let page = told(&build(&bundle, &options(&["dragon"])).unwrap());
-        assert_eq!(groups(&page), [("Боссы", vec!["dragon"])]);
+        bundle.content.rules.arena.rounds.push(id("dragon"));
+        let second = told(&page(&bundle, &options(&["dragon"])));
+        assert_eq!(groups(&second), [("Боссы", vec!["dragon"])]);
+    }
+
+    /// One that cannot be recorded does not take the others with it.
+    #[test]
+    fn a_fight_that_fails_is_told_in_its_place() {
+        let phases: &[(f32, &str)] = &[(0.0, "ring")];
+        let mut bundle = game(&[("bad", phases), ("good", phases)], &["ring"]);
+        // `content` would not let this in: a place that is none.
+        let bad = bundle.content.enemies.get_mut(&id("bad")).unwrap();
+        let nowhere = Action::MoveTo {
+            to: Target::Random { radius: f32::NAN },
+            speed: 6.0,
+            wait: false,
+        };
+        bad.phases[0].actions.insert(0, nowhere);
+        bundle.content.rules.arena.rounds = vec![id("good"), id("bad")];
+
+        let (html, failed) = build(&bundle, &options(&["bad", "good"])).unwrap();
+
+        let page = told(&html);
+        assert_eq!(groups(&page), [("Боссы", vec!["good", "bad"])]);
+        let [good, bad] = [0, 1].map(|i| &page["groups"][0]["subjects"][i]);
+        assert_eq!(good["phases"].as_array().unwrap().len(), 1);
+        assert_eq!(good["error"], Value::Null);
+        assert_eq!(bad["phases"], json!([]));
+        assert_eq!(bad["name"], "BAD");
+        let reason = bad["error"].as_str().unwrap();
+        assert!(reason.contains("does not fit"), "{reason}");
+        assert_eq!(failed, [format!("bad: {reason}")]);
     }
 
     #[test]
     fn the_same_seed_gives_the_same_page() {
+        let mut bundle = game(&[("bear", &[(0.0, "ring")])], &["ring"]);
+        let bear = bundle.content.enemies.get_mut(&id("bear")).unwrap();
+        let jump = Action::Teleport(Target::Random { radius: 6.0 });
+        bear.phases[0].actions.insert(0, jump);
         let of = |seed| {
             let options = Options {
                 seed,
-                ..options(&["jack_box"])
+                ..options(&["bear"])
             };
-            build(&BUNDLE, &options).unwrap()
+            page(&bundle, &options)
         };
         assert!(of(1) == of(1));
         let fights = |page| told(page)["groups"].clone();
@@ -604,22 +749,18 @@ mod tests {
 
     #[test]
     fn a_name_cannot_break_the_page() {
-        let mut bundle = BUNDLE.clone();
+        let mut bundle = game(&[("bear", &[(0.0, "ring")])], &["ring"]);
+        let usual = page(&bundle, &options(&["bear"]));
         let odd = "</script><b>\"&'";
-        let enemy = bundle
-            .content
-            .enemies
-            .get_mut(&EnemyDefId("cotton_lump".to_owned()));
-        enemy.unwrap().name = odd.to_owned();
-        let usual = build(&BUNDLE, &options(&["cotton_lump"])).unwrap();
+        let bear = bundle.content.enemies.get_mut(&id("bear")).unwrap();
+        bear.name = odd.to_owned();
 
-        let html = build(&bundle, &options(&["cotton_lump"])).unwrap();
+        let html = page(&bundle, &options(&["bear"]));
 
         assert!(!html.contains("<b>"));
         let scripts = |html: &str| html.matches("</script>").count();
         assert_eq!(scripts(&html), scripts(&usual));
-        let page = told(&html);
-        assert_eq!(page["groups"][0]["subjects"][0]["name"], odd);
+        assert_eq!(told(&html)["groups"][0]["subjects"][0]["name"], odd);
         // And the script puts no text into the page that could be taken for a tag.
         for way in [
             "innerHTML",
@@ -632,15 +773,40 @@ mod tests {
     }
 
     #[test]
-    fn nothing_comes_from_outside() {
-        let html = build(&BUNDLE, &options(&["windup_mouse"])).unwrap();
-        assert!(!html.contains("http"));
-        let pictures = told(&html)["pictures"].clone();
-        let mouse = &pictures["windup_mouse"];
-        assert_eq!(mouse["url"], "../../data/sprites/windup_mouse@8x.png");
+    fn a_picture_is_as_large_as_in_the_game() {
+        let mut bundle = game(&[("bear", &[(0.0, "ring")])], &["ring"]);
+        let bear = bundle.content.enemies.get_mut(&id("bear")).unwrap();
+        bear.sprite = "bear".to_owned();
+        let phase = &mut bear.phases[0];
+        phase.actions.push(Action::Pose("angry".to_owned()));
+        for (name, rect, density) in [
+            ("bear", [0, 0, 96, 192], 2),
+            ("bear.angry", [0, 0, 24, 24], 1),
+        ] {
+            let sprite = Sprite {
+                page: 0,
+                rect,
+                density,
+            };
+            bundle.sprites.insert(name.to_owned(), sprite);
+        }
+        let pictures = &pictures(&bundle);
         // In tiles: a tile has 24 points.
-        assert_eq!(mouse["size"], serde_json::json!([45.0 / 24.0, 42.0 / 24.0]));
-        for name in ["windup_mouse.still", "toy_soldier", "telegraph"] {
+        let bear = json!({ "url": "../../data/sprites/bear@2x.png", "size": [2.0, 4.0] });
+        assert_eq!(pictures["bear"], bear);
+        let angry = json!({ "url": "../../data/sprites/bear.angry.png", "size": [1.0, 1.0] });
+        assert_eq!(pictures["bear.angry"], angry);
+    }
+
+    #[test]
+    fn nothing_comes_from_outside() {
+        let html = page(&BUNDLE, &options(&[]));
+        assert!(!html.contains("http"));
+        let content = &BUNDLE.content;
+        let pictures = told(&html)["pictures"].clone();
+        let player = &content.classes.values().next().unwrap().sprite;
+        let enemies = content.enemies.values().map(|enemy| &enemy.sprite);
+        for name in enemies.chain([player, &"telegraph".to_owned()]) {
             assert!(pictures[name]["url"].is_string(), "{name}");
         }
         for picture in pictures.as_object().unwrap().values() {
@@ -685,9 +851,10 @@ mod tests {
 
     #[test]
     fn an_action_is_told_in_plain_words() {
+        let bundle = game(&[("lump", &[(0.0, "ring")])], &["ring"]);
         let attack = |times, aim, spin_deg| Action::Attack {
             telegraph: 0.5,
-            pattern: PatternId("jack_spiral".to_owned()),
+            pattern: PatternId("ring".to_owned()),
             aim,
             times,
             every: 0.12,
@@ -732,34 +899,62 @@ mod tests {
             ),
             (
                 Action::Summon {
-                    enemy: EnemyDefId("cotton_lump".to_owned()),
+                    enemy: id("lump"),
                     count: 3,
                     radius: 3.0,
                 },
-                "Зовёт на помощь: Комок ваты, чтобы стало 3",
+                "Зовёт на помощь: LUMP, чтобы стало 3",
             ),
         ] {
-            assert_eq!(action_name(&action, &BUNDLE), text);
+            assert_eq!(action_name(&action, &bundle), text);
         }
     }
 
     /// The names of the data say nothing to most people, and yet whoever edits it needs them.
     #[test]
     fn an_action_shows_what_it_is_about() {
-        let html = build(&BUNDLE, &options(&["jack_box", "plush_king"])).unwrap();
-        let page = told(&html);
-        let action = |subject: usize, phase: usize, action: usize| {
-            let phase = &page["groups"][0]["subjects"][subject]["phases"][phase];
-            let action = &phase["actions"][action];
-            (action["file"].clone(), action["picture"].clone())
+        let mut bundle = game(&[("lump", &[(0.0, "ring")])], &["ring"]);
+        let lump = bundle.content.enemies.get_mut(&id("lump")).unwrap();
+        lump.sprite = "cotton".to_owned();
+        let summon = Action::Summon {
+            enemy: id("lump"),
+            count: 3,
+            radius: 3.0,
         };
-        assert_eq!(action(0, 0, 1), (json!("box"), json!("jack_box.box")));
-        assert_eq!(action(0, 0, 6), (json!("jack_spiral"), Value::Null));
-        assert_eq!(
-            action(1, 1, 0),
-            (json!("cotton_lump"), json!("cotton_lump"))
-        );
-        assert_eq!(action(1, 1, 1), (Value::Null, Value::Null));
+        for (action, file, picture) in [
+            (
+                Action::Pose("box".to_owned()),
+                json!("box"),
+                json!("bear.box"),
+            ),
+            (attack("ring"), json!("ring"), Value::Null),
+            (summon, json!("lump"), json!("cotton")),
+            (Action::Wait(1.0), Value::Null, Value::Null),
+        ] {
+            let told = super::told(&action, "bear", &bundle);
+            assert_eq!((&told["file"], &told["picture"]), (&file, &picture));
+        }
+    }
+
+    #[test]
+    fn a_count_goes_with_its_word() {
+        for (count, text) in [
+            (1, "1 пули"),
+            (2, "2 пуль"),
+            (11, "11 пуль"),
+            (91, "91 пули"),
+            (106, "106 пуль"),
+            (141, "141 пули"),
+            (520, "520 пуль"),
+        ] {
+            assert_eq!(of_bullets(count), text);
+        }
+        let bundle = game(&[("bear", &[(0.0, "ring")])], &["ring"]);
+        let page = told(&page(&bundle, &options(&["bear"])));
+        let fight = &page["groups"][0]["subjects"][0]["phases"][0]["fights"][0];
+        let most = fight["mostAir"][0].as_u64().unwrap() as u32;
+        assert!(most > 0);
+        assert_eq!(fight["upTo"], of_bullets(most));
     }
 
     #[test]
@@ -767,7 +962,7 @@ mod tests {
         let pattern = |count, arc_deg| PatternDef {
             count,
             arc_deg,
-            ..BUNDLE.content.patterns[&PatternId("mouse_fan".to_owned())].clone()
+            ..BUNDLE.content.patterns.values().next().unwrap().clone()
         };
         for (count, arc, name) in [
             (16, 360.0, "Кольцо из 16 пуль"),

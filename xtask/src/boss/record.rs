@@ -111,7 +111,7 @@ pub struct Step {
     /// Its place in the phase. With 0, a new round of them begins.
     pub action: usize,
     pub from: Tick,
-    /// When the next one begins.
+    /// When the next one begins, even if the recording has ended by then.
     pub to: Tick,
 }
 
@@ -331,6 +331,8 @@ enum Deed {
     Move {
         from: Tick,
         to: Tick,
+        /// Where the boss is before it.
+        start: Vec2,
         place: Vec2,
         /// Where the player was when the boss has decided that.
         player: Vec2,
@@ -371,8 +373,8 @@ impl Tape {
                 enemy,
                 from_tick,
                 to_tick,
+                from: here,
                 to,
-                ..
             } if is_boss(*enemy) => {
                 let (from, until) = (from_tick - start, to_tick - start);
                 if let Some(last) = self.recording.moves.last_mut() {
@@ -382,6 +384,7 @@ impl Tape {
                 self.deeds.push(Deed::Move {
                     from,
                     to: until,
+                    start: *here,
                     place: *to,
                     player: fight.me,
                 });
@@ -499,6 +502,10 @@ impl Tape {
 /// was announced has to fit.
 fn steps(scene: &Scene, deeds: &[Deed]) -> anyhow::Result<Vec<Step>> {
     let radius = scene.content.enemies[&scene.boss].radius;
+    let at_edge = |place: Vec2| {
+        let rug = scene.map.circle;
+        rug.is_some_and(|(centre, limit)| place.distance(centre) + radius > limit - 0.01)
+    };
     let mut deeds = deeds.iter().peekable();
     let mut steps: Vec<Step> = Vec::new();
     let (mut at, mut round) = (0, None);
@@ -507,21 +514,16 @@ fn steps(scene: &Scene, deeds: &[Deed]) -> anyhow::Result<Vec<Step>> {
             // A round that takes no time at all begins again a tick later.
             if round == Some(at) {
                 at += 1;
+                if let Some(last) = steps.last_mut() {
+                    last.to = at;
+                }
             }
             round = Some(at);
         }
         if at >= scene.ticks {
             break;
         }
-        if let Some(last) = steps.last_mut() {
-            last.to = at;
-        }
-        steps.push(Step {
-            action: index,
-            from: at,
-            to: scene.ticks,
-        });
-        at = match action {
+        let to = match action {
             Action::Wait(seconds) => at.saturating_add(secs(*seconds)),
             Action::Pose(_) | Action::Invulnerable(_) | Action::Summon { .. } => at,
             Action::Teleport(_) => {
@@ -532,18 +534,24 @@ fn steps(scene: &Scene, deeds: &[Deed]) -> anyhow::Result<Vec<Step>> {
                 at
             }
             Action::MoveTo { to, wait, .. } => {
-                // One to where the boss is already is not announced.
+                // One to where the boss is already is not announced. Then the next deed may be a
+                // teleport on the same tick, and only that one is announced even if it changes nothing.
                 let own = |deed: &&Deed| match deed {
                     Deed::Move {
                         from,
+                        start,
                         place,
                         player,
                         ..
-                    } if *from == at => match to {
+                    } if *from == at && start != place => match to {
                         Target::Center => place.distance(centre(&scene.map)) < 0.01,
                         // At the edge, the boss needs more room than the player.
-                        Target::Player => place.distance(*player) <= radius,
-                        Target::Random { .. } => true,
+                        Target::Player => {
+                            place == player || at_edge(*place) && place.distance(*player) <= radius
+                        }
+                        Target::Random { radius } => {
+                            place.distance(centre(&scene.map)) < radius + 0.01
+                        }
                     },
                     _ => false,
                 };
@@ -557,6 +565,12 @@ fn steps(scene: &Scene, deeds: &[Deed]) -> anyhow::Result<Vec<Step>> {
                 deed => bail!("an attack on tick {at} does not fit {deed:?}"),
             },
         };
+        steps.push(Step {
+            action: index,
+            from: at,
+            to,
+        });
+        at = to;
     }
     if let Some(Deed::Move { from, .. } | Deed::Attack { from, .. }) = deeds.next() {
         ensure!(*from >= scene.ticks, "nothing was to begin on tick {from}");
@@ -576,6 +590,7 @@ mod tests {
     use std::sync::LazyLock;
 
     use sim::TICK_RATE;
+    use sim::defs::PatternDef;
 
     use super::*;
 
@@ -583,11 +598,105 @@ mod tests {
         content::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../data")).unwrap()
     });
     const BOTH: [Player; 2] = [Player::Stands, Player::Walks];
-    /// Longer than the longest round of today.
     const LONG: Tick = 15 * TICK_RATE;
 
     fn id(name: &str) -> EnemyDefId {
         EnemyDefId(name.to_owned())
+    }
+
+    /// The game with enemies, patterns and rules of the tests' own. The numbers in `data/` are there to
+    /// be changed, and no test may fail for that.
+    fn small(actions: Vec<Action>) -> Bundle {
+        let mut bundle = BUNDLE.clone();
+        let content = &mut bundle.content;
+        let player = &mut content.rules.player;
+        player.radius = 0.3;
+        player.speed_base = 5.0;
+        player.speed_per_point = 0.0;
+        player.speed_max = 5.0;
+        player.hits_per_volley = 2;
+        let arena = &mut content.rules.arena;
+        arena.rounds = vec![id("boss")];
+        arena.countdown = 1.0;
+        arena.boss_distance = 6.0;
+        let enemy = |radius, actions| EnemyDef {
+            name: String::new(),
+            sprite: String::new(),
+            radius,
+            hp: 100,
+            phases: vec![Phase {
+                until_hp: 0.0,
+                actions,
+            }],
+            loot: None,
+        };
+        let lump = enemy(0.5, vec![attack("ring", 1), Action::Wait(1.0)]);
+        content.enemies = [(id("boss"), enemy(0.9, actions)), (id("lump"), lump)].into();
+        content.patterns = [
+            pattern("ring", 20, 360.0, 4.0),
+            pattern("fan", 5, 40.0, 4.0),
+        ]
+        .into();
+        bundle
+    }
+
+    fn pattern(name: &str, count: u16, arc_deg: f32, life: f32) -> (PatternId, PatternDef) {
+        let def = PatternDef {
+            count,
+            arc_deg,
+            speed: 4.0,
+            life,
+            damage: 10,
+            radius: 0.2,
+            sprite: String::new(),
+        };
+        (PatternId(name.to_owned()), def)
+    }
+
+    fn attack(pattern: &str, times: u32) -> Action {
+        Action::Attack {
+            telegraph: 0.5,
+            pattern: PatternId(pattern.to_owned()),
+            aim: Aim::AtPlayer,
+            times,
+            every: 0.4,
+            spin_deg: 10.0,
+        }
+    }
+
+    fn go(to: Target, speed: f32, wait: bool) -> Action {
+        Action::MoveTo { to, speed, wait }
+    }
+
+    fn pose(name: &str) -> Action {
+        Action::Pose(name.to_owned())
+    }
+
+    /// Comes to the player with its helpers and hardly rests.
+    fn busy() -> Bundle {
+        small(vec![
+            Action::Summon {
+                enemy: id("lump"),
+                count: 3,
+                radius: 3.0,
+            },
+            go(Target::Player, 3.0, false),
+            attack("ring", 3),
+            Action::Wait(0.2),
+            attack("fan", 1),
+        ])
+    }
+
+    /// The fight with the only boss of `small`.
+    fn fought(bundle: &Bundle, ticks: Tick, player: Player) -> Recording {
+        let scene = Scene::phase(bundle, &id("boss"), 0, ticks).unwrap();
+        record(&scene, player, 1).unwrap()
+    }
+
+    /// The actions of the recording with the tick on which each begins.
+    fn begun(fight: &Recording) -> Vec<(usize, Tick)> {
+        let steps = fight.steps.iter();
+        steps.map(|step| (step.action, step.from)).collect()
     }
 
     /// Every phase of every enemy of the game.
@@ -597,8 +706,8 @@ mod tests {
         phases.collect()
     }
 
-    fn played(boss: &str, phase: usize, player: Player) -> Recording {
-        let scene = Scene::phase(&BUNDLE, &id(boss), phase, LONG).unwrap();
+    fn played(boss: &EnemyDefId, phase: usize, ticks: Tick, player: Player) -> Recording {
+        let scene = Scene::phase(&BUNDLE, boss, phase, ticks).unwrap();
         record(&scene, player, 1).unwrap()
     }
 
@@ -606,15 +715,40 @@ mod tests {
         &BUNDLE.content.enemies[boss].phases[phase].actions
     }
 
+    /// How long an action takes, if that does not depend on the way.
+    fn length(action: &Action) -> Option<Tick> {
+        match action {
+            Action::Wait(seconds) => Some(secs(*seconds)),
+            Action::Attack {
+                telegraph,
+                times,
+                every,
+                ..
+            } => Some(secs(*telegraph) + secs(*every) * (times - 1)),
+            Action::MoveTo { wait: true, .. } => None,
+            _ => Some(0),
+        }
+    }
+
     #[test]
     fn every_phase_of_every_enemy_has_shots() {
+        let (_, radius) = BUNDLE.maps["arena"].circle.unwrap();
         for (boss, phase) in phases() {
+            // At least a whole round, however long the data makes it.
+            let lengths = actions(&boss, phase).iter().map(|action| match action {
+                Action::MoveTo { speed, .. } => secs(2.0 * radius / speed),
+                action => length(action).unwrap(),
+            });
+            let ticks = lengths.sum::<Tick>() + TICK_RATE;
+            let shoots = |action: &Action| matches!(action, Action::Attack { .. });
             for player in BOTH {
-                let fight = played(&boss.0, phase, player);
-                assert!(!fight.bullets.is_empty(), "{boss:?} {phase} {player:?}");
+                let fight = played(&boss, phase, ticks, player);
+                let shots = !fight.bullets.is_empty();
+                let wanted = actions(&boss, phase).iter().any(shoots);
+                assert!(shots || !wanted, "{boss:?} {phase} {player:?}");
                 assert_eq!(fight.figures[0].kind, boss);
-                assert_eq!(fight.figures[0].path.len(), LONG as usize + 1);
-                assert_eq!(fight.player.len(), LONG as usize + 1);
+                assert_eq!(fight.figures[0].path.len(), ticks as usize + 1);
+                assert_eq!(fight.player.len(), ticks as usize + 1);
             }
         }
     }
@@ -623,22 +757,17 @@ mod tests {
     /// the world itself knows of its bullets.
     #[test]
     fn bullets_and_hits_are_those_of_the_world() {
-        let (boss, phase) = (id("plush_king"), 1);
-        let mut content = BUNDLE.content.clone();
-        content.rules.arena.rounds = vec![boss.clone()];
-        let enemy = content.enemies.get_mut(&boss).unwrap();
-        enemy.phases = vec![enemy.phases[phase].clone()];
-        enemy.phases[0].until_hp = 0.0;
-        let (class, def) = content.classes.first_key_value().unwrap();
+        let bundle = busy();
+        let (class, def) = bundle.content.classes.first_key_value().unwrap();
         let mut hero = Character::new(class.clone(), def, || 1);
         hero.base.hp = 1_000_000;
-        let map = Arc::new(BUNDLE.maps["arena"].clone());
-        let content = Arc::new(content);
+        let map = Arc::new(bundle.maps["arena"].clone());
+        let content = Arc::new(bundle.content.clone());
         let mut world = World::new(WorldKind::Arena, map, content.clone(), 7);
         let me = EntityId(1);
         world.join(me, hero).unwrap();
 
-        let scene = Scene::phase(&BUNDLE, &boss, phase, LONG).unwrap();
+        let scene = Scene::phase(&bundle, &id("boss"), 0, LONG).unwrap();
         let fight = record(&scene, Player::Stands, 7).unwrap();
 
         let (mut begun, mut hits, mut most) = (None, Vec::new(), 0);
@@ -693,13 +822,13 @@ mod tests {
             }
         }
         assert!(most > 50, "only {most} bullets");
-        assert!(!hits.is_empty(), "the king comes to whoever stands");
+        assert!(!hits.is_empty(), "the boss comes to whoever stands");
         assert_eq!(fight.hits, hits);
     }
 
     #[test]
     fn near_are_those_around_the_player() {
-        let fight = played("plush_king", 2, Player::Walks);
+        let fight = fought(&busy(), LONG, Player::Walks);
         for tick in 0..=LONG {
             let me = fight.player[tick as usize];
             let bullets = fight.bullets.iter().filter_map(|bullet| {
@@ -709,7 +838,7 @@ mod tests {
             let near = bullets.filter(|at| at.distance(me) <= 3.0).count();
             assert_eq!(fight.near[tick as usize] as usize, near, "on tick {tick}");
         }
-        assert!(fight.near.iter().any(|near| *near > 10));
+        assert!(fight.near.iter().any(|near| *near > 3));
     }
 
     #[test]
@@ -717,38 +846,48 @@ mod tests {
         for (boss, phase) in phases() {
             let actions = actions(&boss, phase);
             for player in BOTH {
-                let fight = played(&boss.0, phase, player);
-                let times = fight.steps.iter().map(|step| step.to - step.from);
-                assert_eq!(times.sum::<Tick>(), LONG, "{boss:?} {phase} {player:?}");
+                let fight = played(&boss, phase, LONG, player);
+                assert_eq!(fight.steps[0].from, 0);
                 for (i, step) in fight.steps.iter().enumerate() {
                     assert_eq!(step.action, i % actions.len());
-                    let next = fight.steps.get(i + 1).map_or(LONG, |next| next.from);
-                    assert_eq!(step.to, next);
-                }
-                // Those with a length of their own have it, up to the one that is cut off.
-                let whole = fight.steps.len() - 1;
-                for step in &fight.steps[..whole] {
-                    let length = match &actions[step.action] {
-                        Action::Wait(seconds) => secs(*seconds),
-                        Action::Attack {
-                            telegraph,
-                            times,
-                            every,
-                            ..
-                        } => secs(*telegraph) + secs(*every) * (times - 1),
-                        Action::MoveTo { wait: true, .. } => continue,
-                        _ => 0,
-                    };
-                    assert_eq!(step.to - step.from, length, "{boss:?} {phase} {step:?}");
+                    match fight.steps.get(i + 1) {
+                        Some(next) => assert_eq!(step.to, next.from),
+                        None => assert!(step.from < LONG && step.to >= LONG),
+                    }
+                    if let Some(length) = length(&actions[step.action]) {
+                        assert_eq!(step.to - step.from, length, "{boss:?} {phase} {step:?}");
+                    }
                 }
             }
         }
     }
 
+    /// Or a pause of two seconds would be told as one of half a second.
+    #[test]
+    fn an_action_keeps_its_length_when_the_recording_ends() {
+        let rest = small(vec![attack("ring", 1), Action::Wait(2.0)]);
+        let fight = fought(&rest, TICK_RATE, Player::Stands);
+        let times: Vec<_> = fight.steps.iter().map(|s| (s.from, s.to)).collect();
+        assert_eq!(times, [(0, 30), (30, 150)]);
+        // In the middle of the volleys.
+        let fight = fought(&small(vec![attack("ring", 4)]), TICK_RATE, Player::Stands);
+        let times: Vec<_> = fight.steps.iter().map(|s| (s.from, s.to)).collect();
+        assert_eq!(times, [(0, 30 + 3 * 24)]);
+    }
+
     #[test]
     fn a_step_is_what_the_boss_does_then() {
-        let fight = played("windup_mouse", 0, Player::Walks);
-        let actions = actions(&id("windup_mouse"), 0);
+        let actions = vec![
+            pose(""),
+            go(Target::Random { radius: 6.0 }, 9.0, true),
+            attack("ring", 1),
+            go(Target::Player, 9.0, true),
+            attack("fan", 1),
+            pose("still"),
+            Action::Wait(1.5),
+        ];
+        let fight = fought(&small(actions.clone()), LONG, Player::Walks);
+        let actions = &actions;
         let of = |wanted: fn(&Action) -> bool| {
             let steps = fight.steps.iter();
             steps.filter(move |step| wanted(&actions[step.action]) && step.to < LONG)
@@ -762,74 +901,183 @@ mod tests {
             assert_eq!(attack.volleys, [step.to]);
             assert!(fight.bullets.iter().any(|bullet| bullet.since == step.to));
         }
-        for step in of(|action| *action == Action::Pose("still".to_owned())) {
+        for step in of(|action| *action == pose("still")) {
             let look = boss.looks.iter().find(|look| look.since == step.from);
             assert_eq!(look.unwrap().pose, "still");
         }
-        assert!(fight.rounds().iter().all(|round| *round > 5 * TICK_RATE));
-        assert!(!fight.rounds().is_empty());
+        let rounds = fight.rounds();
+        assert!(rounds.len() > 1);
+        assert!(rounds.iter().all(|round| *round >= secs(2.5)));
     }
 
     /// A move to where it already is does not happen, so the next one is not its own.
     #[test]
     fn a_move_that_changes_nothing_takes_no_time() {
-        let mut bundle = BUNDLE.clone();
-        let boss = id("windup_mouse");
-        let go = |to, wait| Action::MoveTo {
-            to,
-            speed: 6.0,
-            wait,
-        };
-        let phase = &mut bundle.content.enemies.get_mut(&boss).unwrap().phases[0];
-        phase.actions = vec![
+        let bundle = small(vec![
             Action::Teleport(Target::Center),
-            go(Target::Center, true),
-            go(Target::Player, false),
+            go(Target::Center, 6.0, true),
+            go(Target::Player, 6.0, false),
             Action::Wait(1.0),
-        ];
-        let scene = Scene::phase(&bundle, &boss, 0, 2 * TICK_RATE).unwrap();
-
-        let fight = record(&scene, Player::Stands, 1).unwrap();
-
-        let steps: Vec<_> = fight.steps.iter().map(|s| (s.action, s.from)).collect();
+        ]);
+        let fight = fought(&bundle, 2 * TICK_RATE, Player::Stands);
         let first = [(0, 0), (1, 0), (2, 0), (3, 0)];
-        assert_eq!(steps[..4], first);
+        let begun = begun(&fight);
+        assert_eq!(begun[..4], first);
         assert_eq!(
-            steps[4..],
+            begun[4..],
             first.map(|(action, at)| (action, at + TICK_RATE))
         );
         assert_eq!(fight.rounds(), [TICK_RATE]);
     }
 
+    /// Regression guard: the teleport of the next round was taken for the move that had not happened,
+    /// and the phase was refused.
     #[test]
-    fn the_jack_cannot_be_hurt_in_its_box() {
-        for phase in 0..2 {
-            let fight = played("jack_box", phase, Player::Stands);
-            let looks = &fight.figures[0].looks;
-            let ends = looks.iter().skip(1).map(|look| look.since).chain([LONG]);
-            let hidden: Vec<_> = looks
-                .iter()
-                .zip(ends)
-                .filter(|(look, _)| look.invulnerable)
-                .map(|(look, end)| (look.since, end, look.pose.as_str()))
-                .collect();
-            let rounds = fight.steps.iter().filter(|step| step.action == 0);
-            let expected: Vec<_> = rounds
-                .map(|step| (step.from, (step.from + TICK_RATE).min(LONG), "box"))
-                .collect();
-            assert!(expected.len() > 1);
-            assert_eq!(hidden, expected);
+    fn a_teleport_is_not_the_move_before_it() {
+        for to in [Target::Center, Target::Random { radius: 0.0 }] {
+            for wait in [true, false] {
+                let bundle = small(vec![
+                    Action::Teleport(Target::Center),
+                    attack("ring", 1),
+                    go(to, 6.0, wait),
+                ]);
+                let fight = fought(&bundle, 70, Player::Stands);
+                let expected = [0, 30, 60].map(|at| [(0, at), (1, at), (2, at + 30)]);
+                assert_eq!(begun(&fight), expected.concat()[..8], "{to:?} {wait}");
+                // Nor is one that goes somewhere else.
+                let bundle = small(vec![
+                    Action::Teleport(Target::Center),
+                    attack("ring", 1),
+                    go(to, 6.0, wait),
+                    Action::Teleport(Target::Player),
+                    Action::Wait(0.5),
+                ]);
+                let fight = fought(&bundle, TICK_RATE, Player::Stands);
+                let expected = [(0, 0), (1, 0), (2, 30), (3, 30), (4, 30)];
+                assert_eq!(begun(&fight), expected, "{to:?} {wait}");
+            }
+        }
+    }
+
+    /// Regression guard: as above, if it only comes near the player.
+    #[test]
+    fn a_teleport_next_to_the_player_is_not_a_move_to_it() {
+        let mut bundle = small(vec![
+            Action::Teleport(Target::Player),
+            go(Target::Player, 6.0, true),
+            Action::Teleport(Target::Center),
+            Action::Wait(0.5),
+        ]);
+        let map = bundle.maps.get_mut("arena").unwrap();
+        map.spawn = centre(map) + vec2(0.0, 0.5);
+        let fight = fought(&bundle, TICK_RATE, Player::Stands);
+        let round = |at| [0, 1, 2, 3].map(|action| (action, at));
+        assert_eq!(begun(&fight), [round(0), round(30)].concat());
+    }
+
+    /// This is what tells that `sim` goes through the actions in another way than `steps` does.
+    #[test]
+    fn what_does_not_fit_the_phase_is_an_error() {
+        let middle = centre(&BUNDLE.maps["arena"]);
+        let teleport = |at| Deed::Move {
+            from: at,
+            to: at,
+            start: middle + Vec2::X,
+            place: middle,
+            player: middle,
+        };
+        let warning = |from| Deed::Attack {
+            from,
+            to: from + 30,
+        };
+        let wait = Action::Wait(1.0);
+        let jump = Action::Teleport(Target::Center);
+        for (what, actions, right, wrong) in [
+            (
+                "an attack a tick late",
+                vec![attack("ring", 1), wait.clone()],
+                vec![warning(0)],
+                vec![warning(1)],
+            ),
+            (
+                "no teleport",
+                vec![jump, wait.clone()],
+                vec![teleport(0)],
+                vec![],
+            ),
+            (
+                "a move too many",
+                vec![wait.clone()],
+                vec![],
+                vec![teleport(10)],
+            ),
+        ] {
+            let scene = Scene::phase(&small(actions), &id("boss"), 0, 60).unwrap();
+            assert!(steps(&scene, &right).is_ok(), "{what}");
+            assert!(steps(&scene, &wrong).is_err(), "{what}");
         }
     }
 
     #[test]
-    fn the_king_brings_his_lumps() {
-        let fight = played("plush_king", 1, Player::Stands);
-        let kinds: Vec<_> = fight.figures.iter().map(|f| f.kind.0.as_str()).collect();
+    fn a_boss_in_its_box_cannot_be_hurt() {
+        let bundle = small(vec![
+            Action::Invulnerable(true),
+            pose("box"),
+            Action::Teleport(Target::Random { radius: 6.0 }),
+            Action::Wait(1.0),
+            Action::Invulnerable(false),
+            pose("out"),
+            Action::Wait(2.0),
+        ]);
+        let fight = fought(&bundle, 4 * TICK_RATE, Player::Stands);
+        let looks = fight.figures[0].looks.iter();
+        let looks: Vec<_> = looks
+            .map(|look| (look.since, look.pose.as_str(), look.invulnerable))
+            .collect();
         assert_eq!(
-            kinds,
-            ["plush_king", "cotton_lump", "cotton_lump", "cotton_lump"]
+            looks,
+            [
+                (0, "box", true),
+                (60, "out", false),
+                (180, "box", true),
+                (240, "out", false)
+            ]
         );
+    }
+
+    /// Above all the jack-in-the-box.
+    #[test]
+    fn every_boss_is_invulnerable_when_its_phase_says_so() {
+        for (boss, phase) in phases() {
+            let actions = actions(&boss, phase);
+            let fight = played(&boss, phase, LONG, Player::Stands);
+            let looks = &fight.figures[0].looks;
+            for tick in 0..=LONG {
+                let look = looks.iter().rfind(|look| look.since <= tick).unwrap();
+                let begun = fight.steps.iter().rev().filter(|step| step.from <= tick);
+                let said = begun
+                    .into_iter()
+                    .find_map(|step| match actions[step.action] {
+                        Action::Invulnerable(on) => Some(on),
+                        _ => None,
+                    });
+                // The steps end before the last tick, and there the next one may begin already.
+                if tick < LONG {
+                    assert_eq!(
+                        look.invulnerable,
+                        said.unwrap_or(false),
+                        "{boss:?} {phase} on tick {tick}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_boss_brings_its_helpers() {
+        let fight = fought(&busy(), LONG, Player::Stands);
+        let kinds: Vec<_> = fight.figures.iter().map(|f| f.kind.0.as_str()).collect();
+        assert_eq!(kinds, ["boss", "lump", "lump", "lump"]);
         for lump in &fight.figures[1..] {
             assert_eq!(lump.since as usize + lump.path.len(), LONG as usize + 1);
             assert!(!lump.attacks.is_empty());
@@ -862,20 +1110,21 @@ mod tests {
 
     #[test]
     fn who_stands_stays_and_who_walks_goes_round() {
-        let stands = played("cotton_lump", 0, Player::Stands);
-        let spawn = BUNDLE.maps["arena"].spawn;
+        let bundle = small(vec![Action::Wait(1.0)]);
+        let stands = fought(&bundle, LONG, Player::Stands);
+        let spawn = bundle.maps["arena"].spawn;
         assert!(stands.player.iter().all(|at| *at == spawn));
 
         let away = |fight: &Recording, tick| fight.player[tick] - fight.figures[0].path[tick];
-        let fight = played("cotton_lump", 0, Player::Walks);
-        assert!(away(&fight, 0).length() > 6.0);
+        let fight = fought(&bundle, LONG, Player::Walks);
+        assert!(away(&fight, 0).length() > WALK_DISTANCE + 0.5);
         // It has to get there first, and the edge of the rug may keep it nearer.
         for tick in 6 * TICK_RATE as usize..=LONG as usize {
             assert!(away(&fight, tick).length() < WALK_DISTANCE + 0.1);
         }
 
-        let pattern = PatternId("lump_ring".to_owned());
-        let scene = Scene::pattern(&BUNDLE, &pattern, &id("cotton_lump")).unwrap();
+        let pattern = PatternId("ring".to_owned());
+        let scene = Scene::pattern(&bundle, &pattern, &id("boss")).unwrap();
         let fight = record(&scene, Player::Walks, 1).unwrap();
         let ways: Vec<_> = (0..fight.player.len())
             .map(|tick| away(&fight, tick))
@@ -889,36 +1138,56 @@ mod tests {
 
     #[test]
     fn a_pattern_is_fired_once_at_the_player() {
-        for (pattern, def) in &BUNDLE.content.patterns {
-            let scene = Scene::pattern(&BUNDLE, pattern, &id("cotton_lump")).unwrap();
+        let mut bundle = small(vec![Action::Wait(1.0)]);
+        let patterns = &mut bundle.content.patterns;
+        patterns.extend(BUNDLE.content.patterns.clone());
+        // One without a bullet in its middle, and one that does not get as far as the player.
+        patterns.extend([
+            pattern("even", 6, 40.0, 4.0),
+            pattern("short", 20, 360.0, 0.75),
+        ]);
+        for (pattern, def) in &bundle.content.patterns {
+            let scene = Scene::pattern(&bundle, pattern, &id("boss")).unwrap();
             let fight = record(&scene, Player::Stands, 1).unwrap();
             assert_eq!(fight.bullets.len(), usize::from(def.count), "{pattern:?}");
             let boss = fight.figures[0].path[0];
-            assert_eq!(boss, Vec2::splat(20.0), "in the middle of the rug");
+            assert_eq!(boss, centre(&scene.map), "in the middle of the rug");
             let to_player = fight.player[0] - boss;
             assert!((to_player.length() - WALK_DISTANCE).abs() < 1e-3);
             let since = fight.bullets[0].since;
-            assert!(
-                fight
-                    .bullets
-                    .iter()
-                    .all(|bullet| bullet.radius == def.radius)
-            );
+            let mut bullets = fight.bullets.iter();
+            assert!(bullets.all(|bullet| bullet.radius == def.radius));
             assert_eq!(fight.figures[0].attacks[0].volleys, [since]);
-            // The ring begins at the player, and the middle of a fan goes there.
+            // A ring begins at the player. The middle of a fan goes there, and if it has an even
+            // number of bullets, this is between two of them.
+            let count = usize::from(def.count);
             let ring = def.arc_deg >= 360.0;
-            let middle = if ring { 0 } else { usize::from(def.count) / 2 };
-            let first = &fight.bullets[middle].path;
-            let way = first[10] - first[0];
+            let middle = if ring {
+                [0, 0]
+            } else {
+                [(count - 1) / 2, count / 2]
+            };
+            let ways = middle.map(|index| {
+                let path = &fight.bullets[index].path;
+                (path[path.len() - 1] - path[0]).normalize()
+            });
+            let way = ways[0] + ways[1];
             assert!(way.angle_to(to_player).abs() < 0.01, "{pattern:?}");
-            assert!(!fight.hits.is_empty(), "{pattern:?}");
+            let straight = ring || count % 2 == 1;
+            if straight && def.speed * def.life > WALK_DISTANCE {
+                assert!(!fight.hits.is_empty(), "{pattern:?}");
+            }
             assert_eq!(fight.air.last(), Some(&0), "{pattern:?}");
         }
     }
 
     #[test]
     fn chance_is_all_in_the_seed() {
-        let scene = Scene::phase(&BUNDLE, &id("jack_box"), 0, LONG).unwrap();
+        let bundle = small(vec![
+            Action::Teleport(Target::Random { radius: 6.0 }),
+            attack("ring", 1),
+        ]);
+        let scene = Scene::phase(&bundle, &id("boss"), 0, LONG).unwrap();
         let of = |seed| record(&scene, Player::Walks, seed).unwrap();
         assert!(of(1) == of(1));
         assert!(of(1) != of(2));

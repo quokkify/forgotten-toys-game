@@ -58,6 +58,9 @@ td:first-child{width:16px}td:first-child i{display:block;width:10px;height:10px;
 th:nth-child(n+3),td:nth-child(n+3){text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 tbody tr{cursor:pointer}tbody tr:hover{background:var(--card)}
 tbody tr.now{background:#3a2f1c}
+tbody tr.end{cursor:default;color:var(--dim);background:none}
+#failed{margin-top:14px;max-width:70ch}#failed code{display:block;margin-top:8px;overflow-wrap:anywhere}
+.failed :is(#rug,#phases,#key,#sums,#list,.bar,.film){display:none}
 i.look{background:var(--look)}i.summon{background:var(--summon)}
 .bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 20px;margin-top:12px}
 .bar button{font:inherit;min-width:104px;padding:5px 12px;border-radius:8px;border:1px solid var(--brass);background:none;color:var(--ink);cursor:pointer}
@@ -86,12 +89,14 @@ body{display:block}nav{position:static;height:auto;border:0}nav a{display:inline
 main{display:flex;flex-direction:column}.top{display:contents}.top>section{order:1;margin-top:18px}}
 </style></head>
 <body>
-<nav><h1>Бои с боссами</h1><p class="dim" id="about"></p><div id="menu"></div></nav>
+<nav><h1>Бои с боссами</h1><p class="dim" id="about"></p>
+<p class="dim">Оранжевое кольцо, которое сжимается до выстрела, есть только на этой странице. Здесь первый заход, в следующих пули быстрее; помощников никто не убивает, а от прошлой фазы ничего не осталось.</p><div id="menu"></div></nav>
 <main>
 <div class="top">
 <canvas id="rug" role="img" aria-label="Бой, вид сверху"></canvas>
 <section>
 <h2 id="name"></h2><p class="facts dim" id="facts"></p>
+<p id="failed" hidden></p>
 <div id="phases"></div>
 <p class="key dim" id="key"><span><i class="move"></i>идёт</span><span><i class="warning"></i>предупреждает</span><span><i class="attack"></i>стреляет</span><span><i class="wait"></i>пауза</span><span><i class="shield"></i>неуязвим</span></p>
 <div id="sums"></div>
@@ -210,7 +215,7 @@ const firstVolley = ([, to, volleys]) => volleys[0] ?? to;
 
 const subjects = data.groups.flatMap((group) => group.subjects);
 // A pattern by itself has one volley instead of phases.
-const isVolley = (subject) => subject.phases[0].from === undefined;
+const isVolley = (subject) => subject.phases[0]?.from === undefined;
 const link = (subject, phase) => `#${encodeURIComponent(subject.id)}/${phase + 1}`;
 
 const pictures = {};
@@ -446,7 +451,9 @@ const rows = () => {
   const boss = fight.figures[0];
   const top = (key) => Math.max(...fights.map((fight) => fight[key][0]));
   const until = (list, i) => list[i + 1]?.[0] ?? fight.ticks;
-  const of = (kind) => fight.steps.filter(([action]) => actions[action].kind === kind);
+  // The last one may take longer than the recording.
+  const of = (kind) => fight.steps.filter(([action]) => actions[action].kind === kind)
+    .map(([action, from, to]) => [action, from, Math.min(to, fight.ticks)]);
   const looks = boss.looks.map(([since, , pose, shield], i) => [since, until(boss.looks, i), pose, shield]);
   const starts = roundStarts(fight.steps);
   const all = [
@@ -478,6 +485,7 @@ const rows = () => {
 };
 
 const drawFilm = () => {
+  if (!fight) return;
   const width = chart.clientWidth;
   const x = (now) => (now / fight.ticks) * width;
   layout = rows();
@@ -554,7 +562,7 @@ const showPhases = () => {
       create('b', '', `Фаза ${i + 1}`),
       create('span', 'dim', `${one.from === 100 ? 'со' : 'с'} ${one.from} % здоровья`),
       strip(one, raw),
-      create('p', '', `цикл ${cycle(raw.rounds)}, до ${raw.mostAir[0]} пуль`),
+      create('p', '', `цикл ${cycle(raw.rounds)}, до ${raw.upTo}`),
       create('p', 'dim', `попаданий ${stands}, на ходу ${walks}`));
     card.href = link(subject, i);
     if (i === phase) card.setAttribute('aria-current', 'true');
@@ -615,14 +623,20 @@ const showPlan = (now) => {
       row.addEventListener('click', () => { pause(); tick = from; });
       return row;
     }));
+    if (round.length < actions.length || round.at(-1)[2] > fight.ticks) {
+      byId('plan').append(create('tr', 'end', create('td'), create('td', '', 'Здесь запись кончилась'),
+        create('td', '', seconds(fight.ticks - begun)), create('td')));
+    }
   }
   if (stepShown === current) return;
   stepShown = current;
   const list = byId('list');
   [...byId('plan').children].forEach((row, i) => {
     row.classList.toggle('now', first + i === current);
-    // No further down than it takes to see the row, above the shade at the end of the list.
-    const end = row.offsetTop + row.offsetHeight + 20;
+    // No further down than it takes to see the row, above the shade at the end of the list. The last one
+    // takes the end of the recording with it.
+    const last = row.nextElementSibling?.className === 'end' ? row.nextElementSibling : row;
+    const end = last.offsetTop + last.offsetHeight + 20;
     if (first + i === current) list.scrollTop = Math.max(0, end - list.clientHeight);
   });
 };
@@ -636,6 +650,14 @@ const play = (on) => {
 const pause = () => play(false);
 
 const show = () => {
+  document.body.classList.toggle('failed', Boolean(subject.error));
+  byId('failed').hidden = !subject.error;
+  if (subject.error) {
+    fight = null;
+    byId('failed').replaceChildren('Этот бой записать не удалось, остальные на месте. '
+      + 'Чтобы починить, понадобится причина:', create('code', '', subject.error));
+    return;
+  }
   fight = unpackFight(subject.phases[phase].fights[player]);
   tick = Math.min(tick, fight.ticks);
   byId('time').max = fight.ticks;
@@ -658,7 +680,7 @@ const open = () => {
   }
   const known = subjects.find((one) => one.id === name);
   subject = known ?? subjects[0];
-  phase = known ? Math.min(Math.max(1, Math.floor(number) || 1), known.phases.length) - 1 : 0;
+  phase = known ? Math.max(1, Math.min(Math.floor(number) || 1, known.phases.length)) - 1 : 0;
   tick = 0;
   document.title = `${subject.name} – бои с боссами`;
   byId('name').textContent = subject.name;
@@ -674,7 +696,8 @@ byId('menu').append(...data.groups.flatMap((group) => [
   create('h3', '', group.title),
   ...group.subjects.map((one) => {
     const entry = create('a', '', one.name);
-    if (isVolley(one)) entry.append(create('small', '', one.file));
+    if (one.error) entry.append(create('small', '', 'не записан'));
+    else if (isVolley(one)) entry.append(create('small', '', one.file));
     entry.href = link(one, 0);
     entry.dataset.id = one.id;
     return entry;
@@ -725,9 +748,9 @@ plot.addEventListener('pointermove', (event) => {
 plot.addEventListener('pointerleave', () => { byId('tip').hidden = true; });
 
 document.addEventListener('keydown', (event) => {
-  // These have their own use for the keys.
-  if (event.target.closest('button,input,a')) return;
   const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+  // What the keyboard has chosen may have its own use for the key.
+  if (!fight || event.target.closest(step ? 'input' : 'button,input')) return;
   if (event.key === ' ') {
     play(!plays);
   } else if (step) {
@@ -738,6 +761,8 @@ document.addEventListener('keydown', (event) => {
   }
   event.preventDefault();
 });
+// After a click of the mouse the keys go on with the fight, whatever was clicked.
+addEventListener('click', (event) => { if (event.detail) document.activeElement.blur(); });
 addEventListener('hashchange', open);
 new ResizeObserver(() => { drawFilm(); shown = null; }).observe(plot);
 new ResizeObserver(() => { shown = null; }).observe(canvas);
@@ -747,6 +772,8 @@ const frame = (now) => {
   // A tab that was away for long goes on where it was.
   const passed = Math.min(now - (before ?? now), 100) / 1000;
   before = now;
+  requestAnimationFrame(frame);
+  if (!fight) return;
   if (plays) {
     tick += passed * data.rate * speed;
     if (tick > fight.ticks) tick = 0;
@@ -761,7 +788,6 @@ const frame = (now) => {
     byId('hand').style.left = `${(100 * at) / fight.ticks}%`;
     for (const row of layout) if (row.now) row.now.textContent = fight[row.count][at];
   }
-  requestAnimationFrame(frame);
 };
 
 play(plays);
