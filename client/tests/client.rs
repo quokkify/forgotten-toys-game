@@ -1633,6 +1633,46 @@ fn a_warning_of_an_unknown_attack_is_at_its_height_with_the_last_shot() {
 }
 
 #[test]
+fn a_death_is_told_once() {
+    let mut game = Game::start(WorldKind::Arena);
+    assert!(!game.client.died());
+    game.tell(ServerMsg::Died(report()));
+    let told: Vec<_> = (0..5)
+        .map(|_| {
+            game.frame(TICK, &STILL);
+            game.client.died()
+        })
+        .collect();
+    assert_eq!(told, [true, false, false, false, false]);
+}
+
+/// The server needs a moment to say that the character is dead, and the bullets fly on.
+#[test]
+fn what_hits_the_dead_does_not_hurt() {
+    let mut game = Game::start(WorldKind::Arena);
+    let inputs = game.frames(2, &STILL);
+    game.play(&inputs);
+    let (next, pos) = (inputs[1].tick + 1, game.me().pos);
+    game.fire("mine", next + 2, pos);
+    game.fire("mine", next + 10, pos);
+    // After the others, for they tell of the whole health.
+    let mut weak = game.snapshot();
+    weak.me.hp = 1.0;
+    weak.me.resumed_event = 0;
+    weak.events.clear();
+    game.tell(ServerMsg::Snapshot(weak));
+    let (mut hits, mut hurt) = (0, Vec::new());
+    for frame in 1..=20 {
+        game.frame(TICK, &STILL);
+        hits += usize::from(!game.client.hits().is_empty());
+        hurt.extend(game.client.hurt().then_some(frame));
+    }
+    assert_eq!(hits, 2);
+    assert_eq!(hurt.len(), 1, "{hurt:?}");
+    assert_eq!(game.client.view().me.hp, 0.0);
+}
+
+#[test]
 fn a_cup_of_tea_is_told_once_when_it_is_drunk() {
     let thirsty = Intent {
         buttons: HEAL,

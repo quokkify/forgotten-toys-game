@@ -2632,6 +2632,22 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_death_is_heard_once_and_alone() {
+        let (mut game, line) = in_world(WorldKind::Arena, "arena");
+        let report = protocol::DeathReport {
+            killer: "Заводная мышь".to_owned(),
+            rounds: 0,
+            gear: Default::default(),
+        };
+        say(&line, ServerMsg::Died(report));
+        let (_, heard) = hits_and_sounds(&mut game, 40);
+        let [Played { file, alone, .. }] = heard[..] else {
+            panic!("one sound expected, got {heard:?}");
+        };
+        assert!(Sound::Death.takes().contains(&file) && alone);
+    }
+
+    #[test]
     fn a_warning_is_heard_once() {
         let (mut game, line) = in_world(WorldKind::Arena, "arena");
         let (tick, pos) = (game.view().tick as Tick, game.view().me.pos);
