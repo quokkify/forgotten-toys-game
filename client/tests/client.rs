@@ -1841,21 +1841,28 @@ impl Socket for FakeSocket {
     }
 }
 
+/// Without the pictures, which are nearly all of it.
+fn small_bundle() -> Bundle {
+    Bundle {
+        pages: Vec::new(),
+        sprites: BTreeMap::new(),
+        ..bundle()
+    }
+}
+
 /// Whoever gets a connection gets the content.
 fn driver() -> (Driver, Rc<RefCell<Line>>) {
     let line = Rc::new(RefCell::new(Line::default()));
     let far_end = line.clone();
-    let content = message(ServerMsg::Content(Box::new(Bundle {
-        pages: Vec::new(),
-        sprites: BTreeMap::new(),
-        ..bundle()
-    })));
+    let content = encode(&ServerMsg::Content(Box::new(small_bundle())));
+    let parts = ContentPart::split(&content).map(ServerMsg::Part);
+    let content: Vec<_> = parts.map(message).collect();
     let connect = move || -> Box<dyn Socket> {
         let mut line = far_end.borrow_mut();
         line.attempts += 1;
         line.events = match line.down {
             true => vec![SocketEvent::Closed],
-            false => vec![SocketEvent::Open, content.clone()],
+            false => [vec![SocketEvent::Open], content.clone()].concat(),
         };
         Box::new(FakeSocket(far_end.clone()))
     };
@@ -2157,10 +2164,10 @@ fn a_message_that_makes_no_sense_ends_the_connection() {
     );
 }
 
-/// Nothing is wrong with the content but its size. The socket of the browser leaves such a message
-/// empty.
+/// Nothing is wrong with the content but that it does not come in parts, and that it is too large for
+/// one message. The socket of the browser leaves such a message empty.
 #[test]
-fn a_message_that_is_too_large_ends_the_connection_in_the_same_way() {
+fn content_in_one_message_ends_the_connection_in_the_same_way() {
     let end = |bytes| {
         let (mut driver, line) = driver();
         let mut now = 0.0;
@@ -2173,9 +2180,10 @@ fn a_message_that_is_too_large_ends_the_connection_in_the_same_way() {
     };
     let unclear = end(vec![200, 1, 2]);
     assert!(matches!(unclear, (Screen::ServerDown, Some(_))));
-    let content = encode(&ServerMsg::Content(Box::new(bundle())));
-    assert!(content.len() > MAX_SERVER_MESSAGE);
-    for bytes in [content, Vec::new()] {
+    let content = |bundle| encode(&ServerMsg::Content(Box::new(bundle)));
+    let (small, large) = (content(small_bundle()), content(bundle()));
+    assert!(small.len() < MAX_SERVER_MESSAGE && large.len() > MAX_SERVER_MESSAGE);
+    for bytes in [small, large, Vec::new()] {
         assert_eq!(end(bytes), unclear);
     }
 }

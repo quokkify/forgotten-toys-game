@@ -46,6 +46,8 @@ pub enum PartError {
     ContentTooLarge(u32),
     #[error("the part has {0} bytes, and 1 to {MAX_PART} are allowed")]
     WrongSize(usize),
+    #[error("the part is one of {total} bytes of content, but the first one was of {first}")]
+    OtherTotal { total: u32, first: u32 },
     #[error("the part begins at byte {start}, but {known} bytes are there")]
     OutOfOrder { start: u32, known: usize },
     #[error("the part goes beyond the {0} bytes of the content")]
@@ -82,7 +84,11 @@ impl ContentParts {
         if part.bytes.is_empty() || part.bytes.len() > MAX_PART {
             return Err(PartError::WrongSize(part.bytes.len()).into());
         }
-        if part.start as usize != known || part.total != self.total {
+        if known > 0 && part.total != self.total {
+            let (total, first) = (part.total, self.total);
+            return Err(PartError::OtherTotal { total, first }.into());
+        }
+        if part.start as usize != known {
             let start = part.start;
             return Err(PartError::OutOfOrder { start, known }.into());
         }
@@ -191,12 +197,20 @@ mod tests {
                 PartError::OutOfOrder { start, known }
             );
         }
-        let other = ContentPart {
-            total: third().total + 1,
-            ..third()
-        };
-        let start = other.start;
-        assert_eq!(refused(other), PartError::OutOfOrder { start, known });
+        // It is of other content, whether it would fit there or not.
+        let first = third().total;
+        let total = first + 1;
+        for part in &parts[2..] {
+            let part = ContentPart {
+                total,
+                ..part.clone()
+            };
+            assert_eq!(refused(part), PartError::OtherTotal { total, first });
+        }
+        // Without a first part, there is nothing to differ from.
+        let (start, known) = (third().start, 0);
+        let alone = ContentParts::default().add(third());
+        assert_eq!(alone, Err(PartError::OutOfOrder { start, known }.into()));
         for size in [0, MAX_PART + 1] {
             let bytes = vec![0; size];
             assert_eq!(

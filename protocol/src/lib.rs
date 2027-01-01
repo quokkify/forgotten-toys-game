@@ -65,7 +65,7 @@ pub enum ServerMsg {
     Welcome {
         characters: Vec<CharacterSummary>,
     },
-    /// Too large for one message. It is sent as `Part`s.
+    /// Too large for one message. It is sent as `Part`s, and a client takes it in no other way.
     Content(#[serde(deserialize_with = "sound_bundle")] Box<Bundle>),
     /// Clients of every version have to understand `Refusal::Version`, so its number stays.
     Refused(Refusal),
@@ -289,6 +289,8 @@ pub enum DecodeError {
     Malformed(#[from] postcard::Error),
     #[error("the message goes on after its end")]
     TrailingBytes,
+    #[error("the content has come as a message of its own instead of in parts")]
+    WholeContent,
     #[error("a part of the content does not fit: {0}")]
     Part(#[from] PartError),
 }
@@ -300,7 +302,7 @@ impl DecodeError {
             Self::Part(_) => {
                 "Картинки и правила игры пришли с ошибкой. Игра подключится и загрузит их заново"
             }
-            Self::TooLarge(_) | Self::Malformed(_) | Self::TrailingBytes => {
+            Self::TooLarge(_) | Self::Malformed(_) | Self::TrailingBytes | Self::WholeContent => {
                 "Игра не поняла сообщение сервера и подключится заново"
             }
         }

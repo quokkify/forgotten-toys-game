@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use client::{Client, FakeLag, Intent, LagQueue, Screen, ViewState};
-use protocol::{ClientMsg, Feed, Notice, ServerMsg, encode};
+use protocol::{ClientMsg, ContentPart, Feed, Notice, ServerMsg, encode};
 use rand::{RngExt, SeedableRng};
 use rand_pcg::Pcg32;
 use sim::character::Character;
@@ -262,8 +262,10 @@ impl Harness {
             sprites: BTreeMap::new(),
             maps: BTreeMap::from([(MAP.to_owned(), self.world.map().as_ref().clone())]),
         };
-        let content = ServerMsg::Content(Box::new(bundle));
-        self.to_client.push(now, content);
+        let content = encode(&ServerMsg::Content(Box::new(bundle)));
+        for part in ContentPart::split(&content) {
+            self.to_client.push(now, ServerMsg::Part(part));
+        }
     }
 
     fn let_in(&mut self, now: f64) {
