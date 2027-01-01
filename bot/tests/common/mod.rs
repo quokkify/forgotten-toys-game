@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use client::{Socket, SocketEvent, connect};
 use glam::Vec2;
 use protocol::{ClientMsg, ContentParts, PROTOCOL_VERSION, ServerMsg, Snapshot, decode, encode};
+use server::store::Store;
 use server::{ServerConfig, TestHooks, copy_content, drop_pictures};
 use sim::bullets::Emission;
 use sim::character::{Character, CharacterId, CharacterSummary};
@@ -61,6 +62,14 @@ pub fn config(dir: &Path, test: TestHooks) -> ServerConfig {
         test,
         ..ServerConfig::for_test(&dir.join("data"), &dir.join("content"))
     }
+}
+
+/// The living characters of `name`. No server may have the folder of `store` at the same time.
+pub fn on_disk(store: &Store, name: &str) -> Vec<Character> {
+    let profile = store.profile(name).unwrap();
+    let ids = store.list(profile).unwrap().into_iter().map(|c| c.id);
+    ids.map(|id| store.load(profile, id).unwrap().unwrap())
+        .collect()
 }
 
 /// Fast bullets in all directions from `at`, and who is to blame.

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use common::{CLOSE_AND_DEADLY, LEAD, NOTICE, Player, config, only, ring, write_content};
 use protocol::{ClientMsg, MAX_FRAMES, Notice, Refusal, ServerMsg, Snapshot};
+use rusqlite::Connection;
 use server::{FIXED, RunningServer, TestHooks};
 use sim::TICK_RATE;
 use sim::character::{Character, CharacterId, Item};
@@ -27,6 +28,14 @@ const NORTH: Angle = Angle(49152);
 /// Tiles in a tick, and ticks from one shot to the next, for a new character.
 const STRIDE: f32 = 4.0 / TICK_RATE as f32;
 const RELOAD: u32 = TICK_RATE / 3;
+/// The ability that everyone begins with is a unique thing here.
+const KEEPSAKE: (&str, &str, &str) = (
+    "items.ron",
+    "slot: Ability,\n            tier: T1",
+    "slot: Ability,\n            tier: Unique",
+);
+/// How often two reach for the same thing.
+const RACES: usize = 6;
 
 /// Everything there is to do with things and with this bag.
 fn actions(bag: BagId) -> [InvAction; 8] {
@@ -365,6 +374,109 @@ async fn endless_swaps_get_nowhere(swapper: &mut Player) {
     assert!(uids.iter().all(|things| *things == uids[0]), "{uids:?}");
 }
 
+/// Whether the thing lies in one of these.
+fn lies_in<'a>(bags: impl IntoIterator<Item = &'a Bag>, uid: u64) -> bool {
+    let mut things = bags.into_iter().flat_map(|bag| bag.items.iter().flatten());
+    things.any(|item| item.uid == uid)
+}
+
+/// The only bag that the player sees, as soon as the thing lies in it.
+async fn finds(player: &mut Player, uid: u64) -> Bag {
+    let mut found = None;
+    let lies = |message: &ServerMsg| match message {
+        ServerMsg::Loot(bags) if lies_in(bags, uid) => {
+            found = only(bags.clone());
+            true
+        }
+        _ => false,
+    };
+    player.play_until(lies).await;
+    found.unwrap()
+}
+
+/// Puts the thing down and returns its bag. By then, that is on disk.
+async fn puts_down(player: &mut Player, uid: u64) -> Bag {
+    player.handle(InvAction::Drop(uid));
+    let (mut bag, mut saved) = (None, false);
+    // Either of the two may come first.
+    let done = |message: &ServerMsg| {
+        match message {
+            ServerMsg::Loot(bags) => bag = only(bags.clone()),
+            ServerMsg::Character(left) => saved = left.items().all(|item| item.uid != uid),
+            ServerMsg::Notice(notice) => panic!("{notice:?}"),
+            _ => {}
+        }
+        saved && lies_in(&bag, uid)
+    };
+    player.play_until(done).await;
+    bag.unwrap()
+}
+
+/// Whoever knows the number of a bag gains nothing by it, and a thing that several ask for is only for
+/// one of them.
+async fn what_lies_there_is_for_one(server: &RunningServer, disk: &Connection) {
+    let (first, character) = Player::newcomer(server.addr, "first").await;
+    let (second, _) = Player::newcomer(server.addr, "second").await;
+    let (third, _) = Player::newcomer(server.addr, "third").await;
+    let mut players = [first, second, third];
+    let [Some(toy), Some(keepsake), ..] = &character.gear else {
+        panic!("{character:?}");
+    };
+    async fn nothing_to_take(player: &mut Player, bag: BagId) {
+        for take in [InvAction::Take(bag, 0), InvAction::TakeAll(bag)] {
+            player.handle(take);
+            assert_eq!(outcome(player).await, Err(InvReject::Nothing));
+        }
+    }
+
+    // Its owner sees it lie there, but the disk is busy until the transaction ends.
+    disk.execute_batch("BEGIN IMMEDIATE").unwrap();
+    players[0].handle(InvAction::Drop(toy.uid));
+    let bag = finds(&mut players[0], toy.uid).await;
+    nothing_to_take(&mut players[1], bag.id).await;
+    disk.execute_batch("COMMIT").unwrap();
+    outcome(&mut players[0]).await.unwrap();
+    for player in &mut players[1..] {
+        assert_eq!(finds(player, toy.uid).await, bag);
+    }
+
+    let (mut bag, mut owner) = (bag, 0);
+    for _ in 0..RACES {
+        let others = [(owner + 1) % 3, (owner + 2) % 3];
+        for other in others {
+            players[other].handle(InvAction::Take(bag.id, 0));
+        }
+        let mut winners = Vec::new();
+        for other in others {
+            match outcome(&mut players[other]).await {
+                Ok(character) => {
+                    let found = character.items().filter(|item| item.uid == toy.uid);
+                    assert_eq!(found.count(), 1, "{character:?}");
+                    winners.push(other);
+                }
+                Err(reject) => assert_eq!(reject, InvReject::Nothing),
+            }
+        }
+        assert_eq!(winners.len(), 1, "{winners:?} have it");
+        owner = winners[0];
+        bag = puts_down(&mut players[owner], toy.uid).await;
+        for other in [(owner + 1) % 3, (owner + 2) % 3] {
+            assert_eq!(finds(&mut players[other], toy.uid).await, bag);
+        }
+    }
+    // The last one to put it down could have had it anyway.
+    a_bag_has_to_be_in_reach(&mut players[(owner + 1) % 3], &bag).await;
+
+    let bag = puts_down(&mut players[0], keepsake.uid).await;
+    assert!(bag.owner.is_some(), "{bag:?}");
+    for player in &mut players[1..] {
+        nothing_to_take(player, bag.id).await;
+    }
+    players[0].handle(InvAction::Take(bag.id, 0));
+    let character = outcome(&mut players[0]).await.unwrap();
+    assert!(character.items().any(|item| item == keepsake));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cheats_are_rejected() {
     let done = timeout(LIMIT, try_everything()).await;
@@ -373,7 +485,8 @@ async fn cheats_are_rejected() {
 
 async fn try_everything() {
     let dir = TempDir::new().unwrap();
-    write_content(FIXED, dir.path(), &CLOSE_AND_DEADLY);
+    let edits = [&CLOSE_AND_DEADLY[..], &[KEEPSAKE]].concat();
+    write_content(FIXED, dir.path(), &edits);
     let hooks = TestHooks {
         invulnerable: ["cheater", "thief"].map(str::to_owned).to_vec(),
         // One point.
@@ -420,6 +533,10 @@ async fn try_everything() {
 
     let (mut swapper, _) = Player::newcomer(server.addr, "swapper").await;
     endless_swaps_get_nowhere(&mut swapper).await;
+    check(&mut bystander).await;
+
+    let disk = Connection::open(dir.path().join("data/forgotten-toys.sqlite")).unwrap();
+    what_lies_there_is_for_one(&server, &disk).await;
     check(&mut bystander).await;
 
     // Nobody has lost the connection.
