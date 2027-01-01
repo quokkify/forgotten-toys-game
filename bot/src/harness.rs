@@ -290,7 +290,7 @@ impl Harness {
     /// Without a disk, so that the answer comes at once.
     fn change(&mut self, now: f64, action: InvAction) {
         let answer = match self.world.inventory(PLAYER, action) {
-            Ok(()) => self
+            Ok(_) => self
                 .world
                 .character(PLAYER)
                 .cloned()

@@ -11,12 +11,13 @@ use std::time::{Duration, Instant};
 use client::{Socket, SocketEvent, connect};
 use glam::Vec2;
 use protocol::{ClientMsg, ContentParts, PROTOCOL_VERSION, ServerMsg, Snapshot, decode, encode};
+use server::store::Store;
 use server::{ServerConfig, TestHooks, copy_content, drop_pictures};
 use sim::bullets::Emission;
 use sim::character::{Character, CharacterId, CharacterSummary};
 use sim::defs::{Bundle, ClassId, EnemyDefId, PatternId};
 use sim::inventory::InvAction;
-use sim::loot::LootBag;
+use sim::loot::Bag;
 use sim::math::Angle;
 use sim::player::{InputFrame, SHOOT};
 use sim::world::WorldKind;
@@ -63,6 +64,14 @@ pub fn config(dir: &Path, test: TestHooks) -> ServerConfig {
     }
 }
 
+/// The living characters of `name`. No server may have the folder of `store` at the same time.
+pub fn on_disk(store: &Store, name: &str) -> Vec<Character> {
+    let profile = store.profile(name).unwrap();
+    let ids = store.list(profile).unwrap().into_iter().map(|c| c.id);
+    ids.map(|id| store.load(profile, id).unwrap().unwrap())
+        .collect()
+}
+
 /// Fast bullets in all directions from `at`, and who is to blame.
 pub fn ring(tick: Tick, at: Vec2) -> (Emission, EnemyDefId) {
     let emission = Emission {
@@ -98,6 +107,12 @@ pub struct Player {
     pub seen: u32,
     /// The last tick it has sent an input for.
     pub sent: Tick,
+}
+
+/// Where only one bag can be in sight, left by a boss or dropped.
+pub fn only(mut bags: Vec<Bag>) -> Option<Bag> {
+    assert!(bags.len() <= 1, "{bags:?}");
+    bags.pop()
 }
 
 impl Player {
@@ -333,14 +348,14 @@ impl Player {
 
     /// Shoots the boss, which must have a single point of health, until the round is on disk and the
     /// bag is there.
-    pub async fn win(&mut self) -> (LootBag, Character) {
+    pub async fn win(&mut self) -> (Bag, Character) {
         let (mut bag, mut saved) = (None, None);
         let start = Instant::now();
         loop {
             assert!(start.elapsed() < PATIENCE, "{} cannot win", self.name);
             match self.recv().await.expect("the connection is closed") {
                 ServerMsg::Snapshot(snapshot) => self.answer(&snapshot, None, SHOOT),
-                ServerMsg::Loot(loot) => bag = loot,
+                ServerMsg::Loot(bags) => bag = only(bags),
                 ServerMsg::Character(character) => saved = Some(character),
                 other => panic!("{other:?} instead of loot"),
             }

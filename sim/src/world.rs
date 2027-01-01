@@ -11,7 +11,7 @@ use rand::SeedableRng;
 use rand_pcg::Pcg32;
 use serde::{Deserialize, Serialize};
 
-use bags::Fallen;
+use bags::{Bags, Fallen};
 use log::EventLog;
 pub use log::{ACK_LIMIT, CombatEvent, EVENTS_KEPT};
 use shots::Flight;
@@ -110,6 +110,9 @@ pub struct World {
     log: EventLog,
     /// The beaten of this step, until their loot is handed out.
     fallen: Vec<Fallen>,
+    bags: Bags,
+    /// The number of the next one.
+    next_bag: u32,
     /// `None` in the town.
     arena: Option<Arena>,
 }
@@ -130,6 +133,8 @@ impl World {
             shooters: BTreeMap::new(),
             log: EventLog::default(),
             fallen: Vec::new(),
+            bags: Bags::default(),
+            next_bag: 0,
             arena: (kind == WorldKind::Arena).then(Arena::default),
         }
     }
@@ -167,6 +172,7 @@ impl World {
     /// Takes the player out at once, whatever inputs are still waiting.
     pub fn leave(&mut self, id: EntityId) -> Option<Character> {
         let seat = self.players.remove(&id)?;
+        self.clear_loot_of(seat.character.id);
         if let Some(arena) = self.arena.as_mut().filter(|_| seat.has_played()) {
             arena.escape(seat.character.id);
         }
@@ -204,6 +210,7 @@ impl World {
     pub fn step(&mut self) -> StepOutput {
         self.tick += 1;
         self.log.forget_before(self.tick);
+        self.clear_dropped();
         // The slowest clock of a player is `FREEZE_AFTER` behind the world's.
         let now = self.tick;
         self.retain_emissions(|last| now <= last + FREEZE_AFTER);
@@ -295,6 +302,7 @@ impl World {
             match turn {
                 Turn::Input(input) if !self.log.overdue(input.seen_event, input.tick) => {
                     if !self.play(id, seat, &input, out) {
+                        self.clear_loot_of(seat.character.id);
                         return false;
                     }
                 }
@@ -313,6 +321,7 @@ impl World {
             seat.give_up();
         }
         if seat.is_gone() {
+            self.clear_loot_of(seat.character.id);
             out.to_town.push(id);
         }
         if seat.character.heals != heals {

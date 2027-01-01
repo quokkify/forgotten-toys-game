@@ -4,10 +4,12 @@ use futures_util::{sink, stream};
 use protocol::ContentParts;
 use sim::defs::EnemyDefId;
 use sim::inventory::InvAction;
+use sim::loot::BagId;
 use tempfile::{TempDir, tempdir};
-use tokio::sync::mpsc::unbounded_channel;
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use super::*;
+use crate::world_thread::{Queued, WorldHandle};
 use crate::{FIXED, PONG_LIMIT};
 
 const PING_EVERY: Duration = Duration::from_secs(5);
@@ -209,11 +211,12 @@ async fn a_save_starts_when_the_one_before_it_is_finished() {
     let mut saves = Saves::new(store.clone());
     for heals in [5, 4, 3] {
         character.heals = heals;
-        saves.push(character.clone(), None);
+        saves.push(character.clone(), None, None);
     }
     for (heals, waiting) in [(5, 2), (4, 1), (3, 0)] {
         assert_eq!((saves.is_empty(), saves.waiting.len()), (false, waiting));
-        assert_eq!(saves.next().await.unwrap().heals, heals);
+        let (saved, _) = saves.next().await.unwrap();
+        assert_eq!(saved.heals, heals);
     }
     assert!(saves.is_empty());
     assert_eq!(store.load(profile, character.id).unwrap(), Some(character));
@@ -227,10 +230,216 @@ async fn nothing_is_written_after_a_failed_save() {
     // Not in the database.
     let character = newcomer(class.clone(), def);
     let mut saves = Saves::new(visit.server.store.clone());
-    saves.push(character.clone(), None);
-    saves.push(character, None);
+    saves.push(character.clone(), None, None);
+    saves.push(character, None, None);
     assert!(matches!(saves.next().await, Err(SaveError::Missing)));
     assert!(saves.is_empty() && saves.waiting.is_empty());
+}
+
+/// The town and the arena do nothing here: what they are told can be read.
+fn visit_still_worlds() -> (TempDir, Visit, [UnboundedReceiver<Queued>; 2]) {
+    let (data, mut visit) = visit();
+    let (town, in_town) = WorldHandle::still();
+    let (arena, in_arena) = WorldHandle::still();
+    Arc::get_mut(&mut visit.server).unwrap().worlds = [town, arena];
+    (data, visit, [in_town, in_arena])
+}
+
+/// A session whose player has just come to town, and how the town tells it of the character.
+async fn in_town<'a>(
+    server: &'a Shared,
+    town: &mut UnboundedReceiver<Queued>,
+) -> (Session<'a>, Character, UnboundedSender<WorldEvent>) {
+    let profile = server.store.profile("owner").unwrap();
+    let mut session = Session::new(server, Outgoing::new().0);
+    session.profile = Some(profile);
+    let rules = server.content.borrow().rules.clone();
+    let class = rules.classes.keys().next().unwrap();
+    session.create(profile, class.clone()).await.unwrap();
+    let id = server.store.list(profile).unwrap()[0].id;
+    session.start(profile, id).await.unwrap();
+    let Ok((
+        Command::Join {
+            character, link, ..
+        },
+        _,
+    )) = town.try_recv()
+    else {
+        panic!("nobody has come to town");
+    };
+    (session, *character, link.events)
+}
+
+fn dropped(character: &Character, bag: u32, uid: u64) -> WorldEvent {
+    WorldEvent::Changed {
+        character: character.clone(),
+        place: None,
+        dropped: Some((BagId(bag), uid)),
+    }
+}
+
+/// What the world was told to settle since the last time.
+fn settled(world: &mut UnboundedReceiver<Queued>) -> Vec<(u32, u64)> {
+    let commands = std::iter::from_fn(|| world.try_recv().ok());
+    let settled = commands.filter_map(|(command, _)| match command {
+        Command::Settled(bag, uid) => Some((bag.0, uid)),
+        _ => None,
+    });
+    settled.collect()
+}
+
+#[tokio::test]
+async fn each_write_settles_what_was_dropped_with_it() {
+    let (_data, visit, [mut town, _arena]) = visit_still_worlds();
+    let (mut session, character, _events) = in_town(&visit.server, &mut town).await;
+    let taken_back = WorldEvent::Changed {
+        character: character.clone(),
+        place: None,
+        dropped: None,
+    };
+    for event in [
+        dropped(&character, 0, 110),
+        dropped(&character, 0, 111),
+        taken_back,
+        dropped(&character, 1, 110),
+    ] {
+        session.react(Some(event)).await.unwrap();
+    }
+    for expected in [vec![(0, 110)], vec![(0, 111)], vec![], vec![(1, 110)]] {
+        assert_eq!(settled(&mut town), [], "the disk is not that far");
+        let saved = session.saves.next().await;
+        session.confirm(saved).unwrap();
+        assert_eq!(settled(&mut town), expected);
+    }
+    assert!(session.saves.is_empty());
+}
+
+/// Bags are counted in each world, so the same number means another bag elsewhere.
+#[tokio::test]
+async fn a_drop_is_settled_in_its_own_world() {
+    let (_data, visit, [mut town, mut arena]) = visit_still_worlds();
+    let (mut session, character, _events) = in_town(&visit.server, &mut town).await;
+    let event = dropped(&character, 0, 110);
+    session.react(Some(event)).await.unwrap();
+    // As if the next world did not wait for the disk.
+    let stay = session.stay.take().unwrap();
+    session.enter(WorldKind::Arena, character.clone(), stay.claim);
+    let event = dropped(&character, 0, 111);
+    session.react(Some(event)).await.unwrap();
+    session.finish_saves().await.unwrap();
+    assert_eq!(settled(&mut town), [(0, 110)]);
+    assert_eq!(settled(&mut arena), [(0, 111)]);
+}
+
+#[tokio::test]
+async fn a_drop_right_before_the_portal_is_settled() {
+    let (_data, visit, [mut town, mut arena]) = visit_still_worlds();
+    let (mut session, character, events) = in_town(&visit.server, &mut town).await;
+    session.stay.as_mut().unwrap().wants_portal = true;
+    let _ = events.send(dropped(&character, 0, 110));
+    let to = WorldKind::Arena;
+    let _ = events.send(WorldEvent::Left { character, to });
+    let mut incoming = stream::pending::<Result<Message, Infallible>>();
+    let first = tokio::select! {
+        end = session.play(&mut incoming) => panic!("the connection is over: {end:?}"),
+        first = arena.recv() => first,
+    };
+    assert!(matches!(first, Some((Command::Join { .. }, _))));
+    assert_eq!(settled(&mut town), [(0, 110)]);
+    assert_eq!(settled(&mut arena), []);
+}
+
+#[tokio::test]
+async fn whoever_goes_leaves_nothing_unsettled() {
+    for end in [End::Closed, End::ServerStops] {
+        let (_data, visit, [mut town, _arena]) = visit_still_worlds();
+        let (session, character, events) = in_town(&visit.server, &mut town).await;
+        let _ = events.send(dropped(&character, 0, 110));
+        let _ = events.send(dropped(&character, 0, 111));
+        let to = WorldKind::Town;
+        let _ = events.send(WorldEvent::Left { character, to });
+        session.finish(end).await;
+        assert_eq!(settled(&mut town), [(0, 110), (0, 111)], "{end:?}");
+    }
+
+    // The dead are in no world any more when their last writes are done.
+    let (_data, visit, [mut town, _arena]) = visit_still_worlds();
+    let (mut session, character, _events) = in_town(&visit.server, &mut town).await;
+    let event = dropped(&character, 0, 110);
+    session.react(Some(event)).await.unwrap();
+    let death = Death {
+        id: EntityId(1),
+        character,
+        killer: EnemyDefId("windup_mouse".to_owned()),
+        rounds: 0,
+    };
+    let killer = "Заводная мышь".to_owned();
+    let died = WorldEvent::Died { death, killer };
+    session.react(Some(died)).await.unwrap();
+    assert_eq!(settled(&mut town), [(0, 110)]);
+}
+
+#[tokio::test]
+async fn nothing_is_settled_when_a_write_fails() {
+    let (data, visit, [mut town, _arena]) = visit_still_worlds();
+    let (mut session, character, _events) = in_town(&visit.server, &mut town).await;
+    let disk = rusqlite::Connection::open(data.path().join("forgotten-toys.sqlite")).unwrap();
+    let read_only = "CREATE TRIGGER read_only BEFORE UPDATE ON characters
+        BEGIN SELECT RAISE(ABORT, 'the disk is read-only'); END;";
+    disk.execute_batch(read_only).unwrap();
+    for uid in [110, 111] {
+        let event = dropped(&character, 0, uid);
+        session.react(Some(event)).await.unwrap();
+    }
+    assert_eq!(session.finish_saves().await, Err(End::SaveFailed));
+    // The disk would take the second one now.
+    disk.execute_batch("DROP TRIGGER read_only").unwrap();
+    session.finish(End::SaveFailed).await;
+    assert_eq!(settled(&mut town), []);
+    let reason = visit.server.stop.reason();
+    assert!(
+        matches!(reason, Some(StopReason::SaveFailed(_))),
+        "{reason:?}"
+    );
+}
+
+/// These errors end only the connection, so the worlds go on and would do what they are told.
+#[tokio::test]
+async fn nothing_is_settled_for_a_character_that_is_gone() {
+    for is_dead in [true, false] {
+        let (data, visit, [mut town, _arena]) = visit_still_worlds();
+        let (mut session, character, _events) = in_town(&visit.server, &mut town).await;
+        if is_dead {
+            let record = DeathRecord {
+                id: character.id,
+                killer: EnemyDefId("windup_mouse".to_owned()),
+                rounds: 0,
+                gear: character.gear.clone(),
+                at: SystemTime::now(),
+            };
+            visit.server.store.bury(&record).unwrap();
+        } else {
+            let path = data.path().join("forgotten-toys.sqlite");
+            let disk = rusqlite::Connection::open(path).unwrap();
+            disk.execute("DELETE FROM characters", []).unwrap();
+        }
+        for uid in [110, 111] {
+            let event = dropped(&character, 0, uid);
+            session.react(Some(event)).await.unwrap();
+        }
+        let saved = session.saves.next().await;
+        let as_expected = match &saved {
+            Err(SaveError::Dead) => is_dead,
+            Err(SaveError::Missing) => !is_dead,
+            _ => false,
+        };
+        assert!(as_expected, "{saved:?}");
+        assert_eq!(session.confirm(saved), Err(End::SaveFailed));
+        session.finish(End::SaveFailed).await;
+        assert_eq!(settled(&mut town), []);
+        let reason = visit.server.stop.reason();
+        assert!(reason.is_none(), "{reason:?}");
+    }
 }
 
 /// Which of the messages say that the player is too fast.
@@ -259,7 +468,7 @@ async fn actions_that_are_too_fast_or_have_no_place_do_nothing() {
     session.start(profile, id).await.unwrap();
     let action = ClientMsg::Inv {
         you: session.stay.as_ref().unwrap().id,
-        action: InvAction::Discard(0),
+        action: InvAction::Drop(0),
     };
 
     // The disk is far behind.

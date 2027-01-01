@@ -5,7 +5,7 @@ use protocol::DeathReport;
 use sim::arena::ArenaPhase;
 use sim::character::CharacterSummary;
 use sim::defs::{ClassId, EnemyDefId};
-use sim::loot::LootBag;
+use sim::loot::{BAG_REACH, Bag};
 use sim::world::WorldKind;
 use sim::{EntityId, TICK_RATE};
 
@@ -36,8 +36,8 @@ pub struct ViewState {
     pub others: Vec<OtherView>,
     pub enemies: Vec<EnemyView>,
     pub bullets: Vec<BulletView>,
-    /// What waits for the player on the rug, near or far.
-    pub loot: Option<LootBag>,
+    /// Every bag that the player may see, near or far.
+    pub loot: Vec<Bag>,
     pub numbers: Vec<NumberView>,
     /// For the player, in Russian.
     pub notice: Option<String>,
@@ -104,6 +104,20 @@ pub struct NumberView {
     pub age: f32,
 }
 
+/// The bag that the player reaches into: what a boss has left comes first, then what it has put down
+/// for itself, then what is for everyone. Of a kind it is the nearest. `None` if all of them are empty
+/// or too far away.
+pub fn nearest_bag(view: &ViewState) -> Option<&Bag> {
+    let way = |bag: &Bag| bag.pos.distance(view.me.pos);
+    let kind = |bag: &Bag| (bag.until.is_some(), bag.owner.is_none());
+    let bags = view.loot.iter();
+    let bags = bags.filter(|bag| bag.has_any() && way(bag) <= BAG_REACH);
+    bags.min_by(|a, b| {
+        let nearer = way(a).total_cmp(&way(b));
+        kind(a).cmp(&kind(b)).then(nearer).then(a.id.cmp(&b.id))
+    })
+}
+
 impl ViewState {
     /// Where the boss will appear.
     pub fn mark(&self) -> Option<Vec2> {
@@ -149,7 +163,7 @@ impl Default for ViewState {
             others: Vec::new(),
             enemies: Vec::new(),
             bullets: Vec::new(),
-            loot: None,
+            loot: Vec::new(),
             numbers: Vec::new(),
             notice: None,
             rtt_ms: 0.0,

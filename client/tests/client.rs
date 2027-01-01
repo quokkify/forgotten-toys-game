@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, VecDeque};
 use std::f32::consts::{FRAC_PI_2, PI};
 use std::rc::Rc;
 
-use client::{Camera, Client, Driver, Intent, OtherView, Screen, Socket, SocketEvent};
+use client::{
+    Camera, Client, Driver, Intent, OtherView, Screen, Socket, SocketEvent, ViewState, nearest_bag,
+};
 use glam::{IVec2, Vec2, ivec2, vec2};
 use protocol::{
     ClientMsg, ContentPart, DeathReport, DecodeError, MAX_SERVER_MESSAGE, Notice, OtherPlayer,
@@ -13,12 +15,12 @@ use protocol::{
 };
 use sim::arena::ArenaPhase;
 use sim::bullets::Emission;
-use sim::character::{Character, CharacterSummary, Item};
+use sim::character::{Character, CharacterId, CharacterSummary, Item};
 use sim::defs::{
     Action, Bundle, ClassId, EnemyDefId, ItemDefId, ItemKind, PatternDef, PatternId, Phase,
 };
 use sim::inventory::InvAction;
-use sim::loot::LootBag;
+use sim::loot::{BAG_REACH, Bag, BagId};
 use sim::math::{Angle, secs};
 use sim::player::{InputFrame, PlayerShot, PlayerState, SHOOT, shot_def, shot_pos};
 use sim::world::{CombatEvent, FREEZE_AFTER, World, WorldKind};
@@ -1005,7 +1007,9 @@ fn shots_are_those_of_what_was_worn_on_their_tick() {
             })
         })
     };
-    let put_on: fn(&mut World) = |world| world.inventory(ME, InvAction::Equip(0)).unwrap();
+    let put_on: fn(&mut World) = |world| {
+        world.inventory(ME, InvAction::Equip(0)).unwrap();
+    };
     let drink: fn(&mut World) = |world| {
         // Until the stat is at its limit.
         let mut places = 0..8;
@@ -1062,24 +1066,79 @@ fn shots_are_those_of_what_was_worn_on_their_tick() {
 
 #[test]
 fn the_bag_is_shown_until_it_is_gone_or_left_behind() {
-    let bag = LootBag {
-        pos: vec2(20.0, 21.0),
-        items: vec![None, starter(&bundle()).gear[0].clone()],
-    };
+    let bags = vec![
+        bag(1, vec2(20.0, 21.0), Some(7), None),
+        bag(2, vec2(3.0, 4.0), None, Some(900)),
+    ];
     let mut game = Game::start(WorldKind::Arena);
-    assert_eq!(game.client.view().loot, None);
-    game.tell(ServerMsg::Loot(Some(bag.clone())));
+    assert_eq!(game.client.view().loot, []);
+    game.tell(ServerMsg::Loot(bags.clone()));
     game.frame(TICK, &STILL);
-    assert_eq!(game.client.view().loot, Some(bag.clone()));
-    game.tell(ServerMsg::Loot(None));
+    assert_eq!(game.client.view().loot, bags);
+    game.tell(ServerMsg::Loot(Vec::new()));
     game.frame(TICK, &STILL);
-    assert_eq!(game.client.view().loot, None);
+    assert_eq!(game.client.view().loot, []);
 
-    game.tell(ServerMsg::Loot(Some(bag)));
+    game.tell(ServerMsg::Loot(bags));
     game.frame(TICK, &STILL);
     game.world.leave(ME);
     game.enter();
-    assert_eq!(game.client.view().loot, None);
+    assert_eq!(game.client.view().loot, []);
+}
+
+/// With one thing in it.
+fn bag(id: u32, pos: Vec2, owner: Option<CharacterId>, until: Option<Tick>) -> Bag {
+    Bag {
+        id: BagId(id),
+        pos,
+        items: vec![None, starter(&bundle()).gear[0].clone()],
+        owner,
+        until,
+        pending: Vec::new(),
+    }
+}
+
+/// What the boss has left comes before what the player has put down, and that before what is for
+/// everyone, however near.
+#[test]
+fn the_best_bag_in_reach_is_the_nearest() {
+    let me = vec2(20.0, 21.0);
+    let at = |id, share: f32, owner, until| {
+        bag(id, me + vec2(0.6, 0.8) * BAG_REACH * share, owner, until)
+    };
+    let (mine, late) = (Some(7), Some(900));
+    let mut view = ViewState::default();
+    view.me.pos = me;
+    view.loot = vec![
+        at(1, 0.1, None, late),
+        at(2, 0.5, mine, late),
+        at(3, 0.9, mine, None),
+    ];
+    for expected in [3, 2, 1] {
+        assert_eq!(nearest_bag(&view).map(|bag| bag.id), Some(BagId(expected)));
+        view.loot.pop();
+    }
+    assert_eq!(nearest_bag(&view), None);
+
+    // Of a kind, the nearest, and of those the one with the lower number.
+    for (mut bags, expected) in [
+        (vec![at(1, 0.9, None, late), at(2, 0.2, None, late)], 2),
+        (vec![at(4, 0.5, mine, late), at(5, 0.5, mine, late)], 4),
+        // It is out of reach, whatever it is.
+        (vec![at(1, 1.01, mine, None), at(2, 0.99, None, late)], 2),
+    ] {
+        for _ in 0..2 {
+            bags.reverse();
+            view.loot.clone_from(&bags);
+            let found = nearest_bag(&view).map(|bag| bag.id);
+            assert_eq!(found, Some(BagId(expected)), "{bags:?}");
+        }
+    }
+    // Neither is one that is empty.
+    let mut empty = at(1, 0.0, mine, None);
+    empty.items.fill(None);
+    view.loot = vec![empty];
+    assert_eq!(nearest_bag(&view), None);
 }
 
 #[test]
@@ -1087,10 +1146,10 @@ fn a_character_has_what_is_on_disk() {
     let mut game = Game::start(WorldKind::Town);
     let mut character = starter(&game.bundle);
     assert_eq!(game.client.character(), Some(&character));
-    let request = game.client.handle(InvAction::TakeAll);
+    let request = game.client.handle(InvAction::TakeAll(BagId(0)));
     let expected = ClientMsg::Inv {
         you: ME,
-        action: InvAction::TakeAll,
+        action: InvAction::TakeAll(BagId(0)),
     };
     assert_eq!(request, Some(expected));
 
@@ -1099,7 +1158,7 @@ fn a_character_has_what_is_on_disk() {
     assert_eq!(game.client.character(), Some(&character));
     game.client.on_close();
     assert_eq!(game.client.character(), None);
-    assert_eq!(game.client.handle(InvAction::TakeAll), None);
+    assert_eq!(game.client.handle(InvAction::TakeAll(BagId(0))), None);
 }
 
 // --- The boss ------------------------------------------------------------------------------------
