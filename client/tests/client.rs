@@ -46,10 +46,10 @@ fn musket() -> ItemDefId {
     ItemDefId("musket_t1".to_owned())
 }
 
-/// The shipped content and two patterns of a single bullet: `dart` flies, `mine` lies still for
+/// The content of the tests and two patterns of a single bullet: `dart` flies, `mine` lies still for
 /// half a second.
 fn bundle() -> Bundle {
-    let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../data");
+    let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../content/tests/data");
     let mut bundle = content::load(data.as_ref()).unwrap();
     let ring = &bundle.content.patterns[&PatternId("mouse_ring".to_owned())];
     let dart = PatternDef {

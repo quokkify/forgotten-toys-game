@@ -10,7 +10,9 @@ use sim::defs::Bundle;
 use crate::{PONG_LIMIT, ServerConfig};
 
 /// The content that the game comes with.
-const SHIPPED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../data");
+pub const SHIPPED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../data");
+/// The same with a balance that only tests have: that of the game may change at any time.
+pub const FIXED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../content/tests/data");
 
 #[derive(Debug, Clone)]
 pub struct TestHooks {
@@ -65,10 +67,10 @@ impl ServerConfig {
     }
 }
 
-/// Puts a copy of the shipped content into `dir` and replaces some texts: each edit is a file, what
-/// it says and what it is to say.
-pub fn copy_content(dir: &Path, edits: &[(&str, &str, &str)]) -> anyhow::Result<()> {
-    copy(Path::new(SHIPPED), dir)?;
+/// Puts a copy of `content` into `dir` and replaces some texts: each edit is a file, what it says and
+/// what it is to say.
+pub fn copy_content(content: &str, dir: &Path, edits: &[(&str, &str, &str)]) -> anyhow::Result<()> {
+    copy(Path::new(content), dir)?;
     for (file, from, to) in edits {
         edit_content(dir, file, from, to)?;
     }
@@ -80,7 +82,7 @@ fn copy(from: &Path, to: &Path) -> anyhow::Result<()> {
     for entry in fs::read_dir(from)? {
         let entry = entry?;
         let target = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
+        if entry.path().is_dir() {
             copy(&entry.path(), &target)?;
         } else {
             fs::copy(entry.path(), target)?;

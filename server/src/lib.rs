@@ -39,7 +39,7 @@ use crate::bench::Bench;
 use crate::session::Holder;
 use crate::store::Store;
 #[cfg(feature = "test-hooks")]
-pub use crate::test_hooks::{TestHooks, copy_content, drop_pictures, edit_content};
+pub use crate::test_hooks::{FIXED, SHIPPED, TestHooks, copy_content, drop_pictures, edit_content};
 use crate::world_thread::{Command, WorldHandle};
 
 const BACKUP_CHECK_EVERY: Duration = Duration::from_secs(3600);

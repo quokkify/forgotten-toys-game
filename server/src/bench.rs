@@ -26,12 +26,14 @@ use crate::http::is_own_origin;
 use crate::world_thread::Command;
 use crate::{LiveContent, Shared};
 
-/// The shipped enemy that there is a crowd of, and its shipped pattern. It has six bullets that fly
-/// for four seconds.
+/// The shipped enemy that there is a crowd of, and its shipped pattern.
 const CROWD: &str = "cotton_lump";
 const RING: &str = "lump_ring";
-/// From one shot of an enemy to its next, in ticks. With `CROWD` and `RING`, this makes the number
-/// of bullets.
+/// What `RING` is like in the scene, whatever it is like in the game. With the number of enemies and
+/// `EVERY`, this makes the number of bullets.
+const BULLETS_IN_RING: u16 = 6;
+const BULLET_LIFE: f32 = 4.0;
+/// From one shot of an enemy to its next, in ticks.
 const EVERY: u16 = 140;
 /// They appear in so many groups, one after the other within `EVERY`, and keep that order: if all
 /// of them fired at once, there would be many bullets now and few a second later.
@@ -65,7 +67,9 @@ pub(crate) fn scene(mut bundle: Bundle) -> anyhow::Result<Bundle> {
     content.rules.player.radius = BODY;
     let (crowd, ring) = (EnemyDefId(CROWD.to_owned()), PatternId(RING.to_owned()));
     let pattern = content.patterns.get_mut(&ring);
-    pattern.context("the pattern of the scene is gone")?.speed = BULLET_SPEED;
+    let pattern = pattern.context("the pattern of the scene is gone")?;
+    (pattern.count, pattern.arc_deg) = (BULLETS_IN_RING, 360.0);
+    (pattern.speed, pattern.life) = (BULLET_SPEED, BULLET_LIFE);
 
     let rounds = &mut content.rules.arena.rounds;
     let boss = rounds.first().context("there is no boss")?;

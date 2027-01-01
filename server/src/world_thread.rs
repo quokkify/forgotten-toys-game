@@ -431,6 +431,7 @@ mod tests {
     use tokio::sync::mpsc::Receiver;
 
     use super::*;
+    use crate::FIXED;
     use crate::session::{Parcel, newcomer};
 
     const ME: EntityId = EntityId(1);
@@ -505,7 +506,7 @@ mod tests {
     }
 
     fn host(kind: WorldKind) -> (Host, Arc<LiveContent>) {
-        let content = Arc::new(LiveContent::load("../data".as_ref()).unwrap());
+        let content = Arc::new(LiveContent::load(FIXED.as_ref()).unwrap());
         (Host::new(kind, &content), content)
     }
 
@@ -674,7 +675,7 @@ mod tests {
         host.step();
         assert_eq!(kinds(&mut mine), ["enter", "events"]);
 
-        let mut new = LiveContent::load("../data".as_ref()).unwrap();
+        let mut new = LiveContent::load(FIXED.as_ref()).unwrap();
         new.version = 1;
         let new = Arc::new(new);
         host.obey(Command::SetContent(new.clone()));
@@ -740,7 +741,7 @@ mod tests {
     fn a_bag_is_shown_to_its_owner_alone_and_emptied_once() {
         let (mut host, content) = host(WorldKind::Arena);
         // A boss that nobody can miss, and that lets both of them shoot a few times.
-        let mut easy = LiveContent::load("../data".as_ref()).unwrap();
+        let mut easy = LiveContent::load(FIXED.as_ref()).unwrap();
         let rules = Arc::make_mut(&mut easy.rules);
         let mouse = EnemyDefId("windup_mouse".to_owned());
         let boss = rules.enemies.get_mut(&mouse).unwrap();
@@ -890,7 +891,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_crash_stops_the_server_and_lets_the_players_go() {
-        let mut content = LiveContent::load("../data".as_ref()).unwrap();
+        let mut content = LiveContent::load(FIXED.as_ref()).unwrap();
         // The first step of a player looks for a wall that is not there.
         Arc::make_mut(&mut content.town).solid.clear();
         let content = Arc::new(content);

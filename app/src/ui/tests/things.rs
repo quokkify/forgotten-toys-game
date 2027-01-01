@@ -1,7 +1,7 @@
 //! The things of the player and what is told of them.
 
 use sim::character::effective_stats;
-use sim::defs::{ItemKind, Slot, Stat};
+use sim::defs::{ItemKind, Slot, Stat, StatBonus};
 use sim::loot::BAG_REACH;
 use sim::player::damage_to_enemy;
 
@@ -100,6 +100,14 @@ fn assert_tidy(stage: &Stage, painted: &Painted) {
 fn hint(stage: &Stage, picture: &str) -> (Painted, Vec<String>) {
     let painted = stage.point_at(picture);
     (painted, right(stage))
+}
+
+/// What a thing adds to the stats of whoever wears it.
+fn bonus(stage: &Stage, id: &str) -> StatBonus {
+    match &stage.bundle.content.items[&ItemDefId(id.to_owned())].kind {
+        ItemKind::Gear { stats, .. } => *stats,
+        _ => panic!("{id} cannot be worn"),
+    }
 }
 
 #[test]
@@ -553,38 +561,40 @@ fn the_hint_compares_with_what_is_worn() {
     assert!(said.contains(&"Оружие, уникальное".to_owned()), "{said:?}");
 
     // What the clothes and the ring add.
+    let defence = |id: &str| i64::from(bonus(&stage, id).def);
+    let health = |id: &str| i64::from(bonus(&stage, id).hp);
     for (picture, name, worn, stat, more) in [
         (
             "armor_t4",
             "Парадный мундир",
             "Суконный мундир",
             "Защита",
-            "+4",
+            signed(defence("armor_t4") - defence("armor_t2")),
         ),
         (
             "ring_t3",
             "Колечко с бусиной",
             "Медное колечко",
             "Здоровье",
-            "+10",
+            signed(health("ring_t3") - health("ring_t2")),
         ),
         (
             "ring_t1",
             "Колечко из бечёвки",
             "Медное колечко",
             "Здоровье",
-            "−10",
+            signed(health("ring_t1") - health("ring_t2")),
         ),
     ] {
         let (painted, said) = hint(&stage, picture);
-        for text in [name, &format!("Надето: {worn}"), stat, more] {
+        for text in [name, &format!("Надето: {worn}"), stat, &more] {
             assert!(
                 said.iter().any(|said| said == text),
                 "no {text} in {said:?}"
             );
         }
         let colour = if more.starts_with('+') { GOOD } else { WARNING };
-        assert_eq!(painted.colour(more), colour);
+        assert_eq!(painted.colour(&more), colour);
     }
 
     // What is worn is compared with nothing.
@@ -605,9 +615,10 @@ fn the_hint_compares_with_what_is_worn() {
     assert!(edge(&beside, real("musket_t4").to_string()) > 30.0);
 
     // Without anything there, all of it is a gain.
+    let all = signed(defence("armor_t4"));
     stage.character.gear[2] = None;
     let (_, said) = hint(&stage, "armor_t4");
-    assert!(said.contains(&"+8".to_owned()), "{said:?}");
+    assert!(said.contains(&all), "{said:?}");
     assert!(
         !said.iter().any(|said| said.contains("Надето:")),
         "{said:?}"
@@ -618,15 +629,18 @@ fn the_hint_compares_with_what_is_worn() {
 #[test]
 fn a_volley_that_costs_less_mana_is_better() {
     let mut stage = stage();
-    let id = ItemDefId("king_pillow".to_owned());
-    let pillow = stage.bundle.content.items.get_mut(&id).unwrap();
-    let ItemKind::Gear {
-        shot: Some(shot), ..
-    } = &mut pillow.kind
-    else {
-        panic!("it does not shoot");
-    };
-    (shot.mana, shot.life, shot.speed) = (25, 0.5, 14.0);
+    let worn = stage.character.gear[1].clone().unwrap().def;
+    let pillow = ItemDefId("king_pillow".to_owned());
+    for (id, numbers) in [(worn, (40, 0.7, 12.0)), (pillow, (25, 0.5, 14.0))] {
+        let item = stage.bundle.content.items.get_mut(&id).unwrap();
+        let ItemKind::Gear {
+            shot: Some(shot), ..
+        } = &mut item.kind
+        else {
+            panic!("it does not shoot");
+        };
+        (shot.mana, shot.life, shot.speed) = numbers;
+    }
     let (painted, said) = hint(&stage, "king_pillow");
     assert_eq!(painted.colour("−15"), GOOD, "{said:?}");
     assert!(said.contains(&"25".to_owned()), "{said:?}");
@@ -638,6 +652,14 @@ fn a_volley_that_costs_less_mana_is_better() {
 #[test]
 fn a_potion_tells_what_it_does_and_how_far_it_goes() {
     let mut stage = stage();
+    let rules = &mut stage.bundle.content.rules.player;
+    (rules.pot_points, rules.pot_vitals) = (1, 5);
+    (rules.heal_amount, rules.heal_max) = (80, 6);
+    let class = stage.bundle.content.classes.get_mut(&stage.character.class);
+    let cap = &mut class.unwrap().cap;
+    (cap.wis, cap.hp) = (20, 250);
+    let base = &mut stage.character.base;
+    (base.wis, base.hp) = (10, 200);
     let (painted, said) = hint(&stage, "pot_wis");
     for text in [
         "Пузырёк мудрости",
@@ -895,8 +917,12 @@ fn a_thing_fades_until_the_server_has_answered() {
 #[test]
 fn the_name_and_the_bars_tell_of_the_stats() {
     let mut stage = stage();
-    stage.character.base.def = 20;
     let cap = stage.bundle.content.classes[&stage.character.class].cap;
+    stage.character.base.def = cap.def;
+    let full = format!("{0}/{0}", cap.def);
+    let less = format!("{}/{}", stage.character.base.atk, cap.atk);
+    let [armor, ring] = [2, 3].map(|slot| stage.character.gear[slot].clone().unwrap().def.0);
+    let added = [bonus(&stage, &armor).def, bonus(&stage, &ring).hp].map(|n| format!("+{n}"));
     let painted = stage.settled();
     let scale = viewport(stage.window).scale;
     let places = [
@@ -933,11 +959,12 @@ fn the_name_and_the_bars_tell_of_the_stats() {
             painted.picture(icon);
         }
         // Only one is as high as it can be. The clothes come on top of that.
-        assert_eq!(painted.colour("20/20"), ACCENT);
-        assert_ne!(painted.colour("10/20"), ACCENT);
+        assert_eq!(painted.colour(&full), ACCENT);
+        assert_ne!(painted.colour(&less), ACCENT);
         assert_tidy(&stage, &painted);
-        assert!(said.contains(&"+4".to_owned()), "{said:?}");
-        assert!(said.contains(&"+20".to_owned()), "{said:?}");
+        for added in &added {
+            assert!(said.contains(added), "no {added} in {said:?}");
+        }
     }
     // The tea below them is something else.
     let tea = stage.settled().find("Чай × 2").center();

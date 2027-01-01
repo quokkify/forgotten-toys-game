@@ -16,7 +16,8 @@ use protocol::{
 };
 use rusqlite::Connection;
 use server::{
-    RunningServer, ServerConfig, StopReason, TestHooks, copy_content, drop_pictures, edit_content,
+    FIXED, RunningServer, ServerConfig, StopReason, TestHooks, copy_content, drop_pictures,
+    edit_content,
 };
 use sim::arena::ArenaPhase;
 use sim::bullets::Emission;
@@ -53,7 +54,7 @@ const LEAD: Tick = 4;
 /// A connection that has said nothing for so long may lose its character to the next one.
 const SILENCE: Duration = Duration::from_millis(1500);
 const UP: Angle = Angle(49152);
-const DATA: &str = "../data";
+const DATA: &str = FIXED;
 
 /// One deadline for the whole wait, however much comes in the meantime.
 async fn in_time<T>(what: &str, wait: impl Future<Output = T>) -> T {
@@ -125,10 +126,10 @@ async fn launch_program_with(data: &TempDir, level: &str, flags: &[&str]) -> Pro
     Program { process, addr, log }
 }
 
-/// A copy of the shipped content with some texts replaced.
+/// A copy of `DATA` with some texts replaced.
 fn content_with(edits: &[(&str, &str, &str)]) -> TempDir {
     let dir = TempDir::new().unwrap();
-    copy_content(dir.path(), edits).unwrap();
+    copy_content(DATA, dir.path(), edits).unwrap();
     dir
 }
 

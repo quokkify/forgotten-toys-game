@@ -1,5 +1,6 @@
 #!/bin/sh
 # ./check: everything.
+# ./check fair: whether the fight is fair, for whoever has changed a number in `data/`.
 # ./check quick: the style of everything, the tests of the crates that differ from `stage-1` on GitHub.
 # ./check part page|play|net|rest: a quarter of everything. GitHub runs the four at once, each on a
 # machine of its own (.github/workflows/game-ci.yml).
@@ -7,9 +8,9 @@ set -eu
 cd "$(dirname "$0")"
 
 case "$*" in
-    "" | quick | "part page" | "part play" | "part net" | "part rest") ;;
+    "" | fair | quick | "part page" | "part play" | "part net" | "part rest") ;;
     *)
-        echo "usage: ./check [quick | part page|play|net|rest]" >&2
+        echo "usage: ./check [fair | quick | part page|play|net|rest]" >&2
         exit 2
         ;;
 esac
@@ -49,6 +50,28 @@ tests() {
     cargo test --locked "$@" --features sim/test-hooks
 }
 
+# The last line has the answer. The tests in `bot/tests/fairness.rs` say what is wrong.
+fair() {
+    cargo test --locked -p bot --test fairness --features sim/test-hooks --no-run
+    echo "Боты проводят пробные бои, это меньше минуты."
+    log=target/fair.log
+    if tests -p bot --test fairness >"$log" 2>&1; then
+        echo "Честно: первого босса можно победить, от пуль – увернуться, и один залп не убивает."
+        return
+    fi
+    unfair=$(sed -n 's/^Нечестно: //p' "$log" | paste -sd ' ' -)
+    unknown=$(sed -n '/^Неизвестно, честно ли: /{p;q;}' "$log")
+    if [ -n "$unfair" ]; then
+        echo "Нечестно: $unfair"
+    elif [ -n "$unknown" ]; then
+        echo "$unknown"
+    else
+        cat "$log" >&2
+        echo "Неизвестно, честно ли: проверка сломалась, подробности выше."
+    fi
+    exit 1
+}
+
 # `each -p app client` is `-p app -p client`.
 each() {
     option=$1
@@ -78,6 +101,7 @@ case "$*" in
         tests --workspace
         page
         ;;
+    fair) fair ;;
     quick)
         style
         # One by one: `set -e` does not see a failure inside of another command.
