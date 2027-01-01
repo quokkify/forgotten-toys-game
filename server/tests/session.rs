@@ -2104,12 +2104,23 @@ async fn signal(program: &Program, name: &str) {
     assert!(sent.unwrap().success());
 }
 
+/// Waits for both. The address of the server can be there before they have begun, and a world that has
+/// not begun has no time to skip.
+#[cfg(unix)]
+async fn worlds_run(addr: SocketAddr) {
+    let (mut client, _) = Client::newcomer(addr, "owner").await;
+    // The arena is asked first, then the town answers.
+    client.send(&ClientMsg::EnterPortal).await;
+    assert_eq!(client.notice().await, Notice::PortalTooFar);
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn a_world_that_was_held_up_says_so_once() {
     const PAUSE: Duration = Duration::from_secs(1);
     let data = TempDir::new().unwrap();
     let mut program = launch_program(&data, "info").await;
+    worlds_run(program.addr).await;
     let start = Instant::now();
     signal(&program, "-STOP").await;
     let stopped = Instant::now();
@@ -2144,6 +2155,7 @@ async fn a_pause_right_before_the_end_is_told_too() {
     const PAUSE: Duration = Duration::from_millis(500);
     let data = TempDir::new().unwrap();
     let mut program = launch_program(&data, "info").await;
+    worlds_run(program.addr).await;
     for _ in 0..2 {
         signal(&program, "-STOP").await;
         tokio::time::sleep(PAUSE).await;
