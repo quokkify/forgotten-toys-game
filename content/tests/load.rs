@@ -498,6 +498,18 @@ fn rejects_shots_and_patterns_without_bullets() {
     );
 }
 
+/// Whoever wears it could not shoot and would not be told why. Clothes do without a shot.
+#[test]
+fn rejects_a_weapon_that_does_not_shoot() {
+    let loaded = load_with("items.ron", "slot: Armor", "slot: Weapon").map(drop);
+    let [error] = &loaded.expect_err("content should be rejected")[..] else {
+        panic!("one error expected");
+    };
+    let field = "armor_t1.kind.shot";
+    assert_eq!((&*error.file, &*error.field), ("items.ron", field));
+    assert!(error.reason.contains("weapon"), "{}", error.reason);
+}
+
 #[test]
 fn rejects_actions_that_never_end_or_do_nothing() {
     assert_rejects(

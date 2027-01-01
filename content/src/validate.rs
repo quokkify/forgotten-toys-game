@@ -204,11 +204,16 @@ impl Check<'_> {
         for (id, item) in &self.bundle.content.items {
             let id = &id.0;
             self.sprite(FILE, format!("{id}.sprite"), &item.sprite);
-            if let ItemKind::Gear {
-                shot: Some(shot), ..
-            } = &item.kind
-            {
-                self.shot(&format!("{id}.kind.shot"), shot);
+            let ItemKind::Gear { slot, shot, .. } = &item.kind else {
+                continue;
+            };
+            let path = format!("{id}.kind.shot");
+            match shot {
+                Some(shot) => self.shot(&path, shot),
+                None if *slot == Slot::Weapon => {
+                    self.fail(FILE, path, "a weapon needs one, or it cannot shoot");
+                }
+                None => {}
             }
         }
     }
