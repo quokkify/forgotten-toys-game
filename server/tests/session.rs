@@ -1819,6 +1819,47 @@ async fn the_log_does_not_repeat_what_clients_send() {
     assert!(log.contains("input rejected"), "{log}");
 }
 
+/// Stops or wakes all threads of the program, as the system does with one that it has no time for.
+#[cfg(unix)]
+async fn signal(program: &Program, name: &str) {
+    let id = program.process.id().unwrap().to_string();
+    let sent = Command::new("kill").args([name, &id]).status().await;
+    assert!(sent.unwrap().success());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_world_that_was_held_up_says_so_once() {
+    const PAUSE: Duration = Duration::from_secs(1);
+    let data = TempDir::new().unwrap();
+    let mut program = launch_program(&data, "info").await;
+    let start = Instant::now();
+    signal(&program, "-STOP").await;
+    let stopped = Instant::now();
+    tokio::time::sleep(PAUSE).await;
+    let least = stopped.elapsed();
+    signal(&program, "-CONT").await;
+    let most = start.elapsed();
+
+    tokio::time::sleep(PAUSE).await;
+    let log = Vec::from_iter(std::iter::from_fn(|| program.log.try_recv().ok()));
+    for world in ["town", "arena"] {
+        let name = format!("world=\"{world}\"");
+        let told = Vec::from_iter(log.iter().filter(|line| line.contains(&name)));
+        let [line] = told[..] else {
+            panic!("one line about the {world} expected: {log:#?}");
+        };
+        let (_, pause) = line.split_once("pause_ms=").unwrap();
+        let pause = pause.split(' ').next().unwrap().parse().unwrap();
+        let pause = Duration::from_millis(pause);
+        let near = Duration::from_millis(50);
+        assert!(
+            (least - near..most + near).contains(&pause),
+            "{line}, but it was {least:?} to {most:?}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn shutdown_saves_everyone_and_frees_the_port() {
     let (data, mut server) = launch(Path::new(DATA)).await;
