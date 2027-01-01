@@ -566,7 +566,9 @@ async fn full_run() {
     server.shutdown().await;
 }
 
-/// The first boss is a prize, which is worth more to a newcomer than a share of a common kill.
+/// The 24 comes from `data/`: the mouse is a prize worth 120, a newcomer's level costs 60
+/// (`xp_first`), and a prize gives at most `prize_share` = 0.4 of it. Whoever changes these numbers
+/// updates the one here.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_soldier_gets_experience_for_the_mouse() {
     let dir = TempDir::new().unwrap();

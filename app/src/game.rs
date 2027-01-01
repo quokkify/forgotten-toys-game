@@ -8,6 +8,8 @@ use glam::Vec2;
 use protocol::ClientMsg;
 use protocol::bench::SCENE;
 use render::{DrawItem, Field, Viewport, build_scene};
+#[cfg(any(test, all(feature = "e2e", target_arch = "wasm32")))]
+use sim::character::Character;
 use sim::defs::Bundle;
 #[cfg(feature = "dev")]
 use sim::world::DevCommand;
@@ -500,6 +502,11 @@ impl Game {
     #[cfg(any(test, all(feature = "e2e", target_arch = "wasm32")))]
     pub fn confirmed(&self) -> Option<(Tick, Vec2)> {
         self.driver.client.confirmed()
+    }
+
+    #[cfg(any(test, all(feature = "e2e", target_arch = "wasm32")))]
+    pub fn character(&self) -> Option<&Character> {
+        self.driver.client.character()
     }
 
     /// For a field with this way from its middle to its bottom right corner. Empty without a world.
