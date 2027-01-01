@@ -79,6 +79,12 @@ pub enum CombatEvent {
         enemy: EntityId,
         tick: Tick,
     },
+    /// `who` has reached `level` on `tick`.
+    LevelUp {
+        who: EntityId,
+        level: u8,
+        tick: Tick,
+    },
     /// The arena goes on to `phase`. The first lap is number 0.
     Arena {
         phase: ArenaPhase,

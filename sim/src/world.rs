@@ -18,12 +18,13 @@ use bags::{Bags, Fallen};
 pub use dev::{DevCommand, DevReject, Switches};
 use log::EventLog;
 pub use log::{ACK_LIMIT, CombatEvent, EVENTS_KEPT};
-use shots::Flight;
+use shots::{Flight, Slain};
 
 use crate::arena::{Arena, ArenaPhase, Cue, Stage};
 use crate::character::{Character, CharacterId};
 use crate::defs::{Content, EnemyDefId};
 use crate::enemy::Enemy;
+use crate::levels;
 use crate::map::Map;
 use crate::player::{Env, Hit, InputFrame, PlayerState, step_player};
 use crate::seat::{Seat, Turn};
@@ -114,6 +115,10 @@ pub struct World {
     log: EventLog,
     /// The beaten of this step, until their loot is handed out.
     fallen: Vec<Fallen>,
+    /// The beaten of this step, until their experience is handed out.
+    slain: Vec<Slain>,
+    /// Those who have gained experience, until `StepOutput::dirty` tells of it.
+    learned: Vec<EntityId>,
     bags: Bags,
     /// The number of the next one.
     next_bag: u32,
@@ -137,13 +142,15 @@ impl World {
             shooters: BTreeMap::new(),
             log: EventLog::default(),
             fallen: Vec::new(),
+            slain: Vec::new(),
+            learned: Vec::new(),
             bags: Bags::default(),
             next_bag: 0,
             arena: (kind == WorldKind::Arena).then(Arena::default),
         }
     }
 
-    pub fn join(&mut self, id: EntityId, c: Character) -> Result<(), JoinError> {
+    pub fn join(&mut self, id: EntityId, mut c: Character) -> Result<(), JoinError> {
         if id.is_enemy() {
             return Err(JoinError::NotAPlayer);
         }
@@ -153,6 +160,8 @@ impl World {
         if self.refuses(c.id) {
             return Err(JoinError::ArenaLocked);
         }
+        // A save may be older than the rules.
+        levels::mend(&mut c, &self.content.rules.levels);
         let state = PlayerState::enter(&c, &self.content, self.map.spawn, self.tick);
         self.players.insert(id, Seat::new(state, c));
         Ok(())
@@ -226,8 +235,10 @@ impl World {
         self.fly_shots(now.saturating_sub(FREEZE_AFTER));
         self.step_players(&mut out);
         self.hand_out();
+        self.hand_out_xp();
         self.step_arena(&there, &mut out);
         self.plan_enemies();
+        self.report_learned(&mut out);
         out
     }
 
@@ -281,6 +292,39 @@ impl World {
         for (&id, seat) in seats.filter(|(id, _)| there.contains(id)) {
             seat.character.rounds_cleared += 1;
             if !out.dirty.contains(&id) {
+                out.dirty.push(id);
+            }
+        }
+    }
+
+    /// Gives one player experience as it is, without the limit of a kill. A new level fills health
+    /// and mana.
+    fn reward(&mut self, id: EntityId, xp: u32, tick: Tick) {
+        let Some(seat) = self.players.get_mut(&id).filter(|_| xp > 0) else {
+            return;
+        };
+        self.learned.push(id);
+        let gained = levels::gain(&mut seat.character, xp, &self.content, &mut self.random);
+        let Some(level) = gained else {
+            return;
+        };
+        let pace = seat.state.stats.spd;
+        seat.refresh(&self.content);
+        seat.state.hp = seat.state.stats.hp as f32;
+        seat.state.mp = seat.state.stats.mp as f32;
+        // Until the client knows of it, the player is not where its screen shows it.
+        seat.diverged |= seat.state.stats.spd != pace;
+        self.announce(CombatEvent::LevelUp {
+            who: id,
+            level,
+            tick,
+        });
+    }
+
+    /// Those who have left the world by now were saved as they went.
+    fn report_learned(&mut self, out: &mut StepOutput) {
+        for id in mem::take(&mut self.learned) {
+            if self.players.contains_key(&id) && !out.dirty.contains(&id) {
                 out.dirty.push(id);
             }
         }
