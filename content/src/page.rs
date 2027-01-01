@@ -287,6 +287,26 @@ mod tests {
         }
     }
 
+    /// Or a strip would keep the old colours when only the figure on the next one gets others.
+    #[test]
+    fn a_strip_is_known_by_all_rows_that_its_hidden_colours_come_from() {
+        // The figure is a single row, as far away as its colours are repeated.
+        for (figure, number) in [(STRIP + REACH - 1, 0), (STRIP - REACH, 1)] {
+            let known = [[200, 60, 50], [50, 60, 200]].map(|[r, g, b]| {
+                let page = RgbaImage::from_fn(8, 300, |_, y| match y {
+                    y if y == figure => Rgba([r, g, b, 255]),
+                    _ => Rgba([0; 4]),
+                });
+                let strip = cut(&page, Quality::Good).nth(number).unwrap();
+                let colours = with_hidden_colours(strip.pixels, strip.width);
+                let mut own = colours[bytes(&strip.rows, strip.width)].chunks(4);
+                assert!(own.any(|pixel| pixel == [r, g, b, 0]), "strip {number}");
+                hash_of(&strip)
+            });
+            assert_ne!(known[0], known[1], "strip {number}");
+        }
+    }
+
     /// It may have been for want of memory, and the next time there is enough.
     #[test]
     fn a_failure_is_not_remembered() {

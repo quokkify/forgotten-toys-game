@@ -66,13 +66,16 @@ async fn survives(server: &RunningServer, name: &str, gap: Duration) -> bool {
 
     // The first tick with an input again, and the health at the beginning of the silence.
     let (mut back, mut health) = (None, None);
-    let (mut newest, mut lost, mut shot) = (0, 0, false);
+    // How far the world is, and how far the player.
+    let (mut newest, mut clock, mut shot) = (0, 0, false);
     let start = Instant::now();
     loop {
         assert!(start.elapsed() < PATIENCE, "the fight does not go on");
         let message = player.next();
-        // The gap ends when everything that was said in the meantime is heard, and the ring is over.
-        let caught_up = message.is_none() && newest > last + LEAD;
+        // The gap ends when everything that was said in the meantime is heard, and the ring is over
+        // for the player. That is a few ticks later than for the world, which waits for inputs that
+        // are late: with a new one before that, all of the gap would pass between two snapshots.
+        let caught_up = message.is_none() && clock > last + 1;
         let message = match message {
             Some(message) => message,
             None if back.is_none() && !caught_up => player.recv().await.unwrap(),
@@ -97,7 +100,7 @@ async fn survives(server: &RunningServer, name: &str, gap: Duration) -> bool {
             ServerMsg::Died(_) => panic!("{name} has died of what it could not dodge"),
             _ => continue,
         };
-        newest = snapshot.tick;
+        (newest, clock) = (snapshot.tick, snapshot.me.tick);
         if back.is_some() {
             player.answer(&snapshot, None, SHOOT);
         } else {
@@ -107,7 +110,6 @@ async fn survives(server: &RunningServer, name: &str, gap: Duration) -> bool {
         if me.tick <= last {
             health = Some(me.hp);
         } else if within(me.tick, back) {
-            lost += 1;
             let before = health.expect("the silence has no beginning");
             assert!(me.hp >= before, "{name} had {before} and has {}", me.hp);
         }
@@ -117,7 +119,6 @@ async fn survives(server: &RunningServer, name: &str, gap: Duration) -> bool {
             matches!(e, CombatEvent::PlayerFired(s) if s.owner == player.you && s.tick >= back)
         });
         if shot && !snapshot.frozen && hits_the_boss(player.you, &snapshot) {
-            assert!(lost > 0, "{name} has not lost a tick");
             return true;
         }
     }

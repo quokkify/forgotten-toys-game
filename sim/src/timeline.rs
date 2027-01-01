@@ -14,8 +14,8 @@ use crate::{EntityId, Tick};
 /// kept is forgotten on the way.
 ///
 /// It can begin in the middle of a fight. Then every enemy needs a `Spawn` with the place where it
-/// is now, the last `Move` and the last `State` that have begun, every `Telegraph` that is not over,
-/// and all events that come after them; and the bullets in the air need their `Fire`.
+/// is now, the last `Move` and the last `State` that have begun, the last `Telegraph` that has, unless
+/// it is over, and all events that come after them; and the bullets in the air need their `Fire`.
 /// `World::recap` tells all that.
 #[derive(Debug, Clone, Default)]
 pub struct Timeline {

@@ -436,19 +436,19 @@ fn a_sign_at_the_edge_gives_way_to_one_above_a_head() {
 }
 
 #[test]
-fn of_signs_in_one_place_at_the_edge_that_of_the_first_attack_stays() {
+fn of_signs_in_one_place_at_the_edge_the_furthest_into_its_wind_up_stays() {
     let (_, middle) = rug();
     let lump = |pos, progress| EnemyView {
         warning: Some(progress),
         ..lump(middle + pos)
     };
     let (here, there) = (vec2(20.0, 0.0), vec2(17.0, 0.5));
-    for (soon, later) in [(here, there), (there, here)] {
-        let (soon, later) = (lump(soon, 0.8), lump(later, 0.3));
-        let brighter = signs(&[&soon], HALF.into());
+    for (further, other) in [(here, there), (there, here)] {
+        let (further, other) = (lump(further, 0.8), lump(other, 0.3));
+        let brighter = signs(&[&further], HALF.into());
         assert_eq!(brighter.len(), 1);
-        assert_eq!(signs(&[&soon, &later], HALF.into()), brighter);
-        assert_eq!(signs(&[&later, &soon], HALF.into()), brighter);
+        assert_eq!(signs(&[&further, &other], HALF.into()), brighter);
+        assert_eq!(signs(&[&other, &further], HALF.into()), brighter);
     }
     // Of two alike, always the same one, or it would flicker.
     let (first, second) = (lump(here, 0.5), lump(there, 0.5));

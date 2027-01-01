@@ -149,7 +149,9 @@ struct Witness {
     name: String,
     id: CharacterId,
     confirmed: Character,
-    /// What it has asked for without hearing of it again.
+    /// All that it has asked for.
+    asked: Vec<InvAction>,
+    /// The last of that, until it hears of it again.
     pending: Option<InvAction>,
     /// As it was at first. What is taken leaves its place empty, so no number ever changes.
     bag: Option<LootBag>,
@@ -186,6 +188,7 @@ async fn play_and_kill(mut server: Server, act: Act, name: String, random: &mut 
         name,
         id: character.id,
         confirmed: character,
+        asked: Vec::new(),
         pending: None,
         bag: None,
         told_dead: false,
@@ -222,6 +225,7 @@ async fn play_and_kill(mut server: Server, act: Act, name: String, random: &mut 
             && let Some(action) = actions.next()
         {
             player.handle(action);
+            witness.asked.push(action);
             witness.pending = Some(action);
         }
         while let Some(message) = player.next() {
@@ -344,12 +348,20 @@ async fn killed_server_keeps_items_consistent() {
         }
     }
     let dead = known.iter().filter(|(_, character)| character.is_none());
-    println!(
-        "dead: {}, picking up, swapping, dying: {counts:?}",
-        dead.count()
-    );
+    let told = known.iter().filter(|(witness, _)| witness.told_dead);
+    let (dead, told) = (dead.count(), told.count());
+    let asked = || known.iter().flat_map(|(witness, _)| &witness.asked);
+    let taken = asked().filter(|action| matches!(action, InvAction::Take(_)));
+    let equipped = asked().filter(|action| matches!(action, InvAction::Equip(_)));
+    let (taken, equipped) = (taken.count(), equipped.count());
+    println!("dead: {dead}, of whom {told} were told. Asked to take {taken}, to equip {equipped}");
+    println!("picking up, swapping, dying: {counts:?}");
     assert!(
         counts.iter().any(|count| count.asked > 0),
         "always too late"
     );
+    // Or the rounds of that kind have shown nothing.
+    assert!(told > 0, "nobody has learned of their death");
+    assert!(taken > 0, "nobody has asked to pick anything up");
+    assert!(equipped > 0, "nobody has asked to put anything on");
 }

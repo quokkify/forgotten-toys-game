@@ -137,11 +137,14 @@ async fn shots_keep_their_pace(cheater: &mut Player, thief: &mut Player) -> Loot
             }
         }
     };
-    // The round counts for the thief too.
+    // The round counts for the thief too, but the bag is not for it.
     let watch = async {
-        thief
-            .play_until(|m| matches!(m, ServerMsg::Character(c) if c.rounds_cleared == 1))
-            .await;
+        let wins = |message: &ServerMsg| match message {
+            ServerMsg::Loot(loot) => panic!("the thief hears of {loot:?}"),
+            ServerMsg::Character(character) => character.rounds_cleared == 1,
+            _ => false,
+        };
+        thief.play_until(wins).await;
         thief_told.set(true);
         undisturbed(thief, std::future::pending::<()>()).await;
     };

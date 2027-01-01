@@ -1,5 +1,7 @@
 //! What the clients are told: every event, for as long as someone may still need it.
 
+use std::collections::BTreeSet;
+
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
@@ -150,14 +152,26 @@ impl World {
             });
             recap.extend(course);
         }
-        let warnings = self.log.events.iter().map(|(_, event)| event);
-        let ahead = warnings.filter(|event| match event {
-            CombatEvent::Telegraph { enemy, to_tick, .. } => {
-                *to_tick > self.tick && self.enemies.contains_key(enemy)
+        let mut warned = BTreeSet::new();
+        let warnings = self.log.events.iter().rev().filter(|(_, event)| {
+            let CombatEvent::Telegraph {
+                enemy,
+                from_tick,
+                to_tick,
+                ..
+            } = event
+            else {
+                return false;
+            };
+            // The last one that has begun replaces all before it, even if it is over.
+            let replaced = warned.contains(enemy);
+            if *from_tick <= self.tick {
+                warned.insert(*enemy);
             }
-            _ => false,
+            !replaced && *to_tick > self.tick && self.enemies.contains_key(enemy)
         });
-        recap.extend(ahead.cloned());
+        let warnings: Vec<_> = warnings.map(|(_, event)| event.clone()).collect();
+        recap.extend(warnings.into_iter().rev());
         let emissions = self.timeline.emissions().iter();
         recap.extend(emissions.cloned().map(CombatEvent::Fire));
         let shots = self.flights.iter().map(|flight| flight.shot.clone());

@@ -29,10 +29,17 @@ style() {
     # The server by itself, the way it is built for players: together with the others it gets what
     # their tests ask for.
     cargo clippy --locked -p server -- -D warnings
-    features=$(cargo tree --locked -p server --edges no-dev --format '{p} {f}')
+    no_hooks -p server
+    no_hooks --workspace
+}
+
+# Crates that are built together share the features of what they use, so one of them could bring the
+# hooks of the tests to the server and the app. Only the page has those of `sim`, for `?selftest`.
+no_hooks() {
+    features=$(cargo tree --locked "$@" --edges no-dev --format '{p} {f}')
     case "$features" in
         *test-hooks*)
-            echo "check: the server for players has the hooks of the tests" >&2
+            echo "check: with $*, the game for players has the hooks of the tests" >&2
             exit 1
             ;;
     esac

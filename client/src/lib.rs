@@ -168,7 +168,7 @@ impl Client {
                     self.early_list = Some(characters);
                 }
             }
-            ServerMsg::Content(bundle) => self.learn(bundle),
+            ServerMsg::Content(_) => return Err(DecodeError::WholeContent),
             ServerMsg::Part(part) => {
                 if let Some(bundle) = self.parts.add(part)? {
                     self.learn(bundle);

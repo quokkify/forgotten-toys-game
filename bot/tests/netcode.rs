@@ -495,7 +495,8 @@ struct Chronicle {
     bosses: BTreeSet<EntityId>,
     /// Who has died, and when.
     died: BTreeMap<EntityId, Tick>,
-    /// When an enemy has died of a shot on the very tick on which it was fired.
+    /// When an enemy has died of a shot on the very tick on which it was fired. Not which one: those
+    /// it has summoned go with it, and their bullets are simultaneous on that tick too.
     at_once: BTreeSet<Tick>,
     /// All that the player has fired.
     shots: Vec<PlayerShot>,
