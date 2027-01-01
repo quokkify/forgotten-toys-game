@@ -1,10 +1,12 @@
 //! What is on the screen, in world coordinates. The renderer and the bots see nothing else.
 
+use std::collections::BTreeMap;
+
 use glam::Vec2;
 use protocol::DeathReport;
 use sim::arena::ArenaPhase;
 use sim::character::CharacterSummary;
-use sim::defs::{ClassId, EnemyDefId};
+use sim::defs::{ClassId, Content, EnemyDefId, Sprite};
 use sim::loot::{BAG_REACH, Bag};
 use sim::world::WorldKind;
 use sim::{EntityId, TICK_RATE};
@@ -81,6 +83,20 @@ pub struct EnemyView {
     /// Whether an attack is on its way, up to its last shot. Players are told of it only by the portrait
     /// of a boss that they do not see.
     pub warning: bool,
+}
+
+impl EnemyView {
+    /// The sprite of its pose, or the usual one if there is none of that pose.
+    pub fn sprite<'a>(
+        &'a self,
+        content: &'a Content,
+        sprites: &'a BTreeMap<String, Sprite>,
+    ) -> &'a String {
+        let def = content.enemies.get(&self.kind);
+        let usual = def.map_or(&self.kind.0, |def| &def.sprite);
+        let posed = sprites.get_key_value(&format!("{usual}.{}", self.pose));
+        posed.map_or(usual, |(name, _)| name)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

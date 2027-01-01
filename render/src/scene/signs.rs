@@ -99,8 +99,7 @@ impl<'a> Scene<'a> {
         };
         let figure = self.picture(boss);
         let at = self.cam.to_view(boss.pos);
-        let middle = at.y + ENEMY_FOOT - self.size(figure).y / 2.0;
-        if !self.in_sight(at.with_y(middle)) {
+        if !self.in_sight(at + vec2(0.0, ENEMY_FOOT), self.size(figure)) {
             self.portrait(at, figure, if boss.warning { &WARNING } else { &CALM });
         }
     }
@@ -179,6 +178,7 @@ impl<'a> Scene<'a> {
             Action::Pose(pose) => Some(self.variant(usual, pose)),
             _ => None,
         });
+        // Only the stubs have one pixel for a point. Whatever is painted has more.
         let painted = |look: &Name| {
             let sprite = self.bundle.sprites.get(look.get());
             sprite.is_some_and(|sprite| sprite.density > 1)
@@ -197,25 +197,35 @@ impl<'a> Scene<'a> {
             return;
         };
         let text = seconds.to_string();
-        let size = self.size(OwnSprite::BOSS_MARK) / TILE;
+        let size = self.size(OwnSprite::BOSS_MARK);
         // Chalk on the rug, so it turns with it.
-        let mark = self.lying(pos, size);
+        let mark = self.lying(pos, size / TILE);
         self.push(Layer::Floor, 2.0, OwnSprite::BOSS_MARK, mark, PLAIN);
         let at = self.cam.to_view(pos);
-        let height = DIGIT.y * COUNTDOWN;
-        let middle = if self.in_sight(at) {
-            let top = GAP + height / 2.0 - self.half.y;
-            let above = at.y - (size.y * TILE + height) / 2.0 - GAP;
-            at.with_y(above.max(top))
+        let written = vec2(DIGIT.x * text.len() as f32, DIGIT.y) * COUNTDOWN;
+        let middle = if self.in_sight(at + vec2(0.0, size.y / 2.0), size) {
+            let top = GAP + written.y / 2.0 - self.half.y;
+            let above = at.y - (size.y + written.y) / 2.0 - GAP;
+            let middle = at.with_y(above.max(top));
+            // Out from under a column, the shorter way.
+            let down = self.below_column(at) + GAP + written.y / 2.0 - middle.y;
+            let free = self.half.x - Viewport::PANEL_WIDTH;
+            let aside = at.x.abs() + written.x / 2.0 + GAP - free;
+            if down <= 0.0 || aside <= 0.0 {
+                middle
+            } else if down < aside {
+                middle + vec2(0.0, down)
+            } else {
+                middle - vec2(aside.copysign(at.x), 0.0)
+            }
         } else if v.enemies.iter().any(|enemy| enemy.boss) {
             // There is one already, and it has the portrait if that is needed.
             return;
         } else {
             let square = self.portrait(at, self.coming(round), &CALM);
-            let width = DIGIT.x * COUNTDOWN * text.len() as f32;
-            self.beside(square, vec2(width, height))
+            self.beside(square, written)
         };
-        let foot = middle + vec2(0.0, height / 2.0);
+        let foot = middle + vec2(0.0, written.y / 2.0);
         self.digits(&text, foot, COUNTDOWN, PLAIN);
     }
 
@@ -264,14 +274,9 @@ impl<'a> Scene<'a> {
         }
     }
 
-    /// Whether nothing of the app covers what is there, and the field has not ended.
-    fn in_sight(&self, at: Vec2) -> bool {
-        let covered = if at.y < self.below_column(at) {
-            Viewport::PANEL_WIDTH
-        } else {
-            0.0
-        };
-        at.abs().cmplt(self.half - Vec2::X * covered).all()
+    /// Whether anything is seen of what stands on `foot`.
+    fn in_sight(&self, foot: Vec2, size: Vec2) -> bool {
+        client::in_sight(foot, size, self.half, self.columns)
     }
 
     /// Where the column on the side of `at` ends. Below that, the field is free up to its edge.

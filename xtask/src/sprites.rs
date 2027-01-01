@@ -1,7 +1,7 @@
 use std::f32::consts::TAU;
 
 use client::TILE;
-use image::RgbaImage;
+use image::{RgbaImage, imageops};
 
 use crate::pen::{OUTLINE, Pen, Rng, alpha, hex};
 use crate::town;
@@ -12,7 +12,7 @@ pub fn all() -> Vec<(String, RgbaImage)> {
         ("plush_king", plush_king()),
         // Nobody sees it without a pose, but the poses need something to belong to.
         ("jack_box", jack_box(false)),
-        ("jack_box.box", jack_box(false)),
+        ("jack_box.box", closed_box()),
         ("jack_box.out", jack_box(true)),
         ("cotton_lump", cotton_lump()),
         ("windup_mouse", windup_mouse(false)),
@@ -188,6 +188,13 @@ fn jack_box(out: bool) -> Pen {
     p.mirror();
     p.outline();
     p
+}
+
+/// The same without the room for the spring, since a portrait shows the whole picture. Its lower edge
+/// has the same middle, so the box stands where it stood.
+fn closed_box() -> Pen {
+    let whole = jack_box(false).0;
+    Pen(imageops::crop_imm(&whole, 7, 30, 30, 26).to_image())
 }
 
 /// What falls out of the king. It has eyes.

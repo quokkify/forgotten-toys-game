@@ -5,7 +5,7 @@ mod decor;
 mod name;
 mod signs;
 
-use client::{BulletView, Camera, EnemyView, TILE, ViewState};
+use client::{BulletView, Camera, ENEMY_FOOT, EnemyView, TILE, ViewState};
 use glam::{UVec2, Vec2, uvec2, vec2};
 use sim::defs::{Bundle, ClassId, OwnSprite, Sprite};
 use sim::map::Map;
@@ -17,7 +17,6 @@ use signs::{HEALTH, MANA};
 
 /// How far below its point in the world a sprite ends.
 const PLAYER_FOOT: f32 = 8.0;
-const ENEMY_FOOT: f32 = 10.0;
 /// The shadow is 12 points high and lies around the feet.
 const SHADOW_FOOT: f32 = 4.0;
 const PLAIN: [u8; 4] = [255; 4];
@@ -287,9 +286,9 @@ impl<'a> Scene<'a> {
 
     /// The sprite of `enemy` in its pose.
     fn picture(&self, enemy: &'a EnemyView) -> Name<'a> {
-        let def = self.bundle.content.enemies.get(&enemy.kind);
-        let sprite = def.map_or(&enemy.kind.0, |def| &def.sprite);
-        self.variant(sprite.into(), &enemy.pose)
+        enemy
+            .sprite(&self.bundle.content, &self.bundle.sprites)
+            .into()
     }
 
     fn bullet(&mut self, bullet: &'a BulletView) {

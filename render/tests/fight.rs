@@ -2,14 +2,17 @@
 
 mod common;
 
-use client::{EnemyView, NumberView, OtherView, Sight, ViewState};
+use std::collections::BTreeSet;
+
+use bot::{Brain, DodgeBrain};
+use client::{EnemyView, NumberView, OtherView, Screen, Sight, ViewState};
 use common::{HALF, ODD_ANGLES, alone, bundle, camera, camera_of, feet, map, mouse, quads};
 use glam::{Vec2, uvec2, vec2};
 use render::{Bars, DrawItem, Field, Layer, Shape, build_scene};
 use sim::EntityId;
 use sim::arena::ArenaPhase;
-use sim::character::Item;
-use sim::defs::{ClassId, EnemyDefId, ItemDefId};
+use sim::character::{Character, Item};
+use sim::defs::{Action, ClassId, EnemyDefId, ItemDefId};
 use sim::loot::{Bag, BagId};
 use sim::map::Map;
 
@@ -255,8 +258,6 @@ struct Portrait<'a> {
     side: f32,
     frame: [u8; 3],
     figure: &'a str,
-    /// The size of the figure.
-    size: Vec2,
     alpha: u8,
 }
 
@@ -312,7 +313,6 @@ fn portrait<'a>(scene: &[DrawItem<'a>]) -> Option<Portrait<'a>> {
         side,
         frame: colour(&frame[0]),
         figure: figure.sprite,
-        size,
         alpha,
     })
 }
@@ -418,7 +418,7 @@ fn a_portrait_blinks_in_the_same_rhythm_before_an_attack() {
     }
 }
 
-/// As on the field at that moment, and nothing jumps when the pose changes.
+/// As on the field at that moment.
 #[test]
 fn a_portrait_has_the_pose_of_the_boss() {
     let (map, middle) = rug();
@@ -432,20 +432,57 @@ fn a_portrait_has_the_pose_of_the_boss() {
             ..alone(middle)
         };
         let square = portrait(&scene(&view, &map, 0.0, HALF)).unwrap();
-        (square.figure.to_owned(), square.size)
+        square.figure.to_owned()
     };
-    for (kind, poses) in [
-        ("windup_mouse", ["", "still"]),
-        ("jack_box", ["box", "out"]),
-    ] {
-        let [(_, one), (_, other)] = poses.map(|pose| shown(kind, pose));
-        assert_eq!(one, other, "{kind}");
+    assert_eq!(shown("windup_mouse", ""), "windup_mouse");
+    assert_eq!(shown("windup_mouse", "still"), "windup_mouse.still");
+    assert_eq!(shown("jack_box", "box"), "jack_box.box");
+    assert_eq!(shown("jack_box", "out"), "jack_box.out");
+    assert_eq!(shown("plush_king", ""), "plush_king");
+}
+
+/// However small a pose is on the field. A portrait shows the whole picture, so that may have no more
+/// room around the figure than it needs: cut it off above, and as much on the left as on the right.
+/// Then the figure stands on the field as before.
+#[test]
+fn every_pose_of_a_boss_fills_its_portrait() {
+    let content = &bundle().content;
+    let mut seen = 0;
+    for boss in &content.rules.arena.rounds {
+        let def = &content.enemies[boss];
+        let actions = def.phases.iter().flat_map(|phase| &phase.actions);
+        let poses = actions.filter_map(|action| match action {
+            Action::Pose(pose) if !pose.is_empty() => Some(format!("{}.{pose}", def.sprite)),
+            _ => None,
+        });
+        let names: BTreeSet<String> = poses.chain([def.sprite.clone()]).collect();
+        for name in names {
+            let density = bundle().sprites[&name].density;
+            if density == 1 {
+                // Nobody sees the stub.
+                continue;
+            }
+            let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/sprites");
+            let picture = image::open(format!("{data}/{name}@{density}x.png")).unwrap();
+            let picture = picture.to_rgba8();
+            let whole = vec2(picture.width() as f32, picture.height() as f32);
+            let (mut low, mut high) = (whole, Vec2::ZERO);
+            for (x, y, colour) in picture.enumerate_pixels() {
+                if colour[3] > 0 {
+                    let corner = vec2(x as f32, y as f32);
+                    (low, high) = (low.min(corner), high.max(corner + 1.0));
+                }
+            }
+            // In points of a square that leaves 28 for the figure.
+            let scale = 28.0 / whole.max_element();
+            let figure = (high - low) * scale;
+            assert!(figure.max_element() > 26.0, "{name}: {figure}");
+            let off = ((low + high) / 2.0 - whole / 2.0) * scale;
+            assert!(off.length() < 1.0, "{name} is {off} beside the middle");
+            seen += 1;
+        }
     }
-    assert_eq!(shown("windup_mouse", "").0, "windup_mouse");
-    assert_eq!(shown("windup_mouse", "still").0, "windup_mouse.still");
-    assert_eq!(shown("jack_box", "box").0, "jack_box.box");
-    assert_eq!(shown("jack_box", "out").0, "jack_box.out");
-    assert_eq!(shown("plush_king", "").0, "plush_king");
+    assert!(seen >= 5, "{seen}");
 }
 
 /// There is never more than one.
@@ -509,27 +546,34 @@ fn the_portrait_is_that_of_the_nearest_boss() {
     assert_eq!((square, digits), (Some(king), true));
 }
 
-/// The middle of the sprite decides. At the upper edge, the point where the boss stands is still on
-/// the field when its middle is not, and at the lower one it is the other way round.
+/// The whole figure counts, not where the boss stands: nothing leads to one that is half there, and
+/// no portrait covers it.
 #[test]
-fn a_boss_is_in_sight_up_to_every_edge() {
+fn a_boss_is_in_sight_until_all_of_it_is_gone() {
     let (map, middle) = rug();
-    for (kind, above) in [("windup_mouse", 11.0), ("plush_king", 22.0)] {
+    for (kind, size) in [
+        ("windup_mouse", vec2(45.0, 42.0)),
+        ("plush_king", vec2(63.0, 64.0)),
+    ] {
         for half in FIELDS {
+            // Where it stands when its figure only touches an edge. The figure ends 10 points below.
+            let top = -half.y - 10.0;
+            let bottom = half.y - 10.0 + size.y;
+            let side = half.x + size.x / 2.0;
             for (x, y, seen) in [
-                (0.0, 1.0 - half.y, true),
-                (0.0, -1.0 - half.y, false),
-                (0.0, half.y - 1.0, true),
-                (0.0, half.y + 1.0, false),
-                (1.0 - half.x, 0.0, true),
-                (-1.0 - half.x, 0.0, false),
-                (half.x - 1.0, 0.0, true),
-                (half.x + 1.0, 0.0, false),
+                (0.0, top + 1.0, true),
+                (0.0, top - 1.0, false),
+                (0.0, bottom - 1.0, true),
+                (0.0, bottom + 1.0, false),
+                (1.0 - side, 0.0, true),
+                (-1.0 - side, 0.0, false),
+                (side - 1.0, 0.0, true),
+                (side + 1.0, 0.0, false),
             ] {
                 let view = ViewState {
                     enemies: vec![EnemyView {
                         kind: EnemyDefId(kind.to_owned()),
-                        ..mouse(middle + vec2(x, y + above) / 24.0)
+                        ..mouse(middle + vec2(x, y) / 24.0)
                     }],
                     ..alone(middle)
                 };
@@ -538,6 +582,54 @@ fn a_boss_is_in_sight_up_to_every_edge() {
             }
         }
     }
+}
+
+/// The bot says whether a fight is fair, so it is told of an attack where a player is, and nowhere else.
+///
+/// Regression guard: it went by the point where the boss stands, and the portrait by the middle of the
+/// figure.
+#[test]
+fn the_bot_is_told_of_an_attack_by_the_portrait_alone() {
+    let (map, middle) = rug();
+    let content = &bundle().content;
+    let (class, def) = content.classes.first_key_value().unwrap();
+    let character = Character::new(class.clone(), def, || 1);
+    let arena = &bundle().maps["arena"];
+    let mut brain = DodgeBrain::new(&character, content, &bundle().sprites, arena, 7);
+    // What it takes for the columns. A test in `app` compares them with the real ones.
+    let field = Field {
+        columns: [234.0, 180.0],
+        ..HALF.into()
+    };
+    let camera = camera_of(Sight::Ahead, middle, 0.0);
+    let (mut tick, mut told) = (0.0, 0);
+    for (kind, pose) in [
+        ("windup_mouse", ""),
+        ("jack_box", "box"),
+        ("jack_box", "out"),
+        ("plush_king", ""),
+    ] {
+        for (x, y) in (-27..=27).flat_map(|x| (-25..=17).map(move |y| (x, y))) {
+            let way = vec2(x as f32 * 0.61 + 0.01, y as f32 * 0.47 + 0.01);
+            tick += 1.0;
+            let view = ViewState {
+                screen: Screen::World,
+                tick,
+                enemies: vec![warned(EnemyView {
+                    kind: EnemyDefId(kind.to_owned()),
+                    pose: pose.to_owned(),
+                    ..mouse(middle + way)
+                })],
+                ..alone(middle)
+            };
+            brain.think(&view);
+            let shown = build_scene(&view, &map, bundle(), &camera, field);
+            let red = portrait(&shown).is_some_and(|square| square.frame == RED);
+            assert_eq!(brain.is_warned(), red, "{kind} {pose} at {way}");
+            told += u32::from(red);
+        }
+    }
+    assert!((1000..8000).contains(&told), "{told} of {tick}");
 }
 
 /// Under a column of the app, it is as good as gone. Each window has them somewhere else.
@@ -557,15 +649,17 @@ fn a_boss_under_a_column_has_a_portrait() {
     for field in fields() {
         for (side, height) in [-1.0, 1.0].into_iter().zip(field.columns) {
             let (half, inner) = (field.half, field.half.x - 130.0);
-            // The middle of the mouse is 11 points above its point.
-            let at =
-                |x: f32, from_top: f32| portraits(vec2(x * side, from_top + 11.0 - half.y), field);
-            assert_eq!(at(inner - 10.0, 40.0), 0, "{field:?}");
-            assert_eq!(at(inner + 10.0, height + 10.0), 0, "{field:?}");
+            // How far from the middle the mouse begins, and how far down it ends.
+            let at = |begins: f32, ends: f32| {
+                let pos = vec2((begins + 22.5) * side, ends - 10.0 - half.y);
+                portraits(pos, field)
+            };
+            assert_eq!(at(inner - 1.0, 43.0), 0, "{field:?}");
+            assert_eq!(at(inner + 1.0, height + 1.0), 0, "{field:?}");
             assert_eq!(at(half.x - 10.0, 2.0 * half.y - 30.0), 0, "{field:?}");
             if height > 0.0 {
-                assert_eq!(at(inner + 10.0, height - 10.0), 1, "{field:?}");
-                assert_eq!(at(inner + 10.0, 10.0), 1, "{field:?}");
+                assert_eq!(at(inner + 1.0, height - 1.0), 1, "{field:?}");
+                assert_eq!(at(inner + 1.0, 43.0), 1, "{field:?}");
             }
         }
     }
@@ -588,6 +682,8 @@ fn the_mark_shows_where_the_boss_appears() {
             ..alone(center)
         };
         let scene = build_scene(&view, &map, bundle(), &camera(center, degrees), HALF);
+        // All of this is in the middle of the field.
+        assert!(portrait(&scene).is_none(), "on {tick}");
         // It is part of the drawing below, so the order counts.
         let order = scene.iter().map(|item| item.sprite.to_owned());
         let marks = all(&scene, "boss_mark")
@@ -624,9 +720,8 @@ fn the_mark_shows_where_the_boss_appears() {
         boss: sim::EntityId(900),
     };
     for (tick, phase) in [(400.0, phase), (410.0, phase), (420.0, fight)] {
-        let (order, marks, digits) = shown(tick, phase, middle, 0.0);
+        let (_, marks, digits) = shown(tick, phase, middle, 0.0);
         assert_eq!((marks, digits), (vec![], vec![]));
-        assert!(!order.contains(&"boss_mark".to_owned()));
     }
 }
 
@@ -666,7 +761,8 @@ fn a_portrait_tells_who_will_appear_and_when() {
         for (degrees, step) in turns().flat_map(|d| (0..24).map(move |step| (d, step))) {
             let (round, figure) = bosses[step % 4];
             let seconds = [5, 12][step / 4 % 2];
-            let boss_at = middle + Vec2::from_angle(step as f32 * 0.27) * 22.0;
+            // So far that the corner of no window shows anything of the mark.
+            let boss_at = middle + Vec2::from_angle(step as f32 * 0.27) * 24.0;
             let until = seconds * 60;
             let view = ViewState {
                 phase: ArenaPhase::Countdown {
@@ -692,6 +788,56 @@ fn a_portrait_tells_who_will_appear_and_when() {
             let gap = gap.max_element();
             assert!((gap - 3.0).abs() < 1e-3, "{gap} points apart on {field:?}");
             assert!(at.distance(camera.player) < from_player.length() + 1e-3);
+        }
+    }
+}
+
+/// While anything of it is seen, the mark tells by itself, and the seconds are whole beside it.
+#[test]
+fn a_mark_is_in_sight_until_all_of_it_is_gone() {
+    let (map, middle) = rug();
+    for field in fields() {
+        let half = field.half;
+        // The mark reaches 36 points to every side. Where its middle is:
+        let mut places = vec![
+            (vec2(0.0, -half.y - 35.0), true),
+            (vec2(0.0, -half.y - 37.0), false),
+            (vec2(0.0, half.y + 35.0), true),
+            (vec2(0.0, half.y + 37.0), false),
+        ];
+        for (side, height) in [-1.0, 1.0].into_iter().zip(field.columns) {
+            let inner = half.x - 130.0;
+            let mut at = |x: f32, from_top: f32, seen| {
+                places.push((vec2(x * side, from_top - half.y), seen));
+            };
+            at(half.x + 35.0, 2.0 * half.y - 1.0, true);
+            at(half.x + 37.0, 2.0 * half.y - 1.0, false);
+            // It looks out from under a column, to the side or below.
+            at(inner + 35.0, 37.0, true);
+            at(half.x - 40.0, height - 35.0, true);
+            if height > 73.0 {
+                at(inner + 37.0, 36.0, false);
+                at(half.x - 40.0, height - 37.0, false);
+            }
+        }
+        for (at, seen) in places {
+            let view = ViewState {
+                phase: ArenaPhase::Countdown {
+                    round: 1,
+                    boss_at: middle + at / 24.0,
+                    until: 720,
+                },
+                ..alone(middle)
+            };
+            let shown = scene(&view, &map, 0.0, field);
+            assert_eq!(portrait(&shown).is_none(), seen, "{at} on {field:?}");
+            let (text, place) = written(&shown);
+            assert_eq!(text, "12");
+            assert_whole(place, field);
+            if seen {
+                let off = place.0.distance(at);
+                assert!(off < 80.0, "{off} points from {at} on {field:?}");
+            }
         }
     }
 }

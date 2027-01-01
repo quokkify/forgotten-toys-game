@@ -31,7 +31,7 @@ use sim::player::{Hit, PlayerShot};
 use sim::world::{DevCommand, Switches};
 use sim::{EntityId, Tick};
 
-pub use camera::{Camera, HALF, PANEL_WIDTH, Sight, TILE};
+pub use camera::{Camera, ENEMY_FOOT, HALF, PANEL_WIDTH, Sight, TILE, in_sight};
 pub use driver::Driver;
 pub use numbers::BLOW;
 pub use socket::{FakeLag, LagQueue, Socket, SocketEvent, connect};
