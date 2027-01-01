@@ -82,8 +82,9 @@ impl<'a> Scene<'a> {
     /// several who are in the same direction say the same.
     pub(super) fn edge_signs(&mut self) {
         let mut unseen = mem::take(&mut self.unseen);
-        // The attack that comes first. Of two alike, always the same one, or they would flicker: the
-        // enemies come in ascending order of ids.
+        // The attack that is furthest into its wind-up, even if the shot of another one comes sooner.
+        // Of two alike, always the same one, or they would flicker: the enemies come in ascending order
+        // of ids.
         unseen.sort_by(|(a, _), (b, _)| b.total_cmp(a));
         let sign = self.size(OwnSprite::TELEGRAPH);
         for (warning, pos) in unseen {

@@ -228,7 +228,8 @@ impl Painter {
     }
 
     /// Destroys all pages that `b` does not need where `map` is. Returns the number of each that is
-    /// still missing, its hash and how many levels it needs.
+    /// still missing, its hash and how many levels it needs. Until `load` has set `sprites`, they point
+    /// to pages that are gone.
     fn make_room(&mut self, b: &Bundle, map: Option<&str>) -> Vec<(u8, u64, u32)> {
         let mut old = mem::take(&mut self.pages);
         let mut missing = Vec::new();
