@@ -5,6 +5,7 @@ use egui::{Align, Align2, Layout, Rect, RichText, Ui, pos2, vec2};
 use sim::character::{Character, Item, effective_stats};
 use sim::defs::{Content, ItemKind, ShotDef, Slot, Stat, StatBonus, Tier};
 use sim::inventory::{can_take, growth, has_room_for_tea};
+use sim::levels::xp_to_leave;
 use sim::player::damage_to_enemy;
 
 use super::inventory::{Pointed, What};
@@ -81,6 +82,9 @@ pub(super) fn card(ui: &Ui, panel: Rect, shown: &Shown, pointed: Pointed) {
     let (side, corner) = (Align2::RIGHT_TOP, pos2(panel.left(), top));
     panel_at(ui, NAME, side, corner, WIDTH, |ui| match pointed.what {
         What::Stats => stats(ui, shown),
+        What::Experience => experience(ui, shown, false),
+        // A bare number has to say what it is.
+        What::Level => experience(ui, shown, true),
         What::Thing(spot) => thing(ui, shown, spot),
     });
 }
@@ -291,6 +295,21 @@ fn lines(ui: &mut Ui, height: f32, lines: Vec<Line>) {
             });
         });
     }
+}
+
+/// How far it is to the next level, with the level before it if that is `named`. On the last one,
+/// there is no further to go, and only the level is left to tell.
+fn experience(ui: &mut Ui, shown: &Shown, named: bool) {
+    let Some(things) = shown.things else {
+        return;
+    };
+    let Character { level, xp, .. } = things.character;
+    let level_told = format!("Уровень {level}");
+    ui.label(match xp_to_leave(*level, &things.content.rules.levels) {
+        Some(all) if named => format!("{level_told} · Опыт: {xp}/{all}"),
+        Some(all) => format!("Опыт: {xp}/{all}"),
+        None => level_told,
+    });
 }
 
 /// What the class can reach by potions, what of it is there, and what the gear adds.

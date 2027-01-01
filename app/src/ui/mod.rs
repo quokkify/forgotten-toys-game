@@ -44,6 +44,8 @@ const ACCENT: Color32 = Color32::from_rgb(0xf0, 0xc9, 0xa0);
 const WARNING: Color32 = Color32::from_rgb(0xff, 0x9a, 0x86);
 /// What a thing is better by.
 const GOOD: Color32 = Color32::from_rgb(0xa9, 0xd6, 0x8c);
+/// The stat that the class of the character is about.
+const MAIN_STAT: Color32 = Color32::from_rgb(0xcf, 0xae, 0xff);
 
 const ARROWS: &str = "Hack";
 /// Of a mouse, as egui knows them.

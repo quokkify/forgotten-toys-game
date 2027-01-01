@@ -441,6 +441,7 @@ own_sprites! {
     LOOT_BAG_KEEPSAKE "loot_bag_keepsake"
     WHITE "white"
     BOSS_MARK "boss_mark"
+    XP_BAR "bar_xp"
     DIGIT_0 "digit_0"
     DIGIT_1 "digit_1"
     DIGIT_2 "digit_2"

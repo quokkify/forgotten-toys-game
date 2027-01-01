@@ -19,7 +19,7 @@ use glam::{UVec2, uvec2};
 use image::{DynamicImage, ImageBuffer, ImageFormat, Pixel, RgbaImage, imageops};
 use protocol::webp_size;
 use render::BackgroundChange;
-use sim::defs::{Bundle, Ground, STRIP};
+use sim::defs::{Bundle, Ground, OwnSprite, STRIP};
 
 use crate::fit::REST;
 
@@ -301,7 +301,10 @@ pub(super) fn cut(bundle: &Bundle) -> HashMap<String, RgbaImage> {
     let content = &bundle.content;
     let items = content.items.values().map(|item| &*item.sprite);
     let classes = content.classes.values().map(|class| &*class.sprite);
-    let names: BTreeSet<&str> = items.chain(classes).chain([TEA]).collect();
+    let names: BTreeSet<&str> = items
+        .chain(classes)
+        .chain([TEA, OwnSprite::XP_BAR.name()])
+        .collect();
     // By the strips that they are on: each is unpacked once, and never two at a time.
     let mut strips: BTreeMap<_, Vec<_>> = BTreeMap::new();
     let (mut room, mut too_large) = (ALL_ICONS, Vec::new());

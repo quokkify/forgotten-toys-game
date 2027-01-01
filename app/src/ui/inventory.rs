@@ -36,6 +36,8 @@ pub(super) struct Pointed {
 #[derive(Clone, Copy)]
 pub(super) enum What {
     Stats,
+    Experience,
+    Level,
     Thing(Spot),
 }
 

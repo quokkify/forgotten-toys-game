@@ -9,7 +9,8 @@ use protocol::ClientMsg;
 use render::Viewport;
 use sim::arena::ArenaPhase;
 use sim::character::{Character, effective_stats};
-use sim::defs::{EnemyDefId, Ground, Stat};
+use sim::defs::{EnemyDefId, Ground, OwnSprite, Stat};
+use sim::levels::xp_to_leave;
 use sim::world::WorldKind;
 
 use super::hint::{self, picture_of};
@@ -19,9 +20,11 @@ use super::settings::Change;
 use super::skin::{Skin, TEA};
 use super::widgets::{
     Mouse, area_at, back_of_panel, bar, draw_at, fitted, galley_at, line_of, map_frame, picture,
-    piece, piece_sized, size_of, small_button, text_at, tube,
+    piece, piece_sized, size_of, small_button, strip, text_at, tube,
 };
-use super::{ACCENT, Answer, DIM, GOOD, Shown, TEXT, TITLE, WARNING, bold, class_name, ornate};
+use super::{
+    ACCENT, Answer, DIM, GOOD, MAIN_STAT, Shown, TEXT, TITLE, WARNING, bold, class_name, ornate,
+};
 use crate::hands::Things;
 use crate::settings::Command;
 
@@ -42,6 +45,10 @@ const BOSS: Rect = place(31.0, 127.0, 110.0, 9.0);
 const BOSS_BAR: Rect = place(31.0, 136.0, 110.0, 12.0);
 const CHARACTER: Rect = place(31.0, 150.0, 110.0, 16.0);
 const NUMBERS: Rect = place(31.0, 169.0, 110.0, 10.0);
+/// In the middle of the numbers, at its right end: «авто» has what is left of it.
+/// Numbers of four digits and a level of two do not fit together; today's caps cannot reach that.
+const LEVEL: Rect = place(91.0, 169.0, 12.0, 10.0);
+const XP: Rect = place(31.0, 180.0, 110.0, 3.0);
 const WORN: Rect = place(31.0, 184.0, 110.0, 26.0);
 const BACKPACK: Rect = place(31.0, 217.0, 110.0, 54.0);
 const LINE: Rect = place(31.0, 277.0, 110.0, 10.0);
@@ -115,8 +122,14 @@ pub(super) fn show(ui: &Ui, at: Rect, shown: &Shown) -> Answer {
             }
         };
         let name = character(ui, shown, to(CHARACTER));
-        numbers(ui, shown, to(NUMBERS));
-        let mut asked = asks_at(ui, name);
+        let experience = experience(ui, shown, to(XP));
+        let level = numbers(ui, shown, to(NUMBERS), to(LEVEL));
+        let mut asked = asks_at(ui, name, What::Stats);
+        for (place, what) in [(experience, What::Experience), (level, What::Level)] {
+            if let Some(place) = place {
+                asked = asked.or(asks_at(ui, place, what));
+            }
+        }
 
         let mut in_bag = None;
         let mut touched = Touched::default();
@@ -135,7 +148,7 @@ pub(super) fn show(ui: &Ui, at: Rect, shown: &Shown) -> Answer {
             });
             if things.bag.is_none() {
                 stats(ui, things, to(LOWEST));
-                asked = asked.or(asks_at(ui, to(LOWEST)));
+                asked = asked.or(asks_at(ui, to(LOWEST), What::Stats));
             }
         }
         let message = line(ui, shown, in_bag.as_deref(), to(LINE));
@@ -158,12 +171,12 @@ pub(super) fn show(ui: &Ui, at: Rect, shown: &Shown) -> Answer {
     answer
 }
 
-/// The stats if the player wants to know more of them at `place`. Whoever holds a button may be
-/// shooting and only passes it.
-fn asks_at(ui: &Ui, place: Rect) -> Option<Pointed> {
+/// `what` if the player wants to know more of it at `place`. Whoever holds a button may be shooting
+/// and only passes it.
+fn asks_at(ui: &Ui, place: Rect, what: What) -> Option<Pointed> {
     let held = ui.input(|input| input.pointer.any_down());
     (ui.rect_contains_pointer(place) && !held).then_some(Pointed {
-        what: What::Stats,
+        what,
         top: place.top(),
     })
 }
@@ -240,6 +253,19 @@ fn buttons(ui: &mut Ui, shown: &Shown, at: [Rect; 2]) -> (Option<ClientMsg>, Opt
     (request, change)
 }
 
+/// The bar of experience at `at`, full on the last level. Returns where it can be pointed at.
+fn experience(ui: &Ui, shown: &Shown, at: Rect) -> Option<Rect> {
+    let Character { level, xp, .. } = shown.things?.character;
+    let all = xp_to_leave(*level, &shown.things?.content.rules.levels);
+    let share = all.map_or(1.0, |all| (*xp as f32 / all as f32).min(1.0));
+    let (skin, bundle) = (Skin::of(ui.ctx()), shown.bundle);
+    let fill = bundle
+        .and_then(|bundle| skin.sprite(ui.ctx(), bundle, OwnSprite::XP_BAR.name(), at.size()));
+    strip(ui, fill.as_ref(), share, at);
+    // It is too thin to point at.
+    Some(at.expand2(vec2(0.0, 1.0)))
+}
+
 /// The name and the tea. Returns where the name is.
 fn character(ui: &mut Ui, shown: &Shown, at: Rect) -> Rect {
     let from_right = Layout::right_to_left(Align::Center);
@@ -266,7 +292,8 @@ fn character(ui: &mut Ui, shown: &Shown, at: Rect) -> Rect {
 }
 
 /// The last bit of health is not nothing, but mana is only worth what it can pay for.
-fn numbers(ui: &Ui, shown: &Shown, at: Rect) {
+/// Between them is the level. Returns where it can be pointed at.
+fn numbers(ui: &Ui, shown: &Shown, at: Rect, level_at: Rect) -> Option<Rect> {
     let me = &shown.view.me;
     let health = format!("{}/{}", me.hp.ceil(), me.max_hp);
     let mana = format!("{}/{}", me.mp.floor(), me.max_mp);
@@ -279,16 +306,25 @@ fn numbers(ui: &Ui, shown: &Shown, at: Rect) {
         let number = ui.painter().layout_no_wrap(number, font, colour);
         galley_at(ui, at, side, number)
     });
+    let level = shown.things.map(|things| {
+        let font = FontId::new(NUMBER_FONT, bold());
+        let level = things.character.level.to_string();
+        let level = ui.painter().layout_no_wrap(level, font, TEXT);
+        galley_at(ui, level_at, Align2::RIGHT_CENTER, level)
+    });
     if shown.auto {
         let font = FontId::new(TextStyle::Body.resolve(ui.style()).size, bold());
         let auto = ui.painter().layout_no_wrap("авто".to_owned(), font, ACCENT);
         // In the middle, unless the numbers need the room.
-        let room = Rect::from_x_y_ranges(health.right()..=mana.left(), at.y_range());
+        let right = level.map_or(mana.left(), |level| level.left().min(mana.left()));
+        let room = Rect::from_x_y_ranges(health.right()..=right, at.y_range());
         let free = (room.width() - auto.size().x - 2.0 * GAP).max(0.0) / 2.0;
         let middle = at.center().x - room.center().x;
         let room = room.translate(vec2(middle.clamp(-free, free), 0.0));
         galley_at(ui, room, Align2::CENTER_CENTER, auto);
     }
+    // Not all of its place: «авто» may reach into that.
+    level.map(|level| level.expand(1.0))
 }
 
 /// The sign of a bad link, and beside it what matters most, or how to get on from here. Returns a
@@ -367,7 +403,8 @@ fn stats(ui: &Ui, things: Things, at: Rect) {
     let Character {
         base, gear, class, ..
     } = things.character;
-    let cap = things.content.classes.get(class).map(|class| class.cap);
+    let class = things.content.classes.get(class);
+    let (cap, main) = (class.map(|class| class.cap), class.map(|class| class.main));
     let whole = effective_stats(base, gear, things.content);
     for (number, stat) in Stat::ALL.into_iter().enumerate() {
         let (line, column) = (number / 2, number % 2);
@@ -381,7 +418,11 @@ fn stats(ui: &Ui, things: Things, at: Rect) {
         );
         // No potion raises it any more.
         let full = cap.is_some_and(|cap| base.get(stat) >= cap.get(stat));
-        let colour = if full { GOOD } else { TEXT };
+        let colour = match (full, main == Some(stat)) {
+            (true, _) => GOOD,
+            (false, true) => MAIN_STAT,
+            (false, false) => TEXT,
+        };
         let beside = sign.right_center() + vec2(STAT_GAP, 0.0);
         let font = FontId::new(STAT_FONT, bold());
         let value = whole.get(stat).to_string();
