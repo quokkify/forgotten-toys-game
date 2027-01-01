@@ -2063,6 +2063,11 @@ fn nothing_more_is_asked_for_before_the_answer() {
         assert!(!driver.client.view().waiting);
         driver.send(request.clone());
         assert_eq!(asked(&line), Some(request));
+        // These want no answer.
+        for other in [ClientMsg::Hidden, ClientMsg::Escape] {
+            driver.send(other.clone());
+            assert_eq!(asked(&line), Some(other));
+        }
         for _ in 0..3 {
             pump(&mut driver, &mut now, 0.5);
             assert!(driver.client.view().waiting);
