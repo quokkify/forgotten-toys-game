@@ -42,6 +42,11 @@ fn level_rules_must_be_sound() {
         "rules.ron",
         "levels.xp_first",
     );
+    assert_rejects(
+        |b| b.content.rules.levels.xp_step = 0,
+        "rules.ron",
+        "levels.xp_step",
+    );
     for share in [0.0, 1.5] {
         assert_rejects(
             |b| b.content.rules.levels.kill_share = share,

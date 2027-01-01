@@ -3115,6 +3115,7 @@ pub(crate) mod tests {
             ("4294967296", None),
             ("-1", None),
             ("много", None),
+            ("60 ", Some(60)),
         ] {
             if !before.is_empty() {
                 page.click(&mut game, &before);

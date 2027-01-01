@@ -185,6 +185,12 @@ impl Check<'_> {
             "levels.xp_first",
             "must be at least 1",
         );
+        self.require(
+            levels.xp_step > 0,
+            FILE,
+            "levels.xp_step",
+            "must be at least 1",
+        );
         for (field, share) in [
             ("levels.kill_share", levels.kill_share),
             ("levels.prize_share", levels.prize_share),

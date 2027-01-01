@@ -155,7 +155,7 @@ fn experience(ui: &mut Ui, panel: &mut Panel) -> Option<DevCommand> {
         ui.add(field.desired_width(48.0));
         clicked(ui.button("Дать опыт"))
     });
-    let xp = panel.xp.parse().ok().filter(|_| give.inner);
+    let xp = panel.xp.trim().parse().ok().filter(|_| give.inner);
     xp.map(DevCommand::Xp)
 }
 
