@@ -45,7 +45,7 @@ pub(crate) enum Press {
     not(test),
     expect(
         dead_code,
-        reason = "the panel starts dragging things once it has moved to the right"
+        reason = "dragging is drawn on the panel in a later pull request"
     )
 )]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,7 +60,7 @@ pub(crate) struct Dragged {
     not(test),
     expect(
         dead_code,
-        reason = "the panel starts dragging things once it has moved to the right"
+        reason = "dragging is drawn on the panel in a later pull request"
     )
 )]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -244,7 +244,7 @@ impl Hands {
         not(test),
         expect(
             dead_code,
-            reason = "the panel starts dragging things once it has moved to the right"
+            reason = "dragging is drawn on the panel in a later pull request"
         )
     )]
     pub fn can_drag(&self, what: Dragged, to: Target, things: Things) -> bool {
@@ -258,7 +258,7 @@ impl Hands {
         not(test),
         expect(
             dead_code,
-            reason = "the panel starts dragging things once it has moved to the right"
+            reason = "dragging is drawn on the panel in a later pull request"
         )
     )]
     pub fn drag(&mut self, what: Dragged, to: Target, things: Things) -> Option<InvAction> {

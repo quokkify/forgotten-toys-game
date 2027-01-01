@@ -9,6 +9,7 @@ use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
+use anyhow::{Context as _, ensure};
 use egui::mutex::Mutex;
 use egui::{
     Color32, ColorImage, Context, CustomCursorImage, Id, Rect, TextureHandle, TextureOptions, Vec2,
@@ -30,6 +31,9 @@ const BACKGROUND_SIZE: Vec2 = vec2(2560.0, 1440.0);
 pub(super) const LARGEST_ICON: u32 = 512 * 512;
 /// Of all icons together: 32 MB. Those of the game take an eighth of it.
 pub(super) const ALL_ICONS: u32 = 32 * LARGEST_ICON;
+/// Of the small picture of a map, in pixels: two for each of 512 tiles. Every graphics card can take
+/// it.
+pub(super) const LONGEST_GROUND: u32 = 1024;
 /// The sprite of what heals. It is not an item.
 pub(super) const TEA: &str = "heal";
 /// The only piece that is drawn at any angle.
@@ -146,14 +150,12 @@ impl Skin {
         {
             return texture.clone();
         }
-        let limit = ctx.input(|input| input.max_texture_side);
-        let picture = unpacked(ground, size, limit);
-        if picture.is_none() {
-            log::warn!("the small picture of a map of {size} tiles is broken");
-        }
+        let picture = unpacked(ground, size).inspect_err(|error| {
+            log::warn!("the small picture of a map of {size} tiles is not shown: {error:#}");
+        });
         // It may be turned, so it never falls on whole pixels.
         let load = |picture| ctx.load_texture("ground", picture, TextureOptions::LINEAR);
-        let texture = picture.map(load);
+        let texture = picture.ok().map(load);
         shelf.ground = Some((ground.clone(), size, texture.clone()));
         texture
     }
@@ -369,19 +371,28 @@ fn load(ctx: &Context, name: &str, picture: &RgbaImage, size: Vec2) -> TextureHa
     ctx.load_texture(name, picture, options)
 }
 
-/// `None` unless it has `Ground::per_tile` pixels for every one of `size` tiles. No side may be longer
-/// than `limit`. Its size is known before the rest is unpacked, which may not fit into memory.
-fn unpacked(ground: &Ground, size: UVec2, limit: usize) -> Option<ColorImage> {
+/// Fails unless it has `Ground::per_tile` pixels for every one of `size` tiles. Its size is known
+/// before the rest is unpacked, which may not fit into memory.
+pub(super) fn unpacked(ground: &Ground, size: UVec2) -> anyhow::Result<ColorImage> {
     let per_tile = u32::from(ground.per_tile);
-    let sides = [size.x.checked_mul(per_tile)?, size.y.checked_mul(per_tile)?];
-    let fits = sides.iter().all(|side| *side as usize <= limit);
-    if !fits || webp_size(&ground.picture) != Some(sides) {
-        return None;
-    }
-    let picture = image::load_from_memory_with_format(&ground.picture, ImageFormat::WebP);
-    let picture = picture.ok()?.into_rgba8();
-    let sides = sides.map(|side| side as usize);
-    Some(ColorImage::from_rgba_unmultiplied(sides, &picture))
+    ensure!(per_tile > 0, "it has no pixels for a tile");
+    let longest = size.max_element().checked_mul(per_tile);
+    ensure!(
+        longest.is_some_and(|side| side <= LONGEST_GROUND),
+        "with {per_tile} pixels for a tile, it is longer than {LONGEST_GROUND}"
+    );
+    let [width, height] = (size * per_tile).to_array();
+    let [w, h] = webp_size(&ground.picture).context("it is no plain WebP picture")?;
+    ensure!(
+        [w, h] == [width, height],
+        "it has {w}×{h} pixels instead of {width}×{height}"
+    );
+    let picture = image::load_from_memory_with_format(&ground.picture, ImageFormat::WebP)?;
+    let sides = [width, height].map(|side| side as usize);
+    Ok(ColorImage::from_rgba_unmultiplied(
+        sides,
+        &picture.into_rgba8(),
+    ))
 }
 
 fn extent(picture: &RgbaImage) -> Vec2 {

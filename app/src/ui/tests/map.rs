@@ -6,6 +6,7 @@ use client::{Camera, OtherView};
 use egui::TextureOptions;
 use sim::defs::Ground;
 
+use super::super::skin::{LONGEST_GROUND, unpacked};
 use super::*;
 use crate::settings::MapView;
 
@@ -84,6 +85,15 @@ fn crowded() -> Stage {
     stage.angle = 3.0 * FRAC_PI_4;
     stage.aim = 1.0;
     stage
+}
+
+/// The textures of grounds that there are.
+fn grounds(stage: &Stage) -> Vec<TextureId> {
+    let textures = stage.ctx.tex_manager();
+    let textures = textures.read();
+    let all = textures.allocated();
+    let grounds = all.filter(|(_, meta)| meta.name == "ground");
+    grounds.map(|(id, _)| *id).collect()
 }
 
 fn town() -> Stage {
@@ -233,10 +243,14 @@ fn a_map_that_stands_turns_only_the_arrow() {
 #[test]
 fn a_hidden_map_leaves_its_frame_and_its_name() {
     for mut stage in [town(), crowded()] {
-        let shown = stage.settled();
         stage.settings.map = MapView::Hidden;
         let hidden = stage.settled();
         assert_eq!(on_map(&stage, &hidden), []);
+        // Nobody would see what was unpacked.
+        assert_eq!(grounds(&stage), []);
+        stage.settings.map = MapView::Turns;
+        let shown = stage.settled();
+        assert_eq!(grounds(&stage).len(), 1);
         let frame = |painted: &Painted| stage.on_panel(painted, "map_frame");
         assert_eq!(frame(&hidden), frame(&shown));
         assert_eq!(hidden.texts, shown.texts);
@@ -274,7 +288,11 @@ fn the_name_hides_no_mark() {
     let corner = stage.panel().min + egui::vec2(31.0, 110.6);
     let strip = Rect::from_min_size(corner, egui::vec2(110.0, 11.0));
     let mut rects = painted.rects.iter();
-    let shade = rects.position(|rect| rect.min.distance(strip.min) < 1.0);
+    // As wide as the window, up to the wood.
+    let whole = strip.expand2(egui::vec2(1.0, 0.0));
+    let same =
+        |rect: &Rect| rect.min.distance(whole.min) < 0.01 && rect.max.distance(whole.max) < 0.01;
+    let shade = rects.position(same);
     let mut texts = painted.texts.iter();
     let name = texts.position(|(_, rect)| strip.contains(rect.center()));
     let (shade, name) = (shade.expect("no shade"), name.expect("no name"));
@@ -286,6 +304,18 @@ fn the_name_hides_no_mark() {
     let ground = quads.iter().position(|quad| quad.texture == "ground");
     let [rects, texts] = painted.before[ground.expect("no ground")];
     assert!(rects <= shade && texts <= name);
+}
+
+/// A part of a WebP file.
+fn chunk(name: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let length = (data.len() as u32).to_le_bytes();
+    let even = &[0][..data.len() % 2];
+    [&name[..], &length, data, even].concat()
+}
+
+fn webp(chunks: &[u8]) -> Vec<u8> {
+    let length = (chunks.len() as u32 + 4).to_le_bytes();
+    [b"RIFF", &length[..], b"WEBP", chunks].concat()
 }
 
 /// From a server of our own or from any other.
@@ -304,68 +334,91 @@ fn without_a_picture_the_marks_are_still_there() {
     let mut png = Cursor::new(Vec::new());
     let plain = RgbaImage::new(48 * 8, 39 * 8);
     plain.write_to(&mut png, ImageFormat::Png).unwrap();
+    // The good one behind a header that says too much, and as the only frame of an animation.
+    let of_size = |sides: [u32; 2]| {
+        let [w, h] = sides.map(|side| (side - 1).to_le_bytes());
+        [&w[..3], &h[..3]].concat()
+    };
+    let extended = |flags: u8, sides, rest: &[u8]| {
+        let start = [&[flags, 0, 0, 0], &*of_size(sides)].concat();
+        webp(&[&chunk(b"VP8X", &start), rest].concat())
+    };
+    let one = &good.picture[12..];
+    let larger = extended(0, [1 << 14; 2], one);
+    let frame = [&[0; 6], &*of_size([384, 312]), &[0; 4], one].concat();
+    let moving = [chunk(b"ANIM", &[0; 6]), chunk(b"ANMF", &frame)].concat();
+    let moving = extended(2, [384, 312], &moving);
+    // 14 bits for each side, and no pixel.
+    let empty = webp(&chunk(b"VP8 ", b"\0\0\0\x9d\x01\x2a\0\0\0\0"));
     let usual = uvec2(48, 39);
-    for (what, size, ground) in [
+    let no_webp = "no plain WebP picture";
+    let most = LONGEST_GROUND;
+    for (why, size, ground) in [
         ("none", usual, None),
-        ("nothing in it", usual, with(8, &[])),
-        ("not a picture", usual, with(8, b"rubbish")),
-        ("a PNG file", usual, with(8, png.get_ref())),
+        (no_webp, usual, with(8, &[])),
+        (no_webp, usual, with(8, b"rubbish")),
+        (no_webp, usual, with(8, png.get_ref())),
+        (no_webp, usual, with(8, &larger)),
+        (no_webp, usual, with(8, &moving)),
+        // Cut off. That is what the decoder says.
         (
-            "cut off",
+            "Corrupt bitstream",
             usual,
             with(8, &good.picture[..good.picture.len() / 2]),
         ),
+        ("0×0", usual, with(8, &empty)),
         (
-            "of another map",
+            "320×320",
             usual,
             with(8, &bundle().grounds["arena"].picture),
         ),
-        (
-            "a row too few",
-            usual,
-            with(8, &of(RgbaImage::new(384, 311))),
-        ),
-        ("nothing of a tile", usual, with(0, &good.picture)),
-        ("more of a tile", usual, with(9, &good.picture)),
+        ("384×311", usual, with(8, &of(RgbaImage::new(384, 311)))),
+        ("384×312", usual, with(9, &good.picture)),
+        ("no pixels for a tile", usual, with(0, &good.picture)),
+        ("no pixels for a tile", usual, with(0, &empty)),
         // With 8 pixels for each, so many more would be none in 32 bits.
         (
-            "too many tiles to count",
+            "longer than",
             uvec2(48 + (1 << 29), 39),
             with(8, &good.picture),
         ),
-        // Larger than a texture can be.
         (
-            "too large",
-            uvec2(8193, 1),
-            with(1, &of(RgbaImage::new(8193, 1))),
+            "longer than",
+            uvec2(most + 1, 1),
+            with(1, &of(RgbaImage::new(most + 1, 1))),
+        ),
+        (
+            "longer than",
+            uvec2(1, most + 1),
+            with(1, &of(RgbaImage::new(1, most + 1))),
         ),
     ] {
         let mut stage = town();
         stage.bundle.maps.get_mut("town").unwrap().size = size;
         match ground {
-            Some(ground) => stage.bundle.grounds.insert("town".to_owned(), ground),
+            Some(ground) => {
+                // The log tells it.
+                let error = unpacked(&ground, size).unwrap_err().to_string();
+                assert!(error.contains(why), "{error}: {why}");
+                stage.bundle.grounds.insert("town".to_owned(), ground)
+            }
             None => stage.bundle.grounds.remove("town"),
         };
         let painted = stage.settled();
         painted.find("Кукольный дом");
         let quads = on_map(&stage, &painted);
         let names: Vec<_> = quads.iter().map(|quad| &*quad.texture).collect();
-        assert_eq!(names, ["map_door", "map_bag", "map_me"], "{what}");
+        assert_eq!(names, ["map_door", "map_bag", "map_me"], "{why}");
     }
-    // The same with nothing wrong.
+    // The same with nothing wrong, and with the longest that there may be.
     assert_eq!(corners(&town(), &town().settled(), "ground").len(), 1);
+    let longest = with(1, &of(RgbaImage::new(most, 1))).unwrap();
+    assert!(unpacked(&longest, uvec2(most, 1)).is_ok());
 }
 
 /// It takes long to unpack, and the graphics card would get it again.
 #[test]
 fn the_ground_is_unpacked_once() {
-    let grounds = |stage: &Stage| {
-        let textures = stage.ctx.tex_manager();
-        let textures = textures.read();
-        let all = textures.allocated();
-        let grounds = all.filter(|(_, meta)| meta.name == "ground");
-        grounds.map(|(id, _)| *id).collect::<Vec<_>>()
-    };
     let mut stage = crowded();
     stage.view.world = WorldKind::Town;
     stage.settled();

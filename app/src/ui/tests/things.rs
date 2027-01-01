@@ -818,7 +818,7 @@ fn a_hint_belongs_to_the_mouse() {
             let mut stage = with_hints(kind, hints);
             stage.character = rich();
             let calm = stage.settled();
-            let (before, list) = (corner(&stage), stage.corner(&calm));
+            let (before, list) = (said_on_field(&stage), stage.corner(&calm));
             assert!(stage.cards(&calm).is_empty());
 
             // At once, and the list stays where it is.
@@ -833,11 +833,11 @@ fn a_hint_belongs_to_the_mouse() {
             stage.character.bag[7] = None;
             let last = place.translate(egui::vec2(28.0, 28.0)).center();
             stage.pass(vec![Event::PointerMoved(last)]);
-            assert_eq!(corner(&stage), before);
+            assert_eq!(said_on_field(&stage), before);
             stage.pass(vec![Event::PointerMoved(place.center())]);
             assert_eq!(card(&stage), said);
             stage.pass(vec![Event::PointerGone]);
-            assert_eq!(corner(&stage), before);
+            assert_eq!(said_on_field(&stage), before);
         }
     }
     // The settings are a menu of their own.

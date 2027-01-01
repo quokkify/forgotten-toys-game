@@ -430,9 +430,10 @@ fn page_size(page: &Page) -> Option<[u32; 2]> {
     Page::size(&strips?)
 }
 
-/// Of a WebP file, from its headers, before anything is unpacked. There is one with the size before the pixels, `VP8L` if they are exact and
-/// `VP8 ` if not. With alpha, the latter has another one at the start of the file, `VP8X`, that must
-/// say the same. The decoder believes the first of those, so there may be no second.
+/// Of a WebP file, from its headers, before anything is unpacked. There is one with the size before
+/// the pixels, `VP8L` if they are exact and `VP8 ` if not. With alpha, the latter has another one at
+/// the start of the file, `VP8X`, that must say the same. The decoder believes the first of those,
+/// so there may be no second.
 pub fn webp_size(file: &[u8]) -> Option<[u32; 2]> {
     let mut rest = file.strip_prefix(b"RIFF")?.get(4..)?;
     rest = rest.strip_prefix(b"WEBP")?;

@@ -101,10 +101,10 @@ pub(crate) fn screen(viewport: Viewport) -> Rect {
     field.with_max_x(field.right() + Viewport::PANEL_WIDTH)
 }
 
-/// Whether `pos` is on the panel beside the field, even where nothing stands on it.
+/// Whether `pos` is on the panel beside the field, even where nothing stands on it, or on the black
+/// bar beyond it.
 fn is_beside(viewport: Viewport, pos: Pos2) -> bool {
-    let panel = screen(viewport).with_min_x(field(viewport).right());
-    panel.contains(pos)
+    pos.x >= field(viewport).right()
 }
 
 /// Whether the interface is at `point`, in points from the middle of the field.

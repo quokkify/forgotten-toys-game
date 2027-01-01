@@ -16,8 +16,6 @@ use crate::page::{self, Quality};
 const SMALL_MAP: u32 = 64;
 const FINE: u8 = 8;
 const COARSE: u8 = 2;
-/// Where there is nothing to see and no backdrop either.
-const DARK: [u8; 3] = [0x1b, 0x0f, 0x11];
 
 type Colour = [u8; 3];
 
@@ -57,7 +55,11 @@ fn per_tile(map: &Map) -> u8 {
 pub fn draw(map: &Map, pictures: &[Picture]) -> RgbaImage {
     let pictures: BTreeMap<_, _> = pictures.iter().map(|p| (p.name.as_str(), p)).collect();
     let colour_of = |name: &str| pictures.get(name).and_then(|p| average(&p.image));
-    let backdrop = map.backdrop.as_deref().and_then(colour_of).unwrap_or(DARK);
+    let backdrop = map
+        .backdrop
+        .as_deref()
+        .and_then(colour_of)
+        .unwrap_or(Ground::DARK);
     // There are thousands of tiles, but only a few of them differ.
     let mut known = BTreeMap::new();
     let tiles = map.floor.iter().zip(&map.solid);

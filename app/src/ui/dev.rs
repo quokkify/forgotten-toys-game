@@ -2,7 +2,6 @@
 //! made of the plain widgets of egui. A game for players is built without it.
 
 use egui::{Align2, Button, ComboBox, Rect, Response, RichText, TextEdit, Ui};
-use render::Viewport;
 use sim::defs::{Content, EnemyDefId, ItemDefId};
 use sim::world::{DevCommand, Switches};
 use winit::keyboard::KeyCode;
@@ -15,6 +14,8 @@ use super::{ACCENT, DIM, Shown, bold};
 pub(crate) const KEY: KeyCode = KeyCode::F1;
 
 pub(crate) const NAME: &str = "dev";
+/// In points.
+const WIDTH: f32 = 150.0;
 /// Of a line with a button, in points.
 const LINE: f32 = 13.0;
 /// Of the whole health, in percent.
@@ -41,8 +42,7 @@ pub(crate) fn show(
     switches: Switches,
     panel: &mut Panel,
 ) -> Option<DevCommand> {
-    let width = Viewport::PANEL_WIDTH;
-    panel_at(ui, NAME, Align2::LEFT_TOP, field.min, width, |ui| {
+    panel_at(ui, NAME, Align2::LEFT_TOP, field.min, WIDTH, |ui| {
         // All of it has to fit into the lowest window, with the debug numbers.
         let spacing = ui.spacing_mut();
         (spacing.button_padding.x, spacing.interact_size.y) = (2.0, LINE);

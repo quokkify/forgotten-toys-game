@@ -1502,7 +1502,7 @@ fn the_line_tells_what_matters_most() {
         }
         let painted = stage.settled();
         assert_eq!(stage.line(&painted), [""; 0]);
-        assert_eq!(corner_of(&stage, painted).last().unwrap(), UNKNOWN);
+        assert_eq!(said_on_field_in(&stage, painted).last().unwrap(), UNKNOWN);
     }
 }
 
@@ -1576,7 +1576,7 @@ fn a_message_that_is_too_long_gets_a_card() {
             let painted = stage.settled();
             assert_eq!(painted.cut, [""; 0]);
             let in_line = stage.line(&painted).contains(&message.to_owned());
-            let in_card = corner_of(&stage, painted).contains(&message.to_owned());
+            let in_card = said_on_field_in(&stage, painted).contains(&message.to_owned());
             assert!(in_line != in_card, "{message}: {in_line} {in_card}");
             in_line
         });
@@ -1883,6 +1883,17 @@ fn a_click_on_a_panel_is_not_a_shot() {
     for (x, y) in beside.into_iter().flat_map(|x| [(x, 20.0), (x, 355.0)]) {
         assert!(!shoots_at(Pos2::new(x, y)), "{x}, {y}");
     }
+    // So is the black bar beyond it, in a window that is wider than 12:5.
+    let mut wide = Stage::new(world(WorldKind::Town, vec2(20.0, 15.0)));
+    wide.window = uvec2(3000, 1000);
+    wide.settled();
+    let panel = wide.screen().right_center();
+    assert!(panel.x + 50.0 < wide.window.x as f32 / viewport(wide.window).scale);
+    for beyond in [-1.0, 1.0, 50.0] {
+        let pos = panel + egui::vec2(beyond, 0.0);
+        assert!(wide.covers(pos), "{beyond} beyond the panel");
+    }
+    assert!(!wide.covers(wide.field().right_center() - egui::vec2(1.0, 0.0)));
 
     // Regression guard: while any button was held, egui had no use for the mouse, and a click with
     // another one was for the game.
@@ -1977,40 +1988,40 @@ fn settings_at(place: Place, page: Page) -> Stage {
 }
 
 /// What is said on the field, from top to bottom.
-fn corner(stage: &Stage) -> Vec<String> {
-    corner_of(stage, stage.settled())
+fn said_on_field(stage: &Stage) -> Vec<String> {
+    said_on_field_in(stage, stage.settled())
 }
 
-fn corner_of(stage: &Stage, painted: Painted) -> Vec<String> {
+fn said_on_field_in(stage: &Stage, painted: Painted) -> Vec<String> {
     let edge = stage.field().right();
     let texts = painted.texts.into_iter();
-    let corner = texts.filter(|(_, rect)| rect.left() < edge);
-    corner.map(|(text, _)| text).collect()
+    let on_field = texts.filter(|(_, rect)| rect.left() < edge);
+    on_field.map(|(text, _)| text).collect()
 }
 
 #[test]
 fn hidden_hints_leave_one_line_in_the_town() {
     let mut town = with_hints(WorldKind::Town, false);
-    assert_eq!(corner(&town), ["H", "подсказки"]);
+    assert_eq!(said_on_field(&town), ["H", "подсказки"]);
     let key = KeyCode::F1.into();
     town.settings.keys.insert(Command::Hints, key);
-    assert_eq!(corner(&town), ["F1", "подсказки"]);
+    assert_eq!(said_on_field(&town), ["F1", "подсказки"]);
 
     // On the rug there is nothing at all.
     let rug = with_hints(WorldKind::Arena, false);
-    assert_eq!(corner(&rug), [""; 0]);
+    assert_eq!(said_on_field(&rug), [""; 0]);
     for rect in rug.settled().rects {
         assert!(rect.left() >= rug.field().right() - 0.5, "{rect}");
     }
 
     // The debug numbers are always told, and trouble has its place on the panel.
     for mut stage in [town, rug] {
-        let before = corner(&stage);
+        let before = said_on_field(&stage);
         stage.view.notice = Some(protocol::Notice::PortalTooFar.text().to_owned());
         stage.view.bad_link = true;
-        assert_eq!(corner(&stage), before);
+        assert_eq!(said_on_field(&stage), before);
         stage.pace = full(WorldKind::Town).pace;
-        assert_eq!(corner(&stage).len(), before.len() + 5);
+        assert_eq!(said_on_field(&stage).len(), before.len() + 5);
         // A line stands only between two things.
         let quads = stage.settled().quads;
         let edge = stage.field().right() * viewport(stage.window).scale;
@@ -2019,7 +2030,7 @@ fn hidden_hints_leave_one_line_in_the_town() {
         assert_eq!(lines, usize::from(!before.is_empty()));
     }
     // With the hints, the key that hides them is told in the town.
-    let shown = corner(&Stage::new(world(WorldKind::Town, vec2(20.0, 15.0))));
+    let shown = said_on_field(&Stage::new(world(WorldKind::Town, vec2(20.0, 15.0))));
     assert!(shown.ends_with(&["H".to_owned(), "подсказки".to_owned()]));
 }
 
@@ -2061,7 +2072,7 @@ fn auto_fire_is_told_while_it_is_on() {
     }
     // Its key is in the list.
     let town = Stage::new(world(WorldKind::Town, vec2(20.0, 15.0)));
-    let keys = corner(&town);
+    let keys = said_on_field(&town);
     let row = keys.iter().position(|text| text == "стрелять, авто");
     assert_eq!(row.map(|row| keys[row - 1].as_str()), Some("I"), "{keys:?}");
 }

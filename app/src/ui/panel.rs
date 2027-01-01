@@ -9,7 +9,7 @@ use protocol::ClientMsg;
 use render::Viewport;
 use sim::arena::ArenaPhase;
 use sim::character::{Character, effective_stats};
-use sim::defs::{EnemyDefId, Stat};
+use sim::defs::{EnemyDefId, Ground, Stat};
 use sim::world::WorldKind;
 
 use super::hint::{self, picture_of};
@@ -54,7 +54,10 @@ const BUTTONS: [Rect; 2] = [
 ];
 
 const HEIGHT: f32 = 2.0 * Viewport::BASE_HALF.y;
-const EMPTY_MAP: Color32 = Color32::from_rgb(0x1b, 0x0f, 0x11);
+const EMPTY_MAP: Color32 = {
+    let [r, g, b] = Ground::DARK;
+    Color32::from_rgb(r, g, b)
+};
 /// Of the ground below the name.
 const SHADE: f32 = 0.82;
 const HEALTH_NUMBER: Color32 = Color32::from_rgb(0x8f, 0xe3, 0x94);
@@ -170,8 +173,9 @@ fn map(ui: &mut Ui, shown: &Shown, window: Rect, name: Rect, frame: Rect) {
     let window = window.expand(1.0);
     ui.painter().rect_filled(window, 0.0, EMPTY_MAP);
     super::map::show(ui, shown, window, |ui| {
+        let strip = Rect::from_x_y_ranges(window.x_range(), name.y_range());
         let shade = EMPTY_MAP.gamma_multiply(SHADE);
-        ui.painter().rect_filled(name, 0.0, shade);
+        ui.painter().rect_filled(strip, 0.0, shade);
         let text = place_name(shown);
         text_at(ui, name, Align2::CENTER_CENTER, &text, TITLE, bold());
     });

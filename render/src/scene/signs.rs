@@ -7,7 +7,7 @@ use client::{EnemyView, NumberView, TILE, ViewState};
 use glam::{Vec2, vec2};
 use sim::TICK_RATE;
 use sim::arena::ArenaPhase;
-use sim::defs::{Action, ClassId, OwnSprite};
+use sim::defs::{Action, ClassId, Ground, OwnSprite};
 
 use super::name::Name;
 use super::{ENEMY_FOOT, Layer, PLAIN, PLAYER_FOOT, Scene, Shape, square};
@@ -41,13 +41,13 @@ const WARNING: Look = Look {
     side: 46.0,
     frame: [0xe2, 0x3a, 0x30],
 };
-const GROUND: [u8; 3] = [0x1b, 0x0f, 0x11];
 const FRAME: f32 = 2.0;
 /// Between the frame and the figure.
 const MARGIN: f32 = 4.0;
-/// Seconds from one moment of full strength to the next, whatever the boss does: with a second rhythm, the
-/// jumps between the two would add up to more than three flashes a second, which is dangerous with
-/// photosensitive epilepsy.
+/// Seconds from one moment of full strength to the next, whatever the boss does: with a second
+/// rhythm, the jumps between the two would add up to more than three flashes a second, which is
+/// dangerous with photosensitive epilepsy. The map on the panel blinks at the same time, once a second
+/// (`BLINK` in `app/src/ui/map.rs`). Together, they flash 2.25 times a second.
 const BLINK: f64 = 0.8;
 /// How much covers what is behind at the faintest moment.
 const FAINTEST: f64 = 0.35;
@@ -142,7 +142,7 @@ impl<'a> Scene<'a> {
         ] {
             rect(white, from, to, look.frame);
         }
-        rect(white, Vec2::splat(-inner), Vec2::splat(inner), GROUND);
+        rect(white, Vec2::splat(-inner), Vec2::splat(inner), Ground::DARK);
         rect(figure, -size / 2.0, size / 2.0, [255; 3]);
         at
     }

@@ -491,6 +491,11 @@ pub struct Ground {
     pub picture: Vec<u8>,
 }
 
+impl Ground {
+    /// Where there is nothing to see: on it, around it, and behind the portrait of a boss.
+    pub const DARK: [u8; 3] = [0x1b, 0x0f, 0x11];
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Bundle {
     pub content: Content,

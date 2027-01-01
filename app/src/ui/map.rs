@@ -19,6 +19,7 @@ const MOST_TILES: f32 = 64.0;
 /// How many more tiles than a circle has from side to side.
 const AROUND_CIRCLE: f32 = 2.0;
 /// Of the place where the next boss appears, in seconds: half of them it is there, half of them not.
+/// Whoever makes it shorter looks at `BLINK` in `render/src/scene/signs.rs` first: both blink at once.
 const BLINK: f64 = 1.0;
 
 /// How the world lies on the map.
