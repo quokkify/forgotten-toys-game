@@ -38,7 +38,7 @@ pub(super) fn name_of(shown: &Shown, command: Command) -> String {
 }
 
 /// As it is written on the key, but short enough for its picture.
-fn name(binding: Binding) -> String {
+pub(super) fn name(binding: Binding) -> String {
     use KeyCode::*;
     let key = match binding {
         Binding::Key(key) => key,
@@ -67,6 +67,11 @@ fn name(binding: Binding) -> String {
         ControlRight => "П. Ctrl",
         AltLeft => "Л. Alt",
         AltRight => "П. Alt",
+        SuperLeft => "Л. Super",
+        SuperRight => "П. Super",
+        ContextMenu => "Меню",
+        NonConvert => "NonConv",
+        PrintScreen => "PrtSc",
         Backquote => "`",
         Backslash => "\\",
         BracketLeft => "[",
@@ -85,12 +90,44 @@ fn name(binding: Binding) -> String {
         PageDown => "PgDn",
         PageUp => "PgUp",
         NumpadAdd => "Num +",
+        NumpadBackspace => "Num Bksp",
+        NumpadClear => "Num C",
+        NumpadClearEntry => "Num CE",
+        NumpadComma => "Num ,",
         NumpadDecimal => "Num .",
         NumpadDivide => "Num /",
         NumpadEnter => "Num Ввод",
         NumpadEqual => "Num =",
+        NumpadHash => "Num #",
+        NumpadMemoryAdd => "Num M+",
+        NumpadMemoryClear => "Num MC",
+        NumpadMemoryRecall => "Num MR",
+        NumpadMemoryStore => "Num MS",
+        NumpadMemorySubtract => "Num M-",
         NumpadMultiply => "Num *",
+        NumpadParenLeft => "Num (",
+        NumpadParenRight => "Num )",
+        // That of a telephone.
+        NumpadStar => "Num Star",
         NumpadSubtract => "Num -",
+        AudioVolumeDown => "Vol -",
+        AudioVolumeMute => "Mute",
+        AudioVolumeUp => "Vol +",
+        BrowserBack => "Web ←",
+        BrowserFavorites => "Web Fav",
+        BrowserForward => "Web →",
+        BrowserHome => "Web",
+        BrowserRefresh => "Refresh",
+        BrowserSearch => "Search",
+        BrowserStop => "Web Stop",
+        LaunchApp1 => "App 1",
+        LaunchApp2 => "App 2",
+        LaunchMail => "Mail",
+        MediaPlayPause => "Play",
+        MediaSelect => "Media",
+        MediaStop => "Stop",
+        MediaTrackNext => "Next",
+        MediaTrackPrevious => "Prev",
         _ => {
             let name = format!("{key:?}");
             if let Some(digit) = name.strip_prefix("Numpad")

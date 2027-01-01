@@ -23,7 +23,7 @@ const COLUMNS: usize = SLOTS.len();
 /// Of the line above the bag, between two things.
 const GAP: f32 = 3.0;
 /// At most so much of that line is for the key.
-const KEY: f32 = 34.0;
+const KEY: f32 = 38.0;
 /// How much is left to see of a thing with which nothing can be done for the moment.
 const FADED: f32 = 0.45;
 

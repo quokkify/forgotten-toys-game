@@ -976,7 +976,7 @@ fn a_thing_fades_until_the_server_has_answered() {
 }
 
 #[test]
-fn the_name_the_tubes_and_the_signs_tell_of_the_stats() {
+fn the_name_and_the_signs_tell_of_the_stats() {
     let mut stage = stage();
     let cap = stage.bundle.content.classes[&stage.character.class].cap;
     stage.character.base.def = cap.def;
@@ -988,10 +988,6 @@ fn the_name_the_tubes_and_the_signs_tell_of_the_stats() {
     let scale = viewport(stage.window).scale;
     let places = [
         painted.find("Солдатик"),
-        painted.find("131/200"),
-        painted.find("80/100"),
-        painted.picture("tube_hp") / scale,
-        painted.picture("tube_mp") / scale,
         painted.picture("stat_hp") / scale,
         painted.picture("stat_wis") / scale,
     ];
@@ -1029,10 +1025,17 @@ fn the_name_the_tubes_and_the_signs_tell_of_the_stats() {
             assert!(said.contains(added), "no {added} in {said:?}");
         }
     }
-    // The tea beside the name is something else.
-    let tea = stage.settled().find("×2").center();
-    stage.pass(vec![Event::PointerMoved(tea)]);
-    assert!(!stage.settled().text().contains("Ловкость"));
+    // The tea beside the name is something else, and the mouse passes the others in a fight.
+    for place in [
+        painted.find("×2"),
+        painted.find("131/200"),
+        painted.find("80/100"),
+        painted.picture("tube_hp") / scale,
+        painted.picture("tube_mp") / scale,
+    ] {
+        stage.pass(vec![Event::PointerMoved(place.center())]);
+        assert!(!stage.settled().text().contains("Ловкость"), "{place}");
+    }
 }
 
 /// All the things there are, in every place where they can be. Nothing may be cut off or be written

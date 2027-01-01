@@ -12,6 +12,7 @@ use image::{ImageFormat, Rgba, RgbaImage, imageops};
 use protocol::DeathReport;
 use render::{BACKGROUND_ID, BackgroundChange, Bars, viewport};
 use sim::EntityId;
+use sim::TICK_RATE;
 use sim::arena::ArenaPhase;
 use sim::character::{Character, CharacterSummary, Item, effective_stats};
 use sim::defs::{
@@ -92,6 +93,8 @@ struct Painted {
     texts: Vec<(String, Rect)>,
     /// Of every text in `texts`.
     colours: Vec<Color32>,
+    /// The texts that end in «…» for want of room. In `texts`, they are whole.
+    cut: Vec<String>,
     quads: Vec<Quad>,
     asked: Option<ClientMsg>,
     change: Option<Change>,
@@ -241,6 +244,7 @@ impl Stage {
             rects: Vec::new(),
             texts: Vec::new(),
             colours: Vec::new(),
+            cut: Vec::new(),
             quads: Vec::new(),
             asked,
             change,
@@ -399,6 +403,9 @@ fn collect(shape: &Shape, clip: Rect, painted: &mut Painted) {
         painted.rects.push(rect);
         if let Shape::Text(text) = shape {
             painted.texts.push((text.galley.text().to_owned(), rect));
+            if text.galley.elided {
+                painted.cut.push(text.galley.text().to_owned());
+            }
             let sections = &text.galley.job.sections;
             painted.colours.push(sections[0].format.color);
         }
@@ -567,9 +574,10 @@ fn everything_on_the_panel_is_in_its_place() {
     }
 }
 
-/// Every text is on the panel, and none is written over another.
+/// Every text is on the panel and whole, and none is written over another.
 #[track_caller]
 fn assert_panel_is_tidy(stage: &Stage, painted: &Painted) {
+    assert_eq!(painted.cut, [""; 0]);
     // Within the frame.
     let panel = stage.panel().shrink(4.0);
     let texts = painted.texts.iter();
@@ -616,7 +624,7 @@ fn nothing_on_the_panel_overlaps() {
                 stage.window = window;
                 assert_panel_is_tidy(&stage, &stage.settled());
             }
-            // With names of keys that do not fit.
+            // With the longest names of keys.
             for (command, key) in [
                 (Command::Heal, KeyCode::MediaTrackPrevious),
                 (Command::TakeAll, KeyCode::NumpadBackspace),
@@ -657,6 +665,126 @@ fn a_long_name_leaves_the_tea_in_sight() {
         assert!((long.left() - short.left()).abs() < 1.0, "{long}");
         assert!(long.height() < height - 0.5, "{long} {short}");
         height = long.height();
+        let cut = (name.chars().count() == 24).then(|| name.to_owned());
+        assert_eq!(painted.cut, Vec::from_iter(cut));
+    }
+}
+
+/// What the content of today can put on the panel, with more rounds than anybody has played.
+#[test]
+fn nothing_real_is_cut() {
+    let content = bundle().content;
+    let (arena, classes) = (&content.rules.arena, content.classes.keys());
+    let until = |seconds: f32| 1000 + (seconds * TICK_RATE as f32) as u32;
+    let mut phases = vec![ArenaPhase::Empty];
+    for round in 1..=arena.rounds.len() as u8 {
+        phases.extend([
+            ArenaPhase::Countdown {
+                round,
+                boss_at: vec2(20.0, 15.0),
+                until: until(arena.countdown),
+            },
+            ArenaPhase::Fight {
+                round,
+                boss: EntityId(900),
+            },
+            ArenaPhase::Loot {
+                round,
+                until: until(arena.loot_pause),
+            },
+        ]);
+    }
+    for class in classes {
+        let mut town = world(WorldKind::Town, vec2(20.0, 15.0));
+        town.me.class = class.clone();
+        town.me.heals = content.rules.player.heal_max;
+        let stage = Stage::new(town);
+        assert_eq!(stage.settled().cut, [""; 0]);
+        for (phase, lap) in phases
+            .iter()
+            .flat_map(|phase| [0, 1, 998].map(|lap| (*phase, lap)))
+        {
+            let mut stage = fighting();
+            stage.view.me.class = class.clone();
+            stage.view.me.heals = content.rules.player.heal_max;
+            (stage.view.phase, stage.view.lap) = (phase, lap);
+            stage.view.tick = 1000.0;
+            match phase {
+                ArenaPhase::Fight { round, .. } => {
+                    stage.view.enemies[0].kind = arena.rounds[usize::from(round) - 1].clone();
+                }
+                _ => stage.view.enemies.clear(),
+            }
+            assert_eq!(stage.settled().cut, [""; 0], "{phase:?}, {lap}");
+        }
+    }
+}
+
+/// Every key that `winit` knows. `ron` names them all to whoever asks for one that is not there.
+fn all_keys() -> Vec<Binding> {
+    let error = ron::from_str::<KeyCode>("NoSuchKey").unwrap_err();
+    let ron::Error::NoSuchEnumVariant { expected, .. } = error.code else {
+        panic!("{error}");
+    };
+    let keys = expected.iter().map(|name| ron::from_str(name).unwrap());
+    let mouse = [
+        MouseKey::Right,
+        MouseKey::Middle,
+        MouseKey::Back,
+        MouseKey::Forward,
+    ];
+    let mouse = mouse.map(Binding::Mouse);
+    keys.map(Binding::Key).chain(mouse).collect()
+}
+
+/// Regression guard: «Мышь 4» and «Мышь 5» were both «Мышь…» beside the bag.
+#[test]
+fn every_key_can_be_told_from_every_other() {
+    let keys = all_keys();
+    let mut names: Vec<String> = keys.iter().map(|key| super::keys::name(*key)).collect();
+    names.sort_unstable();
+    let twice = names.windows(2).find(|two| two[0] == two[1]);
+    assert_eq!(twice, None);
+    // One of them at a time, as in a game: no two commands have the same key.
+    let mut stages = [
+        (fighting(), Command::Heal),
+        (fighting(), Command::Escape),
+        (fighting(), Command::TakeAll),
+        (
+            Stage::new(world(WorldKind::Town, vec2(23.9, 11.75))),
+            Command::Portal,
+        ),
+        (settings(Place::Town, None), Command::Ability),
+    ];
+    stages[0].0.view.me.heals = bundle().content.rules.player.heal_max;
+    stages[2].0.view.loot = vec![things::heap(stages[2].0.view.me.pos)];
+    for (stage, command) in &mut stages {
+        for key in &keys {
+            stage.settings.keys = Settings::default().keys;
+            stage.settings.keys.insert(*command, *key);
+            let painted = stage.settled();
+            painted.find(&super::keys::name(*key));
+            assert_eq!(painted.cut, [""; 0], "{command:?}");
+        }
+    }
+}
+
+/// The frame of egui around it, too: the mouse is on the panel wherever this is.
+#[test]
+fn the_panel_is_as_large_as_its_place() {
+    for (kind, bag) in [
+        (WorldKind::Town, false),
+        (WorldKind::Arena, false),
+        (WorldKind::Arena, true),
+    ] {
+        let mut stage = full(kind);
+        if !bag {
+            stage.view.loot.clear();
+        }
+        stage.settled();
+        let id = egui::Id::unique("panel");
+        let area = stage.ctx.memory(|memory| memory.area_rect(id)).unwrap();
+        assert_eq!(area, stage.panel(), "{kind:?}");
     }
 }
 
@@ -719,6 +847,29 @@ fn the_tubes_are_as_full_as_the_player_is_well() {
 }
 
 #[test]
+fn the_bar_is_as_full_as_the_boss_is_well() {
+    let fill = |share: f32| {
+        let mut stage = fighting();
+        stage.view.enemies[0].hp = share;
+        let quads = stage.settled().quads.into_iter();
+        let mut fills = quads.filter(|quad| quad.texture == "bar_boss");
+        fills.next().map(|quad| quad.to)
+    };
+    let whole = fill(1.0).unwrap();
+    // Without the wood at both ends.
+    assert!((whole.width() - 2.0 * 104.0).abs() <= 1.0, "{whole}");
+    let (half, last) = (fill(0.5).unwrap(), fill(0.001).unwrap());
+    assert!((half.width() - whole.width() / 2.0).abs() <= 0.5, "{half}");
+    // A boss that is still there has a pixel left.
+    assert_eq!(last.width(), 1.0);
+    for less in [half, last] {
+        assert_eq!(less.left(), whole.left());
+        assert_eq!(less.y_range(), whole.y_range());
+    }
+    assert_eq!(fill(0.0), None);
+}
+
+#[test]
 fn in_the_town_the_buttons_take_the_place_of_the_boss() {
     let town = Stage::new(world(WorldKind::Town, vec2(20.0, 15.0)));
     let painted = town.settled();
@@ -767,14 +918,71 @@ fn a_fight_has_room_around_the_player() {
             if let Some(trouble) = trouble {
                 painted.find(trouble);
             }
-            for rect in &painted.rects {
-                for sight in [Sight::Ahead, Sight::Centered] {
-                    let place = sight.place();
-                    let player = stage.field().center() + egui::vec2(place.x, place.y);
-                    let distance = rect.distance_to_pos(player);
-                    assert!(distance >= FIGHT, "{rect} is {distance} away in {window}");
-                }
-            }
+            assert_room_to_fight(&stage, &painted, "nothing");
+        }
+    }
+}
+
+#[track_caller]
+fn assert_room_to_fight(stage: &Stage, painted: &Painted, what: &str) {
+    for rect in &painted.rects {
+        for sight in [Sight::Ahead, Sight::Centered] {
+            let place = sight.place();
+            let player = stage.field().center() + egui::vec2(place.x, place.y);
+            let distance = rect.distance_to_pos(player);
+            let window = stage.window;
+            assert!(
+                distance >= FIGHT,
+                "{rect} is {distance} away in {window}, {what}"
+            );
+        }
+    }
+}
+
+/// Regression guard: whoever aimed to the right got the card of the stats over the fight.
+#[test]
+fn nothing_opens_over_the_fight_while_the_player_shoots() {
+    for window in WINDOWS {
+        let mut stage = fighting();
+        stage.settings.hints = false;
+        stage.window = window;
+        let painted = stage.settled();
+        let scale = viewport(window).scale;
+        let first = |name| {
+            let quad = painted.quads.iter().find(|quad| quad.texture == name);
+            quad.unwrap().to / scale
+        };
+        let tubes = [
+            ("the health", first("tube_hp")),
+            ("the mana", first("tube_mp")),
+            ("the sign of the health", first("stat_hp")),
+            ("the sign of the mana", first("stat_mp")),
+        ];
+        let others = [
+            ("the name", painted.find("Солдатик")),
+            ("a number", painted.find("131/200")),
+            ("a stat", painted.picture("stat_dex") / scale),
+            ("a thing", painted.picture("armor_t4") / scale),
+        ];
+        let trigger = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let aim = stage.field().center();
+        for (what, place) in tubes.into_iter().chain(others) {
+            stage.pass(vec![Event::PointerMoved(aim)]);
+            stage.pass(vec![trigger(aim, true)]);
+            stage.pass(vec![Event::PointerMoved(place.center())]);
+            assert_room_to_fight(&stage, &stage.settled(), what);
+            stage.pass(vec![trigger(place.center(), false)]);
+        }
+        // No button tells here that the player aims.
+        stage.auto = true;
+        for (what, place) in tubes {
+            stage.pass(vec![Event::PointerMoved(place.center())]);
+            assert_room_to_fight(&stage, &stage.settled(), what);
         }
     }
 }
@@ -930,24 +1138,24 @@ fn a_long_key_leaves_the_tea_in_sight() {
         assert!(name.right() <= cup.left(), "{name} covers the tea");
         assert!(cup.right() <= count.left() && count.right() <= key.left());
     }
-    // The list of the keys has the whole name.
+    // The list of the keys has room for letters of the usual size.
     let mut stage = Stage::new(world(WorldKind::Town, vec2(20.0, 15.0)));
     let keys = &mut stage.settings.keys;
     keys.insert(Command::Heal, KeyCode::NumpadBackspace.into());
     let painted = stage.settled();
     let names = painted.texts.iter();
-    let names = names.filter(|(text, _)| text == "NumpadBackspace");
+    let names = names.filter(|(text, _)| text == "Num Bksp");
     let widths: Vec<f32> = names.map(|(_, rect)| rect.width()).collect();
     let font = egui::FontId::new(7.5, bold());
     let whole = stage.ctx.fonts_mut(|fonts| {
-        let name = "NumpadBackspace".to_owned();
+        let name = "Num Bksp".to_owned();
         fonts.layout_no_wrap(name, font, TEXT).size().x
     });
-    let [cut, full] = widths[..] else {
+    let [small, full] = widths[..] else {
         panic!("{widths:?}")
     };
     assert!((full - whole).abs() < 2.0, "{full} of {whole}");
-    assert!(cut < full - 2.0, "{cut} of {whole}");
+    assert!(small < full - 2.0, "{small} of {whole}");
 }
 
 #[test]
@@ -1221,6 +1429,21 @@ fn the_cursor_is_a_crosshair_only_over_the_field() {
     assert_eq!(at(stage.field().center()), egui::CursorIcon::Default);
     stage.pass(vec![trigger(stage.field().center(), false)]);
     assert_eq!(at(stage.field().center()), egui::CursorIcon::Crosshair);
+    // A second button changes nothing about the first one.
+    let second = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    stage.pass(vec![trigger(stage.field().center(), true)]);
+    assert_eq!(at(panel), egui::CursorIcon::Crosshair);
+    for pressed in [true, false] {
+        stage.pass(vec![second(panel, pressed)]);
+        assert_eq!(at(panel), egui::CursorIcon::Crosshair, "{pressed}");
+    }
+    stage.pass(vec![trigger(panel, false)]);
+    assert_eq!(at(panel), egui::CursorIcon::Default);
     // The settings over the town are a menu, too.
     let open = settings(Place::Town, None);
     open.pass(vec![Event::PointerMoved(open.field().center())]);
@@ -2399,7 +2622,7 @@ fn screens() -> Vec<Stage> {
 }
 
 /// The names and points of docs/art-tasks/02-interface.md and 10-right-panel.md.
-const TABLE: [(&str, [usize; 2]); 42] = [
+const TABLE: [(&str, [usize; 2]); 40] = [
     ("panel_fill", [64, 64]),
     ("panel", [48, 48]),
     ("divider", [64, 4]),
@@ -2434,8 +2657,6 @@ const TABLE: [(&str, [usize; 2]); 42] = [
     ("stat_dex", [12, 12]),
     ("stat_vit", [12, 12]),
     ("stat_wis", [12, 12]),
-    ("icon_home", [12, 12]),
-    ("icon_rug", [12, 12]),
     ("icon_link", [12, 12]),
     ("key", [16, 16]),
     ("mouse_left", [16, 16]),

@@ -48,7 +48,7 @@ pub(super) const PIECES: Files = files![concat!(env!("OUT_DIR"), "/pieces/"), ".
     "slot" "slot.hover" "slot_weapon" "slot_ability" "slot_armor" "slot_ring"
     "tier_1" "tier_2" "tier_3" "tier_4" "tier_unique"
     "stat_hp" "stat_mp" "stat_atk" "stat_def" "stat_spd" "stat_dex" "stat_vit" "stat_wis"
-    "icon_home" "icon_rug" "icon_link" "key" "mouse_left" "crosshair" "pointer" "title_board"
+    "icon_link" "key" "mouse_left" "crosshair" "pointer" "title_board"
 ];
 /// They are large, and the player of a browser would have to wait for them. So there, the page
 /// fetches them once they are needed.

@@ -44,6 +44,8 @@ const KEY_FONT: f32 = 7.5;
 const KEY_TEXT: Color32 = Color32::from_rgb(0xf3, 0xe4, 0xc6);
 /// The smallest letters that can be read.
 const LEAST: f32 = 6.0;
+/// The same for the name of a key, which the player knows.
+const LEAST_KEY: f32 = 5.0;
 const DIVIDER_ENDS: Vec2 = vec2(8.0, 0.0);
 const DIVIDER_HEIGHT: f32 = 4.0;
 /// Above and below, besides the usual space between two things.
@@ -351,7 +353,7 @@ fn mark_of(tier: Tier) -> &'static str {
     }
 }
 
-/// A key of the keyboard. A name that is too long for the room is cut off.
+/// A key of the keyboard. A name that is too long for the room is written in smaller letters.
 pub(super) fn key(ui: &mut Ui, text: &str) {
     key_sized(ui, text, 1.0);
 }
@@ -359,9 +361,8 @@ pub(super) fn key(ui: &mut Ui, text: &str) {
 pub(super) fn key_sized(ui: &mut Ui, text: &str, zoom: f32) {
     let (size, margin) = (KEY_SIZE * zoom, KEY_MARGIN * zoom);
     let font = FontId::new(KEY_FONT * zoom, bold());
-    let mut text = LayoutJob::simple_singleline(text.to_owned(), font, KEY_TEXT);
-    text.wrap = TextWrapping::truncate_at_width(ui.available_width() - 2.0 * margin);
-    let text = ui.painter().layout_job(text);
+    let room = ui.available_width() - 2.0 * margin;
+    let text = fitted(ui, text, font, LEAST_KEY, room, KEY_TEXT);
     let width = match text.size().x {
         // One letter.
         text if text <= size - margin => size,

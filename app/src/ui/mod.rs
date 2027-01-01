@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use client::{Screen, ViewState};
 use egui::{
-    Color32, CursorIcon, FontData, FontDefinitions, FontFamily, FontId, Order, Pos2, Rect,
+    Color32, CursorIcon, FontData, FontDefinitions, FontFamily, FontId, Id, Order, Pos2, Rect,
     RichText, TextStyle, Ui, vec2,
 };
 use epaint_default_fonts::HACK_REGULAR;
@@ -94,6 +94,10 @@ fn is_beside(viewport: Viewport, pos: Pos2) -> bool {
 /// `egui_wants_pointer_input` is not the same: as long as any button is held, it is about that one.
 pub(crate) fn covers(ctx: &egui::Context, viewport: Viewport, point: glam::Vec2) -> bool {
     let pos = field(viewport).center() + vec2(point.x, point.y);
+    is_interface(ctx, viewport, pos)
+}
+
+fn is_interface(ctx: &egui::Context, viewport: Viewport, pos: Pos2) -> bool {
     let layer = ctx.layer_id_at(pos);
     is_beside(viewport, pos) || layer.is_some_and(|layer| layer.order != Order::Background)
 }
@@ -171,6 +175,7 @@ pub(crate) struct Answer {
 pub(crate) fn show(ui: &mut Ui, viewport: Viewport, shown: &Shown) -> Answer {
     let skin = Skin::of(ui.ctx());
     let screen = screen(viewport);
+    let has_mouse = has_mouse(ui, viewport);
     if shown.view.screen == Screen::World {
         skin.forget_background();
         let field = field(viewport);
@@ -181,15 +186,7 @@ pub(crate) fn show(ui: &mut Ui, viewport: Viewport, shown: &Shown) -> Answer {
         } else if !shown.developing {
             corner::show(ui, field, shown, pointed);
         }
-        // Where a press began tells whose it is, wherever the mouse goes with the button: a shot goes
-        // on over the panel, and a press of the panel never becomes one.
-        let beside = ui.input(|input| {
-            let pointer = &input.pointer;
-            let pos = pointer.press_origin().or(pointer.latest_pos());
-            pos.is_some_and(|pos| is_beside(viewport, pos))
-        });
-        let aims = shown.open.is_none() && !beside && !ui.ctx().egui_wants_pointer_input();
-        cursor(ui, &skin, aims);
+        cursor(ui, &skin, shown.open.is_none() && !has_mouse);
         return answer;
     }
     cursor(ui, &skin, false);
@@ -207,6 +204,29 @@ pub(crate) fn show(ui: &mut Ui, viewport: Viewport, shown: &Shown) -> Answer {
         },
         _ => menu::show(ui, screen, shown),
     }
+}
+
+/// Whether the mouse is for the interface. That is settled when the first button goes down, as it
+/// is for the shots, and lasts until all are up: a shot goes on over the panel, and a press of the
+/// panel never becomes one.
+fn has_mouse(ui: &Ui, viewport: Viewport) -> bool {
+    let id = Id::unique("first press");
+    let (held, pos) = ui.input(|input| {
+        let pointer = &input.pointer;
+        let pos = pointer.press_origin().or(pointer.latest_pos());
+        (pointer.any_down(), pos)
+    });
+    let first = ui.data(|data| data.get_temp(id)).filter(|_| held);
+    let now = || pos.is_some_and(|pos| is_interface(ui.ctx(), viewport, pos));
+    let taken = first.unwrap_or_else(now);
+    ui.data_mut(|data| {
+        if held {
+            data.insert_temp(id, taken);
+        } else {
+            data.remove::<bool>(id);
+        }
+    });
+    taken
 }
 
 /// The system draws it, so it is never a frame late.

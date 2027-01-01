@@ -90,7 +90,6 @@ pub(super) fn show(ui: &Ui, at: Rect, shown: &Shown) -> (Answer, Option<Pointed>
         let more = at.height() - HEIGHT;
 
         let me = &shown.view.me;
-        let mut asks = false;
         for (fill, share, place, name, sign) in [
             ("tube_hp", me.hp / me.max_hp, HEALTH, "stat_hp", HEALTH_SIGN),
             ("tube_mp", me.mp / me.max_mp, MANA, "stat_mp", MANA_SIGN),
@@ -99,7 +98,6 @@ pub(super) fn show(ui: &Ui, at: Rect, shown: &Shown) -> (Answer, Option<Pointed>
             let sign = to(sign.translate(vec2(0.0, more)));
             tube(ui, fill, share, place);
             draw_at(ui, &piece(ui, name), Align2::CENTER_CENTER, sign);
-            asks |= ui.rect_contains_pointer(place.union(sign));
         }
         map(ui, shown, to(MAP), to(WHERE), to(MAP_FRAME));
         let (request, change) = match shown.view.world {
@@ -111,13 +109,16 @@ pub(super) fn show(ui: &Ui, at: Rect, shown: &Shown) -> (Answer, Option<Pointed>
         };
         let name = character(ui, shown, to(CHARACTER));
         numbers(ui, shown, to(NUMBERS));
-        asks |= ui.rect_contains_pointer(name) || ui.rect_contains_pointer(to(NUMBERS));
+        let mut asks = asks_at(ui, name);
 
         let mut touched = Touched::default();
         let bag = shown.things.and_then(|things| things.bag);
         if let Some(things) = shown.things {
-            // Below the settings, all of it is only a picture.
-            ui.add_enabled_ui(shown.open.is_none(), |ui| {
+            ui.scope_builder(UiBuilder::new().max_rect(at), |ui| {
+                if shown.open.is_some() {
+                    // Below the settings, all of it is only a picture.
+                    ui.disable();
+                }
                 inventory::worn(ui, shown, things, to(WORN), &mut touched);
                 inventory::backpack(ui, shown, things, to(BACKPACK), &mut touched);
                 if let Some(bag) = bag {
@@ -129,7 +130,7 @@ pub(super) fn show(ui: &Ui, at: Rect, shown: &Shown) -> (Answer, Option<Pointed>
             line(ui, shown, to(LINE));
             if let Some(things) = shown.things {
                 stats(ui, things, to(LOWEST));
-                asks |= ui.rect_contains_pointer(to(LOWEST));
+                asks |= asks_at(ui, to(LOWEST));
             }
         }
         let pointed = touched.pointed.or(asks.then_some(Pointed::Stats));
@@ -140,6 +141,12 @@ pub(super) fn show(ui: &Ui, at: Rect, shown: &Shown) -> (Answer, Option<Pointed>
         };
         (answer, pointed)
     })
+}
+
+/// Whether the player wants to know more of what is at `place`. Whoever holds a button may be
+/// shooting and only passes it.
+fn asks_at(ui: &Ui, place: Rect) -> bool {
+    ui.rect_contains_pointer(place) && !ui.input(|input| input.pointer.any_down())
 }
 
 fn map(ui: &Ui, shown: &Shown, window: Rect, name: Rect, frame: Rect) {
@@ -192,7 +199,12 @@ fn boss(ui: &Ui, shown: &Shown, name: Rect, health: Rect) {
 /// to click.
 fn buttons(ui: &mut Ui, shown: &Shown, at: [Rect; 2]) -> (Option<ClientMsg>, Option<Change>) {
     let mut clicked = |at, text, enabled| {
-        let button = ui.add_enabled_ui(enabled, |ui| small_button(ui, at, text));
+        let button = ui.scope_builder(UiBuilder::new().max_rect(at), |ui| {
+            if !enabled {
+                ui.disable();
+            }
+            small_button(ui, at, text)
+        });
         // Or the key of the volley would press it.
         button.inner.surrender_focus();
         button.inner.clicked()
