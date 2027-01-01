@@ -117,9 +117,11 @@ impl Clock {
             self.judged_from
         };
         let news = measured.min(i64::from(player)) >= i64::from(from);
-        // With a clock so far behind, no input would count. But one has, not long ago: those before it
-        // were held up.
-        let held_up = i64::from(slack) < -i64::from(FREEZE_AFTER) && player + FREEZE_AFTER > world;
+        // Below the limit, a slack counts only once the player's own clock has fallen back by all of
+        // `FREEZE_AFTER`: for so long, no input has come in time. As long as some do, be it only the
+        // newest of every bunch, the late ones were held up on their way.
+        let limit = i64::from(FREEZE_AFTER);
+        let held_up = i64::from(slack) < -limit && i64::from(player) + limit > i64::from(world);
         if self.state != State::Running || !news || held_up {
             return;
         }
@@ -354,6 +356,16 @@ mod tests {
         // so the server repeats what it has.
         for world in (1040..1050).step_by(2) {
             clock.hear_slack(-18, world, 1040.max(world - FREEZE_AFTER));
+        }
+        assert_eq!(clock.tick(), 1003.0);
+    }
+
+    #[test]
+    fn a_tick_that_cannot_be_does_no_harm() {
+        let mut clock = Clock::new(0.0, 1000, 0.0);
+        assert!(clock.start());
+        for _ in 0..JUDGED {
+            clock.hear_slack(-18, 1040, Tick::MAX);
         }
         assert_eq!(clock.tick(), 1003.0);
     }
