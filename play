@@ -121,27 +121,23 @@ stop_started() {
     done
 }
 
-# The processes of Safari that work the most: that of the page, and the one that draws for all pages.
-safari_processes() {
-    for name in WebContent GPU; do
-        # shellcheck disable=SC2009 # pgrep does not tell how much they work.
-        ps -axww -o pid=,%cpu=,comm= | grep "com\.apple\.WebKit\.$name\$" | sort -k 2 -n -r |
-            awk 'NR == 1 { print $1 }'
-    done
+# Those of every program with web pages: that of a page, and the one that draws for all pages.
+web_processes() {
+    ps -axww -o pid=,comm= | awk '/com\.apple\.WebKit\.(WebContent|GPU)[^\/]*$/'
 }
 
-# Writes down the time and how many megabytes these processes have together.
-note_memory() {
-    for pid in "$@"; do
-        shift
-        set -- "$@" -pid "$pid"
-    done
-    [ $# -gt 0 ] || return 0
-    top -l 1 "$@" -stats mem | awk -v time="$(date +%s)" '
-        listed { sum += $1 * (/K/ ? 1 / 1024 : /G/ ? 1024 : /M/ ? 1 : 0) }
-        $1 == "MEM" { listed = 1 }
-        END { if (sum > 0) print time, sum }
-    ' >>"$run/memory"
+# Writes down the time and what the system tells about the processes that come in, each in a line with
+# its number and program. `xtask/src/memory.rs` finds the page among them.
+note_processes() {
+    {
+        echo "at $(date +%s)"
+        set --
+        while read -r pid program; do
+            echo "process $pid $program $(lsappinfo info -only name "$pid")"
+            set -- "$@" -pid "$pid"
+        done
+        [ $# -eq 0 ] || top -l 1 "$@" -stats pid,mem,time || true
+    } >>"$run/processes"
 }
 
 # Plays for BENCH_TIME seconds in the scene that only a server with --bench has, and prints what came
@@ -152,7 +148,6 @@ bench() {
     trap 'exit 143' TERM
     # With the saves, the settings and the logs of this one measurement.
     run=$(mktemp -d "$PWD/target/bench/$1.XXXXXX")
-    : >"$run/memory"
     report="$run/saves/bench-report.json"
     RUST_LOG=info "$SERVER" --port 0 --bench --data-dir "$run/saves" --web "$BENCH_PAGE" --exit-when-idle 60 \
         2>"$run/server.log" &
@@ -169,11 +164,14 @@ bench() {
     # They end by themselves if nobody is left to stop them.
     target/release/bot --url "ws://$address/ws" --count 8 --arena --secs "$((BENCH_LIMIT + 60))" \
         >"$run/bots.log" &
-    STARTED="$STARTED $!"
+    bots=$!
+    STARTED="$STARTED $bots"
 
     echo "Идёт замер, это около двух минут. Не закрывайте игру и не трогайте мышь и клавиши."
     begin=$(date +%s)
     app=
+    # What Safari has before the page is there.
+    [ "$1" = app ] || web_processes | note_processes
     case "$1" in
         app)
             target/release/app --url "ws://$address/ws" --settings-dir "$run" \
@@ -187,24 +185,32 @@ bench() {
     while [ ! -f "$report" ]; do
         passed=$(($(date +%s) - begin))
         [ "$passed" -lt "$BENCH_LIMIT" ] ||
-            fail "Замер так и не закончился. Игра должна быть видна на экране всё время."
+            fail "Замер так и не закончился. Одно из двух:
+игра была видна на экране не всё время,
+или сервер не принял отчёт, тогда страница сама говорит об этом."
+        kill -0 "$bots" 2>/dev/null ||
+            fail "Боты вышли из игры раньше, чем закончился замер. Без них он не считается, повторите."
         if [ -z "$app" ]; then
-            # shellcheck disable=SC2046 # One argument for every process.
-            note_memory $(safari_processes)
-        elif kill -0 "$app" 2>/dev/null; then
-            note_memory "$app"
-        else
-            wait "$app" || fail "Игра закрылась с ошибкой, она выше."
-            [ -s "$run/client.json" ] || fail "Игру закрыли раньше, чем закончился замер."
+            web_processes | note_processes
+        elif [ -s "$run/client.json" ]; then
+            # Without it, one player was missing at the end of what the server has counted.
+            kill -0 "$app" 2>/dev/null ||
+                fail "Окно игры закрыли слишком рано, сразу после замера. Повторите и дайте ему закрыться самому."
             curl --silent --fail --noproxy '*' --data-binary @"$run/client.json" \
                 "http://$address/bench-report" || fail "Сервер не принял отчёт о замере."
+            continue
+        elif kill -0 "$app" 2>/dev/null; then
+            ps -ww -o pid=,comm= -p "$app" | note_processes
+        else
+            wait "$app" || fail "Игра закрылась с ошибкой, она выше."
+            fail "Игру закрыли раньше, чем закончился замер."
         fi
         # While the pictures are loaded, the memory changes fast. After that, looking costs more
         # than it tells.
         [ "$passed" -lt 10 ] || sleep 5
     done
     commit=$(git describe --always --dirty 2>/dev/null) || commit=unknown
-    target/release/xtask bench "$1" "$report" "$run/memory" "$commit" "bench/$1.json"
+    target/release/xtask bench "$1" "$report" "$run/processes" "$commit" "bench/$1.json"
     echo "Всё это записано в bench/$1.json."
     [ -n "$app" ] || echo "Вкладку Safari можно закрыть."
 }
