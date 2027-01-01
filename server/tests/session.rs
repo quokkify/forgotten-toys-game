@@ -262,6 +262,8 @@ struct Client {
     patience: Duration,
     /// Of the content that is on its way.
     parts: ContentParts,
+    /// How long it has taken so far to decode what came.
+    decoding: Duration,
     /// How often new content has begun to come, and whether any has come to its end.
     begun: u32,
     up_to_date: bool,
@@ -293,6 +295,7 @@ impl Client {
             ws,
             patience: WAIT,
             parts: ContentParts::default(),
+            decoding: Duration::ZERO,
             begun: 0,
             up_to_date: false,
             you: EntityId(0),
@@ -384,17 +387,14 @@ impl Client {
         let message = within(self.patience, "any message", async {
             loop {
                 match self.ws.next().await {
-                    Some(Ok(Message::Binary(bytes))) => match decode(&bytes).unwrap() {
-                        ServerMsg::Part(part) => {
-                            self.begun += u32::from(part.start == 0);
-                            if let Some(bundle) = self.parts.add(part).unwrap() {
-                                self.up_to_date = true;
-                                return Some(ServerMsg::Content(bundle));
-                            }
+                    Some(Ok(Message::Binary(bytes))) => {
+                        let start = Instant::now();
+                        let message = self.unpack(&bytes);
+                        self.decoding += start.elapsed();
+                        if message.is_some() {
+                            return message;
                         }
-                        ServerMsg::Content(_) => panic!("the content came in one piece"),
-                        message => return Some(message),
-                    },
+                    }
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
                     Some(Ok(Message::Close(_)) | Err(_)) | None => return None,
                     Some(Ok(other)) => panic!("unexpected {other:?}"),
@@ -408,6 +408,20 @@ impl Client {
             self.seen = *number;
         }
         message
+    }
+
+    /// `None` if it is a part of the content, but not the last one.
+    fn unpack(&mut self, bytes: &[u8]) -> Option<ServerMsg> {
+        match decode(bytes).unwrap() {
+            ServerMsg::Part(part) => {
+                self.begun += u32::from(part.start == 0);
+                let bundle = self.parts.add(part).unwrap()?;
+                self.up_to_date = true;
+                Some(ServerMsg::Content(bundle))
+            }
+            ServerMsg::Content(_) => panic!("the content came in one piece"),
+            message => Some(message),
+        }
     }
 
     /// The first message that `pick` takes; the ones before it are dropped.
@@ -833,20 +847,38 @@ async fn a_lost_connection_lets_go_of_its_character() {
             silence().await;
 
             let start = Instant::now();
-            let mut again = ready(addr, &profile).await;
+            let (mut again, _) = Client::hello(addr, &profile).await;
+            let hello = start.elapsed();
+            again.content().await;
+            let ready = start.elapsed();
+            let decode = again.decoding;
             again.send(&ClientMsg::Play { id }).await;
             let entered = again.admitted().await;
             assert_eq!(entered.map(|e| e.character.id), Ok(id), "{profile}");
+            let entered = start.elapsed();
             again.play(None, 0, |s| !s.frozen).await;
-            (start.elapsed(), lost, again)
+            let back = start.elapsed();
+            // The clients share the threads of the test: one that waits while others decode still
+            // receives.
+            let parts = [
+                ("hello", hello),
+                ("receive", (ready - hello).saturating_sub(decode)),
+                ("decode", decode),
+                ("Play to Enter", entered - ready),
+                ("Enter to unfrozen", back - entered),
+            ];
+            (back, parts, lost, again)
         })
     });
-    let mut slowest = Duration::ZERO;
+    let mut back = Vec::new();
     for player in Vec::from_iter(players) {
-        slowest = slowest.max(player.await.unwrap().0);
+        back.push(player.await.unwrap());
     }
-    println!("the slowest of 20 was back after {slowest:.1?}");
-    assert!(slowest < Duration::from_secs(5), "{slowest:?}");
+    let decoding: Duration = back.iter().map(|(.., again)| again.decoding).sum();
+    let (slowest, parts, ..) = back.iter().max_by_key(|(time, ..)| *time).unwrap();
+    println!("the slowest of 20 was back after {slowest:.1?}: {parts:.1?}");
+    println!("all 20 together decoded for {decoding:.1?}");
+    assert!(*slowest < Duration::from_secs(5), "{slowest:?}");
     stop(server).await;
 }
 
