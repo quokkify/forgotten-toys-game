@@ -1893,8 +1893,9 @@ async fn every_action_is_saved_once() {
     for (action, expected) in [
         (InvAction::Take(bag.id, 0), Ok(())),
         (InvAction::Take(bag.id, 0), Err(InvReject::Nothing)),
-        (InvAction::TakeAll(bag.id), Ok(())),
-        (InvAction::TakeAll(bag.id), Err(InvReject::Nothing)),
+        (InvAction::Take(bag.id, 1), Ok(())),
+        (InvAction::Take(bag.id, 2), Ok(())),
+        (InvAction::Take(bag.id, 2), Err(InvReject::Nothing)),
         (InvAction::Equip(0), Err(InvReject::WrongSlot)),
         (InvAction::Use(1), Err(InvReject::WrongSlot)),
         (InvAction::Equip(1), Ok(())),
@@ -1923,7 +1924,7 @@ async fn every_action_is_saved_once() {
         assert_eq!(written.len(), count, "{action:?}");
         assert_eq!(living(&data), [saved.clone()]);
     }
-    assert_eq!(count, 6);
+    assert_eq!(count, 7);
     assert_eq!(saved.heals, start.heals + 1);
     assert_ne!(saved.base, start.base);
     assert!(saved.gear[0].is_none());
@@ -1958,7 +1959,7 @@ async fn things_wait_for_the_right_stay() {
     client.send(&late).await;
     client.ping(1).await;
     // In a world without a bag, everything but taking works.
-    client.handle(InvAction::TakeAll(BagId(0))).await;
+    client.handle(InvAction::Take(BagId(0), 0)).await;
     assert_eq!(client.outcome().await, Err(InvReject::Nothing));
     client.handle(bare).await;
     let character = client.outcome().await.unwrap();

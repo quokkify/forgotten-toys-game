@@ -813,10 +813,6 @@ mod tests {
             you: EntityId(5),
             action: InvAction::Take(BagId(70_003), 3),
         };
-        let take_all = ClientMsg::Inv {
-            you: EntityId(5),
-            action: InvAction::TakeAll(BagId(70_003)),
-        };
         let drop = ClientMsg::Inv {
             you: EntityId(5),
             action: InvAction::Drop(u64::MAX - 7),
@@ -832,7 +828,7 @@ mod tests {
             you: EntityId(5),
             action: InvAction::TakeTo(BagId(70_003), 3, 7),
         };
-        for message in [inputs(1), take, take_all, drop, put, take_to] {
+        for message in [inputs(1), take, drop, put, take_to] {
             assert_eq!(decode(&encode(&message)), Ok(message));
         }
     }

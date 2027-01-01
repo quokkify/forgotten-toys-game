@@ -1387,9 +1387,8 @@ fn everyone_sees_only_their_own_boss_bag() {
         assert!(bag.has_any());
     }
     // To everyone else, it is as if there was none.
-    for action in [InvAction::Take(theirs.id, 0), InvAction::TakeAll(theirs.id)] {
-        assert_eq!(w.inventory(ME, action), Err(InvReject::Nothing));
-    }
+    let take = InvAction::Take(theirs.id, 0);
+    assert_eq!(w.inventory(ME, take), Err(InvReject::Nothing));
     assert_eq!(bag_of(&w, OTHER), Some(theirs));
     assert_eq!(w.bags_for(EntityId(3)), []);
 }
@@ -1494,10 +1493,10 @@ fn only_what_is_seen_can_be_taken() {
     assert_eq!(bag_of(&w, OTHER).unwrap().items[0], None);
     let take = InvAction::Take(full.id, 0);
     assert_eq!(w.inventory(OTHER, take), Err(InvReject::Nothing));
-    assert_eq!(
-        w.inventory(OTHER, InvAction::TakeAll(full.id)),
-        Ok(Done::default())
-    );
+    for place in 1..4 {
+        let seen = w.inventory(OTHER, InvAction::Take(full.id, place));
+        assert_eq!(seen, Ok(Done::default()));
+    }
     assert_eq!(w.bags_for(OTHER), []);
     assert_eq!(w.inventory(OTHER, take), Err(InvReject::Nothing));
     let left = bag_of(&w, ME).unwrap().items;
@@ -1531,17 +1530,20 @@ fn below_five_percent_gets_nothing() {
     for id in [little, away, back] {
         assert_eq!(w.bags_for(id), []);
         for bag in [mine.id, theirs.id] {
-            let refused = w.inventory(id, InvAction::TakeAll(bag));
+            let refused = w.inventory(id, InvAction::Take(bag, 0));
             assert_eq!(refused, Err(InvReject::Nothing));
         }
     }
     // To each their own.
     let uids = |bag: &Bag| Vec::from_iter(bag.items.iter().flatten().map(|item| item.uid));
     assert!(uids(&mine).iter().all(|uid| !uids(&theirs).contains(uid)));
-    let take_all = InvAction::TakeAll(theirs.id);
-    assert_eq!(w.inventory(enough, take_all), Ok(Done::default()));
+    for place in 0..4 {
+        let one = w.inventory(enough, InvAction::Take(theirs.id, place));
+        assert_eq!(one, Ok(Done::default()));
+    }
     assert_eq!((bag_of(&w, enough), bag_of(&w, ME)), (None, Some(mine)));
-    assert_eq!(w.inventory(enough, take_all), Err(InvReject::Nothing));
+    let again = w.inventory(enough, InvAction::Take(theirs.id, 0));
+    assert_eq!(again, Err(InvReject::Nothing));
     let theirs = w.character(enough).unwrap();
     assert_eq!((theirs.bag.iter().flatten().count(), theirs.heals), (3, 3));
     assert_eq!(w.player(enough).unwrap().heals, 3);
@@ -1594,7 +1596,7 @@ fn a_bag_can_be_reached_from_one_and_a_half_tiles() {
         w.players.get_mut(&ME).unwrap().state.pos = bag.pos + Vec2::new(0.0, away);
     };
     go(&mut w, 1.51);
-    for action in [take(0), InvAction::TakeAll(bag.id), take(99)] {
+    for action in [take(0), take(99)] {
         assert_eq!(w.inventory(ME, action), Err(InvReject::TooFar));
     }
     assert_eq!(bag_of(&w, ME).as_ref(), Some(&bag));
@@ -1716,7 +1718,6 @@ fn a_new_weapon_counts_from_the_next_tick() {
 fn whoever_is_not_there_has_no_hands() {
     let everything = [
         InvAction::Take(BagId(0), 0),
-        InvAction::TakeAll(BagId(0)),
         InvAction::Use(0),
         InvAction::Equip(1),
         InvAction::Unequip(Slot::Weapon),
@@ -1864,11 +1865,10 @@ fn a_keepsake_stays_its_owners() {
     // Whatever is on disk.
     w.settle(bag.id, 114);
     assert_eq!(w.bags_for(OTHER), []);
-    for action in [InvAction::Take(bag.id, 0), InvAction::TakeAll(bag.id)] {
-        assert_eq!(w.inventory(OTHER, action), Err(InvReject::Nothing));
-    }
+    let take = InvAction::Take(bag.id, 0);
+    assert_eq!(w.inventory(OTHER, take), Err(InvReject::Nothing));
     assert_eq!(w.character(OTHER), Some(&trader(OTHER)));
-    let back = w.inventory(ME, InvAction::Take(bag.id, 0));
+    let back = w.inventory(ME, take);
     assert_eq!(back, Ok(Done::default()));
     assert_eq!(w.character(ME), Some(&trader(ME)));
 }
@@ -1880,9 +1880,7 @@ fn an_unsettled_thing_is_its_droppers_only() {
     assert_eq!(seen(&w, ME, bag), [Some(110)]);
     assert_eq!(w.bags_for(OTHER), []);
     let take = InvAction::Take(bag, 0);
-    for action in [take, InvAction::TakeAll(bag)] {
-        assert_eq!(w.inventory(OTHER, action), Err(InvReject::Nothing));
-    }
+    assert_eq!(w.inventory(OTHER, take), Err(InvReject::Nothing));
     // Who has put it down may have thought better of it.
     assert_eq!(w.inventory(ME, take), Ok(Done::default()));
     assert_eq!(w.character(ME), Some(&trader(ME)));
@@ -2154,47 +2152,40 @@ fn numbers(c: &Character) -> Vec<u64> {
 
 #[test]
 fn a_taken_thing_gets_a_number_of_its_own() {
-    for all in [false, true] {
-        let mut w = market(&[ME, OTHER]);
-        // What the other one has on and carries has the numbers of what lies there.
-        let theirs = &mut w.players.get_mut(&OTHER).unwrap().character;
-        theirs.gear[0] = thing(110, "musket");
-        theirs.bag[0] = thing(111, "skates");
-        let before = theirs.clone();
-        let bag = drop_common(&mut w, ME, 110);
-        for uid in [111, 113] {
-            drop_common(&mut w, ME, uid);
-        }
-        for uid in [110, 111, 113] {
-            w.settle(bag, uid);
-        }
-        if all {
-            let all = w.inventory(OTHER, InvAction::TakeAll(bag));
-            assert_eq!(all, Ok(Done::default()));
-        } else {
-            for place in 0..3 {
-                let one = w.inventory(OTHER, InvAction::Take(bag, place));
-                assert_eq!(one, Ok(Done::default()));
-            }
-        }
-        let after = w.character(OTHER).unwrap();
-        // What was there has kept its number, and so has what nothing else is like.
-        assert_eq!(
-            (&after.gear, &after.bag[..5]),
-            (&before.gear, &before.bag[..5])
-        );
-        let taken = after.bag[5..].iter().flatten();
-        let taken: Vec<_> = taken.map(|item| (&*item.def.0, item.uid == 113)).collect();
-        assert_eq!(
-            taken,
-            [("skates", false), ("pot_atk", false), ("lost", true)]
-        );
-        let mut all = numbers(after);
-        all.extend([0]);
-        all.sort_unstable();
-        all.dedup();
-        assert_eq!(all.len(), 2 + 5 + 3 + 1);
+    let mut w = market(&[ME, OTHER]);
+    // What the other one has on and carries has the numbers of what lies there.
+    let theirs = &mut w.players.get_mut(&OTHER).unwrap().character;
+    theirs.gear[0] = thing(110, "musket");
+    theirs.bag[0] = thing(111, "skates");
+    let before = theirs.clone();
+    let bag = drop_common(&mut w, ME, 110);
+    for uid in [111, 113] {
+        drop_common(&mut w, ME, uid);
     }
+    for uid in [110, 111, 113] {
+        w.settle(bag, uid);
+    }
+    for place in 0..3 {
+        let one = w.inventory(OTHER, InvAction::Take(bag, place));
+        assert_eq!(one, Ok(Done::default()));
+    }
+    let after = w.character(OTHER).unwrap();
+    // What was there has kept its number, and so has what nothing else is like.
+    assert_eq!(
+        (&after.gear, &after.bag[..5]),
+        (&before.gear, &before.bag[..5])
+    );
+    let taken = after.bag[5..].iter().flatten();
+    let taken: Vec<_> = taken.map(|item| (&*item.def.0, item.uid == 113)).collect();
+    assert_eq!(
+        taken,
+        [("skates", false), ("pot_atk", false), ("lost", true)]
+    );
+    let mut all = numbers(after);
+    all.extend([0]);
+    all.sort_unstable();
+    all.dedup();
+    assert_eq!(all.len(), 2 + 5 + 3 + 1);
 }
 
 #[test]
@@ -2382,11 +2373,16 @@ fn things_are_neither_lost_nor_doubled_between_players() {
         let bags: Vec<_> = w.bags.keys().copied().collect();
         let bag = bags.get(dice.random_range(0..=bags.len())).copied();
         let bag = bag.unwrap_or(BagId(0));
+        // Mostly something that is there, or soon everything would lie on the floor for good.
+        let items = w.bags.get(&bag).map_or(&[][..], |bag| &bag.items);
+        let full = (0..=u8::MAX).zip(items).filter(|(_, item)| item.is_some());
+        let full: Vec<_> = full.map(|(place, _)| place).collect();
+        let place = full.get(dice.random_range(0..=full.len())).copied();
+        let place = place.unwrap_or_else(|| dice.random_range(0..12));
         let action = match dice.random_range(0..9) {
             0..4 if !mine.is_empty() => InvAction::Drop(mine[dice.random_range(0..mine.len())]),
-            4..6 => InvAction::Take(bag, dice.random_range(0..12)),
-            6 => InvAction::TakeAll(bag),
-            7 => InvAction::TakeTo(bag, dice.random_range(0..12), dice.random_range(0..9)),
+            4..7 => InvAction::Take(bag, place),
+            7 => InvAction::TakeTo(bag, place, dice.random_range(0..9)),
             _ if !waiting.is_empty() => {
                 let (_, (bag, uid)) = waiting.swap_remove(dice.random_range(0..waiting.len()));
                 w.settle(bag, uid);
