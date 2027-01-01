@@ -141,6 +141,8 @@ fn characters(ui: &mut Ui, list: &[CharacterSummary], shown: &Shown) -> Answer {
         }
         button
     };
+    // A key that is held was pressed for something that was there before.
+    let held = ui.input(|input| input.events.iter().any(is_repeat));
     let mut request = None;
     ui.label(title("Персонажи"));
     for character in list {
@@ -149,7 +151,7 @@ fn characters(ui: &mut Ui, list: &[CharacterSummary], shown: &Shown) -> Answer {
         card(ui, selected, |ui| {
             tell_of(ui, character, shown);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if choice(ui, id, "Играть").clicked() {
+                if choice(ui, id, "Играть").clicked() && !held {
                     request = Some(ClientMsg::Play { id: character.id });
                 }
             });
@@ -164,7 +166,6 @@ fn characters(ui: &mut Ui, list: &[CharacterSummary], shown: &Shown) -> Answer {
         ui.add_space(3.0);
         // Nobody can be deleted, so neither quick clicks nor a key that is held must make several.
         // From the third click on, each of them counts as a triple one.
-        let held = ui.input(|input| input.events.iter().any(is_repeat));
         for (class, def) in &bundle.content.classes {
             // It is another button for every length of the list. So it does not keep the focus when
             // there is a new character, who gets it instead.

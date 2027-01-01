@@ -392,6 +392,8 @@ impl Game {
         let answer = ui::show(ui, ui::field(viewport), &self.shown());
         self.columns = answer.columns;
         if std::mem::take(&mut self.stale) {
+            // Or a button of the mouse that is down by now would click as soon as it is let go.
+            ui.input_mut(|input| input.pointer = egui::PointerState::default());
             return;
         }
         if let Some(request) = answer.request {
@@ -1387,29 +1389,49 @@ pub(crate) mod tests {
         assert_eq!(asked(&mut game), [ClientMsg::ToMenu]);
     }
 
+    /// Nor later, when it is let go.
     #[test]
     fn no_button_is_pressed_before_there_is_a_picture_again() {
-        let (mut game, line) = at_the_list();
         let page = Page::new();
-        let enter = |game: &mut Game| {
-            let key = |pressed| Event::Key {
-                key: egui::Key::Enter,
-                physical_key: None,
-                pressed,
-                repeat: false,
-                modifiers: Modifiers::NONE,
-            };
-            page.draw(game, vec![key(true), key(false)]);
-            std::mem::take(&mut line.borrow_mut().sent)
+        let play = page.place_of(&mut at_the_list().0, "Играть");
+        let enter = |pressed| Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
         };
-        for _ in 0..3 {
-            page.draw(&mut game, Vec::new());
+        let click = |pressed| Event::PointerButton {
+            pos: play,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        // What happens before the page is hidden, up to the first picture after that, and then.
+        let cases = [
+            [vec![], vec![enter(true), enter(false)], vec![]],
+            // The system repeats a key that is held.
+            [vec![], vec![enter(true)], vec![enter(true), enter(false)]],
+            [vec![], vec![click(true), click(false)], vec![]],
+            [vec![], vec![click(true)], vec![click(false)]],
+            [vec![click(true)], vec![], vec![click(false)]],
+        ];
+        for (number, [before, first, then]) in cases.into_iter().enumerate() {
+            let (mut game, line) = at_the_list();
+            let page = Page::new();
+            for _ in 0..3 {
+                page.draw(&mut game, Vec::new());
+            }
+            page.draw(&mut game, before);
+            game.hide_page(1.0);
+            game.frame(1.1);
+            line.borrow_mut().sent.clear();
+            page.draw(&mut game, first);
+            page.draw(&mut game, then);
+            assert_eq!(line.borrow().sent, [], "{number}");
+            page.click_at(&mut game, play, MouseButton::Left);
+            assert_eq!(line.borrow().sent, [ClientMsg::Play { id: 1 }], "{number}");
         }
-        game.hide_page(1.0);
-        game.frame(1.1);
-        line.borrow_mut().sent.clear();
-        assert_eq!(enter(&mut game), []);
-        assert_eq!(enter(&mut game), [ClientMsg::Play { id: 1 }]);
     }
 
     // --- Things ------------------------------------------------------------------------------------
@@ -1714,14 +1736,19 @@ pub(crate) mod tests {
             self.mouse(game, pos, button, false);
         }
 
-        fn click(&self, game: &mut Game, text: &str) {
+        fn place_of(&self, game: &mut Game, text: &str) -> Pos2 {
             self.draw(game, Vec::new());
             let texts = self.draw(game, Vec::new());
             let found = texts.iter().find(|(found, _)| found == text);
             let Some((_, place)) = found else {
                 panic!("no {text:?} in {texts:?}");
             };
-            self.click_at(game, place.center(), MouseButton::Left);
+            place.center()
+        }
+
+        fn click(&self, game: &mut Game, text: &str) {
+            let pos = self.place_of(game, text);
+            self.click_at(game, pos, MouseButton::Left);
         }
     }
 
