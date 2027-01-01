@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::mem;
+use std::ops::{Deref, DerefMut};
 
 use glam::Vec2;
 use rand_pcg::Pcg32;
@@ -14,6 +15,34 @@ use crate::inventory::{Done, InvAction, InvReject, apply};
 use crate::loot::{BAG_REACH, Bag, BagId, new_uid, roll};
 use crate::math::secs;
 use crate::{EntityId, Tick};
+
+/// The bags of a world. None of them is without any items. There may be hundreds, and on most ticks
+/// nothing happens to them, so those ticks must not look at each.
+#[derive(Default)]
+pub(super) struct Bags {
+    all: BTreeMap<BagId, Bag>,
+    /// Another one after every change.
+    version: u64,
+    /// No time is over before this tick. 0 after every change.
+    quiet_until: Tick,
+}
+
+impl Deref for Bags {
+    type Target = BTreeMap<BagId, Bag>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.all
+    }
+}
+
+/// Whoever may change something counts as having done so, so no change can be forgotten.
+impl DerefMut for Bags {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.version += 1;
+        self.quiet_until = 0;
+        &mut self.all
+    }
+}
 
 /// An enemy that was beaten on this step and has something to leave.
 pub(super) struct Fallen {
@@ -97,8 +126,20 @@ impl World {
     /// Removes what was put down too long ago.
     pub(super) fn clear_dropped(&mut self) {
         let now = self.tick;
-        self.bags
-            .retain(|_, bag| bag.until.is_none_or(|until| now < until));
+        if now < self.bags.quiet_until {
+            return;
+        }
+        let first_end = |bags: &Bags| bags.values().filter_map(|bag| bag.until).min();
+        if first_end(&self.bags).is_some_and(|until| until <= now) {
+            self.bags
+                .retain(|_, bag| bag.until.is_none_or(|until| now < until));
+        }
+        self.bags.quiet_until = first_end(&self.bags).unwrap_or(Tick::MAX);
+    }
+
+    /// As long as this is the same, `bags_for` returns the same to everyone who is there.
+    pub fn bags_version(&self) -> u64 {
+        self.bags.version
     }
 
     /// The bags as the player may see them, in ascending order of ids. It is to know of nothing else.

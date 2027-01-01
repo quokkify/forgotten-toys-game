@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::time::Instant;
 
 use glam::Vec2;
 use rand::RngExt;
@@ -2040,6 +2041,87 @@ fn a_dropped_bag_ends_on_its_tick() {
     assert_eq!(w.bags_for(ME), [loot]);
     let late = w.inventory(ME, InvAction::Take(common, 0));
     assert_eq!(late, Err(InvReject::Nothing));
+}
+
+/// Each of them at its own time, however often that was put off.
+#[test]
+fn every_dropped_bag_ends_by_itself() {
+    let mut w = market(&[ME]);
+    let spawn = w.map.spawn;
+    let drop_at = |w: &mut World, tick, x, uid| {
+        while w.tick() < tick {
+            w.step();
+        }
+        go(w, ME, spawn + Vec2::new(x, 0.0));
+        drop_common(w, ME, uid)
+    };
+    let first = drop_at(&mut w, 10, 0.0, 110);
+    let second = drop_at(&mut w, 20, 5.0, 111);
+    let third = drop_at(&mut w, 30, 10.0, 112);
+    assert_eq!(drop_at(&mut w, 40, 0.0, 113), first);
+    for (end, bag) in [(3620, second), (3630, third), (3640, first)] {
+        while w.tick() < end - 1 {
+            w.step();
+        }
+        assert!(w.bags.contains_key(&bag), "{bag:?} is gone too early");
+        w.step();
+        assert!(!w.bags.contains_key(&bag), "{bag:?} is still there");
+    }
+    assert!(w.bags.is_empty());
+}
+
+/// Everyone may drop all they have, and the server takes a step 60 times a second. Both worlds take
+/// turns, and the middle of many times is compared: whatever else the computer does hits both alike,
+/// and only some of the steps.
+#[test]
+fn bags_that_lie_still_do_not_slow_a_step() {
+    const BAGS: u32 = 200;
+    /// At once, or the clock would be too coarse.
+    const STEPS: Tick = 10;
+    const TIMES: usize = 301;
+    let players: Vec<_> = (1..=9).map(EntityId).collect();
+    let mut bare = market(&players);
+    let mut full = market(&players);
+    for n in 0..BAGS {
+        go(
+            &mut full,
+            ME,
+            2.0 * Vec2::new((n % 19 + 1) as f32, (n / 19 + 1) as f32),
+        );
+        let uid = 1000 + u64::from(n);
+        full.players.get_mut(&ME).unwrap().character.bag[0] = thing(uid, "skates");
+        let bag = drop_common(&mut full, ME, uid);
+        full.settle(bag, uid);
+    }
+    let spawn = full.map.spawn;
+    go(&mut full, ME, spawn);
+    assert_eq!(full.bags_for(OTHER).len(), BAGS as usize);
+
+    let version = full.bags_version();
+    let mut took = [&mut bare, &mut full].map(|w| (w, Vec::new()));
+    for _ in 0..TIMES {
+        for (w, took) in &mut took {
+            for tick in w.tick() + 1..=w.tick() + STEPS {
+                for id in &players {
+                    w.push_input(*id, walk(tick, 0)).unwrap();
+                }
+            }
+            let start = Instant::now();
+            for _ in 0..STEPS {
+                w.step();
+            }
+            took.push(start.elapsed());
+        }
+    }
+    let [without, with] = took.map(|(_, mut took)| {
+        took.sort_unstable();
+        took[TIMES / 2]
+    });
+    println!("{STEPS} steps take {without:?}, with {BAGS} bags {with:?}");
+    assert!(with <= without * 11 / 10, "{with:?} instead of {without:?}");
+    // And nobody has to be shown them again.
+    assert_eq!(full.bags.len(), BAGS as usize);
+    assert_eq!(full.bags_version(), version);
 }
 
 #[test]

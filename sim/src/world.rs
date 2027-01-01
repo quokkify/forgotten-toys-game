@@ -11,7 +11,7 @@ use rand::SeedableRng;
 use rand_pcg::Pcg32;
 use serde::{Deserialize, Serialize};
 
-use bags::Fallen;
+use bags::{Bags, Fallen};
 use log::EventLog;
 pub use log::{ACK_LIMIT, CombatEvent, EVENTS_KEPT};
 use shots::Flight;
@@ -20,7 +20,6 @@ use crate::arena::{Arena, ArenaPhase, Cue, Stage};
 use crate::character::{Character, CharacterId};
 use crate::defs::{Content, EnemyDefId};
 use crate::enemy::Enemy;
-use crate::loot::{Bag, BagId};
 use crate::map::Map;
 use crate::player::{Env, Hit, InputFrame, PlayerState, step_player};
 use crate::seat::{Seat, Turn};
@@ -111,8 +110,7 @@ pub struct World {
     log: EventLog,
     /// The beaten of this step, until their loot is handed out.
     fallen: Vec<Fallen>,
-    /// None of them is without any items.
-    bags: BTreeMap<BagId, Bag>,
+    bags: Bags,
     /// The number of the next one.
     next_bag: u32,
     /// `None` in the town.
@@ -135,7 +133,7 @@ impl World {
             shooters: BTreeMap::new(),
             log: EventLog::default(),
             fallen: Vec::new(),
-            bags: BTreeMap::new(),
+            bags: Bags::default(),
             next_bag: 0,
             arena: (kind == WorldKind::Arena).then(Arena::default),
         }

@@ -147,6 +147,8 @@ pub struct Feed {
     last_slack: i16,
     gear: [Option<Item>; 4],
     loot: Vec<Bag>,
+    /// What `loot` goes by, `None` before the first look.
+    bags_version: Option<u64>,
 }
 
 impl Feed {
@@ -161,6 +163,7 @@ impl Feed {
             last_slack: 0,
             gear: character.gear.clone(),
             loot: Vec::new(),
+            bags_version: None,
         };
         let enter = ServerMsg::Enter {
             world: world.kind(),
@@ -185,6 +188,12 @@ impl Feed {
 
     /// The news about the bags that the player may see, if there is any.
     pub fn loot(&mut self, world: &World) -> Option<ServerMsg> {
+        // On most ticks there is none, and hundreds of bags may lie there.
+        let version = Some(world.bags_version());
+        if version == self.bags_version {
+            return None;
+        }
+        self.bags_version = version;
         let loot = world.bags_for(self.player);
         if loot == self.loot {
             return None;
