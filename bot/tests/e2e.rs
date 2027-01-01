@@ -8,7 +8,7 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use client::{Client, Driver, Intent, OtherView, Screen, ViewState, connect};
-use common::{PATIENCE, config, write_content};
+use common::{config, write_content};
 use glam::Vec2;
 use protocol::{ClientMsg, DeathReport};
 use server::TestHooks;
@@ -29,10 +29,16 @@ const LOSER: &str = "loser";
 const FRAME: Duration = Duration::from_nanos(1_000_000_000 / TICK_RATE as u64);
 /// How near to a place is there, in tiles.
 const THERE: f32 = 0.5;
-/// How many tiles behind its place on the server the others may see a player who walks: they see it 4 ticks
-/// before the last snapshot, and the next one comes 2 ticks later. In that time, a new character walks
-/// that far.
-const BEHIND: f32 = 6.0 * 4.0 / TICK_RATE as f32;
+/// For the whole run, which takes less than a minute.
+const LONGEST_RUN: Duration = Duration::from_secs(120);
+/// How many tiles a new character walks in a tick.
+const STEP: f32 = 4.0 / TICK_RATE as f32;
+/// How many tiles behind its place on the server the others see a player who walks: they see it 4 ticks
+/// before the last snapshot, and the next one comes 2 ticks later.
+const BEHIND: f32 = 6.0 * STEP;
+/// The same when snapshots come unevenly. The moment shown is then up to 10 ticks off, and beyond that it
+/// jumps to where it should be.
+const FAR_BEHIND: f32 = BEHIND + 10.0 * STEP;
 
 /// What a bot does until it is told otherwise.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,6 +51,7 @@ enum Plan {
     Fight,
     /// Runs into the boss and does nothing about it.
     Perish,
+    ToTheLoot,
 }
 
 struct Bot {
@@ -181,8 +188,8 @@ impl Bot {
         let goal = match self.plan {
             Plan::Wait | Plan::Play => None,
             Plan::ToThePortal => self.portal(),
-            // What it leaves lies there too.
             Plan::Fight | Plan::Perish => boss.map(|boss| boss.pos).or(view.mark()),
+            Plan::ToTheLoot => view.loot.as_ref().map(|bag| bag.pos),
         };
         let way = goal.map_or(Vec2::ZERO, |goal| goal - view.me.pos);
         let mut buttons = 0;
@@ -261,7 +268,7 @@ impl Party {
     async fn until(&mut self, what: &str, mut done: impl FnMut(&Self) -> bool) {
         let start = Instant::now();
         while !done(self) {
-            if start.elapsed() > PATIENCE {
+            if self.start.elapsed() > LONGEST_RUN {
                 let bots = [&self.winner, &self.watcher, &self.loser];
                 panic!("waits too long for {what}: {bots:#?}");
             }
@@ -357,6 +364,9 @@ impl Party {
     /// The winner takes a piece of gear out of its bag and puts it on. That takes no luck: content in which
     /// a boss may leave none is refused.
     async fn wear_what_is_found(&mut self) -> Item {
+        // Nobody goes on to the next round.
+        self.plan(Plan::Wait);
+        self.winner.plan = Plan::ToTheLoot;
         self.until("gear within reach", |party| {
             party.winner.finds_gear().is_some()
         })
@@ -438,16 +448,20 @@ impl Party {
     }
 }
 
-/// `behind` tells for every frame how many tiles behind a player was seen. Half of them have to be good:
-/// when the computer is busy, the picture may stop for a moment.
+/// `behind` tells for every frame how many tiles behind a player was seen. When the computer is busy, the
+/// picture may stop for a moment, so some of them may be worse.
 #[track_caller]
 fn assert_near(mut behind: Vec<f32>) {
     let frames = behind.len();
     assert!(frames > 30, "only {frames} frames");
     behind.sort_unstable_by(f32::total_cmp);
-    let (middle, most) = (behind[frames / 2], behind[frames - 1]);
-    println!("{middle} tiles behind, {most} at most");
-    assert!(middle <= BEHIND, "{middle} tiles behind");
+    let (half, most) = (behind[frames / 2], behind[frames * 9 / 10]);
+    println!("half of the time {half} tiles behind, mostly {most}");
+    assert!(half <= BEHIND, "half of the time {half} tiles behind");
+    assert!(
+        most <= FAR_BEHIND,
+        "a tenth of the time {most} tiles behind"
+    );
 }
 
 fn hooks() -> TestHooks {
