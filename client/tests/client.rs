@@ -1174,6 +1174,30 @@ fn bag(id: u32, pos: Vec2, owner: Option<CharacterId>, until: Option<Tick>) -> B
     }
 }
 
+/// What a player has put down lies there as well, but it is no news for the ear.
+#[test]
+fn a_bag_of_loot_is_told_once_when_it_falls() {
+    let mut game = Game::start(WorldKind::Arena);
+    let mut told = |bags: &[&Bag]| {
+        let bags = bags.iter().map(|&bag| bag.clone()).collect();
+        game.tell(ServerMsg::Loot(bags));
+        [(); 2].map(|()| {
+            game.frame(TICK, &STILL);
+            game.client.bags()
+        })
+    };
+    let at = vec2(20.0, 21.0);
+    let (loot, next) = (bag(3, at, Some(7), None), bag(5, at, Some(7), None));
+    let dropped = bag(4, at, Some(7), Some(900));
+    assert_eq!(told(&[&loot]), [1, 0]);
+    assert_eq!(told(&[&loot, &dropped]), [0, 0]);
+    let mut lighter = loot.clone();
+    lighter.items[1] = None;
+    assert_eq!(told(&[&lighter, &dropped]), [0, 0], "something was taken");
+    assert_eq!(told(&[&dropped]), [0, 0]);
+    assert_eq!(told(&[&dropped, &next]), [1, 0], "of the next boss");
+}
+
 /// What the boss has left comes before what the player has put down, and that before what is for
 /// everyone, however near.
 #[test]
@@ -1491,147 +1515,54 @@ fn a_boss_is_shown_with_its_pose_and_its_warning() {
             panic!("{:?}", game.client.view().enemies);
         };
         assert_eq!((&boss.kind, boss.boss, other.boss), (&mouse(), true, false));
-        assert_eq!((&*other.pose, other.warning), ("", None));
+        assert_eq!((boss.id, other.id), (ENEMY, EntityId(901)));
+        assert_eq!((&*other.pose, other.warning), ("", false));
         let warned = (10.0..40.0).contains(&passed);
-        assert_eq!(boss.warning.is_some(), warned, "after {passed}");
-        if let Some(warning) = boss.warning {
-            assert!((warning - (passed - 10.0) / 30.0).abs() < 1e-3);
-        }
+        assert_eq!(boss.warning, warned, "after {passed}");
         assert_eq!(boss.pose, if passed < 40.0 { "" } else { "still" });
         let way = ((passed - 40.0) / 60.0).clamp(0.0, 1.0);
         assert_near(boss.pos, from.lerp(to, way));
     }
 }
 
-/// By the first shot the player has to be gone, however many follow.
 #[test]
-fn a_warning_is_at_its_height_from_the_first_shot_to_the_last() {
-    // No boss of the world itself comes there.
-    let mut game = Game::start(WorldKind::Town);
-    let enemies = game.bundle.content.enemies.clone();
-    let attacks = enemies.iter().flat_map(|(def, enemy)| {
-        let actions = enemy.phases.iter().flat_map(|phase| &phase.actions);
-        actions.filter_map(move |action| match action {
-            Action::Attack {
-                telegraph,
-                pattern,
-                times,
-                every,
-                ..
-            } => {
-                let first = secs(*telegraph);
-                Some((def, pattern, first, first + secs(*every) * (times - 1)))
-            }
-            _ => None,
-        })
-    });
-    let mut salvos = 0;
-    for (id, (def, pattern, first, last)) in (900..).map(EntityId).zip(attacks) {
-        salvos += u32::from(last > first);
-        let from_tick = game.client.view().tick as Tick + 1;
-        game.announce(CombatEvent::Spawn {
-            enemy: id,
-            def: def.clone(),
-            tick: 1,
-            pos: vec2(15.0, 15.0),
-            hp: 1,
-            max_hp: 1,
-        });
-        game.announce(CombatEvent::Telegraph {
-            enemy: id,
-            from_tick,
-            to_tick: from_tick + last,
-            pattern: pattern.clone(),
-            angle: Angle(0),
-        });
-        let mut told = 0;
-        for _ in 0..last + 10 {
-            let inputs = game.frame(TICK, &STILL);
-            if !inputs.is_empty() {
-                game.play(&inputs);
-                game.update();
-            }
-            let passed = (game.client.view().tick - f64::from(from_tick)) as f32;
-            let what = format!("{} with {} after {passed}", def.0, pattern.0);
-            let warning = game.client.view().enemies.last().unwrap().warning;
-            let expected = (0.0..last as f32).contains(&passed);
-            assert_eq!(warning.is_some(), expected, "{what}");
-            if let Some(warning) = warning {
-                let expected = (passed / first as f32).min(1.0);
-                assert!((warning - expected).abs() < 1e-3, "{what}: {warning}");
-                told += 1;
-            }
-        }
-        assert!(told >= last - 1, "{} with {}: {told}", def.0, pattern.0);
-    }
-    assert!(salvos > 3, "{salvos}");
-}
-
-/// The sign of a shot that ends long before the player would say nothing.
-#[test]
-fn a_warning_tells_whether_the_shots_come_as_far_as_the_player() {
+fn a_death_is_told_once() {
     let mut game = Game::start(WorldKind::Arena);
-    let me = game.pos();
-    let rules = game.bundle.content.rules.clone();
-    let pattern = game.bundle.content.patterns[&PatternId("lump_ring".to_owned())].clone();
-    let faster = rules.arena.bullet_speed_per_lap;
-    for (lap, speed_mul) in [
-        (0, 1.0),
-        (2, faster * faster),
-        (99, rules.arena.bullet_speed_cap),
-    ] {
-        // How near the last place of a bullet has to be to touch the player.
-        let touch = pattern.radius + rules.player.radius;
-        let reach = pattern.speed * speed_mul * pattern.life + touch;
-        for (off, reaches) in [(reach - 0.1, true), (reach + 0.1, false)] {
-            let from_tick = game.client.view().tick as Tick;
-            let phase = ArenaPhase::Fight {
-                round: 3,
-                boss: EntityId(1),
-            };
-            game.announce(CombatEvent::Arena { phase, lap });
-            game.announce(CombatEvent::Spawn {
-                enemy: ENEMY,
-                def: EnemyDefId("cotton_lump".to_owned()),
-                tick: 1,
-                pos: me + Vec2::from_angle(2.0) * off,
-                hp: 1,
-                max_hp: 1,
-            });
-            game.announce(CombatEvent::Telegraph {
-                enemy: ENEMY,
-                from_tick,
-                to_tick: from_tick + 30,
-                pattern: PatternId("lump_ring".to_owned()),
-                angle: Angle(0),
-            });
+    assert!(!game.client.died());
+    game.tell(ServerMsg::Died(report()));
+    let told: Vec<_> = (0..5)
+        .map(|_| {
             game.frame(TICK, &STILL);
-            let [lump] = &game.client.view().enemies[..] else {
-                panic!("one enemy expected");
-            };
-            assert!(lump.warning.is_some());
-            assert_eq!(lump.reaches, reaches, "{off} tiles away in lap {lap}");
-        }
-    }
+            game.client.died()
+        })
+        .collect();
+    assert_eq!(told, [true, false, false, false, false]);
 }
 
-/// What the content does not tell of, perhaps because it is newer, gets brighter up to its end.
+/// The server needs a moment to say that the character is dead, and the bullets fly on.
 #[test]
-fn a_warning_of_an_unknown_attack_is_at_its_height_with_the_last_shot() {
+fn what_hits_the_dead_does_not_hurt() {
     let mut game = Game::start(WorldKind::Arena);
-    let from_tick = game.client.view().tick as Tick + 1;
-    game.spawn(ENEMY, 1, vec2(15.0, 15.0));
-    game.announce(CombatEvent::Telegraph {
-        enemy: ENEMY,
-        from_tick,
-        to_tick: from_tick + 90,
-        pattern: PatternId("mouse_ring".to_owned()),
-        angle: Angle(0),
-    });
-    game.frames(46, &STILL);
-    let passed = (game.client.view().tick - f64::from(from_tick)) as f32;
-    let warning = game.client.view().enemies[0].warning.unwrap();
-    assert!((warning - passed / 90.0).abs() < 1e-3, "{warning}");
+    let inputs = game.frames(2, &STILL);
+    game.play(&inputs);
+    let (next, pos) = (inputs[1].tick + 1, game.me().pos);
+    game.fire("mine", next + 2, pos);
+    game.fire("mine", next + 10, pos);
+    // After the others, for they tell of the whole health.
+    let mut weak = game.snapshot();
+    weak.me.hp = 1.0;
+    weak.me.resumed_event = 0;
+    weak.events.clear();
+    game.tell(ServerMsg::Snapshot(weak));
+    let (mut hits, mut hurt) = (0, Vec::new());
+    for frame in 1..=20 {
+        game.frame(TICK, &STILL);
+        hits += usize::from(!game.client.hits().is_empty());
+        hurt.extend(game.client.hurt().then_some(frame));
+    }
+    assert_eq!(hits, 2);
+    assert_eq!(hurt.len(), 1, "{hurt:?}");
+    assert_eq!(game.client.view().me.hp, 0.0);
 }
 
 #[test]
@@ -1679,10 +1610,12 @@ fn warning(from_tick: Tick) -> CombatEvent {
 }
 
 impl Game {
-    fn lump_range(&self) -> f32 {
+    /// `speed_mul` is how much faster the bullets of the lap are.
+    fn lump_range(&self, speed_mul: f32) -> f32 {
         let content = &self.bundle.content;
         let pattern = &content.patterns[&PatternId("lump_ring".to_owned())];
-        pattern.speed * pattern.life + pattern.radius + content.rules.player.radius
+        let way = pattern.speed * speed_mul * pattern.life;
+        way + pattern.radius + content.rules.player.radius
     }
 
     /// The numbers of the frames, out of the next 60, that tell of a warning.
@@ -1697,6 +1630,41 @@ impl Game {
             }
         }
         told
+    }
+
+    /// The frames that tell of an attack whose last shot comes `last` ticks after the next one, if the enemy
+    /// is far away for the first `after` of them.
+    fn warned_if_near_after(
+        &mut self,
+        (def, pattern): (&EnemyDefId, &PatternId),
+        last: Tick,
+        after: Tick,
+    ) -> Vec<usize> {
+        let (now, me) = (self.client.view().tick as Tick, self.pos());
+        let far = me + vec2(1000.0, 0.0);
+        self.announce(CombatEvent::Spawn {
+            enemy: ENEMY,
+            def: def.clone(),
+            tick: 1,
+            pos: far,
+            hp: 1,
+            max_hp: 1,
+        });
+        self.announce(CombatEvent::Telegraph {
+            enemy: ENEMY,
+            from_tick: now + 1,
+            to_tick: now + 1 + last,
+            pattern: pattern.clone(),
+            angle: Angle(0),
+        });
+        self.announce(CombatEvent::Move {
+            enemy: ENEMY,
+            from_tick: now + 1 + after,
+            to_tick: now + 1 + after,
+            from: far,
+            to: me + vec2(1.0, 0.0),
+        });
+        self.warned_on()
     }
 }
 
@@ -1731,7 +1699,7 @@ fn a_warning_that_comes_to_reach_the_player_is_told_in_its_first_half() {
     for (after, expected) in [(None, None), (Some(10), Some(11)), (Some(20), None)] {
         let mut game = Game::start(WorldKind::Arena);
         let (now, me) = (game.client.view().tick as Tick, game.pos());
-        let far = me + vec2(game.lump_range() + 0.1, 0.0);
+        let far = me + vec2(game.lump_range(1.0) + 0.1, 0.0);
         game.spawn(ENEMY, 1, far);
         game.announce(warning(now + 1));
         if let Some(after) = after {
@@ -1745,6 +1713,71 @@ fn a_warning_that_comes_to_reach_the_player_is_told_in_its_first_half() {
         }
         assert_eq!(game.warned_on(), Vec::from_iter(expected), "{after:?}");
     }
+}
+
+/// A warning of shots that end before the player would say nothing. Later laps have faster ones.
+#[test]
+fn a_warning_is_told_as_far_as_its_shots_come() {
+    let mut game = Game::start(WorldKind::Arena);
+    let arena = game.bundle.content.rules.arena.clone();
+    let faster = arena.bullet_speed_per_lap;
+    for (lap, speed_mul) in [(0, 1.0), (2, faster * faster), (99, arena.bullet_speed_cap)] {
+        for (off, told) in [(-0.1, 1), (0.1, 0)] {
+            let (now, me) = (game.client.view().tick as Tick, game.pos());
+            let away = game.lump_range(speed_mul) + off;
+            let phase = ArenaPhase::Empty;
+            game.announce(CombatEvent::Arena { phase, lap });
+            game.spawn(ENEMY, 1, me + Vec2::from_angle(2.0) * away);
+            game.announce(warning(now));
+            game.frame(TICK, &STILL);
+            assert_eq!(game.client.warnings(), told, "{away} tiles in lap {lap}");
+        }
+    }
+}
+
+/// By the first shot the player has to be gone, however many follow. The message tells only of the last.
+#[test]
+fn a_warning_of_a_salvo_counts_to_its_first_shot() {
+    // No boss of the world itself comes there.
+    let mut game = Game::start(WorldKind::Town);
+    let content = game.bundle.content.clone();
+    let mut salvos = 0;
+    for (def, enemy) in &content.enemies {
+        for action in enemy.phases.iter().flat_map(|phase| &phase.actions) {
+            let Action::Attack {
+                telegraph,
+                pattern,
+                times: times @ 2..,
+                every,
+                ..
+            } = action
+            else {
+                continue;
+            };
+            salvos += 1;
+            let first = secs(*telegraph);
+            let last = first + secs(*every) * (times - 1);
+            let late = first.div_ceil(2);
+            let mut told = |after| game.warned_if_near_after((def, pattern), last, after);
+            let what = format!("{} with {}", def.0, pattern.0);
+            assert_eq!(told(late - 1), [late as usize], "{what}");
+            assert_eq!(told(late), [], "{what}");
+        }
+    }
+    assert!(salvos > 3, "{salvos}");
+}
+
+/// Perhaps it is newer than the content. Then only its last shot is known, and not how far it comes.
+#[test]
+fn a_warning_of_an_unknown_attack_is_told_wherever_the_player_is() {
+    let mut game = Game::start(WorldKind::Town);
+    let mut told = |pattern: &str, after| {
+        let attack = (&mouse(), &PatternId(pattern.to_owned()));
+        game.warned_if_near_after(attack, 90, after)
+    };
+    assert_eq!(told("mouse_ring", 44), [45]);
+    assert_eq!(told("mouse_ring", 45), []);
+    assert_eq!(told("newer", 44), [1]);
 }
 
 /// Or a newcomer would hear everything at once.
@@ -1776,7 +1809,7 @@ fn of_the_warnings_before_the_player_came_only_those_to_come_are_told() {
         let mut told = 0;
         for _ in 0..30 {
             game.frame(TICK, &STILL);
-            shown += usize::from(game.client.view().enemies[0].warning.is_some());
+            shown += usize::from(game.client.view().enemies[0].warning);
             told += game.client.warnings();
         }
         assert!(shown > 5, "{after}: {shown}");
@@ -1930,6 +1963,7 @@ fn others_move_smoothly_behind_the_last_snapshot() {
                 class: c,
                 pos,
                 hp,
+                shooting: None,
             },
         ] = &game.client.view().others[..]
         else {
@@ -1958,6 +1992,227 @@ fn others_move_smoothly_behind_the_last_snapshot() {
     assert_eq!(game.bullets(false).len(), 1);
     assert!(!game.client.view().bullets[0].mine);
     assert_eq!(game.client.view().others, [], "gone from the snapshot");
+}
+
+// --- The pose of a shot ---------------------------------------------------------------------------
+
+const WEST: Angle = Angle(1 << 15);
+/// How long a hero is shown shooting after its shot, in ticks.
+const POSE_HOLD: f64 = 27.0;
+
+/// Where the player is shown shooting to, in the world.
+fn shooting(game: &Game) -> Option<Angle> {
+    game.client.view().me.shooting
+}
+
+#[test]
+fn the_player_stands_in_the_pose_while_it_shoots() {
+    let fire = Intent {
+        buttons: SHOOT,
+        aim: PI,
+        ..STILL
+    };
+    let mut game = Game::start(WorldKind::Arena);
+    game.frames(5, &STILL);
+    assert_eq!(shooting(&game), None);
+    let mut last = 0;
+    for _ in 0..60 {
+        let inputs = game.frame(TICK, &fire);
+        last = game.client.shots().last().map_or(last, |shot| shot.tick);
+        // Between the shots too.
+        assert_eq!(shooting(&game), Some(WEST));
+        // A silent server would stop the clock.
+        game.play(&inputs);
+        game.update();
+    }
+    // The aim of the shot counts, not where the player looks since.
+    let mut seen = Vec::new();
+    for _ in 0..40 {
+        let inputs = game.frame(TICK, &STILL);
+        assert_eq!(game.client.shots(), []);
+        let held = game.client.view().tick - f64::from(last) <= POSE_HOLD;
+        assert_eq!(shooting(&game), held.then_some(WEST));
+        seen.push(held);
+        game.play(&inputs);
+        game.update();
+    }
+    assert_eq!((seen[0], seen[39]), (true, false));
+}
+
+#[test]
+fn a_correction_does_not_restart_the_pose() {
+    let fire = Intent {
+        buttons: SHOOT,
+        ..STILL
+    };
+    let mut game = Game::start(WorldKind::Arena);
+    let inputs = game.frames(5, &STILL);
+    game.play(&inputs);
+    game.frame(TICK, &fire);
+    let fired_at = f64::from(game.client.shots()[0].tick);
+    game.frames(9, &STILL);
+
+    // The server knew of another weapon all the time, so the shot is taken back and fired again.
+    let mut snapshot = game.snapshot();
+    let mut gear = game.gear.clone();
+    gear[0].as_mut().unwrap().def = ItemDefId("musket_spring".to_owned());
+    snapshot.gear = Some(gear);
+    game.tell(ServerMsg::Snapshot(snapshot));
+    let mut seen = Vec::new();
+    for _ in 0..30 {
+        let inputs = game.frame(TICK, &STILL);
+        let held = game.client.view().tick - fired_at <= POSE_HOLD;
+        assert_eq!(shooting(&game), held.then_some(Angle(0)));
+        seen.push(held);
+        game.play(&inputs);
+        game.update();
+    }
+    assert_eq!((seen[0], seen[29]), (true, false));
+}
+
+#[test]
+fn another_player_shows_its_pose() {
+    let mut game = Game::start(WorldKind::Arena);
+    let inputs = game.frames(5, &STILL);
+    game.play(&inputs);
+    let other = |id, x| OtherPlayer {
+        id,
+        class: ClassId("soldier".to_owned()),
+        tick: 0,
+        pos: vec2(x, 20.0),
+        hp: 1.0,
+    };
+    // The shot is some ticks old when it is heard, and its pose counts from then.
+    let fired_at = game.client.view().tick as Tick;
+    let shot = PlayerShot {
+        seq: 0,
+        owner: OTHER,
+        tick: fired_at - 6,
+        origin: vec2(15.0, 20.0),
+        angle: Angle(32768),
+        item: musket(),
+        index: 0,
+    };
+    let mut events = vec![(99, CombatEvent::PlayerFired(shot))];
+    let mut seen = Vec::new();
+    for _ in 0..40 {
+        let mut snapshot = game.snapshot();
+        snapshot.others = vec![other(OTHER, 15.0), other(EntityId(3), 17.0)];
+        snapshot.events = std::mem::take(&mut events);
+        game.tell(ServerMsg::Snapshot(snapshot));
+        let inputs = game.frame(TICK, &STILL);
+        let held = game.client.view().tick - f64::from(fired_at) <= POSE_HOLD;
+        let others = game.client.view().others.iter();
+        assert_eq!(
+            Vec::from_iter(others.map(|other| (other.id, other.shooting))),
+            [(OTHER, held.then_some(WEST)), (EntityId(3), None)]
+        );
+        assert_eq!(shooting(&game), None);
+        seen.push(held);
+        game.play(&inputs);
+    }
+    assert_eq!((seen[0], seen[39]), (true, false));
+}
+
+/// Regression guard: the shot of another player is some ticks old when it is heard, the more the
+/// longer its way. Counted from its own tick, the pose was over before the next shot was heard,
+/// and a hero that held the button flickered.
+#[test]
+fn the_pose_of_another_player_does_not_flicker_over_a_slow_link() {
+    // The slowest hero, and a way of a third of a second.
+    const EVERY: Tick = 24;
+    const OLD: Tick = 19;
+    let mut game = Game::start(WorldKind::Arena);
+    let inputs = game.frames(5, &STILL);
+    game.play(&inputs);
+    let other = OtherPlayer {
+        id: OTHER,
+        class: ClassId("soldier".to_owned()),
+        tick: 0,
+        pos: vec2(15.0, 20.0),
+        hp: 1.0,
+    };
+    let first = game.client.view().tick as Tick - OLD;
+    let mut seen = Vec::new();
+    for frame in 0..4 * EVERY {
+        let mut snapshot = game.snapshot();
+        snapshot.others = vec![other.clone()];
+        if frame % EVERY == 0 {
+            let shot = PlayerShot {
+                seq: frame,
+                owner: OTHER,
+                tick: first + frame,
+                origin: other.pos,
+                angle: WEST,
+                item: musket(),
+                index: 0,
+            };
+            snapshot.events = vec![(99 + frame, CombatEvent::PlayerFired(shot))];
+        }
+        game.tell(ServerMsg::Snapshot(snapshot));
+        let inputs = game.frame(TICK, &STILL);
+        seen.push(game.client.view().others[0].shooting);
+        game.play(&inputs);
+    }
+    assert_eq!(seen, vec![Some(WEST); seen.len()]);
+}
+
+/// What was in the air when the player came is not fired anew: its pose is as old as the shot.
+#[test]
+fn a_shot_from_before_the_player_came_is_as_old_as_it_is() {
+    let mut game = Game::start(WorldKind::Arena);
+    game.frames(5, &STILL);
+    let fired_at = game.world.tick() - 30;
+    let shot = PlayerShot {
+        seq: 0,
+        owner: OTHER,
+        tick: fired_at,
+        origin: vec2(15.0, 20.0),
+        angle: WEST,
+        item: musket(),
+        index: 0,
+    };
+    let character = starter(&game.bundle);
+    game.tell(ServerMsg::Enter {
+        world: WorldKind::Arena,
+        map: map_of(WorldKind::Arena).to_owned(),
+        tick: game.world.tick(),
+        you: ME,
+        state: game.me().clone(),
+        character,
+        events: vec![CombatEvent::PlayerFired(shot)],
+        seen_event: game.told,
+    });
+    let mut snapshot = game.snapshot();
+    snapshot.others = vec![OtherPlayer {
+        id: OTHER,
+        class: ClassId("soldier".to_owned()),
+        tick: 0,
+        pos: vec2(15.0, 20.0),
+        hp: 1.0,
+    }];
+    game.tell(ServerMsg::Snapshot(snapshot));
+    game.frame(TICK, &STILL);
+    let others = &game.client.view().others;
+    assert_eq!(Vec::from_iter(others.iter().map(|o| o.shooting)), [None]);
+}
+
+#[test]
+fn a_new_world_begins_without_poses() {
+    let fire = Intent {
+        buttons: SHOOT,
+        ..STILL
+    };
+    let mut game = Game::start(WorldKind::Arena);
+    game.frames(5, &fire);
+    assert_eq!(shooting(&game), Some(Angle(0)));
+    let town = Game::start(WorldKind::Town);
+    game.world = town.world;
+    game.world.leave(ME);
+    game.enter();
+    game.frame(TICK, &STILL);
+    assert_eq!(game.client.view().world, WorldKind::Town);
+    assert_eq!(shooting(&game), None);
 }
 
 // --- Camera --------------------------------------------------------------------------------------

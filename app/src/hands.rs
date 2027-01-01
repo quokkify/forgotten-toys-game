@@ -1,4 +1,4 @@
-//! What the presses on the things ask of the server: one press is one request.
+//! What the presses on the things ask of the server. A thing is acted on by a double click.
 
 use client::ViewState;
 use protocol::Notice;
@@ -14,7 +14,8 @@ use crate::cells::Cells;
 const LONGEST_LOCK: f64 = 1.0;
 /// For how many seconds it is still told what is left of a bag that was to be emptied.
 const LONGEST_TRIP: f64 = 5.0;
-/// Of two presses on the same place, the second one is by mistake if it comes so soon, in seconds.
+/// So soon after the first, in seconds, a second click on a thing makes a double one. A second
+/// `TakeAll` is then by mistake. After a double click, only a pause this long ends the run of clicks.
 const DOUBLE_CLICK: f64 = 0.4;
 /// A worn button gives two clicks for one. None that drops something comes sooner after the first.
 const BOUNCE: f64 = 0.15;
@@ -36,7 +37,7 @@ pub(crate) enum Spot {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Press {
-    /// Takes, wears, drinks or takes off what is there.
+    /// Twice, it takes, wears, drinks or takes off what is there.
     Left(Spot),
     /// Twice, it drops what is there on the floor.
     Right(Spot),
@@ -97,7 +98,10 @@ pub(crate) struct Hands {
     waiting: Vec<Waiting>,
     wanted: Option<Wanted>,
     marked: Option<Marked>,
-    last: Option<(Press, f64)>,
+    /// The last press, with the `Item::uid` of the thing if it was a click on one.
+    last: Option<(Press, Option<u64>, f64)>,
+    /// The places a double click has acted on, with when each was clicked last.
+    acted: Vec<(Spot, f64)>,
     /// With the time it was said.
     notice: Option<(&'static str, f64)>,
     /// What the server has said last.
@@ -154,8 +158,14 @@ impl Hands {
 
     /// In `loot` are the bags out of reach too.
     pub fn press(&mut self, press: Press, things: Things, loot: &[Bag]) -> Option<InvAction> {
-        let last = self.last.replace((press, self.now));
-        let again = last.is_some_and(|(last, at)| last == press && self.now - at < DOUBLE_CLICK);
+        let uid = match press {
+            Press::Left(spot) => things.at(spot).map(|item| item.uid),
+            Press::Right(_) | Press::TakeAll => None,
+        };
+        let last = self.last.replace((press, uid, self.now));
+        let again = last.is_some_and(|(last, was, at)| {
+            (last, was) == (press, uid) && self.now - at < DOUBLE_CLICK
+        });
         let marked = self.marked.take();
         let (action, spots) = match press {
             Press::TakeAll => {
@@ -178,8 +188,19 @@ impl Hands {
                 (InvAction::TakeAll(bag.id), spots.collect())
             }
             Press::Left(spot) => {
+                // However long a run of quick clicks is, it acts once.
+                let now = self.now;
+                self.acted.retain(|(_, at)| now - at < DOUBLE_CLICK);
+                if let Some((_, at)) = self.acted.iter_mut().find(|(place, _)| *place == spot) {
+                    *at = now;
+                    return None;
+                }
                 let item = things.at(spot)?;
-                if again || self.is_waiting(spot) {
+                if self.is_waiting(spot) {
+                    self.last = None;
+                    return None;
+                }
+                if !again {
                     return None;
                 }
                 match (spot, things.content.items.get(&item.def)) {
@@ -222,6 +243,9 @@ impl Hands {
                 (InvAction::Drop(item.uid), vec![spot])
             }
         };
+        if let Press::Left(spot) = press {
+            self.acted.push((spot, self.now));
+        }
         self.waiting.push(Waiting {
             press,
             was: spots
@@ -383,6 +407,12 @@ pub(crate) mod tests {
             self.hands.press(press, things, &self.view.loot)
         }
 
+        /// A double click. The first of the two asks for nothing.
+        fn twice(&mut self, now: f64, press: Press) -> Option<InvAction> {
+            assert_eq!(self.press(now, press), None, "one click at {now}");
+            self.press(now, press)
+        }
+
         /// The answer of the server. Its two parts come one after the other.
         fn answer(&mut self, now: f64, action: InvAction) {
             let mut character = self.character.clone();
@@ -420,13 +450,13 @@ pub(crate) mod tests {
             (Worn(Slot::Ring), None),
         ] {
             let mut world = World::rich();
-            assert_eq!(world.press(1.0, Press::Left(spot)), action, "{spot:?}");
+            assert_eq!(world.twice(1.0, Press::Left(spot)), action, "{spot:?}");
             assert_eq!(world.hands.notice(), None, "{spot:?}");
             assert_eq!(world.hands.is_waiting(spot), action.is_some(), "{spot:?}");
         }
         let mut world = World::new(Default::default(), vec![None, item(5, "tea")]);
         world.character.bag[2] = item(6, "tea");
-        let tea = world.press(1.0, Press::Left(Backpack(2)));
+        let tea = world.twice(1.0, Press::Left(Backpack(2)));
         assert_eq!(tea, Some(InvAction::Use(2)));
         assert_eq!(
             world.press(1.0, Press::TakeAll),
@@ -441,6 +471,8 @@ pub(crate) mod tests {
     fn an_unknown_thing_is_explained_without_the_server() {
         let mut world = World::rich();
         assert_eq!(world.press(1.0, Press::Left(Backpack(2))), None);
+        assert_eq!(world.hands.notice(), None);
+        assert_eq!(world.press(1.0, Press::Left(Backpack(2))), None);
         let notice = world.hands.notice().expect("nothing is said");
         assert!(notice.contains("выбросить на пол"), "{notice}");
         world.go_on(5.9);
@@ -449,7 +481,7 @@ pub(crate) mod tests {
         assert_eq!(world.hands.notice(), None);
 
         // What the server says next is news.
-        world.press(7.0, Press::Left(Backpack(2)));
+        world.twice(7.0, Press::Left(Backpack(2)));
         assert!(world.hands.notice().is_some());
         world.view.notice = Some("Подойдите ближе к мешку".to_owned());
         world.go_on(7.1);
@@ -457,7 +489,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn one_press_is_one_request() {
+    fn a_place_asks_once_until_it_is_answered() {
         for (spot, twin) in [
             (Bag(0), Bag(0)),
             (Backpack(0), Backpack(0)),
@@ -468,55 +500,167 @@ pub(crate) mod tests {
         ] {
             // Until something is heard, for a second.
             let mut world = World::rich();
-            assert!(world.press(1.0, Press::Left(spot)).is_some());
+            assert!(world.twice(1.0, Press::Left(spot)).is_some());
             for now in [1.01, 1.45, 1.99] {
                 assert!(world.hands.is_waiting(twin));
                 assert_eq!(
-                    world.press(now, Press::Left(twin)),
+                    world.twice(now, Press::Left(twin)),
                     None,
                     "{spot:?} at {now}"
                 );
             }
             // Something else can be done meanwhile.
-            assert!(world.press(1.99, Press::Left(Bag(1))).is_some());
-            assert!(world.press(2.5, Press::Left(twin)).is_some(), "{spot:?}");
+            assert!(world.twice(1.99, Press::Left(Bag(1))).is_some());
+            assert!(world.twice(2.5, Press::Left(twin)).is_some(), "{spot:?}");
 
             // Or until the server has done it.
             let mut world = World::rich();
-            let action = world.press(1.0, Press::Left(spot)).unwrap();
+            let action = world.twice(1.0, Press::Left(spot)).unwrap();
             world.answer(1.1, action);
             assert!(!world.hands.is_waiting(twin), "{spot:?}");
 
             // Or until it says why not.
             let mut world = World::rich();
-            assert!(world.press(1.0, Press::Left(spot)).is_some());
+            assert!(world.twice(1.0, Press::Left(spot)).is_some());
             world.view.notice = Some("Нет".to_owned());
             world.go_on(1.1);
             assert!(!world.hands.is_waiting(twin));
-            assert!(world.press(1.5, Press::Left(twin)).is_some(), "{spot:?}");
+            assert!(world.twice(1.5, Press::Left(twin)).is_some(), "{spot:?}");
         }
     }
 
-    /// Here, the server answers before the second click.
     #[test]
-    fn a_double_click_does_not_undo_itself() {
-        let mut world = World::rich();
+    fn one_click_does_nothing() {
+        for spot in [
+            Bag(0),
+            Backpack(0),
+            Backpack(1),
+            Backpack(2),
+            Worn(Slot::Weapon),
+        ] {
+            let mut world = World::rich();
+            assert_eq!(world.press(1.0, Press::Left(spot)), None, "{spot:?}");
+            assert!(!world.hands.is_waiting(spot), "{spot:?}");
+            assert_eq!(world.hands.notice(), None, "{spot:?}");
+        }
+    }
+
+    #[test]
+    fn two_clicks_take_wear_drink_and_take_off() {
+        for (spot, action) in [
+            (Bag(0), InvAction::Take(BAG, 0)),
+            (Backpack(0), InvAction::Equip(0)),
+            (Backpack(1), InvAction::Use(1)),
+            (Worn(Slot::Weapon), InvAction::Unequip(Slot::Weapon)),
+        ] {
+            let mut world = World::rich();
+            assert_eq!(world.press(1.0, Press::Left(spot)), None, "{spot:?}");
+            let second = world.press(1.39, Press::Left(spot));
+            assert_eq!(second, Some(action), "{spot:?}");
+        }
+    }
+
+    #[test]
+    fn two_slow_clicks_do_nothing() {
         let spot = Press::Left(Backpack(0));
-        assert_eq!(world.press(1.0, spot), Some(InvAction::Equip(0)));
-        world.answer(1.03, InvAction::Equip(0));
-        assert_eq!(world.character.bag[0], item(1, "musket_t1"));
-        for now in [1.15, 1.3, 1.6] {
+        let mut world = World::rich();
+        for now in [0.0, 0.4, 0.9] {
             assert_eq!(world.press(now, spot), None, "at {now}");
         }
-        // Whoever has seen what has happened may want it back.
-        assert_eq!(world.press(2.1, spot), Some(InvAction::Equip(0)));
-        // And two things one after the other are no double click.
+        // The late one is the first of the next two.
+        assert_eq!(world.press(1.0, spot), Some(InvAction::Equip(0)));
+    }
+
+    #[test]
+    fn two_clicks_on_different_places_do_nothing() {
         let mut world = World::rich();
-        for place in [0, 1, 2] {
-            let now = 1.0 + f64::from(place) / 10.0;
-            let action = world.press(now, Press::Left(Bag(place)));
-            assert_eq!(action, Some(InvAction::Take(BAG, place)));
+        for (now, place) in [(1.0, 0), (1.1, 1), (1.2, 0), (1.3, 2)] {
+            assert_eq!(world.press(now, Press::Left(Bag(place))), None, "at {now}");
         }
+    }
+
+    #[test]
+    fn a_second_click_on_another_thing_does_nothing() {
+        let spot = Press::Left(Backpack(0));
+        let mut world = World::rich();
+        assert_eq!(world.press(1.0, spot), None);
+        world.character.bag[0] = item(77, "musket_t3");
+        assert_eq!(world.press(1.1, spot), None);
+        assert_eq!(world.press(1.2, spot), Some(InvAction::Equip(0)));
+    }
+
+    /// Here, the server answers at once: a third and a fourth click, or a button that bounces, would
+    /// swap the two weapons back.
+    #[test]
+    fn a_run_of_quick_clicks_acts_once() {
+        let spot = Press::Left(Backpack(0));
+        for run in [
+            &[1.0, 1.15, 1.3, 1.45][..],
+            &[1.0, 1.001, 1.2, 1.201],
+            // It ends only with a pause, however long it lasts.
+            &[1.0, 1.15, 1.45, 1.75, 2.05],
+        ] {
+            let mut world = World::rich();
+            let mut actions = Vec::new();
+            for &now in run {
+                if let Some(action) = world.press(now, spot) {
+                    world.answer(now, action);
+                    actions.push(action);
+                }
+            }
+            assert_eq!(actions, [InvAction::Equip(0)], "{run:?}");
+        }
+    }
+
+    #[test]
+    fn after_a_pause_a_double_click_acts_again() {
+        let spot = Press::Left(Backpack(0));
+        let mut world = World::rich();
+        assert_eq!(world.twice(1.0, spot), Some(InvAction::Equip(0)));
+        world.answer(1.03, InvAction::Equip(0));
+        assert_eq!(world.press(1.2, spot), None);
+        assert_eq!(world.twice(1.7, spot), Some(InvAction::Equip(0)));
+    }
+
+    #[test]
+    fn a_run_on_one_place_does_not_hold_another() {
+        let mut world = World::rich();
+        let equip = world.twice(1.0, Press::Left(Backpack(0)));
+        assert_eq!(equip, Some(InvAction::Equip(0)));
+        let drink = world.twice(1.05, Press::Left(Backpack(1)));
+        assert_eq!(drink, Some(InvAction::Use(1)));
+        // The first run goes on all the same.
+        world.view.notice = Some("Нет".to_owned());
+        assert_eq!(world.twice(1.1, Press::Left(Backpack(0))), None);
+    }
+
+    /// The refusal leaves the same thing in the same place, and nothing waits any more.
+    #[test]
+    fn a_refused_double_click_is_not_repeated_by_the_next_click() {
+        let backpack = std::array::from_fn(|place| item(10 + place as u64, "ring_t1"));
+        let mut world = World::new(backpack, vec![item(99, "king_pillow")]);
+        let spot = Press::Left(Bag(0));
+        let take = world.twice(1.0, spot).unwrap();
+        world.answer(1.05, take);
+        assert!(!world.hands.is_waiting(Bag(0)));
+        for now in [1.1, 1.11] {
+            assert_eq!(world.press(now, spot), None, "at {now}");
+        }
+        assert_eq!(world.twice(1.6, spot), Some(take));
+    }
+
+    /// The thing that has come to a free cell takes no click at first.
+    #[test]
+    fn a_click_while_waiting_is_not_the_first_of_two() {
+        let things = (20..29).map(|uid| item(uid, "pot_def")).collect();
+        let mut world = World::new(Default::default(), things);
+        let take = world.twice(1.0, Press::Left(Bag(3))).unwrap();
+        world.answer(1.1, take);
+        let spot = Press::Left(Bag(8));
+        assert!(world.hands.is_waiting(Bag(8)));
+        assert_eq!(world.press(1.4, spot), None);
+        assert_eq!(world.press(1.55, spot), None);
+        assert_eq!(world.press(1.6, spot), Some(InvAction::Take(BAG, 8)));
     }
 
     #[test]
@@ -529,7 +673,7 @@ pub(crate) mod tests {
         assert_eq!(world.press(1.5, Press::TakeAll), None);
         for place in 0..3 {
             assert!(world.hands.is_waiting(Bag(place)));
-            assert_eq!(world.press(1.6, Press::Left(Bag(place))), None);
+            assert_eq!(world.twice(1.6, Press::Left(Bag(place))), None);
         }
         assert!(!world.hands.is_waiting(Backpack(0)));
         assert_eq!(
@@ -597,12 +741,12 @@ pub(crate) mod tests {
         assert_eq!(world.hands.notice(), None);
         // Whoever takes one thing sees what is left.
         let mut world = crowd(1);
-        world.press(1.0, Press::Left(Bag(0)));
+        world.twice(1.0, Press::Left(Bag(0)));
         world.answer(1.1, InvAction::Take(BAG, 0));
         assert_eq!(world.hands.notice(), None);
         // One that was taken just before is not the answer to the whole bag.
         let mut world = crowd(5);
-        world.press(1.0, Press::Left(Bag(0)));
+        world.twice(1.0, Press::Left(Bag(0)));
         world.press(1.01, Press::TakeAll);
         world.answer(1.1, InvAction::Take(BAG, 0));
         assert_eq!(world.hands.notice(), None);
@@ -632,9 +776,9 @@ pub(crate) mod tests {
         world.go_on(1.2);
         assert_eq!(world.hands.cells.places().nth(3), Some(Some(4)));
         // Whoever clicks then has meant the first one.
-        assert_eq!(world.press(1.3, Press::Left(Bag(4))), None);
+        assert_eq!(world.twice(1.3, Press::Left(Bag(4))), None);
         let take = InvAction::Take(BagId(BAG.0 + 1), 4);
-        assert_eq!(world.press(1.8, Press::Left(Bag(4))), Some(take));
+        assert_eq!(world.twice(1.8, Press::Left(Bag(4))), Some(take));
         // None ever gets shorter.
         world.bag.as_mut().unwrap().items.truncate(5);
         world.go_on(2.0);
@@ -647,7 +791,7 @@ pub(crate) mod tests {
     fn what_another_player_drops_moves_nothing() {
         let things = (20..23).map(|uid| item(uid, "pot_def")).collect();
         let mut world = World::new(Default::default(), things);
-        let take = world.press(1.0, Press::Left(Bag(0))).unwrap();
+        let take = world.twice(1.0, Press::Left(Bag(0))).unwrap();
         world.answer(1.1, take);
         let shown = |world: &World| world.hands.cells.places().collect::<Vec<_>>();
         let mut cells = vec![None; 8];
@@ -675,7 +819,7 @@ pub(crate) mod tests {
             assert!(world.hands.is_waiting(Bag(place)));
         }
         assert_eq!(
-            world.press(now, Press::Left(Bag(2))),
+            world.twice(now, Press::Left(Bag(2))),
             Some(InvAction::Take(BAG, 2))
         );
     }
@@ -698,7 +842,7 @@ pub(crate) mod tests {
             assert!(!cells.iter().any(waits));
         }
         // It is the first to come to a free cell.
-        let take = world.press(1.4, Press::Left(Bag(5))).unwrap();
+        let take = world.twice(1.4, Press::Left(Bag(5))).unwrap();
         world.answer(1.5, take);
         assert_eq!(shown(&world), [0, 1, 2, 3, 4, 10, 6, 7]);
     }
@@ -781,9 +925,9 @@ pub(crate) mod tests {
     #[test]
     fn another_place_forgets_what_was_begun() {
         let mut world = World::rich();
-        assert!(world.press(1.0, Press::Left(Bag(0))).is_some());
+        assert!(world.twice(1.0, Press::Left(Bag(0))).is_some());
         assert!(world.press(1.0, Press::TakeAll).is_some());
-        world.press(1.0, Press::Left(Backpack(2)));
+        world.twice(1.0, Press::Left(Backpack(2)));
         world.press(1.0, Press::Right(Backpack(0)));
         assert!(world.hands.is_waiting(Bag(0)));
         assert!(world.hands.is_marked(Backpack(0)));
@@ -794,7 +938,7 @@ pub(crate) mod tests {
         assert!(!world.hands.is_marked(Backpack(0)));
         assert_eq!(world.hands.notice(), None);
         assert_eq!(world.press(1.2, Press::Right(Backpack(0))), None);
-        assert!(world.press(1.2, Press::Left(Bag(0))).is_some());
+        assert!(world.twice(1.2, Press::Left(Bag(0))).is_some());
     }
 
     /// The rest of the bag may come to the cell that the player is still clicking on.
@@ -803,7 +947,7 @@ pub(crate) mod tests {
         let things = (20..29).map(|uid| item(uid, "pot_def")).collect();
         let mut world = World::new(Default::default(), things);
         assert_eq!(
-            world.press(1.0, Press::Left(Bag(3))),
+            world.twice(1.0, Press::Left(Bag(3))),
             Some(InvAction::Take(BAG, 3))
         );
         assert!(!world.hands.cells.places().any(|place| place == Some(8)));
@@ -815,17 +959,17 @@ pub(crate) mod tests {
         }
         // The ones that were there all the time are not concerned.
         assert_eq!(
-            world.press(1.45, Press::Left(Bag(4))),
+            world.twice(1.45, Press::Left(Bag(4))),
             Some(InvAction::Take(BAG, 4))
         );
         assert_eq!(
-            world.press(1.9, Press::Left(Bag(8))),
+            world.twice(1.9, Press::Left(Bag(8))),
             Some(InvAction::Take(BAG, 8))
         );
 
         // The same if another bag has fallen meanwhile, but not with the first one.
         let mut world = World::new(Default::default(), vec![item(20, "pot_def")]);
-        assert!(world.press(1.0, Press::Left(Bag(0))).is_some());
+        assert!(world.twice(1.0, Press::Left(Bag(0))).is_some());
         let other = BagId(BAG.0 + 1);
         world.bag = Some(sim::loot::Bag {
             id: other,
@@ -835,10 +979,10 @@ pub(crate) mod tests {
             )
         });
         for place in [0, 1] {
-            assert_eq!(world.press(1.2, Press::Left(Bag(place))), None);
+            assert_eq!(world.twice(1.2, Press::Left(Bag(place))), None);
         }
         assert_eq!(
-            world.press(1.7, Press::Left(Bag(1))),
+            world.twice(1.7, Press::Left(Bag(1))),
             Some(InvAction::Take(other, 1))
         );
     }
@@ -862,6 +1006,7 @@ pub(crate) mod tests {
         ask(&mut world, &mut server, 1.2, right);
         assert_eq!(server.bag[0], None);
         ask(&mut world, &mut server, 1.6, Press::Left(Bag(0)));
+        ask(&mut world, &mut server, 1.6, Press::Left(Bag(0)));
         assert_eq!(server.bag[0], item(99, "king_pillow"));
         // The player still sees the old ring there.
         assert_eq!(world.character.bag[0], item(10, "ring_t1"));
@@ -879,6 +1024,8 @@ pub(crate) mod tests {
         let mut server = world.character.clone();
         // There is no room for it.
         ask(&mut world, &mut server, 1.0, Press::Left(Bag(0)));
+        ask(&mut world, &mut server, 1.0, Press::Left(Bag(0)));
+        ask(&mut world, &mut server, 1.3, Press::Left(Backpack(0)));
         ask(&mut world, &mut server, 1.3, Press::Left(Backpack(0)));
         assert_eq!(server.bag[0], item(1, "musket_t1"));
         let full = protocol::Notice::Inv(InvReject::BagFull).text();
@@ -891,8 +1038,8 @@ pub(crate) mod tests {
     #[test]
     fn nothing_is_remembered_outside_the_world() {
         let mut world = World::rich();
-        world.press(1.0, Press::Left(Backpack(2)));
-        world.press(1.0, Press::Left(Bag(0)));
+        world.twice(1.0, Press::Left(Backpack(2)));
+        world.twice(1.0, Press::Left(Bag(0)));
         world.press(1.0, Press::Right(Backpack(0)));
         let view = ViewState::default();
         world.hands.go_on(1.1, None, &view);

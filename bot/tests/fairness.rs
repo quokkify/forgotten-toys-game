@@ -326,7 +326,7 @@ fn fights(content: &Content) -> Vec<Fight> {
     let fights: Vec<Fight> = thread::scope(|scope| {
         let fights: Vec<_> = (1..=20)
             .map(|seed| {
-                let mut brain = DodgeBrain::new(&player, content, map, seed);
+                let mut brain = DodgeBrain::new(&player, content, &BUNDLE.sprites, map, seed);
                 scope.spawn(move || fight(content, seed, &mut brain))
             })
             .collect();

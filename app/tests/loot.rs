@@ -224,14 +224,14 @@ impl Player {
         found
     }
 
-    /// Clicks on the only picture of the prize.
+    /// Clicks twice on the only picture of the prize.
     fn click(&mut self) -> Pos2 {
         self.draw(PRIZE, Vec::new());
         let places = self.draw(PRIZE, Vec::new());
         let [pos] = places[..] else {
             panic!("the prize is in {places:?}");
         };
-        for pressed in [true, false] {
+        for pressed in [true, false, true, false] {
             let button = Event::PointerButton {
                 pos,
                 button: PointerButton::Primary,

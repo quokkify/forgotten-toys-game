@@ -1001,9 +1001,13 @@ fn only_icons_lose_a_little() {
         "loot_bag_keepsake",
         "shot_player",
         "toy_soldier",
+        // Wider than a small figure, but it is the soldier himself.
+        "toy_soldier.shoot",
     ] {
         assert_ne!(bundle.sprites[figure].page, floor, "{figure}");
     }
+    // The poses of a boss are large, whatever the boss is without one.
+    assert_eq!(bundle.sprites["jack_box.out"].page, floor);
 
     // An icon that someone also shoots with is not only an icon.
     let dir = data_copy();

@@ -108,7 +108,7 @@ fn staged(map: &Map) -> ViewState {
     let at = |x, y| map.spawn + vec2(x, y);
     let mut view = alone(map.spawn);
     view.enemies = vec![EnemyView {
-        warning: Some(0.5),
+        warning: true,
         ..mouse(at(4.0, -1.0))
     }];
     view.bullets = vec![BulletView {

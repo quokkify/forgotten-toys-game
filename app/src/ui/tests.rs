@@ -664,13 +664,13 @@ fn the_left_column_tells_of_the_character_and_the_place() {
 /// How the arena looks in every phase, with the texts that belong to it.
 fn phases() -> Vec<(ViewState, Vec<&'static str>)> {
     let boss = |hp| EnemyView {
+        id: EntityId(900),
         kind: EnemyDefId("windup_mouse".to_owned()),
         pos: vec2(20.0, 15.0),
         pose: String::new(),
         hp,
         boss: true,
-        warning: None,
-        reaches: false,
+        warning: false,
     };
     let countdown = |round| ArenaPhase::Countdown {
         round,
@@ -982,7 +982,7 @@ fn a_click_hits_what_is_under_a_mouse_that_has_not_moved_since_the_window_change
     }
 }
 
-/// The arrow to the boss has to know what they cover.
+/// The portrait of the boss has to know what they cover.
 #[test]
 fn the_columns_tell_how_high_they_are() {
     for stage in [

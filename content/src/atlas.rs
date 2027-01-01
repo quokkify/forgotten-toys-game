@@ -68,14 +68,23 @@ impl Picture {
 
     /// Whether it keeps every colour, like pixel art and small figures. For floors, large things and
     /// `icons` nearly the same is enough, and that makes their page much smaller.
-    fn is_exact(&self, icons: &BTreeSet<&str>) -> bool {
+    /// So does a pose of a small figure that is no higher than one, though it may be wider: a
+    /// weapon held out. The player looks at it just the same. `figures` are the small ones.
+    fn is_exact(&self, icons: &BTreeSet<&str>, figures: &BTreeSet<String>) -> bool {
+        let pose_of = self.name.rsplit_once('.').map(|(figure, _)| figure);
+        let pose = || pose_of.is_some_and(|figure| figures.contains(figure));
+        let fits = self.image.height() <= SMALL && self.image.width() <= 2 * SMALL;
+        self.is_small_figure(icons) || fits && pose()
+    }
+
+    fn is_small_figure(&self, icons: &BTreeSet<&str>) -> bool {
         let figure = || self.is_see_through() && !icons.contains(&*self.name);
         self.density == 1 || self.longest() <= SMALL && figure()
     }
 
     /// Of its page.
-    fn quality(&self, icons: &BTreeSet<&str>) -> Quality {
-        if self.is_exact(icons) {
+    fn quality(&self, icons: &BTreeSet<&str>, figures: &BTreeSet<String>) -> Quality {
+        if self.is_exact(icons, figures) {
             Quality::Exact
         } else if self.longest() > HUGE {
             Quality::Good
@@ -84,11 +93,16 @@ impl Picture {
         }
     }
 
-    fn on_its_own(self, icons: &BTreeSet<&str>, places: &Places) -> Page {
+    fn on_its_own(
+        self,
+        icons: &BTreeSet<&str>,
+        figures: &BTreeSet<String>,
+        places: &Places,
+    ) -> Page {
         Page {
             map: places.get(&self.name).cloned(),
             size: self.outer(),
-            quality: self.quality(icons),
+            quality: self.quality(icons, figures),
             pictures: vec![(self, (0, 0))],
         }
     }
@@ -108,6 +122,12 @@ pub struct Atlas {
     pub see_through: BTreeSet<String>,
 }
 
+/// The names of the small figures among `pictures`, whose poses keep every colour like them.
+fn figures(pictures: &[Picture], icons: &BTreeSet<&str>) -> BTreeSet<String> {
+    let small = pictures.iter().filter(|p| p.is_small_figure(icons));
+    small.map(|p| p.name.clone()).collect()
+}
+
 /// `icons` are the sprites that are nothing but icons.
 pub fn pack(
     mut pictures: Vec<Picture>,
@@ -117,12 +137,14 @@ pub fn pack(
     let fail = |reason| ContentError::new("sprites", "", reason);
     let see_through = pictures.iter().filter(|p| p.is_see_through());
     let see_through = see_through.map(|p| p.name.clone()).collect();
+    let figures = &figures(&pictures, icons);
     // Tallest first wastes the least space on shelves; the name breaks ties deterministically.
     pictures.sort_by(|a, b| (b.image.height(), &a.name).cmp(&(a.image.height(), &b.name)));
     let (huge, others): (Vec<_>, Vec<_>) = pictures.into_iter().partition(|p| p.longest() > HUGE);
     let mut groups: BTreeMap<_, Vec<_>> = BTreeMap::new();
     for picture in others {
-        let group = (places.get(&picture.name), picture.is_exact(icons));
+        let exact = picture.is_exact(icons, figures);
+        let group = (places.get(&picture.name), exact);
         groups.entry(group).or_default().push(picture);
     }
 
@@ -136,12 +158,12 @@ pub fn pack(
             map: map.cloned(),
             size,
             // The same for all of them.
-            quality: pictures[0].quality(icons),
+            quality: pictures[0].quality(icons, figures),
             pictures: pictures.into_iter().zip(corners).collect(),
         });
     }
     let huge = huge.into_iter();
-    pages.extend(huge.map(|picture| picture.on_its_own(icons, places)));
+    pages.extend(huge.map(|picture| picture.on_its_own(icons, figures, places)));
     if pages.len() > MAX_PAGES {
         return Err(fail(format!(
             "need {} pages, but {MAX_PAGES} is the most",
@@ -181,8 +203,9 @@ pub fn alone(
     pictures: &[Picture],
     icons: &BTreeSet<&str>,
 ) -> Result<BTreeMap<String, Alone>, ContentError> {
+    let figures = &figures(pictures, icons);
     let pages = pictures.iter().map(|picture| {
-        let page = picture.clone().on_its_own(icons, &Places::new());
+        let page = picture.clone().on_its_own(icons, figures, &Places::new());
         let quality = page.quality;
         (draw(0, page, &mut Sprites::new()), quality)
     });

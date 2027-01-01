@@ -12,7 +12,7 @@ use common::{
     map, mouse, placeholders, plain, quads, with_files, with_sprites,
 };
 use glam::{UVec2, Vec2, uvec2, vec2};
-use image::{Rgba, RgbaImage};
+use image::{Rgba, RgbaImage, imageops};
 use render::{DrawItem, Layer, Shape, build_scene, draw_offscreen, viewport};
 use sim::EntityId;
 use sim::defs::{ClassId, EnemyDefId};
@@ -25,6 +25,7 @@ fn other(id: u32, pos: Vec2) -> OtherView {
         class: ClassId("soldier".to_owned()),
         pos,
         hp: 0.5,
+        shooting: None,
     }
 }
 
@@ -45,7 +46,7 @@ fn crowd(pos: Vec2) -> ViewState {
             other(3, pos - vec2(0.3, 0.2)),
         ],
         enemies: vec![EnemyView {
-            warning: Some(0.5),
+            warning: true,
             ..mouse(pos + vec2(0.4, 1.0))
         }],
         bullets: vec![
@@ -621,6 +622,42 @@ fn upright_sprite_is_pixel_exact() {
     let scene = build_scene(&view, &bundle.maps["town"], bundle, &camera, HALF);
     let picture = draw_offscreen(size, &scene, bundle, Some("town")).unwrap();
     assert_drawn(&picture, &soldier, uvec2(929, 492), 3, None);
+}
+
+/// The pose of a shot to the left is the one to the right, flipped, on the same pixels.
+#[test]
+fn a_mirrored_sprite_is_the_same_one_flipped() {
+    let bundle = placeholders();
+    let pose = sprite("toy_soldier.shoot");
+    let flipped = imageops::flip_horizontal(&pose);
+    assert_ne!(pose, flipped, "a pose that tells nothing of its side");
+    let mut view = alone(vec2(27.87, 20.91));
+    let camera = camera(vec2(24.5, 22.0), 37.0);
+    for (cursor, expected) in [(100.0, &pose), (-100.0, &flipped)] {
+        let aim = camera.aim_angle(vec2(cursor, 0.0));
+        view.me.shooting = Some(sim::math::Angle::from_radians(aim));
+        let scene = build_scene(&view, &bundle.maps["town"], bundle, &camera, HALF);
+        let soldiers = scene
+            .iter()
+            .filter(|item| item.sprite == "toy_soldier.shoot");
+        let scene: Vec<DrawItem> = soldiers.copied().collect();
+        let [
+            DrawItem {
+                shape: Shape::Upright(foot) | Shape::Mirrored(foot),
+                ..
+            },
+        ] = scene[..]
+        else {
+            panic!("one soldier expected: {scene:?}");
+        };
+        let picture = draw_offscreen(uvec2(1920, 1080), &scene, bundle, None).unwrap();
+        // The pose is wider than the soldier, who is in the middle of it.
+        assert_eq!(pose.dimensions(), (45, 24));
+        let exact = vec2(960.0, 540.0) + (foot - vec2(22.5, 24.0)) * 3.0;
+        let corner = (exact + 0.5).floor().as_uvec2();
+        let background = *picture.get_pixel(0, 0);
+        assert_drawn(&picture, expected, corner, 3, Some(background));
+    }
 }
 
 /// Or it would shimmer while the camera moves.
