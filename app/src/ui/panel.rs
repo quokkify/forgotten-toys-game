@@ -10,6 +10,7 @@ use render::Viewport;
 use sim::arena::ArenaPhase;
 use sim::character::{Character, effective_stats};
 use sim::defs::{EnemyDefId, Ground, Stat};
+use sim::map::PORTAL_REACH;
 use sim::world::WorldKind;
 
 use super::hint::{self, picture_of};
@@ -318,14 +319,16 @@ fn line<'a>(ui: &mut Ui, shown: &Shown<'a>, in_bag: Option<&str>, mut at: Rect) 
         galley_at(ui, at, Align2::LEFT_CENTER, text);
         return None;
     }
-    let door = shown.map.and_then(|map| map.portal_at(view.me.pos, 0.0));
+    let door = shown
+        .map
+        .and_then(|map| map.portal_at(view.me.pos, PORTAL_REACH));
     match (in_bag, door) {
         (Some(what), _) => text_at(ui, at, Align2::LEFT_CENTER, what, ACCENT, bold()),
         _ if view.bad_link => {
             let (what, family) = ("Плохая связь", FontFamily::Proportional);
             text_at(ui, at, Align2::LEFT_CENTER, what, WARNING, family);
         }
-        // At any door of any world.
+        // At any door of any world, as far from it as the server lets in.
         (None, Some(door)) => way(ui, shown, Command::Portal, way_to(door.to), at),
         (None, None) if view.world == WorldKind::Town => {
             let family = FontFamily::Proportional;

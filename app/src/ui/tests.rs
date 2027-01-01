@@ -19,9 +19,11 @@ use sim::character::{Character, CharacterSummary, Item, effective_stats};
 use sim::defs::{
     ClassId, EnemyDefId, ItemDef, ItemDefId, ItemKind, Page as SpritePage, STRIP, Sprite,
 };
+use sim::map::PORTAL_REACH;
 use sim::world::WorldKind;
 use winit::keyboard::KeyCode;
 
+use super::keys::way_to;
 use super::panel::DOORS;
 use super::settings::{Choosing, Page, Place};
 use super::skin::{ALL_ICONS, BACKGROUNDS, LARGEST_ICON, PIECES, Skin, TEA, cut, shrink, shrunk};
@@ -1318,10 +1320,44 @@ fn the_doors_of_the_attic_tell_of_their_key_too() {
         at_the_door.find("Чердак");
         assert_eq!(stage.line(&at_the_door), ["X", "домой"]);
         // A step away from it there is only the key that works anywhere.
-        stage.view.me.pos = door.centre + vec2(0.0, door.radius + 0.1);
+        stage.view.me.pos = door.centre + vec2(0.0, door.radius + PORTAL_REACH + 0.1);
         let beside = stage.settled();
         assert_eq!(stage.line(&beside), ["R", "домой"]);
         assert!(!beside.texts.iter().any(|(text, _)| text == "X"));
+    }
+}
+
+/// Regression guard: the server lets in whoever is half a tile from the edge of a door, but the line
+/// told of the key only on the door itself.
+#[test]
+fn the_key_of_a_door_is_told_as_far_as_it_works() {
+    for (kind, home) in [(WorldKind::Town, None), (WorldKind::Attic, Some("домой"))] {
+        let mut stage = with_hints(kind, false);
+        let map = if kind == WorldKind::Town {
+            "town"
+        } else {
+            "attic"
+        };
+        let doors = stage.bundle.maps[map].portals.clone();
+        assert!(!doors.is_empty());
+        for door in doors {
+            let way = home.unwrap_or(way_to(door.to));
+            for beside in [0.0, PORTAL_REACH - 0.1] {
+                stage.view.me.pos = door.centre + vec2(0.0, door.radius + beside);
+                let near = stage.settled();
+                assert_eq!(
+                    stage.line(&near),
+                    ["X", way],
+                    "{beside} from a door of {map}"
+                );
+            }
+            stage.view.me.pos = door.centre + vec2(0.0, door.radius + PORTAL_REACH + 0.1);
+            let far = stage.settled();
+            assert!(
+                !stage.line(&far).contains(&"X".to_owned()),
+                "a door of {map}"
+            );
+        }
     }
 }
 
