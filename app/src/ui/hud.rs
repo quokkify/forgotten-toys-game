@@ -157,11 +157,16 @@ fn place(ui: &mut Ui, shown: &Shown) {
     match shown.view.world {
         WorldKind::Town => {
             headline(ui, "icon_home", "Кукольный дом");
-            let portal = shown.map.and_then(|map| map.portal);
-            let here =
-                portal.is_some_and(|(pos, radius)| shown.view.me.pos.distance(pos) <= radius);
-            if here {
-                way(ui, shown, Command::Portal, "выйти на ковёр");
+            let here = shown
+                .map
+                .and_then(|map| map.portal_at(shown.view.me.pos, 0.0));
+            if let Some(portal) = here {
+                let onward = match portal.to {
+                    WorldKind::Town => "вернуться домой",
+                    WorldKind::Arena => "выйти на ковёр",
+                    WorldKind::Attic => "подняться на чердак",
+                };
+                way(ui, shown, Command::Portal, onward);
             } else {
                 let key = name_of(shown, Command::Portal);
                 let hint = format!("Чтобы выйти на ковёр, подойдите к порталу и нажмите {key}");
@@ -170,6 +175,10 @@ fn place(ui: &mut Ui, shown: &Shown) {
         }
         WorldKind::Arena => {
             fight(ui, shown);
+            way(ui, shown, Command::Escape, "вернуться домой");
+        }
+        WorldKind::Attic => {
+            headline(ui, "icon_home", "Чердак");
             way(ui, shown, Command::Escape, "вернуться домой");
         }
     }

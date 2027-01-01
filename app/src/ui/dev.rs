@@ -148,7 +148,8 @@ fn thing(ui: &mut Ui, content: &Content, panel: &mut Panel) -> Option<DevCommand
 fn way(ui: &mut Ui, shown: &Shown, panel: &mut Panel) -> Option<DevCommand> {
     divider(ui);
     ui.label("Перенестись");
-    let portal = shown.map.and_then(|map| map.portal);
+    // The first door of the map: in town, the one to the rug.
+    let portal = shown.map.and_then(|map| map.portals.first());
     let goes = ui.horizontal(|ui| {
         let by_click = Button::new("По щелчку").selected(panel.placing);
         if clicked(ui.add(by_click)) {
@@ -156,8 +157,8 @@ fn way(ui: &mut Ui, shown: &Shown, panel: &mut Panel) -> Option<DevCommand> {
         }
         clicked(ui.add_enabled(portal.is_some(), Button::new("К порталу")))
     });
-    let (place, _) = portal.filter(|_| goes.inner)?;
-    Some(DevCommand::Move(place))
+    let portal = portal.filter(|_| goes.inner)?;
+    Some(DevCommand::Move(portal.centre))
 }
 
 fn choose(ui: &mut Ui, id: &str, chosen: &str, list: impl FnOnce(&mut Ui)) {

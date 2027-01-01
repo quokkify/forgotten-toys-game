@@ -224,12 +224,14 @@ impl LiveContent {
         match kind {
             WorldKind::Town => "town",
             WorldKind::Arena => "arena",
+            WorldKind::Attic => "attic",
         }
     }
 
     fn map(&self, kind: WorldKind) -> &Arc<Map> {
         match kind {
-            WorldKind::Town => &self.town,
+            // There is no attic world yet, and nobody is let into it.
+            WorldKind::Town | WorldKind::Attic => &self.town,
             WorldKind::Arena => &self.arena,
         }
     }
@@ -288,7 +290,12 @@ impl Shared {
     }
 
     fn world(&self, kind: WorldKind) -> &WorldHandle {
-        &self.worlds[kind as usize]
+        let [town, arena] = &self.worlds;
+        match kind {
+            // There is no attic world yet, and nobody is let into it.
+            WorldKind::Town | WorldKind::Attic => town,
+            WorldKind::Arena => arena,
+        }
     }
 
     /// Pings go out often enough for a few of them to be lost in this time.

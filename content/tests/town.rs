@@ -97,9 +97,20 @@ fn every_room_of_the_town_can_be_reached() {
         );
     }
 
-    let (portal, _) = map.portal.unwrap();
-    let far = ways_of_a_player[&node(portal).to_array()];
-    assert!(far <= 18.0, "{far} tiles to the rug");
+    for portal in &map.portals {
+        let far = ways_of_a_player[&node(portal.centre).to_array()];
+        assert!(far <= 18.0, "{far} tiles to {:?}", portal.to);
+    }
+}
+
+/// Whoever stands at one door is not about to take the other.
+#[test]
+fn the_doors_of_the_town_are_well_apart() {
+    let [rug, attic] = &town().portals[..] else {
+        panic!("two doors expected");
+    };
+    let apart = rug.centre.distance(attic.centre);
+    assert!(apart >= 4.0, "only {apart} tiles apart");
 }
 
 /// The browser test in `test-automation` walks there.

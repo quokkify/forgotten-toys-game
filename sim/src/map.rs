@@ -3,6 +3,8 @@ use std::collections::BTreeSet;
 use glam::{IVec2, UVec2, Vec2, vec2};
 use serde::{Deserialize, Serialize};
 
+use crate::world::WorldKind;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Map {
     pub size: UVec2,
@@ -14,13 +16,25 @@ pub struct Map {
     pub solid: Vec<bool>,
     pub circle: Option<(Vec2, f32)>,
     pub spawn: Vec2,
-    pub portal: Option<(Vec2, f32)>,
+    /// The doors to other worlds.
+    pub portals: Vec<Portal>,
     /// Pictures that lie on the floor.
     pub decals: Vec<(Vec2, String)>,
     /// Pictures that stand upright. They are in nobody's way, and may be outside the map.
     pub props: Vec<(Vec2, String)>,
     /// The picture under everything, repeated over the whole world.
     pub backdrop: Option<String>,
+}
+
+/// A door that whoever stands at it may take.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Portal {
+    pub centre: Vec2,
+    pub radius: f32,
+    /// The world behind it.
+    pub to: WorldKind,
+    /// The picture that it is drawn with.
+    pub sprite: String,
 }
 
 impl Map {
@@ -44,7 +58,7 @@ impl Map {
             solid: vec![false; floor.len()],
             circle: None,
             spawn: size.as_vec2() / 2.0,
-            portal: None,
+            portals: Vec::new(),
             decals: Vec::new(),
             props: Vec::new(),
             backdrop: None,
@@ -73,6 +87,18 @@ impl Map {
         inside && self.solid[(tile.y * self.size.x as i32 + tile.x) as usize]
     }
 
+    /// The nearest of the doors whose edge is no further than `reach` from `pos`.
+    pub fn portal_at(&self, pos: Vec2, reach: f32) -> Option<&Portal> {
+        let there = self
+            .portals
+            .iter()
+            .filter(|portal| pos.distance(portal.centre) <= portal.radius + reach);
+        there.min_by(|a, b| {
+            let far = |portal: &Portal| pos.distance_squared(portal.centre);
+            far(a).total_cmp(&far(b))
+        })
+    }
+
     /// The names of all sprites that it is drawn with. A wall may have one of its own for the top, and
     /// that name is among them even if there is none.
     pub fn sprites(&self) -> BTreeSet<String> {
@@ -87,7 +113,9 @@ impl Map {
             .into_iter()
             .map(|number| format!("{}.top", self.names[usize::from(number)]));
         let things = self.decals.iter().chain(&self.props).map(|(_, name)| name);
-        let named = self.names.iter().chain(things).chain(&self.backdrop);
+        let doors = self.portals.iter().map(|portal| &portal.sprite);
+        let named = self.names.iter().chain(things).chain(doors);
+        let named = named.chain(&self.backdrop);
         let named: BTreeSet<_> = named.filter(|name| !name.is_empty()).collect();
         named.into_iter().cloned().chain(tops).collect()
     }
@@ -132,6 +160,33 @@ mod tests {
         room
     }
 
+    fn door(centre: Vec2, sprite: &str) -> Portal {
+        Portal {
+            centre,
+            radius: 1.0,
+            to: WorldKind::Arena,
+            sprite: sprite.to_owned(),
+        }
+    }
+
+    #[test]
+    fn the_nearest_portal_takes_whoever_stands_in_two() {
+        let m = Map {
+            portals: vec![
+                door(vec2(3.0, 3.0), "first"),
+                door(vec2(4.0, 3.0), "second"),
+            ],
+            ..room()
+        };
+        let there = |pos| m.portal_at(pos, 0.5).map(|portal| portal.sprite.as_str());
+        assert_eq!(there(vec2(3.8, 3.0)), Some("second"));
+        assert_eq!(there(vec2(3.2, 3.0)), Some("first"));
+        // As far outside the edge as it may be, and a step further.
+        assert_eq!(there(vec2(1.5, 3.0)), Some("first"));
+        assert_eq!(there(vec2(1.4, 3.0)), None);
+        assert_eq!(there(vec2(10.0, 10.0)), None);
+    }
+
     #[test]
     fn a_tile_tells_its_picture() {
         let m = room();
@@ -152,6 +207,7 @@ mod tests {
                 (Vec2::ZERO, "tree".to_owned()),
             ],
             backdrop: Some("lawn".to_owned()),
+            portals: vec![door(Vec2::ONE, "hatch")],
             ..room()
         };
         // There, only the backdrop is.
@@ -160,7 +216,7 @@ mod tests {
         let sprites: Vec<_> = sprites.iter().map(String::as_str).collect();
         assert_eq!(
             sprites,
-            ["floor", "lawn", "mat", "tree", "wall", "wall.top"]
+            ["floor", "hatch", "lawn", "mat", "tree", "wall", "wall.top"]
         );
     }
 

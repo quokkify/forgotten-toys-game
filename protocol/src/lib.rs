@@ -20,7 +20,7 @@ use sim::{EntityId, Tick};
 
 pub use parts::{ContentPart, ContentParts, MAX_CONTENT, MAX_PART, PartError};
 
-pub const PROTOCOL_VERSION: u32 = 14;
+pub const PROTOCOL_VERSION: u32 = 15;
 /// The most frames that one `ClientMsg::Inputs` may carry: about a second of them.
 pub const MAX_FRAMES: usize = 64;
 /// The most living characters a profile may have.
@@ -638,7 +638,7 @@ mod tests {
             solid: vec![false; solid],
             circle: Some((vec2(1.0, 1.0), 1.0)),
             spawn: vec2(1.0, 1.0),
-            portal: None,
+            portals: Vec::new(),
             decals: Vec::new(),
             props: Vec::new(),
             backdrop: None,

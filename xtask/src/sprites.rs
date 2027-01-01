@@ -24,7 +24,14 @@ pub fn all() -> Vec<(String, RgbaImage)> {
         ("wall_house", wall_house()),
         ("wall_house.top", wall_house_top()),
         ("rug", rug()),
-        ("portal", portal()),
+        (
+            "portal",
+            portal(0x7a4f2a, [0x2a1a4a, 0x5a3a9a, 0x9a7ae0, 0xfff0b0]),
+        ),
+        (
+            "portal_attic",
+            portal(0x2f4a72, [0x101a3a, 0x3a5a9a, 0x8ab0e0, 0xeaf4ff]),
+        ),
         ("shot_player", shot(6.0, 0x1f5a9a, 0x9be8ff)),
         ("shot_volley", shot(7.0, 0x1f6a5a, 0x8ad8cc)),
         ("bullet_enemy", bullet_enemy()),
@@ -373,17 +380,19 @@ fn rug() -> Pen {
     p
 }
 
-/// A toy house door standing open into the light.
-fn portal() -> Pen {
+/// A toy house door standing open into the light: the dark behind it, two rings of the light and
+/// its middle.
+fn portal(wood: u32, light: [u32; 4]) -> Pen {
+    let [dark, outer, inner, middle] = light;
     let mut p = Pen::new(48, 48);
-    p.disc(hex(0x7a4f2a), 23.0, 18.0, 16.0);
-    p.rect(hex(0x7a4f2a), 7.0, 18.0, 33.0, 28.0);
-    p.disc(hex(0x2a1a4a), 23.0, 19.0, 12.0);
-    p.rect(hex(0x2a1a4a), 11.0, 19.0, 25.0, 27.0);
-    for (colour, rx, ry) in [(0x5a3a9a, 9.0, 17.0), (0x9a7ae0, 6.0, 12.0)] {
+    p.disc(hex(wood), 23.0, 18.0, 16.0);
+    p.rect(hex(wood), 7.0, 18.0, 33.0, 28.0);
+    p.disc(hex(dark), 23.0, 19.0, 12.0);
+    p.rect(hex(dark), 11.0, 19.0, 25.0, 27.0);
+    for (colour, rx, ry) in [(outer, 9.0, 17.0), (inner, 6.0, 12.0)] {
         p.ellipse(hex(colour), 23.0, 27.0, rx, ry);
     }
-    p.ellipse(hex(0xfff0b0), 23.0, 28.0, 3.0, 6.0);
+    p.ellipse(hex(middle), 23.0, 28.0, 3.0, 6.0);
     p.rect(hex(0xe8b83a), 5.0, 45.0, 37.0, 2.0);
     p.disc(hex(0xffd23f), 23.0, 4.0, 2.0);
     p.outline();

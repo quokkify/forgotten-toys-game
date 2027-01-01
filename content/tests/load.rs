@@ -5,6 +5,7 @@ use content::{ContentError, load};
 use glam::{uvec2, vec2};
 use image::{Rgba, RgbaImage};
 use sim::defs::{Bundle, OwnSprite, Sprite};
+use sim::world::WorldKind;
 use tempfile::TempDir;
 
 /// The shipped maps and sprites with a balance that only tests have. They look for its numbers, and
@@ -673,9 +674,9 @@ fn rejects_bad_map_numbers() {
     let town = "maps/town.tmx";
     let portal = r#"x="564" y="246" width="48""#;
     for (to, field) in [
-        (r#"x="nan" y="246" width="48""#, "portal.x"),
-        (r#"x="564" y="-480" width="48""#, "portal.y"),
-        (r#"x="564" y="246" width="-48""#, "portal.radius"),
+        (r#"x="nan" y="246" width="48""#, "portals[0].x"),
+        (r#"x="564" y="-480" width="48""#, "portals[0].y"),
+        (r#"x="564" y="246" width="-48""#, "portals[0].radius"),
     ] {
         assert_rejects(town, portal, to, field);
     }
@@ -696,17 +697,23 @@ fn rejects_bad_map_numbers() {
 }
 
 const PORTAL: &str = r#"  <object id="2" name="portal" x="564" y="246" width="48" height="48">
+   <properties>
+    <property name="to" value="arena"/>
+   </properties>
    <ellipse/>
   </object>
 "#;
 
-/// Without the circle the boss would walk off the rug, and without the portal nobody would get there.
+/// Without the circle the boss would walk off the rug, and without the doors nobody would get
+/// there or to the attic.
 #[test]
-fn an_arena_needs_its_circle_and_a_town_its_portal() {
+fn an_arena_needs_its_circle_and_a_town_its_portals() {
     let circle = r#"  <property name="circle_radius" type="float" value="18"/>
 "#;
     assert_rejects("maps/arena.tmx", circle, "", "circle_radius");
     assert_rejects("maps/town.tmx", PORTAL, "", "portal");
+    let (to_attic, to_arena) = (r#"value="attic""#, r#"value="arena""#);
+    assert_rejects("maps/town.tmx", to_attic, to_arena, "portal");
     for nothing in ["0", "-18", "nan"] {
         let nothing = circle.replace("18", nothing);
         assert_rejects("maps/arena.tmx", circle, &nothing, "circle_radius");
@@ -714,21 +721,60 @@ fn an_arena_needs_its_circle_and_a_town_its_portal() {
     // Other maps can do without either.
     let dir = data_copy();
     let maps = dir.path().join("maps");
-    fs::copy(maps.join("arena.tmx"), maps.join("attic.tmx")).unwrap();
-    replace(dir.path(), "maps/attic.tmx", circle, "");
-    let attic = &load(dir.path()).unwrap().maps["attic"];
-    assert_eq!((attic.circle, attic.portal), (None, None));
+    fs::copy(maps.join("arena.tmx"), maps.join("cellar.tmx")).unwrap();
+    replace(dir.path(), "maps/cellar.tmx", circle, "");
+    let cellar = &load(dir.path()).unwrap().maps["cellar"];
+    assert_eq!((cellar.circle, &cellar.portals[..]), (None, &[][..]));
 }
 
 #[test]
-fn a_map_has_one_spawn_and_one_portal_at_most() {
+fn a_portal_says_where_it_leads_and_may_say_how_it_looks() {
+    let town = &load(data_copy().path()).unwrap().maps["town"];
+    let doors: Vec<_> = town.portals.iter().map(|p| (p.to, &*p.sprite)).collect();
+    assert_eq!(
+        doors,
+        [
+            (WorldKind::Arena, "portal"),
+            (WorldKind::Attic, "portal_attic")
+        ]
+    );
+
+    let maps = "maps/town.tmx";
+    let to = r#"<property name="to" value="arena"/>"#;
+    for (bad, reason) in [
+        ("", "needs a string property `to`"),
+        (
+            r#"<property name="to" type="int" value="1"/>"#,
+            "needs a string property `to`",
+        ),
+        (
+            r#"<property name="to" value="cellar"/>"#,
+            r#"`to` must be "town", "arena" or "attic", not "cellar""#,
+        ),
+    ] {
+        let dir = data_copy();
+        replace(dir.path(), maps, to, bad);
+        let errors = load(dir.path()).unwrap_err();
+        let error = errors
+            .iter()
+            .find(|e| e.field == "portal" && e.file == maps);
+        let error = error.unwrap_or_else(|| panic!("{bad:?}: {errors:#?}"));
+        assert_eq!(error.reason, reason);
+    }
+    let sprite = r#"value="portal_attic""#;
+    assert_rejects(maps, sprite, r#"value="nothing""#, "portals[1].sprite");
+    // It would lead nowhere.
+    let home = r#"value="town""#;
+    assert_rejects(maps, r#"value="attic""#, home, "portals[1].to");
+}
+
+#[test]
+fn a_map_has_one_spawn() {
     let spawn = r#"  <object id="1" name="spawn" x="588" y="606">
    <point/>
   </object>
 "#;
-    for (object, field) in [(spawn, "spawn"), (PORTAL, "portal")] {
-        assert_rejects("maps/town.tmx", object, &object.repeat(2), field);
-    }
+    assert_rejects("maps/town.tmx", spawn, &spawn.repeat(2), "spawn");
     assert_rejects("maps/town.tmx", spawn, "", "spawn");
 }
 

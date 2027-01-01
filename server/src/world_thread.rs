@@ -50,6 +50,8 @@ pub(crate) enum Command {
     },
     Leave(EntityId),
     EnterPortal(EntityId),
+    /// Something that the player is to read in the world that it has joined.
+    Tell(EntityId, Notice),
     /// Asks whether the character would be refused, because it has left others in the arena.
     Refuses(CharacterId, oneshot::Sender<bool>),
     Inputs(EntityId, Vec<InputFrame>),
@@ -287,6 +289,11 @@ impl Host {
             } => self.join(id, *character, link),
             Command::Leave(id) => self.let_go(id, WorldKind::Town),
             Command::EnterPortal(id) => self.enter_portal(id),
+            Command::Tell(id, notice) => {
+                if let Some(guest) = self.guests.get(&id) {
+                    guest.link.client.send(&ServerMsg::Notice(notice));
+                }
+            }
             Command::Refuses(character, answer) => {
                 let _ = answer.send(self.world.refuses(character));
             }
@@ -353,14 +360,17 @@ impl Host {
         let (Some(guest), Some(player)) = (self.guests.get(&id), self.world.player(id)) else {
             return;
         };
-        match self.content.map(self.kind).portal {
-            None => guest.link.client.send(&ServerMsg::Notice(Notice::NoPortal)),
-            Some((centre, radius)) if player.pos.distance(centre) > radius + PORTAL_REACH => {
-                let notice = ServerMsg::Notice(Notice::PortalTooFar);
-                guest.link.client.send(&notice);
-            }
-            Some(_) => self.let_go(id, WorldKind::Arena),
+        let map = self.content.map(self.kind);
+        if let Some(portal) = map.portal_at(player.pos, PORTAL_REACH) {
+            let to = portal.to;
+            self.let_go(id, to);
+            return;
         }
+        let notice = match map.portals.is_empty() {
+            true => Notice::NoPortal,
+            false => Notice::PortalTooFar,
+        };
+        guest.link.client.send(&ServerMsg::Notice(notice));
     }
 
     fn take_inputs(&mut self, id: EntityId, inputs: Vec<InputFrame>) {
@@ -491,6 +501,7 @@ mod tests {
     use super::*;
     use crate::FIXED;
     use crate::session::{Parcel, newcomer};
+    use sim::map::{Map, Portal};
 
     const ME: EntityId = EntityId(1);
     const OTHER: EntityId = EntityId(2);
@@ -620,6 +631,43 @@ mod tests {
             mv: None,
             aim: Angle(0),
             buttons,
+        }
+    }
+
+    #[test]
+    fn a_portal_leads_where_it_says() {
+        let town = LiveContent::load(FIXED.as_ref()).unwrap().town;
+        let door = |centre, to| Portal {
+            centre,
+            radius: 1.0,
+            to,
+            sprite: "portal".to_owned(),
+        };
+        let (here, far) = (town.spawn, town.spawn + 8.0);
+        for (first, second, to) in [
+            (here, far, Some(WorldKind::Arena)),
+            (far, here, Some(WorldKind::Attic)),
+            (far, far, None),
+        ] {
+            let mut content = LiveContent::load(FIXED.as_ref()).unwrap();
+            let mut town = Map::clone(&town);
+            town.portals = vec![
+                door(first, WorldKind::Arena),
+                door(second, WorldKind::Attic),
+            ];
+            content.town = Arc::new(town);
+            let content = Arc::new(content);
+            let mut host = Host::new(WorldKind::Town, &content);
+            let (mut messages, mut events) = join(&mut host, &content, ME);
+            host.obey(Command::EnterPortal(ME));
+            let left = events.try_recv().ok().map(|event| match event {
+                WorldEvent::Left { to, .. } => to,
+                _ => panic!("only going is expected"),
+            });
+            assert_eq!(left, to);
+            let told = news(&mut messages).1;
+            let too_far = to.is_none().then_some(Notice::PortalTooFar);
+            assert_eq!(told, Vec::from_iter(too_far));
         }
     }
 

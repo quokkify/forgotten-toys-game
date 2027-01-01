@@ -349,6 +349,27 @@ async fn a_drop_right_before_the_portal_is_settled() {
     assert_eq!(settled(&mut arena), []);
 }
 
+/// There is no attic world yet.
+#[tokio::test]
+async fn whoever_takes_the_door_to_the_attic_stays_in_town() {
+    let (_data, visit, [mut town, mut arena]) = visit_still_worlds();
+    let (mut session, character, events) = in_town(&visit.server, &mut town).await;
+    session.stay.as_mut().unwrap().wants_portal = true;
+    let to = WorldKind::Attic;
+    let _ = events.send(WorldEvent::Left { character, to });
+    let mut incoming = stream::pending::<Result<Message, Infallible>>();
+    let (joined, told) = tokio::select! {
+        end = session.play(&mut incoming) => panic!("the connection is over: {end:?}"),
+        both = async { (town.recv().await, town.recv().await) } => both,
+    };
+    let Some((Command::Join { id, .. }, _)) = joined else {
+        panic!("it has to come back");
+    };
+    // After the join: whoever enters a world forgets what it was told before.
+    assert!(matches!(told, Some((Command::Tell(to, Notice::NoPortal), _)) if to == id));
+    assert!(arena.try_recv().is_err());
+}
+
 #[tokio::test]
 async fn whoever_goes_leaves_nothing_unsettled() {
     for end in [End::Closed, End::ServerStops] {

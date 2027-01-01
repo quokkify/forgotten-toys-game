@@ -3046,7 +3046,7 @@ pub(crate) mod tests {
         page.click(&mut game, "Взять");
         assert_eq!(wishes(&line), [DevCommand::Give(second.clone())]);
 
-        let door = game.driver.client.map().unwrap().portal.unwrap().0;
+        let door = game.driver.client.map().unwrap().portals[0].centre;
         page.click(&mut game, "К порталу");
         assert_eq!(wishes(&line), [DevCommand::Move(door)]);
         // There is none on the rug.

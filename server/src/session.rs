@@ -611,7 +611,14 @@ impl<'a> Session<'a> {
             log_move_to_town(character.id, "link");
         }
         let to = if wants_portal { to } else { WorldKind::Town };
+        // There is no attic world yet: whoever takes that door comes back to town.
+        let nowhere = to == WorldKind::Attic;
+        let to = if nowhere { WorldKind::Town } else { to };
         self.enter(to, character, claim);
+        if nowhere {
+            // Through the world, so that it comes after the character has got there.
+            let _ = self.tell_world(|id| Command::Tell(id, Notice::NoPortal));
+        }
     }
 
     /// Out of the arena; whoever is in town already stays there, even if the portal has let them

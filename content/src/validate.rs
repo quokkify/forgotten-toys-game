@@ -6,6 +6,7 @@ use sim::defs::{
     Target,
 };
 use sim::math::secs;
+use sim::world::WorldKind;
 use sim::world::{EVENTS_KEPT, FREEZE_AFTER, PLAN_AHEAD};
 use sim::{TICK_RATE, Tick};
 
@@ -517,9 +518,12 @@ impl Check<'_> {
         let radius = self.bundle.content.rules.player.radius;
         for (name, map) in &self.bundle.maps {
             let file = format!("maps/{name}.tmx");
+            let leads_to = |to| map.portals.iter().any(|portal| portal.to == to);
             let missing = match name.as_str() {
                 "arena" if map.circle.is_none() => Some("circle_radius"),
-                "town" if map.portal.is_none() => Some("portal"),
+                "town" if !(leads_to(WorldKind::Arena) && leads_to(WorldKind::Attic)) => {
+                    Some("portal")
+                }
                 _ => None,
             };
             if let Some(field) = missing {
@@ -552,10 +556,24 @@ impl Check<'_> {
                     );
                 }
             }
-            if let Some((centre, portal)) = map.portal {
-                self.number(&file, "portal.x", centre.x);
-                self.number(&file, "portal.y", centre.y);
-                self.number(&file, "portal.radius", portal);
+            let own = match name.as_str() {
+                "town" => Some(WorldKind::Town),
+                "arena" => Some(WorldKind::Arena),
+                "attic" => Some(WorldKind::Attic),
+                _ => None,
+            };
+            for (i, portal) in map.portals.iter().enumerate() {
+                let field = |of: &str| format!("portals[{i}].{of}");
+                self.number(&file, field("x"), portal.centre.x);
+                self.number(&file, field("y"), portal.centre.y);
+                self.number(&file, field("radius"), portal.radius);
+                self.sprite(&file, field("sprite"), &portal.sprite);
+                self.require(
+                    own != Some(portal.to),
+                    &file,
+                    field("to"),
+                    "leads into the world that it is in",
+                );
             }
             for (i, (position, sprite)) in map.decals.iter().enumerate() {
                 self.number(&file, format!("decals[{i}].x"), position.x);

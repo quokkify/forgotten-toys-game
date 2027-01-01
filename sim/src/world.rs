@@ -51,6 +51,7 @@ pub const JOIN_GRACE: Tick = 600;
 pub enum WorldKind {
     Town,
     Arena,
+    Attic,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

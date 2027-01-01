@@ -3,7 +3,9 @@ use std::fs;
 use std::path::Path;
 
 use glam::{UVec2, Vec2, vec2};
-use sim::map::Map;
+use sim::defs::OwnSprite;
+use sim::map::{Map, Portal};
+use sim::world::WorldKind;
 use tiled::{Loader, ObjectShape, PropertyValue, TileLayer};
 
 use crate::ContentError;
@@ -102,7 +104,7 @@ fn load_map(path: &Path) -> Result<Map, (String, String)> {
     };
 
     let mut spawn = None;
-    let mut portal = None;
+    let mut portals = Vec::new();
     let mut decals = Vec::new();
     let mut props = Vec::new();
     let objects = tmx
@@ -119,9 +121,21 @@ fn load_map(path: &Path) -> Result<Map, (String, String)> {
             }
             ("portal", &ObjectShape::Ellipse { width, height }) => {
                 let half: Vec2 = vec2(width, height) / TILE as f32 / 2.0;
-                if portal.replace((corner + half, half.x)).is_some() {
-                    return Err(fail("portal", "is there twice"));
-                }
+                let to = match object.properties.get("to") {
+                    Some(PropertyValue::StringValue(to)) => world(to)?,
+                    _ => return Err(fail("portal", "needs a string property `to`")),
+                };
+                let sprite = match object.properties.get("sprite") {
+                    None => OwnSprite::PORTAL.name().to_owned(),
+                    Some(PropertyValue::StringValue(sprite)) => sprite.clone(),
+                    Some(_) => return Err(fail("portal", "`sprite` must be a string")),
+                };
+                portals.push(Portal {
+                    centre: corner + half,
+                    radius: half.x,
+                    to,
+                    sprite,
+                });
             }
             (kind @ ("decal" | "prop"), ObjectShape::Point(..)) => {
                 let pictures = if kind == "prop" {
@@ -147,11 +161,24 @@ fn load_map(path: &Path) -> Result<Map, (String, String)> {
         solid,
         circle,
         spawn: spawn.ok_or_else(|| fail("spawn", "object is missing"))?,
-        portal,
+        portals,
         decals,
         props,
         backdrop,
     })
+}
+
+/// The world that the property `to` of a portal names.
+fn world(to: &str) -> Result<WorldKind, (String, String)> {
+    match to {
+        "town" => Ok(WorldKind::Town),
+        "arena" => Ok(WorldKind::Arena),
+        "attic" => Ok(WorldKind::Attic),
+        _ => {
+            let reason = format!("`to` must be \"town\", \"arena\" or \"attic\", not {to:?}");
+            Err(("portal".to_owned(), reason))
+        }
+    }
 }
 
 /// The sprite of a tile is the file stem of its image in the tileset.

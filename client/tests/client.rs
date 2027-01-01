@@ -97,6 +97,7 @@ fn map_of(kind: WorldKind) -> &'static str {
     match kind {
         WorldKind::Town => "town",
         WorldKind::Arena => "arena",
+        WorldKind::Attic => "attic",
     }
 }
 

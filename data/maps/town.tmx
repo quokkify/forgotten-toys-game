@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<map version="1.10" orientation="orthogonal" renderorder="right-down" width="48" height="39" tilewidth="24" tileheight="24" infinite="0" nextlayerid="10" nextobjectid="659">
+<map version="1.10" orientation="orthogonal" renderorder="right-down" width="48" height="39" tilewidth="24" tileheight="24" infinite="0" nextlayerid="10" nextobjectid="661">
  <properties>
   <property name="backdrop" value="floor_lawn"/>
  </properties>
@@ -95,6 +95,16 @@
    <point/>
   </object>
   <object id="2" name="portal" x="564" y="246" width="48" height="48">
+   <properties>
+    <property name="to" value="arena"/>
+   </properties>
+   <ellipse/>
+  </object>
+  <object id="659" name="portal" x="462" y="246" width="48" height="48">
+   <properties>
+    <property name="sprite" value="portal_attic"/>
+    <property name="to" value="attic"/>
+   </properties>
    <ellipse/>
   </object>
  </objectgroup>
@@ -148,6 +158,12 @@
    <point/>
   </object>
   <object id="11" name="decal" x="588" y="286.75">
+   <properties>
+    <property name="sprite" value="mat_portal"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="660" name="decal" x="486" y="286.75">
    <properties>
     <property name="sprite" value="mat_portal"/>
    </properties>
@@ -322,12 +338,6 @@
   <object id="39" name="prop" x="393.5" y="276">
    <properties>
     <property name="sprite" value="tea_table"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="40" name="prop" x="484.75" y="272.5">
-   <properties>
-    <property name="sprite" value="sheet_big"/>
    </properties>
    <point/>
   </object>

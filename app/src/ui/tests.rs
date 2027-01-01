@@ -157,6 +157,7 @@ impl Stage {
         let map = match self.view.world {
             WorldKind::Town => "town",
             WorldKind::Arena => "arena",
+            WorldKind::Attic => "attic",
         };
         let things = Things {
             you: self.you,
@@ -655,6 +656,10 @@ fn the_left_column_tells_of_the_character_and_the_place() {
     assert_says(&by_portal, &["выйти на ковёр"]);
     by_portal.find("X");
     assert!(!by_portal.text().contains("подойдите"));
+    let by_attic = Stage::new(world(WorldKind::Town, vec2(20.25, 11.25))).settled();
+    assert_says(&by_attic, &["подняться на чердак"]);
+    by_attic.find("X");
+    assert!(!by_attic.text().contains("выйти на ковёр"));
     let arena = Stage::new(world(WorldKind::Arena, vec2(20.0, 20.0))).settled();
     assert_says(&arena, &["Ковёр", "вернуться домой"]);
     arena.find("R");

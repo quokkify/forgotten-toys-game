@@ -11,6 +11,8 @@ use image::{Rgba, RgbaImage};
 use render::{DrawItem, Layer, Shape, build_scene, draw_offscreen, viewport};
 use sim::EntityId;
 use sim::defs::ClassId;
+use sim::map::Portal;
+use sim::world::WorldKind;
 
 const GREEN: Rgba<u8> = Rgba([0, 255, 0, 255]);
 const RED: Rgba<u8> = Rgba([255, 0, 0, 255]);
@@ -122,7 +124,12 @@ fn nobody_gets_lost_behind_a_prop() {
 fn a_shadow_lies_under_everything_that_stands() {
     let mut map = map(uvec2(20, 20), "floor_wood", &[]);
     map.props = vec![(vec2(8.0, 10.0), "plush_king".to_owned())];
-    map.portal = Some((vec2(12.0, 10.0), 1.0));
+    map.portals = vec![Portal {
+        centre: vec2(12.0, 10.0),
+        radius: 1.0,
+        to: WorldKind::Arena,
+        sprite: "portal".to_owned(),
+    }];
     let view = alone(vec2(10.0, 10.0));
     let scene = build_scene(&view, &map, bundle(), &camera(view.me.pos, 30.0), HALF);
     let shadows = scene.iter().filter(|item| item.layer == Layer::Shadow);
@@ -322,19 +329,19 @@ const DOORWAYS: [(Vec2, f32); 5] = [
 fn nothing_in_the_town_hides_a_way() {
     let bundle = bundle();
     let map = &bundle.maps["town"];
-    let (portal, _) = map.portal.unwrap();
+    let doors: Vec<Vec2> = map.portals.iter().map(|portal| portal.centre).collect();
     for (way, half) in DOORWAYS {
         let fits = !map.blocked(way, half - 0.05);
         assert!(fits && map.blocked(way, half + 0.05), "no doorway at {way}");
     }
     let doorways = DOORWAYS.map(|(way, _)| way);
     for degrees in (0..32).map(|i| i as f32 * 11.25) {
-        for place in doorways.into_iter().chain([portal]) {
+        for place in doorways.into_iter().chain(doors.iter().copied()) {
             let view = alone(map.spawn);
             let scene = build_scene(&view, map, bundle, &camera(place, degrees), HALF);
             let depth = place.dot(Vec2::from_angle(degrees.to_radians()).perp());
-            // The floor of a doorway, and the picture of the door to the rug.
-            let middle = if place == portal {
+            // The floor of a doorway, and the picture of a door to another world.
+            let middle = if doors.contains(&place) {
                 vec2(0.0, -22.0)
             } else {
                 Vec2::ZERO

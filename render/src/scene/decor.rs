@@ -106,7 +106,7 @@ impl<'a> Scene<'a> {
         }
     }
 
-    /// The props of the map, its portal, and the bags that the player may see.
+    /// The props of the map, its portals, and the bags that the player may see.
     pub(super) fn things(&mut self, map: &'a Map, me: &MeView, loot: &[Bag]) {
         let class = self.bundle.content.classes.get(&me.class);
         let size = class.map_or(Vec2::ZERO, |class| self.size(&class.sprite));
@@ -115,8 +115,8 @@ impl<'a> Scene<'a> {
         for (pos, sprite) in &map.props {
             self.thing(sprite, *pos, player);
         }
-        if let Some((pos, _)) = map.portal {
-            self.thing(OwnSprite::PORTAL, pos, player);
+        for portal in &map.portals {
+            self.thing(&portal.sprite, portal.centre, player);
         }
         for bag in loot {
             self.thing(self.bag(bag), bag.pos, player);
