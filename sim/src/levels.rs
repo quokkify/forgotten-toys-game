@@ -196,6 +196,24 @@ mod tests {
         assert_ne!(grown(7), grown(8));
     }
 
+    /// Every stat of every level in turn: another order would make other characters of one seed.
+    #[test]
+    fn the_dice_are_thrown_in_a_fixed_order() {
+        let mut c = testkit::soldier();
+        gain(&mut c, 60 + 140, &content(), &mut dice(3));
+        let expected = Stats {
+            hp: 219,
+            mp: 104,
+            atk: 11,
+            def: 10,
+            spd: 11,
+            dex: 12,
+            vit: 11,
+            wis: 12,
+        };
+        assert_eq!((c.level, c.base), (3, expected));
+    }
+
     #[test]
     fn a_stat_at_its_cap_takes_its_roll_all_the_same() {
         let mut capped = testkit::soldier();
@@ -206,6 +224,7 @@ mod tests {
         gain(&mut free, 60, &content(), &mut other);
         assert_eq!(one, other);
         assert_eq!(capped.base.wis, free.base.wis);
+        assert_eq!(capped.base.hp, 480);
     }
 
     #[test]
