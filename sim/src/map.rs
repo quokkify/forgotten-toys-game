@@ -12,8 +12,8 @@ pub const BLOCK: u16 = u16::MAX;
 pub const MAX_BLOCK_SIDE: u32 = 8;
 /// How far outside a door a player may stand to take it, in tiles.
 pub const PORTAL_REACH: f32 = 0.5;
-/// The longest side of a picture that lies or stands on a map, in tiles. Whoever looks for those in
-/// view goes so much further than the edge of the screen. See `Map::max_lying`.
+/// The longest side of a picture that lies or stands on a map without a circle, in tiles. See
+/// `Map::max_lying`.
 pub const MAX_LYING: f32 = 12.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -254,8 +254,9 @@ impl Map {
         })
     }
 
-    /// The longest side that a picture of this map may have, in tiles. Only the rug of an arena is as
-    /// large as its circle, and there is little else to look at.
+    /// The longest side that a picture that lies or stands on this map may have, in tiles. Whoever
+    /// looks for those in view goes so much further than the edge of the screen. With a circle, the
+    /// limit is higher by its diameter: the rug of an arena needs that, but it holds for every picture.
     pub fn max_lying(&self) -> f32 {
         MAX_LYING + self.circle.map_or(0.0, |(_, radius)| 2.0 * radius)
     }
