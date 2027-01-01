@@ -2600,6 +2600,37 @@ pub(crate) mod tests {
         assert!(heard.iter().all(hurt), "{heard:?}");
     }
 
+    #[test]
+    fn a_warning_is_heard_once() {
+        let (mut game, line) = in_world(WorldKind::Arena, "arena");
+        let (tick, pos) = (game.view().tick as Tick, game.view().me.pos);
+        let enemy = |number| {
+            let spawn = CombatEvent::Spawn {
+                enemy: EntityId(number),
+                def: EnemyDefId("windup_mouse".to_owned()),
+                tick: 1,
+                pos,
+                hp: 100,
+                max_hp: 100,
+            };
+            let warning = CombatEvent::Telegraph {
+                enemy: EntityId(number),
+                from_tick: tick + 5,
+                to_tick: tick + 35,
+                pattern: PatternId("mouse_ring".to_owned()),
+                angle: Angle(0),
+            };
+            [spawn, warning]
+        };
+        // Two at a time are one sound.
+        happen(&game, &line, [enemy(900), enemy(901)].concat());
+        let (_, heard) = hits_and_sounds(&mut game, 60);
+        let [Played { file, .. }] = heard[..] else {
+            panic!("one sound expected, got {heard:?}");
+        };
+        assert!(Sound::Warning.takes().contains(&file));
+    }
+
     /// Of a volley, several bullets get there at a time.
     #[test]
     fn a_hit_on_an_enemy_is_heard_once() {

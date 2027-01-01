@@ -20,7 +20,7 @@ pub(crate) use native::Speaker;
 pub(crate) use web::Speaker;
 
 /// Only what the owner has approved: `docs/audio/README.md` has the list.
-const FILES: [&[u8]; 12] = [
+const FILES: [&[u8]; 16] = [
     include_bytes!("../../sounds/hit_1.ogg"),
     include_bytes!("../../sounds/hit_2.ogg"),
     include_bytes!("../../sounds/hit_3.ogg"),
@@ -33,12 +33,18 @@ const FILES: [&[u8]; 12] = [
     include_bytes!("../../sounds/shot_2.ogg"),
     include_bytes!("../../sounds/shot_3.ogg"),
     include_bytes!("../../sounds/shot_4.ogg"),
+    include_bytes!("../../sounds/warning_1.ogg"),
+    include_bytes!("../../sounds/warning_2.ogg"),
+    include_bytes!("../../sounds/warning_3.ogg"),
+    include_bytes!("../../sounds/warning_4.ogg"),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Sound {
     /// Something has hit the player.
     Hurt,
+    /// An attack that reaches as far as the player is half a second away.
+    Warning,
     /// Of the weapon, whatever number of bullets it fires at a time.
     Shot,
     /// The player has hit an enemy.
@@ -52,6 +58,7 @@ impl Sound {
             Self::Hit => 0..4,
             Self::Hurt => 4..8,
             Self::Shot => 8..12,
+            Self::Warning => 12..16,
         }
     }
 
@@ -62,6 +69,8 @@ impl Sound {
             Self::Hurt => 0.12,
             // As long as it is, so that the bullets of a volley do not pile up.
             Self::Hit => 0.09,
+            // Half a second lies between two attacks of an enemy, and those of a swarm come anyhow.
+            Self::Warning => 0.3,
             // The weapon itself sees to it.
             Self::Shot => 0.0,
         }
@@ -86,8 +95,10 @@ pub(crate) fn of(client: &Client) -> Vec<Sound> {
     });
     let hurt = !client.hits().is_empty();
     let hit = client.dealt() > 0;
+    let warned = client.warnings() > 0;
     let sounds = [
         (hurt, Sound::Hurt),
+        (warned, Sound::Warning),
         (by_weapon, Sound::Shot),
         (hit, Sound::Hit),
     ];
@@ -169,7 +180,7 @@ mod tests {
     #[test]
     fn a_sound_never_has_the_same_take_twice_in_a_row() {
         let mut all = BTreeSet::new();
-        for sound in [Sound::Hurt, Sound::Shot, Sound::Hit] {
+        for sound in [Sound::Hurt, Sound::Warning, Sound::Shot, Sound::Hit] {
             let mut mixer = Mixer::default();
             let mut last = None;
             let mut heard = BTreeSet::new();
@@ -198,13 +209,15 @@ mod tests {
     fn blows_are_not_heard_again_at_once_but_the_shot_is() {
         let mut mixer = Mixer::default();
         let mut count = |sound, start: u32| {
-            let frames = (start..start + 60).map(|frame| f64::from(frame) / 60.0);
+            // Sixty-fourths are exact, and no time to rest is a whole number of them.
+            let frames = (start..start + 64).map(|frame| f64::from(frame) / 64.0);
             let heard = frames.map(|now| mixer.mix(&[sound], LOUD, now).len());
             heard.sum::<usize>()
         };
         assert_eq!(count(Sound::Hurt, 0), 8);
-        assert_eq!(count(Sound::Hit, 60), 10);
-        assert_eq!(count(Sound::Shot, 120), 60);
+        assert_eq!(count(Sound::Hit, 64), 11);
+        assert_eq!(count(Sound::Shot, 128), 64);
+        assert_eq!(count(Sound::Warning, 192), 4);
 
         // One does not silence the other.
         let both = [Sound::Hurt, Sound::Shot];

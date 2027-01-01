@@ -439,4 +439,11 @@ impl Client {
     pub fn dealt(&self) -> usize {
         self.news.dealt
     }
+
+    /// How many attacks have begun in the last frame whose bullets fly as far as the player, wherever they
+    /// are aimed. Each is told once. One that comes that near only shortly before its first shot is not
+    /// told at all.
+    pub fn warnings(&self) -> usize {
+        self.news.warnings
+    }
 }
