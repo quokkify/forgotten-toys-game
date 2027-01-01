@@ -18,8 +18,8 @@ use super::keys::{HOME, OVER, TO_THE_RUG, key_of, small_key_of};
 use super::settings::Change;
 use super::skin::{Skin, TEA};
 use super::widgets::{
-    area_at, back_of_panel, bar, draw_at, fitted, galley_at, line_of, map_frame, picture, piece,
-    piece_sized, size_of, small_button, text_at, tube,
+    Mouse, area_at, back_of_panel, bar, draw_at, fitted, galley_at, line_of, map_frame, picture,
+    piece, piece_sized, size_of, small_button, text_at, tube,
 };
 use super::{ACCENT, Answer, DIM, GOOD, Shown, TEXT, TITLE, WARNING, bold, class_name, ornate};
 use crate::hands::Things;
@@ -86,7 +86,8 @@ const fn place(x: f32, y: f32, width: f32, height: f32) -> Rect {
 
 /// Fills `at`, with a card beside it for what it has no room for.
 pub(super) fn show(ui: &Ui, at: Rect, shown: &Shown) -> Answer {
-    let (answer, pointed, message) = area_at(ui, "panel", Align2::LEFT_TOP, at.min, true, |ui| {
+    let (side, corner) = (Align2::LEFT_TOP, at.min);
+    let (answer, pointed, message) = area_at(ui, "panel", side, corner, Mouse::Area, |ui| {
         ui.allocate_rect(at, Sense::hover());
         ui.painter().add(back_of_panel(ui, at));
         let to = |place: Rect| place.translate(at.min.to_vec2());
@@ -299,9 +300,10 @@ fn line<'a>(ui: &mut Ui, shown: &Shown<'a>, in_bag: Option<&str>, mut at: Rect) 
         at.min.x += size_of(ui, &sign).x + GAP;
     }
     // That of the hands is younger than the one of the server if both are there, and either is gone
-    // sooner than the one of the settings.
+    // sooner than the one of the settings. While these are open, they tell their own in full.
     let message = shown.hands.notice().or(view.notice.as_deref());
-    if let Some(message) = message.or(shown.unsaved) {
+    let unsaved = shown.unsaved.filter(|_| shown.open.is_none());
+    if let Some(message) = message.or(unsaved) {
         let text = line_of(ui, message, at.width(), ACCENT, bold());
         if text.elided && shown.open.is_none() {
             return Some(message);

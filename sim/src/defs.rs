@@ -497,3 +497,23 @@ where
 
     map.deserialize_map(AtMost::<MOST, T>(PhantomData))
 }
+
+#[cfg(test)]
+mod tests {
+    use serde::de::value::{Error, MapDeserializer};
+
+    use super::*;
+
+    /// If only the names that are kept counted, such a list could go on forever.
+    #[test]
+    fn a_name_that_comes_again_counts_again() {
+        let read = |entries: usize| {
+            let same = (0..entries).map(|number| ("town", number));
+            at_most_entries::<MAX_GROUNDS, usize, _>(MapDeserializer::<_, Error>::new(same))
+        };
+        let last = ("town".to_owned(), MAX_GROUNDS - 1);
+        assert_eq!(read(MAX_GROUNDS), Ok(BTreeMap::from([last])));
+        let error = read(MAX_GROUNDS + 1).unwrap_err().to_string();
+        assert!(error.contains("at most 16 entries"), "{error}");
+    }
+}

@@ -58,6 +58,14 @@ const TIER_MARGIN: f32 = 1.5;
 /// All of a texture.
 const WHOLE: Rect = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
 
+/// Whom a press of the mouse on an area is for.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Mouse {
+    Area,
+    /// What lies below.
+    Below,
+}
+
 /// A panel over everything else, with that side or corner of it at `pos`.
 pub(super) fn panel_at<R>(
     ui: &Ui,
@@ -67,23 +75,25 @@ pub(super) fn panel_at<R>(
     width: f32,
     content: impl FnOnce(&mut Ui) -> R,
 ) -> R {
-    area_at(ui, name, side, pos, true, |ui| panel(ui, width, content))
+    area_at(ui, name, side, pos, Mouse::Area, |ui| {
+        panel(ui, width, content)
+    })
 }
 
-/// The same without the panel. Unless it takes the mouse, that is for what lies below.
+/// The same without the panel.
 pub(super) fn area_at<R>(
     ui: &Ui,
     name: &str,
     side: Align2,
     pos: Pos2,
-    takes_mouse: bool,
+    mouse: Mouse,
     content: impl FnOnce(&mut Ui) -> R,
 ) -> R {
     let id = Id::unique(name);
     let size = || ui.memory(|memory| memory.area_rect(id).map(|rect| rect.size()));
     let before = size();
     let area = Area::new(id).pivot(side).fixed_pos(pos);
-    let area = area.movable(false).interactable(takes_mouse);
+    let area = area.movable(false).interactable(mouse == Mouse::Area);
     let area = area.constrain(false).fade_in(false);
     let shown = area.show(ui.ctx(), content).inner;
     if size() != before {

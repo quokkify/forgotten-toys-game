@@ -1590,6 +1590,22 @@ fn a_message_that_is_too_long_is_shortened_beside_the_settings() {
     }
 }
 
+/// The settings say it in full, and the line beside them would only cut it.
+#[test]
+fn unsaved_settings_are_told_once() {
+    let mut stage = settings(Place::Town, None);
+    let calm = stage.line(&stage.settled());
+    stage.unsaved = Some(UNSAVED);
+    let painted = stage.settled();
+    let told = painted.texts.iter().filter(|(text, _)| text == UNSAVED);
+    assert_eq!(told.count(), 1);
+    assert_eq!(stage.line(&painted), calm);
+    // What the server says has no other place.
+    stage.view.notice = Some("Сюда эту вещь не положить".to_owned());
+    let painted = stage.settled();
+    assert_eq!(stage.line(&painted), ["Сюда эту вещь не положить"]);
+}
+
 /// While the player changes the settings, they have the field to themselves.
 #[test]
 fn no_card_stands_beside_the_settings() {
@@ -1973,7 +1989,7 @@ fn hidden_hints_leave_one_line_in_the_town() {
     assert!(shown.ends_with(&["H".to_owned(), "подсказки".to_owned()]));
 }
 
-/// On the rug, the list reaches the middle of the screen without it.
+/// On the rug, the list reaches the middle of the field without it.
 #[test]
 fn the_key_to_the_sight_is_told_in_the_town() {
     let told = |kind| {

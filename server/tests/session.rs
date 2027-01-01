@@ -791,13 +791,17 @@ async fn hello_create_play_reaches_town() {
 #[tokio::test]
 async fn wrong_version_is_explained() {
     let (_data, server) = launch(Path::new(DATA)).await;
-    let mut client = Client::open(server.addr).await;
-    client.send(&hello(PROTOCOL_VERSION + 1, "owner")).await;
-    let refusal = Refusal::Version {
-        server: PROTOCOL_VERSION,
-    };
-    assert_eq!(client.recv().await, Some(ServerMsg::Refused(refusal)));
-    client.assert_closed().await;
+    // An older game and a newer one.
+    for version in [PROTOCOL_VERSION - 1, PROTOCOL_VERSION + 1] {
+        let mut client = Client::open(server.addr).await;
+        client.send(&hello(version, "owner")).await;
+        let refusal = Refusal::Version {
+            server: PROTOCOL_VERSION,
+        };
+        let answer = client.recv().await;
+        assert_eq!(answer, Some(ServerMsg::Refused(refusal)), "{version}");
+        client.assert_closed().await;
+    }
     stop(server).await;
 }
 

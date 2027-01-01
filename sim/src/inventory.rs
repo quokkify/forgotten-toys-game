@@ -455,7 +455,7 @@ mod tests {
     }
 
     #[test]
-    fn a_bag_shows_the_best_first() {
+    fn rank_puts_the_best_first() {
         let mut content = testkit::content();
         for (id, wanted) in [("locket", Tier::Unique), ("cannon", Tier::T2)] {
             let def = content.items.get_mut(&ItemDefId(id.to_owned())).unwrap();

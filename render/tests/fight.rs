@@ -442,7 +442,7 @@ fn no_sign_and_no_arrow_tell_of_an_attack() {
 
 /// Wherever it is, and whatever the window, the sight and the angle of the view are.
 #[test]
-fn a_portrait_leads_to_a_boss_off_the_screen() {
+fn a_portrait_leads_to_a_boss_off_the_field() {
     let (map, middle) = rug();
     let fields = FIELDS.into_iter();
     for (half, sight) in fields.flat_map(|f| [(f, Sight::Ahead), (f, Sight::Centered)]) {

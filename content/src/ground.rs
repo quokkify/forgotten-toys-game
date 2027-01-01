@@ -31,7 +31,7 @@ pub(crate) fn all(
         return Err(ContentError::new("maps", "", reason));
     }
     let ground = |(name, map): (&String, &Map)| {
-        let fail = |reason| ContentError::new("maps", name.as_str(), reason);
+        let fail = |reason| ContentError::new(&format!("maps/{name}.tmx"), "", reason);
         let picture = page::file_of(&draw(map, pictures), Quality::Good).map_err(fail)?;
         if picture.len() > MAX_GROUND_BYTES {
             return Err(fail(format!(
@@ -291,6 +291,8 @@ mod tests {
             .map(|i| plain(&i.to_string(), 1, [97, 57, 31].map(|k| i.wrapping_mul(k))))
             .collect();
         let error = all(&BTreeMap::from([("attic".to_owned(), noisy)]), &pictures);
-        assert_eq!(error.unwrap_err().field, "attic");
+        let error = error.unwrap_err();
+        // The whole file is to blame.
+        assert_eq!((&*error.file, &*error.field), ("maps/attic.tmx", ""));
     }
 }
