@@ -2394,6 +2394,7 @@ version = "0.1.0"
 dependencies = [
  "glam",
  "postcard",
+ "protocol",
  "serde",
  "sim",
  "thiserror 2.0.30",

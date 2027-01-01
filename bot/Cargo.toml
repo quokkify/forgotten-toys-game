@@ -15,7 +15,7 @@ sim = { path = "../sim" }
 
 [dev-dependencies]
 content = { path = "../content" }
-server = { path = "../server", features = ["test-hooks"] }
+server = { path = "../server", features = ["dev", "test-hooks"] }
 sim = { path = "../sim", features = ["test-hooks"] }
 tempfile = "3"
 tokio = { version = "1.55", features = ["io-std", "io-util", "macros", "process", "rt-multi-thread", "time"] }

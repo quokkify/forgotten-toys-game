@@ -18,6 +18,8 @@ use sim::character::{Character, CharacterId};
 use sim::defs::EnemyDefId;
 use sim::inventory::InvAction;
 use sim::player::InputFrame;
+#[cfg(feature = "dev")]
+use sim::world::DevCommand;
 use sim::world::{Death, World, WorldKind};
 use sim::{EntityId, TICK_RATE, Tick};
 use tokio::sync::OwnedSemaphorePermit;
@@ -53,6 +55,12 @@ pub(crate) enum Command {
     /// The place is one of the few that a player has for this. It is free again when what comes of
     /// the action is on disk.
     Inv(EntityId, InvAction, OwnedSemaphorePermit),
+    /// What the developer panel asks for. The place is as in `Inv`.
+    #[cfg(feature = "dev")]
+    Dev(EntityId, DevCommand, OwnedSemaphorePermit),
+    /// Whoever has left others here may come back.
+    #[cfg(feature = "dev")]
+    Unlock,
     SetContent(Arc<LiveContent>),
     Stop,
     /// From now on, the world is that of a measurement: it keeps in mind how long its ticks take, and
@@ -271,6 +279,10 @@ impl Host {
             }
             Command::Inputs(id, inputs) => self.take_inputs(id, inputs),
             Command::Inv(id, action, place) => self.handle(id, action, place),
+            #[cfg(feature = "dev")]
+            Command::Dev(id, command, place) => self.develop(id, &command, place),
+            #[cfg(feature = "dev")]
+            Command::Unlock => self.world.unlock(),
             Command::SetContent(content) => {
                 let map = content.map(self.kind).clone();
                 self.world.set_content(map, content.rules.clone());
@@ -362,7 +374,28 @@ impl Host {
             guest.link.client.send(&notice);
             return;
         }
-        if let Some(character) = self.world.character(id) {
+        self.save(id, place);
+    }
+
+    /// Only things are ever saved.
+    #[cfg(feature = "dev")]
+    fn develop(&mut self, id: EntityId, command: &DevCommand, place: OwnedSemaphorePermit) {
+        let Some(guest) = self.guests.get(&id) else {
+            return;
+        };
+        if let Err(reject) = self.world.dev(id, command) {
+            let notice = ServerMsg::Notice(Notice::Dev(reject));
+            guest.link.client.send(&notice);
+            return;
+        }
+        if let DevCommand::Give(_) = command {
+            self.save(id, place);
+        }
+    }
+
+    /// What an action with things has made of the character. The place is that of the action.
+    fn save(&self, id: EntityId, place: OwnedSemaphorePermit) {
+        if let (Some(guest), Some(character)) = (self.guests.get(&id), self.world.character(id)) {
             let _ = guest.link.events.send(WorldEvent::Changed {
                 character: character.clone(),
                 place: Some(place),

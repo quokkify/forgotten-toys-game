@@ -7,6 +7,8 @@ publish.workspace = true
 [features]
 # Lets tests put bullets into a running world and change its pace. See `TestHooks`.
 test-hooks = ["sim/test-hooks"]
+# Obeys the developer panel if it is started with `--dev`. Never for players.
+dev = ["protocol/dev", "sim/dev"]
 
 [dependencies]
 anyhow = "1"
@@ -28,7 +30,7 @@ tracing = "0.1"
 tracing-subscriber = "0.3"
 
 [dev-dependencies]
-server = { path = ".", features = ["test-hooks"] }
+server = { path = ".", features = ["dev", "test-hooks"] }
 tempfile = "3"
 tokio = { version = "1.55", features = ["io-util", "process", "test-util"] }
 tokio-tungstenite = "0.30"

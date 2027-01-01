@@ -14,6 +14,8 @@ use sim::loot::LootBag;
 use sim::map::Map;
 use sim::player::{InputFrame, PlayerState};
 use sim::world::{CombatEvent, World, WorldKind};
+#[cfg(feature = "dev")]
+use sim::world::{DevCommand, DevReject};
 use sim::{EntityId, Tick};
 
 pub use parts::{ContentPart, ContentParts, MAX_CONTENT, MAX_PART, PartError};
@@ -58,6 +60,14 @@ pub enum ClientMsg {
     Hidden,
     ToMenu,
     Ping(u32),
+    /// The last one, so that every other has the same number in a game for players, which is built
+    /// without it.
+    #[cfg(feature = "dev")]
+    Dev {
+        /// As in `Inputs`.
+        you: EntityId,
+        command: DevCommand,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -230,12 +240,17 @@ pub struct DeathReport {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Refusal {
-    Version { server: u32 },
+    Version {
+        server: u32,
+    },
     InUse,
     Limit,
     NoSuchCharacter,
     ArenaLocked,
     Malformed,
+    /// A server obeys `ClientMsg::Dev` only if it is started for that.
+    #[cfg(feature = "dev")]
+    NoDev,
 }
 
 impl Refusal {
@@ -247,6 +262,8 @@ impl Refusal {
             Self::NoSuchCharacter => "Такого персонажа нет",
             Self::ArenaLocked => "На ковре ещё идёт бой, из которого вы ушли. Дождитесь нового",
             Self::Malformed => "Сервер не понял запрос",
+            #[cfg(feature = "dev")]
+            Self::NoDev => "Сервер запущен без dev. Введите ./play stop, потом ./play dev",
         }
     }
 }
@@ -259,6 +276,8 @@ pub enum Notice {
     Inv(InvReject),
     /// More actions with things than anyone clicks. Those that are too many do nothing.
     TooFast,
+    #[cfg(feature = "dev")]
+    Dev(DevReject),
 }
 
 impl Notice {
@@ -278,6 +297,14 @@ impl Notice {
             Self::Inv(InvReject::Nothing) => "Здесь уже пусто. Выберите другую вещь",
             Self::Inv(InvReject::TooFar) => "Подойдите ближе к мешку",
             Self::TooFast => "Слишком много действий сразу. Подождите секунду",
+            #[cfg(feature = "dev")]
+            Self::Dev(reject) => match reject {
+                DevReject::Unknown => "Сервер такого не знает. Выберите другое",
+                DevReject::NoBoss => "Босса сейчас нет. Сначала начните бой",
+                DevReject::BagFull => "В рюкзаке нет места. Вещь не взята",
+                DevReject::Blocked => "Там стена или край. Выберите другое место",
+                DevReject::Leaving => "Вы уже уходите в город. Попробуйте там",
+            },
         }
     }
 }
@@ -776,6 +803,25 @@ mod tests {
         assert_eq!(encode(&hello), [0, 10, 1, b'a']);
     }
 
+    /// Everything else has the same number in a build without them, and a server that has never heard
+    /// of them refuses them by theirs.
+    #[test]
+    fn what_only_developers_have_comes_last() {
+        let move_to = DevCommand::Move(vec2(1.5, 2.5));
+        let message = ClientMsg::Dev {
+            you: EntityId(5),
+            command: move_to,
+        };
+        let bytes = encode(&message);
+        assert_eq!(decode(&bytes), Ok(message));
+        assert_eq!((encode(&ClientMsg::Ping(0))[0], bytes[0]), (9, 10));
+        let last = |notice: Notice| encode(&notice)[0];
+        let dev = Notice::Dev(DevReject::BagFull);
+        assert_eq!((last(Notice::TooFast), last(dev)), (4, 5));
+        let last = |refusal: Refusal| encode(&refusal)[0];
+        assert_eq!((last(Refusal::Malformed), last(Refusal::NoDev)), (5, 6));
+    }
+
     #[test]
     fn a_feed_tells_of_things_once() {
         let ServerMsg::Content(bundle) = bundle(uvec2(2, 3), 6, 6) else {
@@ -810,6 +856,11 @@ mod tests {
             Notice::Inv(InvReject::Nothing),
             Notice::Inv(InvReject::TooFar),
             Notice::TooFast,
+            Notice::Dev(DevReject::Unknown),
+            Notice::Dev(DevReject::NoBoss),
+            Notice::Dev(DevReject::BagFull),
+            Notice::Dev(DevReject::Blocked),
+            Notice::Dev(DevReject::Leaving),
         ]
         .map(Notice::text);
         for (i, text) in texts.iter().enumerate() {
