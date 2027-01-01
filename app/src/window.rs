@@ -16,7 +16,7 @@ use winit::window::{Fullscreen, Window, WindowId};
 use crate::bench::Bench;
 use crate::canvas::Canvas;
 use crate::game::Game;
-use crate::metronome::{Limp, Metronome, USUAL_PERIOD};
+use crate::metronome::{Metronome, Spare, USUAL_PERIOD};
 use crate::settings::Settings;
 
 const TITLE: &str = "Забытые игрушки";
@@ -45,7 +45,7 @@ pub fn run(url: String, opts: AppOptions) -> anyhow::Result<()> {
         game: Game::new(opts.profile, settings, save, connect),
         start: Instant::now(),
         metronome: Metronome::default(),
-        limp: Limp::default(),
+        spare: Spare::default(),
         period: USUAL_PERIOD,
         canvas: None,
         can_draw: true,
@@ -69,7 +69,7 @@ struct App {
     game: Game,
     start: Instant,
     metronome: Metronome,
-    limp: Limp,
+    spare: Spare,
     /// How long the screen shows a frame, in seconds.
     period: f64,
     canvas: Option<Canvas>,
@@ -120,9 +120,9 @@ impl App {
         }
         // Only the whole screen can be without other windows that the system would put together with
         // this one.
-        if self.limp.beat(now, self.period) && canvas.window.fullscreen().is_some() {
-            canvas.renderer.keep_spare();
-        }
+        let whole_screen = canvas.window.fullscreen().is_some();
+        let spare = self.spare.beat(now, self.period, whole_screen);
+        canvas.renderer.keep_spare(spare);
         self.can_draw = canvas.renderer.wait();
         Ok(())
     }
@@ -160,6 +160,7 @@ impl ApplicationHandler for App {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Moved(_) => self.period = period(&canvas.window),
+            WindowEvent::Resized(_) => self.spare = Spare::default(),
             WindowEvent::Occluded(true) => {
                 self.game.hide();
                 self.can_draw = false;
