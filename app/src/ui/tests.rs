@@ -1401,6 +1401,36 @@ fn the_number_of_the_level_tells_of_the_experience_too() {
 }
 
 #[test]
+fn auto_stays_where_it_was_unless_the_numbers_need_the_room() {
+    let mut stage = experienced(7, 180);
+    stage.auto = true;
+    let middle = stage.settled().find("авто").center().x - stage.panel().left();
+    assert!((middle - 86.0).abs() < 1.0, "{middle}");
+
+    stage.character.level = stage.bundle.content.rules.levels.max;
+    (stage.view.me.hp, stage.view.me.max_hp) = (999.0, 999.0);
+    (stage.view.me.mp, stage.view.me.max_mp) = (999.0, 999.0);
+    let painted = stage.settled();
+    let mut numbers = painted.texts.iter().filter(|(text, _)| text == "999/999");
+    let [health, mana] = [numbers.next(), numbers.next()].map(|found| found.unwrap().1);
+    let [auto, level] = ["авто", "20"].map(|text| painted.find(text));
+    assert!(auto.left() - health.right() > 1.0, "{health} {auto}");
+    assert!(level.left() - auto.right() > 1.0, "{auto} {level}");
+    assert!(level.right() < mana.left(), "{level} {mana}");
+}
+
+#[test]
+fn pointing_at_auto_tells_nothing_of_the_level() {
+    let mut stage = experienced(7, 180);
+    stage.auto = true;
+    let auto = stage.settled().find("авто");
+    for x in [auto.center().x, auto.right() - 0.5] {
+        stage.pass(vec![Event::PointerMoved(Pos2::new(x, auto.center().y))]);
+        assert!(!stage.settled().text().contains("Уровень"), "at {x}");
+    }
+}
+
+#[test]
 fn the_panel_tells_of_the_experience() {
     let stage = experienced(7, 180);
     let painted = stage.settled();
@@ -1425,7 +1455,7 @@ fn on_the_last_level_the_bar_is_full_and_there_are_no_numbers() {
     let corner = stage.panel().min;
     stage.pass(vec![Event::PointerMoved(corner + EXPERIENCE)]);
     let painted = stage.settled();
-    painted.find("Ур. 20");
+    painted.find("Уровень 20");
     assert!(!painted.text().contains("Опыт"), "{}", painted.text());
 }
 

@@ -46,6 +46,7 @@ const BOSS_BAR: Rect = place(31.0, 136.0, 110.0, 12.0);
 const CHARACTER: Rect = place(31.0, 150.0, 110.0, 16.0);
 const NUMBERS: Rect = place(31.0, 169.0, 110.0, 10.0);
 /// In the middle of the numbers, at its right end: «авто» has what is left of it.
+/// Numbers of four digits and a level of two do not fit together; today's caps cannot reach that.
 const LEVEL: Rect = place(91.0, 169.0, 12.0, 10.0);
 const XP: Rect = place(31.0, 180.0, 110.0, 3.0);
 const WORN: Rect = place(31.0, 184.0, 110.0, 26.0);
@@ -322,7 +323,8 @@ fn numbers(ui: &Ui, shown: &Shown, at: Rect, level_at: Rect) -> Option<Rect> {
         let room = room.translate(vec2(middle.clamp(-free, free), 0.0));
         galley_at(ui, room, Align2::CENTER_CENTER, auto);
     }
-    level.map(|_| level_at)
+    // Not all of its place: «авто» may reach into that.
+    level.map(|level| level.expand(1.0))
 }
 
 /// The sign of a bad link, and beside it what matters most, or how to get on from here. Returns a

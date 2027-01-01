@@ -82,8 +82,9 @@ pub(super) fn card(ui: &Ui, panel: Rect, shown: &Shown, pointed: Pointed) {
     let (side, corner) = (Align2::RIGHT_TOP, pos2(panel.left(), top));
     panel_at(ui, NAME, side, corner, WIDTH, |ui| match pointed.what {
         What::Stats => stats(ui, shown),
-        What::Experience => experience(ui, shown),
-        What::Level => level(ui, shown),
+        What::Experience => experience(ui, shown, false),
+        // A bare number has to say what it is.
+        What::Level => experience(ui, shown, true),
         What::Thing(spot) => thing(ui, shown, spot),
     });
 }
@@ -296,27 +297,18 @@ fn lines(ui: &mut Ui, height: f32, lines: Vec<Line>) {
     }
 }
 
-/// How far it is to the next level. On the last one, there is no further to go.
-fn experience(ui: &mut Ui, shown: &Shown) {
+/// How far it is to the next level, with the level before it if that is `named`. On the last one,
+/// there is no further to go, and only the level is left to tell.
+fn experience(ui: &mut Ui, shown: &Shown, named: bool) {
     let Some(things) = shown.things else {
         return;
     };
     let Character { level, xp, .. } = things.character;
+    let level_told = format!("Уровень {level}");
     ui.label(match xp_to_leave(*level, &things.content.rules.levels) {
+        Some(all) if named => format!("{level_told} · Опыт: {xp}/{all}"),
         Some(all) => format!("Опыт: {xp}/{all}"),
-        None => format!("Ур. {level}"),
-    });
-}
-
-/// The same for whoever points at the number of the level, which has to say what it is.
-fn level(ui: &mut Ui, shown: &Shown) {
-    let Some(things) = shown.things else {
-        return;
-    };
-    let Character { level, xp, .. } = things.character;
-    ui.label(match xp_to_leave(*level, &things.content.rules.levels) {
-        Some(all) => format!("Уровень {level} · Опыт: {xp}/{all}"),
-        None => format!("Уровень {level}"),
+        None => level_told,
     });
 }
 
