@@ -49,6 +49,8 @@ const START: Duration = Duration::from_secs(60);
 const AT_ONCE: Duration = Duration::from_millis(10);
 /// How many ticks ahead of the world a test sends its inputs.
 const LEAD: Tick = 4;
+/// A connection that has said nothing for so long may lose its character to the next one.
+const SILENCE: Duration = Duration::from_millis(1500);
 const UP: Angle = Angle(49152);
 const DATA: &str = "../data";
 
@@ -264,6 +266,7 @@ struct Client {
     sent: Tick,
 }
 
+#[derive(Debug)]
 struct Entered {
     world: WorldKind,
     map: String,
@@ -331,13 +334,9 @@ impl Client {
         in_time("the character to be free", async {
             loop {
                 self.send(&ClientMsg::Play { id }).await;
-                let answer = self.find("an answer", |m| match m {
-                    ServerMsg::Refused(Refusal::InUse) => Some(None),
-                    ServerMsg::Enter { character, .. } => Some(Some(character)),
-                    _ => None,
-                });
-                if let Some(character) = answer.await {
-                    return character;
+                match self.admitted().await {
+                    Ok(entered) => return entered.character,
+                    Err(refusal) => assert_eq!(refusal, Refusal::InUse),
                 }
             }
         })
@@ -516,6 +515,15 @@ impl Client {
     }
 
     async fn entered(&mut self) -> Entered {
+        loop {
+            if let Ok(entered) = self.admitted().await {
+                return entered;
+            }
+        }
+    }
+
+    /// The same, or why the server does not let the character in.
+    async fn admitted(&mut self) -> Result<Entered, Refusal> {
         let (seen, entered) = self
             .find("a world", |m| match m {
                 ServerMsg::Enter {
@@ -527,7 +535,7 @@ impl Client {
                     character,
                     seen_event,
                     ..
-                } => Some((
+                } => Some(Ok((
                     seen_event,
                     Entered {
                         world,
@@ -537,14 +545,15 @@ impl Client {
                         state,
                         character,
                     },
-                )),
+                ))),
+                ServerMsg::Refused(refusal) => Some(Err(refusal)),
                 _ => None,
             })
-            .await;
+            .await?;
         self.you = entered.you;
         self.sent = entered.tick;
         self.seen = seen;
-        entered
+        Ok(entered)
     }
 
     async fn enter_arena(&mut self) -> Entered {
@@ -765,12 +774,20 @@ async fn wrong_version_is_explained() {
 #[tokio::test]
 async fn same_character_twice_is_refused() {
     let (_data, server) = launch(Path::new(DATA)).await;
-    let (mut first, id) = Client::newcomer(server.addr, "owner").await;
+    let (first, id) = Client::newcomer(server.addr, "owner").await;
+    let (enough, first) = first.keep_playing();
     let (mut second, characters) = Client::hello(server.addr, "owner").await;
     assert_eq!(characters[0].id, id);
-    second.send(&ClientMsg::Play { id }).await;
-    assert_eq!(second.refusal().await, Refusal::InUse);
+    // Asking for longer does not help.
+    let start = Instant::now();
+    while start.elapsed() < 2 * SILENCE {
+        second.send(&ClientMsg::Play { id }).await;
+        assert_eq!(second.refusal().await, Refusal::InUse);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 
+    enough.send(()).unwrap();
+    let mut first = first.await.unwrap();
     let before = first.snapshot().await.tick;
     first.play(None, 0, |s| s.tick > before + 30).await;
 
@@ -778,6 +795,167 @@ async fn same_character_twice_is_refused() {
     first.send(&ClientMsg::ToMenu).await;
     first.welcome().await;
     assert_eq!(second.play_as(id).await.character.id, id);
+    stop(server).await;
+}
+
+/// Waits until the server has heard nothing of any client that has stopped for long enough.
+async fn silence() {
+    tokio::time::sleep(SILENCE + Duration::from_millis(500)).await;
+}
+
+/// Regression guard: a player whose connection was lost without a word was told for 15 seconds that
+/// the character was in the game already.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lost_connection_lets_go_of_its_character() {
+    let content = content_at_the_portal(&[
+        HARMLESS,
+        ("patterns.ron", "damage: 45", "damage: 1"),
+        ("rules.ron", "countdown: 5.0", "countdown: 0.5"),
+    ]);
+    let (_data, server) = launch(content.path()).await;
+    let addr = server.addr;
+    let players = (0..20).map(|number| {
+        tokio::spawn(async move {
+            let profile = format!("player-{number}");
+            let (mut lost, id) = Client::newcomer(addr, &profile).await;
+            lost.enter_arena().await;
+            let is_shot = |(_, e): &(u32, CombatEvent)| matches!(e, CombatEvent::Fire(_));
+            lost.play(None, SHOOT, |s| !s.frozen && s.events.iter().any(is_shot))
+                .await;
+            // From here on it neither reads nor writes, and nobody closes anything.
+            silence().await;
+
+            let start = Instant::now();
+            let mut again = ready(addr, &profile).await;
+            again.send(&ClientMsg::Play { id }).await;
+            let entered = again.admitted().await;
+            assert_eq!(entered.map(|e| e.character.id), Ok(id), "{profile}");
+            again.play(None, 0, |s| !s.frozen).await;
+            (start.elapsed(), lost, again)
+        })
+    });
+    let mut slowest = Duration::ZERO;
+    for player in Vec::from_iter(players) {
+        slowest = slowest.max(player.await.unwrap().0);
+    }
+    println!("the slowest of 20 was back after {slowest:.1?}");
+    assert!(slowest < Duration::from_secs(5), "{slowest:?}");
+    stop(server).await;
+}
+
+/// The list of characters is there, and so is the content.
+async fn ready(addr: SocketAddr, profile: &str) -> Client {
+    let (mut client, _) = Client::hello(addr, profile).await;
+    client.content().await;
+    client
+}
+
+#[tokio::test]
+async fn what_a_lost_connection_had_to_save_comes_first() {
+    let (data, server) = launch(Path::new(DATA)).await;
+    let (mut lost, id) = Client::newcomer(server.addr, "owner").await;
+    let mut again = ready(server.addr, "owner").await;
+    let mut stranger = ready(server.addr, "stranger").await;
+    remember_writes(&data);
+    // A slow disk.
+    let db = database(&data);
+    db.execute_batch("BEGIN IMMEDIATE").unwrap();
+    lost.handle(InvAction::Unequip(Slot::Weapon)).await;
+    silence().await;
+    stranger.send(&ClientMsg::Play { id }).await;
+    assert_eq!(stranger.refusal().await, Refusal::InUse);
+    again.send(&ClientMsg::Play { id }).await;
+    let early = timeout(Duration::from_millis(300), again.admitted()).await;
+    assert!(early.is_err(), "{early:?} before everything was saved");
+    db.execute_batch("COMMIT").unwrap();
+
+    let character = again.admitted().await.unwrap().character;
+    assert!(character.gear[0].is_none(), "the last change is lost");
+    lost.assert_closed().await;
+    // The change, and the one on leaving.
+    assert_eq!(written(&data, &[]), vec![character.clone(); 2]);
+    // What the old connection still has to say moves nobody and nothing.
+    let you = lost.you;
+    for late in [
+        ClientMsg::Inv {
+            you,
+            action: InvAction::Equip(0),
+        },
+        ClientMsg::ToMenu,
+    ] {
+        let _ = lost.ws.send(Message::binary(encode(&late))).await;
+    }
+    let snapshot = again.snapshot().await;
+    assert_eq!(snapshot.others, [], "someone is there twice");
+    again.ping(1).await;
+    assert_eq!(written(&data, &[]).len(), 2);
+    assert_eq!(living(&data), [character]);
+    stop(server).await;
+}
+
+#[tokio::test]
+async fn whoever_dies_on_a_lost_connection_stays_dead() {
+    let content = content_at_the_portal(&[DEADLY]);
+    let (data, server) = launch(content.path()).await;
+    let (mut lost, id) = Client::newcomer(server.addr, "owner").await;
+    let mut again = ready(server.addr, "owner").await;
+    walk_into_death(&server, &mut lost).await;
+    let db = database(&data);
+    db.execute_batch("BEGIN IMMEDIATE").unwrap();
+    // No world shows itself to the dead.
+    let pause = Duration::from_millis(300);
+    while let Ok(snapshot) = timeout(pause, lost.snapshot()).await {
+        lost.answer(&snapshot, None, 0).await;
+    }
+    silence().await;
+    again.send(&ClientMsg::Play { id }).await;
+    let early = timeout(pause, again.admitted()).await;
+    assert!(early.is_err(), "{early:?} before the death was written");
+    db.execute_batch("COMMIT").unwrap();
+
+    assert_eq!(again.refusal().await, Refusal::NoSuchCharacter);
+    assert_eq!(living(&data), []);
+    // There was nothing to take over, so the player still learns of it here.
+    let told = lost.stand_until_told().await;
+    assert!(matches!(told, ServerMsg::Died(_)), "{told:?}");
+    lost.ping(1).await;
+    stop(server).await;
+}
+
+#[tokio::test]
+async fn whoever_waits_for_the_disk_is_not_silent() {
+    let (data, server) = launch(Path::new(DATA)).await;
+    let (mut first, id) = Client::newcomer(server.addr, "owner").await;
+    let mut second = ready(server.addr, "owner").await;
+    let db = database(&data);
+    db.execute_batch("BEGIN IMMEDIATE").unwrap();
+    first.send(&ClientMsg::ToMenu).await;
+    silence().await;
+    second.send(&ClientMsg::Play { id }).await;
+    assert_eq!(second.refusal().await, Refusal::InUse);
+    db.execute_batch("COMMIT").unwrap();
+    first.welcome().await;
+    second.play_as(id).await;
+    stop(server).await;
+}
+
+#[tokio::test]
+async fn only_one_takes_a_character_over() {
+    let (_data, server) = launch(Path::new(DATA)).await;
+    let (_lost, id) = Client::newcomer(server.addr, "owner").await;
+    let mut both = [
+        ready(server.addr, "owner").await,
+        ready(server.addr, "owner").await,
+    ];
+    silence().await;
+    for client in &mut both {
+        client.send(&ClientMsg::Play { id }).await;
+    }
+    let mut refused = Vec::new();
+    for client in &mut both {
+        refused.extend(client.admitted().await.err());
+    }
+    assert_eq!(refused, [Refusal::InUse]);
     stop(server).await;
 }
 
