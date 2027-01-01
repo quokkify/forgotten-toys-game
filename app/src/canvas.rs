@@ -29,8 +29,33 @@ pub(crate) struct Canvas {
     steady: Steady,
     /// Where the mouse was seen last, in pixels.
     mouse: Vec2,
-    /// What the sprites of the renderer are from, and for which map.
-    loaded: Option<(Arc<Bundle>, Option<String>)>,
+    loaded: Loaded,
+}
+
+/// What the sprites of the renderer are from, and for which map. Nothing at first.
+#[derive(Default)]
+struct Loaded(Option<(Arc<Bundle>, Option<String>)>);
+
+#[derive(Debug, PartialEq)]
+enum Change {
+    Nothing,
+    /// Only the map.
+    Place,
+    Content,
+}
+
+impl Loaded {
+    /// Takes note of what is needed now, and tells how it differs from the last time.
+    fn change_to(&mut self, bundle: &Arc<Bundle>, map: Option<&str>) -> Change {
+        let change = match &self.0 {
+            Some((known, _)) if !Arc::ptr_eq(known, bundle) => Change::Content,
+            Some((_, place)) if place.as_deref() != map => Change::Place,
+            Some(_) => return Change::Nothing,
+            None => Change::Content,
+        };
+        self.0 = Some((bundle.clone(), map.map(str::to_owned)));
+        change
+    }
 }
 
 impl Canvas {
@@ -46,7 +71,7 @@ impl Canvas {
             mouse: Vec2::ZERO,
             window,
             renderer,
-            loaded: None,
+            loaded: Loaded::default(),
         }
     }
 
@@ -102,16 +127,13 @@ impl Canvas {
 
     /// Whatever changes is loaded at once, before the frame that needs it.
     fn load(&mut self, bundle: &Arc<Bundle>, map: Option<&str>) {
-        let loaded = self.loaded.as_ref();
-        let is_known = loaded.is_some_and(|(known, _)| Arc::ptr_eq(known, bundle));
-        if is_known && loaded.is_some_and(|(_, known)| known.as_deref() == map) {
-            return;
+        match self.loaded.change_to(bundle, map) {
+            Change::Nothing => return,
+            Change::Place => {}
+            // The icons are from all of its pages, wherever the player is.
+            Change::Content => Skin::of(self.egui.egui_ctx()).forget_sprites(),
         }
         self.renderer.load(bundle, map);
-        if !is_known {
-            Skin::of(self.egui.egui_ctx()).forget_sprites();
-        }
-        self.loaded = Some((bundle.clone(), map.map(str::to_owned)));
     }
 
     pub fn draw(&mut self, game: &mut Game, event_loop: &ActiveEventLoop) -> anyhow::Result<()> {
@@ -137,5 +159,33 @@ impl Canvas {
             pixels_per_point,
         };
         self.renderer.draw(&game.scene(fit.field.half), Some(ui))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Pages take long to load, and icons to cut.
+    #[test]
+    fn only_what_has_changed_is_loaded() {
+        let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../data");
+        let first = Arc::new(content::load(data.as_ref()).unwrap());
+        // What has come again is new, even if it says the same.
+        let second = Arc::new(Bundle::clone(&first));
+        let mut loaded = Loaded::default();
+        for (bundle, map, change) in [
+            (&first, None, Change::Content),
+            (&first, None, Change::Nothing),
+            (&first, Some("town"), Change::Place),
+            (&first, Some("town"), Change::Nothing),
+            (&first, Some("arena"), Change::Place),
+            (&second, Some("arena"), Change::Content),
+            (&second, Some("arena"), Change::Nothing),
+            (&second, None, Change::Place),
+            (&first, Some("town"), Change::Content),
+        ] {
+            assert_eq!(loaded.change_to(bundle, map), change, "{map:?}");
+        }
     }
 }
