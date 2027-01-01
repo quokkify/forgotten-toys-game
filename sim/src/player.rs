@@ -1,7 +1,7 @@
 use glam::{Vec2, vec2};
 use serde::{Deserialize, Serialize};
 
-use crate::bullets::{Emission, bullet_pos, fan_angle};
+use crate::bullets::{Emission, bullet_pos, fan_angle, flown};
 use crate::character::{Character, Item, effective_stats};
 use crate::defs::{Content, ItemDefId, ItemKind, PlayerRules, ShotDef, Stats};
 use crate::map::Map;
@@ -16,6 +16,9 @@ const WEAPON_SLOT: usize = 0;
 const ABILITY_SLOT: usize = 1;
 /// Keeps a body pushed back from the rug's edge clear of it despite rounding.
 const EDGE_MARGIN: f32 = 1e-4;
+/// Keeps rounding from hiding a bullet that only just touches: much more than it can amount to on a
+/// map, and much less than a bullet.
+const RING_MARGIN: f32 = 0.01;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlayerState {
@@ -271,6 +274,12 @@ fn take_hits(p: &mut PlayerState, seen_event: u32, env: &Env, step: &mut PlayerS
             continue;
         };
         let reach = rules.radius + pattern.radius;
+        // Most emissions are far from the player, and a look at every bullet takes long.
+        let near = flown(e, pattern, f64::from(tick))
+            .is_some_and(|flown| (e.origin.distance(p.pos) - flown).abs() < reach + RING_MARGIN);
+        if !near {
+            continue;
+        }
         let before = p.taken.iter().filter(|&&(seq, _)| seq == e.seq).count();
         let mut left = usize::from(rules.hits_per_volley).saturating_sub(before);
         for index in 0..pattern.count {
@@ -710,6 +719,41 @@ mod tests {
             s.p.pos.x += gap;
             assert_eq!(s.frame(None, 0, 1).hits.len(), hits, "gap {gap}");
         }
+    }
+
+    #[test]
+    fn every_bullet_that_touches_the_player_hits_it() {
+        let mut s = Sim::new();
+        let unhurt = s.p.clone();
+        let pattern = s.content.patterns[&PatternId("ring".to_owned())].clone();
+        let reach = s.content.rules.player.radius + pattern.radius;
+        let mut hurt = 0;
+        for turn in 0..2000u32 {
+            let age = turn % (secs(pattern.life) + 1);
+            let e = Emission {
+                angle: Angle::from_radians(turn as f32),
+                ..ring(1, unhurt.tick + 1, vec2(20.0, 20.0))
+            };
+            // All along the way of a bullet, from well before it to well behind it.
+            let bullet = |index| bullet_pos(&e, &pattern, index, f64::from(e.tick + age)).unwrap();
+            let off = ((turn % 401) as f32 / 200.0 - 1.0) * 1.2 * reach;
+            let heading = fan_angle(e.angle, pattern.count, pattern.arc_deg, 3).dir();
+            s.p = PlayerState {
+                tick: e.tick + age - 1,
+                pos: bullet(3) + heading * off,
+                ..unhurt.clone()
+            };
+            let touching: Vec<u16> = (0..pattern.count)
+                .filter(|&index| bullet(index).distance_squared(s.p.pos) < reach * reach)
+                .take(2)
+                .collect();
+            s.emissions = vec![e];
+            let hits = s.frame(None, 0, 1).hits;
+            let hits: Vec<u16> = hits.iter().map(|hit| hit.index).collect();
+            assert_eq!(hits, touching, "{age} ticks after the shot, off by {off}");
+            hurt += usize::from(!hits.is_empty());
+        }
+        assert!((500..1900).contains(&hurt), "hurt {hurt} times out of 2000");
     }
 
     #[test]
