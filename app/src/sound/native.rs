@@ -3,19 +3,23 @@
 
 use std::fmt::Debug;
 use std::io::Cursor;
+use std::time::Duration;
 
 use anyhow::{Context, anyhow};
 use kira::backend::Backend;
-use kira::sound::static_sound::StaticSoundData;
-use kira::{AudioManager, AudioManagerSettings, DefaultBackend};
+use kira::sound::PlaybackState;
+use kira::sound::static_sound::{StaticSoundData, StaticSoundHandle};
+use kira::{AudioManager, AudioManagerSettings, DefaultBackend, Tween};
 
-use super::{FILES, Played};
+use super::{FILES, HUSH, Played};
 
 pub(crate) struct Speaker(Option<Ready>);
 
 struct Ready<B: Backend = DefaultBackend> {
     manager: AudioManager<B>,
     files: Vec<StaticSoundData>,
+    /// What may still be heard.
+    voices: Vec<StaticSoundHandle>,
     /// Whether a sound could not be played. The next ones will not be better off.
     failed: bool,
 }
@@ -46,6 +50,7 @@ where
         let manager = AudioManager::new(AudioManagerSettings::default());
         Ok(Self {
             files: decoded()?,
+            voices: Vec::new(),
             manager: manager.map_err(|error| anyhow!("no device: {error:?}"))?,
             failed: false,
         })
@@ -53,11 +58,23 @@ where
 
     /// Returns what has gone wrong, but only the first time.
     fn play(&mut self, played: &[Played]) -> Option<anyhow::Error> {
+        self.voices
+            .retain(|voice| voice.state() != PlaybackState::Stopped);
+        if played.iter().any(|played| played.alone) {
+            let hush = Tween {
+                duration: Duration::from_secs_f32(HUSH),
+                ..Tween::default()
+            };
+            for voice in &mut self.voices {
+                voice.stop(hush);
+            }
+        }
         let mut trouble = None;
-        for Played { file, gain } in played {
+        for Played { file, gain, .. } in played {
             let sound = self.files[*file].volume(20.0 * gain.log10());
-            if let Err(error) = self.manager.play(sound) {
-                trouble = Some(anyhow!("{error}"));
+            match self.manager.play(sound) {
+                Ok(voice) => self.voices.push(voice),
+                Err(error) => trouble = Some(anyhow!("{error}")),
             }
         }
         trouble.filter(|_| !std::mem::replace(&mut self.failed, true))
@@ -79,7 +96,11 @@ mod tests {
     use super::*;
     use crate::sound::Sound;
 
-    const SHOT: Played = Played { file: 0, gain: 1.0 };
+    const SHOT: Played = Played {
+        file: 9,
+        gain: 1.0,
+        alone: false,
+    };
 
     /// As they were approved: so long, and with such a peak.
     #[test]
@@ -90,6 +111,10 @@ mod tests {
             (Sound::Hurt, 0.3, 0.70..0.72),
             (Sound::Shot, 0.2, 0.43..0.51),
             (Sound::Hit, 0.09, 0.42..0.46),
+            (Sound::Warning, 0.5, 0.42..0.46),
+            (Sound::Volley, 0.4, 0.47..0.55),
+            (Sound::Tea, 0.42, 0.40..0.44),
+            (Sound::Death, 5.2, 0.65..0.66),
         ] {
             for file in &files[sound.takes()] {
                 assert_eq!(file.sample_rate, 48_000);
@@ -99,6 +124,41 @@ mod tests {
                 assert!(peaks.contains(&peak), "{sound:?}: {peak}");
             }
         }
+    }
+
+    #[test]
+    fn what_is_heard_alone_stops_the_rest() {
+        let mut ready = Ready::<MockBackend>::new().unwrap();
+        ready.manager.backend_mut().set_sample_rate(48_000);
+        // So many seconds go by.
+        let pass = |ready: &mut Ready<MockBackend>, seconds: f32| {
+            // That is how many frames the library asks for at a time.
+            for _ in 0..(seconds * 48_000.0 / 128.0) as usize {
+                let backend = ready.manager.backend_mut();
+                backend.on_start_processing();
+                backend.process();
+            }
+        };
+        let goes_on = |ready: &Ready<MockBackend>| {
+            let states = ready.voices.iter().map(StaticSoundHandle::state);
+            states
+                .filter(|state| *state == PlaybackState::Playing)
+                .count()
+        };
+        assert!(ready.play(&[SHOT, SHOT]).is_none());
+        pass(&mut ready, 0.05);
+        assert_eq!(goes_on(&ready), 2);
+        let death = Played {
+            file: 0,
+            gain: 1.0,
+            alone: true,
+        };
+        assert!(ready.play(&[death]).is_none());
+        pass(&mut ready, 0.05);
+        assert_eq!(goes_on(&ready), 1);
+        // Those that are over are not kept.
+        assert!(ready.play(&[SHOT]).is_none());
+        assert_eq!(ready.voices.len(), 2);
     }
 
     #[test]

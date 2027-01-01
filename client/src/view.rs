@@ -8,6 +8,7 @@ use sim::arena::ArenaPhase;
 use sim::character::CharacterSummary;
 use sim::defs::{ClassId, Content, EnemyDefId, Sprite};
 use sim::loot::{BAG_REACH, Bag};
+use sim::math::Angle;
 use sim::world::WorldKind;
 use sim::{EntityId, TICK_RATE};
 
@@ -58,6 +59,8 @@ pub struct MeView {
     pub mp: f32,
     pub max_mp: f32,
     pub heals: u8,
+    /// While it shoots and a little longer: where its last shot went, in the world.
+    pub shooting: Option<Angle>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -67,6 +70,8 @@ pub struct OtherView {
     pub pos: Vec2,
     /// The share of health left.
     pub hp: f32,
+    /// While it shoots and a little longer: where its last shot went, in the world.
+    pub shooting: Option<Angle>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -80,8 +85,8 @@ pub struct EnemyView {
     pub hp: f32,
     /// Whether it is the one that this round is about.
     pub boss: bool,
-    /// Whether an attack is on its way, up to its last shot. Players are told of it only by the portrait
-    /// of a boss that they do not see.
+    /// Whether an attack is on its way, up to its last shot. Players see it only in the portrait of a boss
+    /// that is off the screen. What they hear of it is in `Client::warnings`.
     pub warning: bool,
 }
 
@@ -175,6 +180,7 @@ impl Default for ViewState {
                 mp: 0.0,
                 max_mp: 0.0,
                 heals: 0,
+                shooting: None,
             },
             others: Vec::new(),
             enemies: Vec::new(),

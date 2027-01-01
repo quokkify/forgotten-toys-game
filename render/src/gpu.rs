@@ -65,6 +65,13 @@ impl Instance {
                 let corners = [corner, corner + right, corner + size, corner + down];
                 (corners, Sampling::Upright)
             }
+            Shape::Mirrored(foot) => {
+                let [corner, size] = field.upright(foot, sprite.size());
+                let (right, down) = (vec2(size.x, 0.0), vec2(0.0, size.y));
+                // The same pixels, with the left edge of the sprite on their right.
+                let corners = [corner + right, corner, corner + down, corner + size];
+                (corners, Sampling::Upright)
+            }
             Shape::Level { at, from, to } => {
                 // Each on its own, or the parts of a bar would not always fit in the same way.
                 let at = field.to_pixels(at).round();

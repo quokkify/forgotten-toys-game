@@ -8,7 +8,8 @@ use crate::town;
 
 pub fn all() -> Vec<(String, RgbaImage)> {
     let mut sprites: Vec<(String, Pen)> = [
-        ("toy_soldier", toy_soldier()),
+        ("toy_soldier", toy_soldier(false)),
+        ("toy_soldier.shoot", toy_soldier(true)),
         ("plush_king", plush_king()),
         // Nobody sees it without a pose, but the poses need something to belong to.
         ("jack_box", jack_box(false)),
@@ -81,21 +82,30 @@ pub fn all() -> Vec<(String, RgbaImage)> {
         .collect()
 }
 
-fn toy_soldier() -> Pen {
-    let mut p = Pen::new(21, 24);
-    p.rect(hex(0x1c2440), 6.0, 19.0, 4.0, 4.0);
-    p.rect(hex(0xc8332f), 5.0, 11.0, 6.0, 9.0);
-    p.rect(hex(0xe8b83a), 9.0, 13.0, 2.0, 1.0);
-    p.rect(hex(0xe8b83a), 9.0, 15.0, 2.0, 1.0);
-    p.rect(hex(0xffffff), 5.0, 18.0, 6.0, 1.0);
-    p.rect(hex(0xf0c9a0), 7.0, 7.0, 4.0, 4.0);
-    p.rect(hex(0x15162a), 6.0, 1.0, 5.0, 6.0);
-    p.rect(hex(0xe8b83a), 6.0, 6.0, 5.0, 1.0);
+/// `shoot` is the pose of a shot: the musket points to the right, with smoke at its muzzle. That
+/// picture is wider by as much on both sides, so that the soldier stays in the middle of it.
+fn toy_soldier(shoot: bool) -> Pen {
+    let x = if shoot { 12.0 } else { 0.0 };
+    let mut p = Pen::new(21 + 2 * x as u32, 24);
+    p.rect(hex(0x1c2440), x + 6.0, 19.0, 4.0, 4.0);
+    p.rect(hex(0xc8332f), x + 5.0, 11.0, 6.0, 9.0);
+    p.rect(hex(0xe8b83a), x + 9.0, 13.0, 2.0, 1.0);
+    p.rect(hex(0xe8b83a), x + 9.0, 15.0, 2.0, 1.0);
+    p.rect(hex(0xffffff), x + 5.0, 18.0, 6.0, 1.0);
+    p.rect(hex(0xf0c9a0), x + 7.0, 7.0, 4.0, 4.0);
+    p.rect(hex(0x15162a), x + 6.0, 1.0, 5.0, 6.0);
+    p.rect(hex(0xe8b83a), x + 6.0, 6.0, 5.0, 1.0);
     p.mirror();
-    p.rect(OUTLINE, 9.0, 8.0, 1.0, 1.0);
-    p.rect(OUTLINE, 11.0, 8.0, 1.0, 1.0);
-    p.rect(hex(0x6b4022), 17.0, 10.0, 1.0, 10.0);
-    p.rect(hex(0xc8d2de), 17.0, 4.0, 1.0, 6.0);
+    p.rect(OUTLINE, x + 9.0, 8.0, 1.0, 1.0);
+    p.rect(OUTLINE, x + 11.0, 8.0, 1.0, 1.0);
+    if shoot {
+        p.rect(hex(0x6b4022), 28.0, 13.0, 5.0, 1.0);
+        p.rect(hex(0xc8d2de), 33.0, 13.0, 6.0, 1.0);
+        p.rect(hex(0x9a9aa4), 40.0, 11.0, 3.0, 3.0);
+    } else {
+        p.rect(hex(0x6b4022), 17.0, 10.0, 1.0, 10.0);
+        p.rect(hex(0xc8d2de), 17.0, 4.0, 1.0, 6.0);
+    }
     p.outline();
     p
 }
