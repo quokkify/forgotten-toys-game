@@ -8,8 +8,16 @@ use crate::character::{Character, Item};
 use crate::defs::{Content, ItemKind, Slot, Stat, Tier};
 use crate::loot::{Bag, BagId};
 
-/// The numbers are places: in the bag on the rug for `Take`, in the backpack for `Use` and `Equip`.
-/// Only `Drop` has the `Item::uid` of a thing.
+/// A place for a thing of one's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Place {
+    Worn(Slot),
+    Backpack(u8),
+}
+
+/// The numbers are places: in the bag on the rug for `Take` and `TakeTo`, in the backpack for `Use`,
+/// `Equip` and what `TakeTo` names after the place of the bag. Only `Drop` has the `Item::uid` of a
+/// thing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InvAction {
     /// Tea goes to the tea, everything else into the backpack.
@@ -24,6 +32,13 @@ pub enum InvAction {
     /// Onto the floor, whether it was worn or carried. By the time this arrives, something else may be
     /// in the place where the player saw the thing, so it does not go by the place.
     Drop(u64),
+    /// Two things change places, or one goes to a free place.
+    Move {
+        from: Place,
+        to: Place,
+    },
+    /// Like `Take`, but into this place of the backpack. Tea still goes to the tea.
+    TakeTo(BagId, u8, u8),
 }
 
 /// What the world has done for a player.
@@ -45,6 +60,8 @@ pub enum InvReject {
     /// There is nothing in this place, or no such place.
     Nothing,
     TooFar,
+    /// The thing cannot lie where it is sent, or that place is taken.
+    WrongPlace,
 }
 
 /// `loot` is the bag that `action` names, if there is one in reach. What `Drop` takes from the player
@@ -93,6 +110,11 @@ pub fn apply(
             let mut places = c.gear.iter_mut().chain(&mut c.bag);
             let item = places.find_map(|place| place.take_if(wanted));
             return item.map(Some).ok_or(InvReject::Nothing);
+        }
+        InvAction::Move { from, to } => shift(c, from, to, content),
+        InvAction::TakeTo(_, place, to) => {
+            let from = items.get_mut(usize::from(place));
+            take_to(c, from.ok_or(InvReject::Nothing)?, to, content)
         }
     };
     done.map(|()| None)
@@ -149,6 +171,63 @@ fn take(c: &mut Character, from: &mut Option<Item>, content: &Content) -> Result
         return Ok(());
     }
     stow(&mut c.bag, from)
+}
+
+fn take_to(
+    c: &mut Character,
+    from: &mut Option<Item>,
+    to: u8,
+    content: &Content,
+) -> Result<(), InvReject> {
+    let to = usize::from(to);
+    if from.is_none() || to >= c.bag.len() {
+        return Err(InvReject::Nothing);
+    }
+    let def = from.as_ref().and_then(|item| content.items.get(&item.def));
+    if def.is_some_and(|def| def.kind == ItemKind::HealPotion) {
+        return take(c, from, content);
+    }
+    if c.bag[to].is_some() {
+        return Err(InvReject::WrongPlace);
+    }
+    c.bag[to] = from.take();
+    Ok(())
+}
+
+/// `None` if there is no such place.
+fn at(c: &mut Character, place: Place) -> Option<&mut Option<Item>> {
+    match place {
+        Place::Worn(slot) => c.gear.get_mut(slot as usize),
+        Place::Backpack(place) => c.bag.get_mut(usize::from(place)),
+    }
+}
+
+/// What is in `from` goes to `to`, and what was there comes back.
+fn shift(c: &mut Character, from: Place, to: Place, content: &Content) -> Result<(), InvReject> {
+    let moved = at(c, from).and_then(|place| place.clone());
+    let moved = moved.ok_or(InvReject::Nothing)?;
+    let there = at(c, to).ok_or(InvReject::Nothing)?.clone();
+    if from == to {
+        return Err(InvReject::Nothing);
+    }
+    let fits = |item: &Item, slot: Slot| {
+        let kind = content.items.get(&item.def).map(|def| &def.kind);
+        matches!(kind, Some(ItemKind::Gear { slot: own, .. }) if *own == slot)
+    };
+    let allowed = match (from, to) {
+        (Place::Backpack(_), Place::Backpack(_)) => true,
+        (Place::Backpack(_), Place::Worn(slot)) => fits(&moved, slot),
+        (Place::Worn(slot), Place::Backpack(_)) => {
+            there.as_ref().is_none_or(|item| fits(item, slot))
+        }
+        (Place::Worn(_), Place::Worn(_)) => false,
+    };
+    if !allowed {
+        return Err(InvReject::WrongPlace);
+    }
+    *at(c, to).ok_or(InvReject::Nothing)? = Some(moved);
+    *at(c, from).ok_or(InvReject::Nothing)? = there;
+    Ok(())
 }
 
 /// Into the first free place of the backpack.
@@ -482,6 +561,155 @@ mod tests {
         }
     }
 
+    fn moves(from: Place, to: Place) -> InvAction {
+        InvAction::Move { from, to }
+    }
+
+    #[test]
+    fn a_thing_moves_to_a_free_place_of_the_backpack() {
+        let mut c = carrier(&["skates"]);
+        let action = moves(Place::Backpack(0), Place::Backpack(PLACES - 1));
+        assert_eq!(act(&mut c, &mut bag(&[]), action), Ok(()));
+        assert_eq!((&c.bag[0], &c.bag[7]), (&None, &thing(10, "skates")));
+    }
+
+    #[test]
+    fn two_things_of_the_backpack_change_places() {
+        let mut c = carrier(&["skates", "pot_atk"]);
+        let action = moves(Place::Backpack(0), Place::Backpack(1));
+        assert_eq!(act(&mut c, &mut bag(&[]), action), Ok(()));
+        let swapped = [thing(11, "pot_atk"), thing(10, "skates")];
+        assert_eq!(c.bag[..2], swapped);
+    }
+
+    #[test]
+    fn gear_is_put_on_by_moving_and_the_old_comes_back() {
+        let mut c = carrier(&["pot_atk", "cannon", "skates"]);
+        let weapon = moves(Place::Backpack(1), Place::Worn(Slot::Weapon));
+        assert_eq!(act(&mut c, &mut bag(&[]), weapon), Ok(()));
+        assert_eq!(c.gear[0], thing(11, "cannon"));
+        assert_eq!(c.bag[1], thing(1, "musket"));
+        // Onto a free slot, and the place is left empty.
+        let ring = moves(Place::Backpack(2), Place::Worn(Slot::Ring));
+        assert_eq!(act(&mut c, &mut bag(&[]), ring), Ok(()));
+        assert_eq!((&c.gear[3], &c.bag[2]), (&thing(12, "skates"), &None));
+    }
+
+    #[test]
+    fn only_gear_of_that_kind_goes_onto_a_slot() {
+        let mut c = carrier(&["pot_atk", "skates", "of the past"]);
+        let wrong = Err(InvReject::WrongPlace);
+        for place in 0..3 {
+            for slot in [Slot::Weapon, Slot::Armor] {
+                let action = moves(Place::Backpack(place), Place::Worn(slot));
+                assert_eq!(act(&mut c, &mut bag(&[]), action), wrong, "{action:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_worn_thing_moves_to_a_free_place() {
+        let mut c = carrier(&["skates"]);
+        let action = moves(Place::Worn(Slot::Weapon), Place::Backpack(4));
+        assert_eq!(act(&mut c, &mut bag(&[]), action), Ok(()));
+        assert_eq!((&c.gear[0], &c.bag[4]), (&None, &thing(1, "musket")));
+    }
+
+    #[test]
+    fn a_worn_thing_changes_with_gear_of_its_kind_only() {
+        let mut c = carrier(&["pot_atk", "skates", "of the past", "cannon"]);
+        let from = Place::Worn(Slot::Weapon);
+        for place in 0..3 {
+            let action = moves(from, Place::Backpack(place));
+            let refused = act(&mut c, &mut bag(&[]), action);
+            assert_eq!(refused, Err(InvReject::WrongPlace), "{action:?}");
+        }
+        let action = moves(from, Place::Backpack(3));
+        assert_eq!(act(&mut c, &mut bag(&[]), action), Ok(()));
+        assert_eq!(c.gear[0], thing(13, "cannon"));
+        assert_eq!(c.bag[3], thing(1, "musket"));
+    }
+
+    #[test]
+    fn nothing_moves_between_two_slots() {
+        let mut c = carrier(&[]);
+        for to in [Slot::Ability, Slot::Ring] {
+            let action = moves(Place::Worn(Slot::Weapon), Place::Worn(to));
+            let refused = act(&mut c, &mut bag(&[]), action);
+            assert_eq!(refused, Err(InvReject::WrongPlace), "{action:?}");
+        }
+    }
+
+    #[test]
+    fn a_move_from_nowhere_or_to_nowhere_is_nothing() {
+        let mut c = carrier(&["skates"]);
+        let held = Place::Backpack(0);
+        let weapon = Place::Worn(Slot::Weapon);
+        for (from, to) in [
+            (Place::Backpack(1), held),
+            (Place::Worn(Slot::Armor), held),
+            (Place::Backpack(PLACES), held),
+            (held, held),
+            (weapon, weapon),
+            (held, Place::Backpack(PLACES)),
+            (weapon, Place::Backpack(u8::MAX)),
+        ] {
+            let refused = act(&mut c, &mut bag(&[]), moves(from, to));
+            assert_eq!(refused, Err(InvReject::Nothing), "{from:?} {to:?}");
+        }
+    }
+
+    #[test]
+    fn a_thing_is_taken_to_the_place_that_is_named() {
+        let mut c = carrier(&[]);
+        let mut loot = bag(&["locket", "cannon"]);
+        let action = InvAction::TakeTo(BAG, 1, 5);
+        assert_eq!(act(&mut c, &mut loot, action), Ok(()));
+        assert_eq!(c.bag[5], thing(101, "cannon"));
+        assert_eq!(c.bag.iter().flatten().count(), 1);
+        assert_eq!(loot.items, [thing(100, "locket"), None]);
+    }
+
+    #[test]
+    fn nothing_is_taken_to_a_place_that_is_full() {
+        let mut c = carrier(&["skates"]);
+        let mut loot = bag(&["locket"]);
+        let full = act(&mut c, &mut loot, InvAction::TakeTo(BAG, 0, 0));
+        assert_eq!(full, Err(InvReject::WrongPlace));
+        for (place, to) in [(1, 1), (u8::MAX, 1), (0, PLACES), (0, u8::MAX)] {
+            let action = InvAction::TakeTo(BAG, place, to);
+            let refused = act(&mut c, &mut loot, action);
+            assert_eq!(refused, Err(InvReject::Nothing), "{action:?}");
+        }
+        loot.items[0] = None;
+        let empty = act(&mut c, &mut loot, InvAction::TakeTo(BAG, 0, 1));
+        assert_eq!(empty, Err(InvReject::Nothing));
+        let action = InvAction::TakeTo(BAG, 0, 1);
+        let before = c.clone();
+        let without = apply(&mut c, None, action, &testkit::content());
+        assert_eq!(without.map(drop), Err(InvReject::Nothing));
+        assert_eq!(c, before);
+    }
+
+    #[test]
+    fn tea_goes_to_the_tea_wherever_it_is_sent() {
+        let mut c = carrier(&["skates"]);
+        c.heals = 5;
+        let mut loot = bag(&["tea", "tea", "tea"]);
+        // Also to a place that is taken.
+        assert_eq!(act(&mut c, &mut loot, InvAction::TakeTo(BAG, 0, 0)), Ok(()));
+        assert_eq!((c.heals, &c.bag[0]), (6, &thing(10, "skates")));
+        let full = act(&mut c, &mut loot, InvAction::TakeTo(BAG, 1, 3));
+        assert_eq!(full, Err(InvReject::BagFull));
+        c.heals = 0;
+        assert_eq!(act(&mut c, &mut loot, InvAction::TakeTo(BAG, 1, 3)), Ok(()));
+        assert_eq!((c.heals, &c.bag[3]), (1, &None));
+        assert_eq!(loot.items, [None, None, thing(102, "tea")]);
+        // But not to a place that there is not.
+        let nowhere = act(&mut c, &mut loot, InvAction::TakeTo(BAG, 2, PLACES));
+        assert_eq!(nowhere, Err(InvReject::Nothing));
+    }
+
     /// However wildly someone clicks, each thing is in one place, and it goes only where it should.
     #[test]
     fn nothing_is_lost_or_doubled() {
@@ -499,7 +727,7 @@ mod tests {
         c.id = CharacterId::MAX;
         let mut loot = bag(&[]);
         let (mut born, mut done) = (1000, 0);
-        for _ in 0..20_000 {
+        for _ in 0..25_000 {
             if dice(20) == 0 {
                 loot.items = (born..)
                     .zip(0..dice(9))
@@ -514,13 +742,22 @@ mod tests {
             let uid = uids[dice(uids.len())];
             let had = c.items().any(|item| item.uid == uid);
             let slots = [Slot::Weapon, Slot::Ability, Slot::Armor, Slot::Ring];
-            let action = match dice(12) {
+            let any = |dice: &mut dyn FnMut(usize) -> usize| match dice(3) {
+                0 => Place::Worn(slots[dice(4)]),
+                _ => Place::Backpack(dice(10) as u8),
+            };
+            let action = match dice(16) {
                 0..=3 => InvAction::Take(BAG, place),
                 4 => InvAction::TakeAll(BAG),
                 5 | 6 => InvAction::Use(place),
                 7 | 8 => InvAction::Equip(place),
                 9 | 10 => InvAction::Unequip(slots[dice(4)]),
-                _ => InvAction::Drop(uid),
+                11 => InvAction::Drop(uid),
+                12 | 13 => InvAction::Move {
+                    from: any(&mut dice),
+                    to: any(&mut dice),
+                },
+                _ => InvAction::TakeTo(BAG, place, dice(10) as u8),
             };
             let all = |c: &Character, loot: &Bag| {
                 let items = c.items().chain(loot.items.iter().flatten());
@@ -543,7 +780,7 @@ mod tests {
             );
             let teas = usize::from(c.heals - heals);
             match action {
-                InvAction::Take(..) | InvAction::TakeAll(_) => {
+                InvAction::Take(..) | InvAction::TakeAll(_) | InvAction::TakeTo(..) => {
                     assert_eq!(gone.len(), teas);
                     assert!(gone.iter().all(|(_, def)| def == "tea"));
                 }
@@ -556,7 +793,9 @@ mod tests {
                     assert_eq!(gone.len(), 1);
                     assert!(gone[0].0 == uid && had);
                 }
-                InvAction::Equip(_) | InvAction::Unequip(_) => assert_eq!(gone.len(), 0),
+                InvAction::Equip(_) | InvAction::Unequip(_) | InvAction::Move { .. } => {
+                    assert_eq!(gone.len(), 0);
+                }
             }
             for (slot, item) in slots.iter().zip(&c.gear) {
                 let Some(item) = item else { continue };

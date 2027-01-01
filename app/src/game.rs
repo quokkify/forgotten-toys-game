@@ -1894,7 +1894,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_click_takes_wears_or_drinks() {
+    fn a_double_click_takes_wears_or_drinks() {
         for (world, map) in [(WorldKind::Town, "town"), (WorldKind::Arena, "arena")] {
             let (mut game, line) = in_world(world, map);
             let page = Page::new();
@@ -1912,6 +1912,9 @@ pub(crate) mod tests {
                 ("musket", InvAction::Unequip(Slot::Weapon)),
             ] {
                 let place = page.find(&mut game, picture);
+                page.click_at(&mut game, place, MouseButton::Left);
+                game.frame(game.now + 1.0 / 60.0);
+                assert_eq!(asked(&line), [], "one click on {picture}");
                 page.click_at(&mut game, place, MouseButton::Left);
                 game.frame(game.now + 1.0 / 60.0);
                 let expected = match picture {
@@ -1937,16 +1940,16 @@ pub(crate) mod tests {
         things[10] = "king_pillow";
         put_down(&mut game, &line, &things);
         let place = page.find(&mut game, "king_pillow");
-        page.click_at(&mut game, place, MouseButton::Left);
+        page.double_click(&mut game, place);
         assert_eq!(asked(&line), [InvAction::Take(BAG, 10)]);
         let mut bags = game.view().loot.clone();
         bags[0].items[10] = None;
         say(&line, ServerMsg::Loot(bags));
         game.frame(game.now + 0.1);
-        page.click_at(&mut game, place, MouseButton::Left);
+        page.double_click(&mut game, place);
         assert_eq!(asked(&line), []);
         game.frame(game.now + 0.5);
-        page.click_at(&mut game, place, MouseButton::Left);
+        page.double_click(&mut game, place);
         assert_eq!(asked(&line), [InvAction::Take(BAG, 7)]);
     }
 
@@ -1971,7 +1974,7 @@ pub(crate) mod tests {
             game.frame(game.now + 1.0);
             asked(&line);
             let there = page.find(&mut game, picture);
-            page.click_at(&mut game, there, MouseButton::Left);
+            page.double_click(&mut game, there);
             assert_eq!(asked(&line), [InvAction::Take(id, place)]);
             page.click(&mut game, "Взять всё");
             assert_eq!(asked(&line), [InvAction::TakeAll(id)]);
@@ -1991,9 +1994,11 @@ pub(crate) mod tests {
             page.draw(&mut game, Vec::new());
         }
         page.mouse(&mut game, place, MouseButton::Left, false);
-        // Whoever holds it that long has thought better of it.
-        assert_eq!(asked(&line), []);
+        // Whoever holds it that long has thought better of it: it is not the first of two clicks.
         page.click_at(&mut game, place, MouseButton::Left);
+        assert_eq!(asked(&line), []);
+        game.frame(game.now + 0.5);
+        page.double_click(&mut game, place);
         game.key(KeyCode::KeyG, true);
         for _ in 0..180 {
             game.frame(game.now + 1.0 / 60.0);
@@ -2107,7 +2112,12 @@ pub(crate) mod tests {
         page.click(&mut game, "Настройки");
         assert!(game.open.is_some());
         for picture in ["musket_t3", "armor_t2", "volley"] {
-            for button in [MouseButton::Left, MouseButton::Right, MouseButton::Right] {
+            for button in [
+                MouseButton::Left,
+                MouseButton::Left,
+                MouseButton::Right,
+                MouseButton::Right,
+            ] {
                 let place = page.find(&mut game, picture);
                 page.click_at(&mut game, place, button);
             }
@@ -2203,6 +2213,13 @@ pub(crate) mod tests {
         fn click_at(&self, game: &mut Game, pos: Pos2, button: MouseButton) {
             self.mouse(game, pos, button, true);
             self.mouse(game, pos, button, false);
+        }
+
+        /// Two clicks of the left button, a tenth of a second apart by the clock of the game.
+        fn double_click(&self, game: &mut Game, pos: Pos2) {
+            self.click_at(game, pos, MouseButton::Left);
+            game.frame(game.now + 0.1);
+            self.click_at(game, pos, MouseButton::Left);
         }
 
         fn place_of(&self, game: &mut Game, text: &str) -> Pos2 {
