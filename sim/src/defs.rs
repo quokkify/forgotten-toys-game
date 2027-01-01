@@ -76,6 +76,38 @@ pub struct ClassDef {
     pub cap: Stats,
     pub gear: [Option<ItemDefId>; 4],
     pub heals: u8,
+    pub grow: Growth,
+    /// The strongest stat of the class: the largest cap and the most growth of all but `hp` and `mp`.
+    pub main: Stat,
+}
+
+/// What every level adds to each stat: from and to, both included.
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Growth {
+    pub hp: (u32, u32),
+    pub mp: (u32, u32),
+    pub atk: (u32, u32),
+    pub def: (u32, u32),
+    pub spd: (u32, u32),
+    pub dex: (u32, u32),
+    pub vit: (u32, u32),
+    pub wis: (u32, u32),
+}
+
+impl Growth {
+    pub fn get(self, stat: Stat) -> (u32, u32) {
+        match stat {
+            Stat::Hp => self.hp,
+            Stat::Mp => self.mp,
+            Stat::Atk => self.atk,
+            Stat::Def => self.def,
+            Stat::Spd => self.spd,
+            Stat::Dex => self.dex,
+            Stat::Vit => self.vit,
+            Stat::Wis => self.wis,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
@@ -135,6 +167,19 @@ pub enum Stat {
     Wis,
 }
 
+impl Stat {
+    pub const ALL: [Stat; 8] = [
+        Stat::Hp,
+        Stat::Mp,
+        Stat::Atk,
+        Stat::Def,
+        Stat::Spd,
+        Stat::Dex,
+        Stat::Vit,
+        Stat::Wis,
+    ];
+}
+
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Slot {
     Weapon,
@@ -191,6 +236,24 @@ pub struct ShotDef {
 pub struct Rules {
     pub player: PlayerRules,
     pub arena: ArenaRules,
+    pub levels: LevelRules,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LevelRules {
+    /// The last level.
+    pub max: u8,
+    /// The experience that takes a newcomer to the second level.
+    pub xp_first: u32,
+    /// So much more does every next level take.
+    pub xp_step: u32,
+    /// The most of its level that one kill gives.
+    pub kill_share: f32,
+    /// The same for an enemy that is a prize.
+    pub prize_share: f32,
+    /// How far from an enemy a player of the open world still learns from its death.
+    pub xp_radius: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -314,6 +377,12 @@ pub struct EnemyDef {
     pub hp: u32,
     pub phases: Vec<Phase>,
     pub loot: Option<LootId>,
+    /// The experience that its death is worth.
+    #[serde(default)]
+    pub xp: u32,
+    /// Gives up to `LevelRules::prize_share` of a level instead of `kill_share`.
+    #[serde(default)]
+    pub prize: bool,
 }
 
 /// A picture on one of the pages of a `Bundle`.

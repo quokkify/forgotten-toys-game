@@ -481,8 +481,8 @@ mod tests {
     use sim::arena::ArenaPhase;
     use sim::bullets::Emission;
     use sim::defs::{
-        ArenaRules, Content, EnemyDefId, ItemDefId, MAX_PAGES, MAX_STRIPS, PatternId, PlayerRules,
-        Rules, STRIP, Slot, Sprite, Stats,
+        ArenaRules, Content, EnemyDefId, ItemDefId, LevelRules, MAX_PAGES, MAX_STRIPS, PatternId,
+        PlayerRules, Rules, STRIP, Slot, Sprite, Stats,
     };
     use sim::loot::BagId;
     use sim::math::Angle;
@@ -674,6 +674,14 @@ mod tests {
                     unique_per_lap: 1.25,
                     pots_per_lap: 1,
                     loot_share: 0.05,
+                },
+                levels: LevelRules {
+                    max: 20,
+                    xp_first: 60,
+                    xp_step: 80,
+                    kill_share: 0.08,
+                    prize_share: 0.4,
+                    xp_radius: 16.0,
                 },
             },
             classes: BTreeMap::new(),

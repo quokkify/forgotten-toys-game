@@ -7,9 +7,9 @@ use glam::{uvec2, vec2};
 
 use crate::character::{Character, Item};
 use crate::defs::{
-    Action, Aim, ArenaRules, ClassDef, ClassId, Content, EnemyDef, EnemyDefId, ItemDef, ItemDefId,
-    ItemKind, LootDef, LootId, PatternDef, PatternId, Phase, PlayerRules, Rules, ShotDef, Slot,
-    Stat, StatBonus, Stats, Target, Tier,
+    Action, Aim, ArenaRules, ClassDef, ClassId, Content, EnemyDef, EnemyDefId, Growth, ItemDef,
+    ItemDefId, ItemKind, LevelRules, LootDef, LootId, PatternDef, PatternId, Phase, PlayerRules,
+    Rules, ShotDef, Slot, Stat, StatBonus, Stats, Target, Tier,
 };
 use crate::map::Map;
 
@@ -49,6 +49,14 @@ pub fn rules() -> Rules {
             unique_per_lap: 1.25,
             pots_per_lap: 1,
             loot_share: 0.05,
+        },
+        levels: LevelRules {
+            max: 20,
+            xp_first: 60,
+            xp_step: 80,
+            kill_share: 0.08,
+            prize_share: 0.4,
+            xp_radius: 16.0,
         },
     }
 }
@@ -122,6 +130,8 @@ pub fn enemy(hp: u32, phases: Vec<(f32, Vec<Action>)>) -> EnemyDef {
             .map(|(until_hp, actions)| Phase { until_hp, actions })
             .collect(),
         loot: None,
+        xp: 0,
+        prize: false,
     }
 }
 
@@ -229,10 +239,17 @@ fn enemies() -> BTreeMap<EnemyDefId, EnemyDef> {
             ),
         ),
     ];
-    enemies
+    let mut enemies: BTreeMap<_, _> = enemies
         .into_iter()
         .map(|(id, def)| (EnemyDefId(id.to_owned()), def))
-        .collect()
+        .collect();
+    for (id, xp, prize) in [("moody", 120, true), ("lump", 40, false)] {
+        if let Some(def) = enemies.get_mut(&EnemyDefId(id.to_owned())) {
+            def.xp = xp;
+            def.prize = prize;
+        }
+    }
+    enemies
 }
 
 /// `musket`, `volley`, `skates` (+35 speed), `locket` (+40 health, +20 mana), `cannon` (three times
@@ -345,6 +362,17 @@ fn class() -> ClassDef {
         },
         gear: soldier().gear.map(|item| item.map(|item| item.def)),
         heals: soldier().heals,
+        grow: Growth {
+            hp: (8, 12),
+            mp: (2, 4),
+            atk: (0, 1),
+            def: (0, 1),
+            spd: (0, 1),
+            dex: (1, 2),
+            vit: (0, 1),
+            wis: (0, 1),
+        },
+        main: Stat::Dex,
     }
 }
 

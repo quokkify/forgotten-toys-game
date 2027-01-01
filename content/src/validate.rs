@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use sim::defs::{
-    Action, Aim, Bundle, EnemyDefId, ItemDefId, ItemKind, LootDef, ShotDef, Slot, Sprite, Stats,
-    Target,
+    Action, Aim, Bundle, ClassDef, EnemyDefId, ItemDefId, ItemKind, LootDef, ShotDef, Slot, Sprite,
+    Stat, Target,
 };
 use sim::math::secs;
 use sim::world::{EVENTS_KEPT, FREEZE_AFTER, PLAN_AHEAD};
@@ -34,6 +34,7 @@ pub fn check(bundle: &Bundle, see_through: &BTreeSet<String>) -> Vec<ContentErro
         errors: Vec::new(),
     };
     check.rules();
+    check.levels();
     check.classes();
     check.items();
     check.patterns();
@@ -174,19 +175,71 @@ impl Check<'_> {
         }
     }
 
+    fn levels(&mut self) {
+        const FILE: &str = "rules.ron";
+        let levels = &self.bundle.content.rules.levels;
+        self.require(levels.max >= 1, FILE, "levels.max", "must be at least 1");
+        self.require(
+            levels.xp_first > 0,
+            FILE,
+            "levels.xp_first",
+            "must be at least 1",
+        );
+        for (field, share) in [
+            ("levels.kill_share", levels.kill_share),
+            ("levels.prize_share", levels.prize_share),
+        ] {
+            let ok = share > 0.0 && share <= 1.0;
+            self.require(ok, FILE, field, "must be more than 0 and at most 1");
+        }
+        self.require(
+            levels.prize_share >= levels.kill_share,
+            FILE,
+            "levels.prize_share",
+            "must be at least kill_share",
+        );
+        self.require(
+            levels.xp_radius > 0.0,
+            FILE,
+            "levels.xp_radius",
+            "must be more than 0",
+        );
+        // Every boss of the arena is worth something.
+        for id in &self.bundle.content.rules.arena.rounds {
+            let enemy = self.bundle.content.enemies.get(id);
+            self.require(
+                enemy.is_none_or(|enemy| enemy.xp > 0),
+                "enemies.ron",
+                format!("{}.xp", id.0),
+                "must be at least 1 for a boss of the rounds",
+            );
+        }
+    }
+
     fn classes(&mut self) {
         const FILE: &str = "classes.ron";
         for (id, class) in &self.bundle.content.classes {
             let id = &id.0;
             self.sprite(FILE, format!("{id}.sprite"), &class.sprite);
-            for ((stat, base), (_, cap)) in stats(class.base).into_iter().zip(stats(class.cap)) {
+            for stat in Stat::ALL {
+                let (base, cap) = (class.base.get(stat), class.cap.get(stat));
                 self.require(
                     cap >= base,
                     FILE,
-                    format!("{id}.cap.{stat}"),
+                    format!("{id}.cap.{}", name(stat)),
                     format!("cap {cap} is below the base {base}"),
                 );
             }
+            for stat in Stat::ALL {
+                let (from, to) = class.grow.get(stat);
+                self.require(
+                    from <= to,
+                    FILE,
+                    format!("{id}.grow.{}", name(stat)),
+                    format!("grows from {from} to {to}, which is backwards"),
+                );
+            }
+            self.main_stat(id, class);
             let most = self.bundle.content.rules.player.heal_max;
             self.require(
                 class.heals <= most,
@@ -204,6 +257,35 @@ impl Check<'_> {
                 }
             }
         }
+    }
+
+    /// Health and mana are counted in other numbers, so they cannot be compared with the rest.
+    fn main_stat(&mut self, id: &str, class: &ClassDef) {
+        const OTHERS: [Stat; 6] = [
+            Stat::Atk,
+            Stat::Def,
+            Stat::Spd,
+            Stat::Dex,
+            Stat::Vit,
+            Stat::Wis,
+        ];
+        let main = class.main;
+        let (from, to) = class.grow.get(main);
+        let largest = OTHERS.contains(&main)
+            && OTHERS
+                .into_iter()
+                .filter(|&other| other != main)
+                .all(|other| {
+                    let (other_from, other_to) = class.grow.get(other);
+                    class.cap.get(main) > class.cap.get(other) && from > other_from && to > other_to
+                });
+        self.require(
+            largest,
+            "classes.ron",
+            format!("{id}.main"),
+            "must be one of atk, def, spd, dex, vit and wis, with a larger cap and more growth \
+             than each of the other five",
+        );
     }
 
     fn items(&mut self) {
@@ -600,15 +682,15 @@ fn takes_time(action: &Action) -> bool {
     }
 }
 
-fn stats(s: Stats) -> [(&'static str, u32); 8] {
-    [
-        ("hp", s.hp),
-        ("mp", s.mp),
-        ("atk", s.atk),
-        ("def", s.def),
-        ("spd", s.spd),
-        ("dex", s.dex),
-        ("vit", s.vit),
-        ("wis", s.wis),
-    ]
+fn name(stat: Stat) -> &'static str {
+    match stat {
+        Stat::Hp => "hp",
+        Stat::Mp => "mp",
+        Stat::Atk => "atk",
+        Stat::Def => "def",
+        Stat::Spd => "spd",
+        Stat::Dex => "dex",
+        Stat::Vit => "vit",
+        Stat::Wis => "wis",
+    }
 }
