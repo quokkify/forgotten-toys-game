@@ -22,7 +22,7 @@ use sim::world::{Death, WorldKind};
 use tokio::sync::mpsc::{self, UnboundedReceiver};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, oneshot};
 use tokio::task::{JoinHandle, spawn_blocking};
-use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until, timeout};
+use tokio::time::{Instant, MissedTickBehavior, interval, sleep, sleep_until, timeout};
 
 use crate::store::{CreateError, DeathRecord, ProfileId, SaveError, Store};
 use crate::world_thread::{Command, Link, WorldEvent};
@@ -45,6 +45,15 @@ const ACTION_RESERVE: u32 = 32;
 const TOLD_EVERY: Duration = Duration::from_secs(1);
 /// How many pings go out in the time a client has to answer one of them.
 const PINGS_IN_TIME: u32 = 3;
+/// How long a connection has to be silent before its player may go on with the character over another
+/// one. A client that runs speaks at least once a second, but a browser may slow down a page that
+/// nobody sees further than that: then its character can be taken over too.
+const SILENCE: Duration = Duration::from_millis(1500);
+/// How long a connection that seems silent may still be heard. A server that has stood still has yet to
+/// read what was said in the meantime.
+const LAST_MOMENT: Duration = Duration::from_millis(50);
+/// How long the old connection may take to let go of it.
+const HANDOVER_LIMIT: Duration = Duration::from_secs(5);
 /// How long a client may take to read the last messages and close its side.
 const GOODBYE_LIMIT: Duration = Duration::from_secs(1);
 
@@ -60,6 +69,8 @@ enum End {
     Flood,
     /// The client does not answer pings.
     Silent,
+    /// The client was silent, and its player has come again.
+    Replaced,
     WorldGone,
     SaveFailed,
     ServerStops,
@@ -131,7 +142,7 @@ pub(crate) async fn run<E>(
     session.finish(end).await;
     tracing::info!(reason = ?end, "disconnected");
 
-    if !matches!(end, End::Slow | End::Flood | End::Silent) {
+    if !matches!(end, End::Slow | End::Flood | End::Silent | End::Replaced) {
         // The writer stops after the last message. Then the messages of the client are read to the
         // end: a socket closed with unread data destroys what the client has not read yet either.
         let goodbye = async {
@@ -175,6 +186,34 @@ async fn write(
     let _ = socket.close().await;
 }
 
+/// When a client was last heard. `None` while the server is busy with what it has said: whoever
+/// waits for an answer is not silent, however slow the disk is.
+#[derive(Clone)]
+struct Heard(Arc<Mutex<Option<Instant>>>);
+
+impl Heard {
+    fn now() -> Self {
+        Self(Arc::new(Mutex::new(Some(Instant::now()))))
+    }
+
+    fn set(&self, at: Option<Instant>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = at;
+    }
+
+    fn is_long_ago(&self) -> bool {
+        let at = *self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        at.is_some_and(|at| at.elapsed() >= SILENCE)
+    }
+}
+
+/// The connection that a character belongs to.
+pub(crate) struct Holder {
+    profile: ProfileId,
+    heard: Heard,
+    /// Its player has come again and waits for the character.
+    replaced: Notify,
+}
+
 struct Session<'a> {
     server: &'a Shared,
     saves: Saves,
@@ -186,6 +225,7 @@ struct Session<'a> {
     pace: Pace,
     /// When the client may be told again that it is too fast.
     tell_at: Instant,
+    heard: Heard,
     /// `None` until the client has introduced itself.
     profile: Option<ProfileId>,
     /// `None` at the list of characters. All saves are finished then.
@@ -241,6 +281,7 @@ impl<'a> Session<'a> {
             actions: Arc::new(Semaphore::new(ACTION_LIMIT)),
             pace: Pace::new(),
             tell_at: Instant::now(),
+            heard: Heard::now(),
             profile: None,
             stay: None,
             #[cfg(feature = "test-hooks")]
@@ -258,23 +299,30 @@ impl<'a> Session<'a> {
         let pong_limit = server.pong_limit();
         let mut give_up_at = Instant::now() + pong_limit;
         loop {
+            let holder = self.stay.as_ref().map(|stay| stay.claim.holder.clone());
             let step = tokio::select! {
                 () = server.stop.requested() => Err(End::ServerStops),
                 () = overflow.notified() => Err(End::Slow),
                 () = sleep_until(give_up_at) => Err(End::Silent),
-                message = incoming.next() => match message {
-                    Some(Ok(Message::Binary(bytes))) => match decode(&bytes) {
-                        Ok(message) => self.obey(message).await,
-                        Err(_) => Err(End::Malformed),
-                    },
-                    Some(Ok(Message::Text(_))) => Err(End::Malformed),
-                    Some(Ok(Message::Ping(_))) => Ok(()),
-                    Some(Ok(Message::Pong(_))) => {
-                        give_up_at = Instant::now() + pong_limit;
-                        Ok(())
-                    }
-                    Some(Ok(Message::Close(_)) | Err(_)) | None => Err(End::Closed),
-                },
+                () = replaced(holder.as_deref()) => Err(End::Replaced),
+                message = incoming.next() => {
+                    self.heard.set(None);
+                    let step = match message {
+                        Some(Ok(Message::Binary(bytes))) => match decode(&bytes) {
+                            Ok(message) => self.obey(message).await,
+                            Err(_) => Err(End::Malformed),
+                        },
+                        Some(Ok(Message::Text(_))) => Err(End::Malformed),
+                        Some(Ok(Message::Ping(_))) => Ok(()),
+                        Some(Ok(Message::Pong(_))) => {
+                            give_up_at = Instant::now() + pong_limit;
+                            Ok(())
+                        }
+                        Some(Ok(Message::Close(_)) | Err(_)) | None => Err(End::Closed),
+                    };
+                    self.heard.set(Some(Instant::now()));
+                    step
+                }
                 event = next_event(&mut self.stay) => self.react(event).await,
                 saved = self.saves.next() => self.confirm(saved),
                 _ = content.changed() => {
@@ -414,7 +462,7 @@ impl<'a> Session<'a> {
 
     async fn start(&mut self, profile: ProfileId, id: CharacterId) -> Result<(), End> {
         // Before loading: what the character's last connection still had to save must be there.
-        let Some(claim) = self.server.claim(id) else {
+        let Some(claim) = self.claim(profile, id).await else {
             self.refuse(Refusal::InUse);
             return Ok(());
         };
@@ -427,6 +475,43 @@ impl<'a> Session<'a> {
             }
         }
         Ok(())
+    }
+
+    /// `None` if the character belongs to another connection. One of the same player that has fallen
+    /// silent has to let go of it first, which it does as if it were lost.
+    async fn claim(&self, profile: ProfileId, id: CharacterId) -> Option<Claim<'a>> {
+        let server = self.server;
+        let attempt = || {
+            let me = Holder {
+                profile,
+                heard: self.heard.clone(),
+                replaced: Notify::new(),
+            };
+            server.claim(id, me)
+        };
+        let is_lost = |other: &Holder| other.profile == profile && other.heard.is_long_ago();
+        match attempt() {
+            Err(other) if is_lost(&other) => sleep(LAST_MOMENT).await,
+            done => return done.ok(),
+        }
+        let lost = match attempt() {
+            Err(other) if is_lost(&other) => other,
+            done => return done.ok(),
+        };
+        lost.replaced.notify_one();
+        // From here on it ends, whatever it says.
+        let claimed = async {
+            loop {
+                let freed = server.freed.notified();
+                match attempt() {
+                    Ok(claim) => return Some(claim),
+                    Err(other) if Arc::ptr_eq(&other, &lost) => freed.await,
+                    // Someone else who has waited was quicker.
+                    Err(_) => return None,
+                }
+            }
+        };
+        timeout(HANDOVER_LIMIT, claimed).await.ok().flatten()
     }
 
     fn enter(&mut self, world: WorldKind, character: Character, claim: Claim<'a>) {
@@ -638,6 +723,14 @@ impl<'a> Session<'a> {
 
     fn refuse(&self, refusal: Refusal) {
         self.out.send(&ServerMsg::Refused(refusal));
+    }
+}
+
+/// Returns when somebody else waits for the character. Never if there is none.
+async fn replaced(holder: Option<&Holder>) {
+    match holder {
+        Some(holder) => holder.replaced.notified().await,
+        None => pending().await,
     }
 }
 

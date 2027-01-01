@@ -17,6 +17,7 @@ pub enum SocketEvent {
     Closed,
 }
 
+/// Dropping it ends the connection, or the attempt to get one, which may take however long it likes.
 pub trait Socket {
     /// Only for a socket that is open.
     fn send(&mut self, bytes: Vec<u8>);

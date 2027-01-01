@@ -148,6 +148,7 @@ mod tests {
         let lag = FakeLag {
             rtt_ms: 100,
             jitter_ms: 20,
+            ..FakeLag::default()
         };
         assert_eq!((&*all.profile, all.secs), ("bot1", Some(1.5)));
         assert_eq!(all.lag, Some(lag));

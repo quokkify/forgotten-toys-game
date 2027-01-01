@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::io;
+use std::mem;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -30,6 +31,9 @@ const SNAPSHOT_EVERY: Tick = 2;
 const PORTAL_REACH: f32 = 0.5;
 /// A world that is further behind than this skips the time instead of catching up.
 const MAX_LAG: Duration = Duration::from_millis(250);
+/// How often a world may say that it has skipped time. On a machine that is never fast enough, it
+/// would fill the log.
+const TOLD_EVERY: Duration = Duration::from_secs(10);
 /// For a killer that the content does not know.
 const NAMELESS: &str = "Босс";
 
@@ -125,6 +129,10 @@ struct Pacer {
     epoch: Instant,
     /// Ticks handed out since `epoch`.
     done: u64,
+    /// The pauses that were skipped and that the log does not know of yet.
+    skipped: Vec<Duration>,
+    /// When the log may be told of them.
+    tell_at: Instant,
 }
 
 impl Pacer {
@@ -132,6 +140,8 @@ impl Pacer {
         Self {
             epoch: now,
             done: 0,
+            skipped: Vec::new(),
+            tell_at: now,
         }
     }
 
@@ -143,8 +153,10 @@ impl Pacer {
     }
 
     fn due(&mut self, now: Instant) -> u32 {
-        if now.saturating_duration_since(self.next()) > MAX_LAG {
-            *self = Self::new(now);
+        let lag = now.saturating_duration_since(self.next());
+        if lag > MAX_LAG {
+            self.skipped.push(lag);
+            (self.epoch, self.done) = (now, 0);
             return 1;
         }
         let mut ticks = 0;
@@ -153,6 +165,15 @@ impl Pacer {
             ticks += 1;
         }
         ticks
+    }
+
+    /// The pauses that the log has to be told of now: all since the last time, or none.
+    fn news(&mut self, now: Instant) -> Vec<Duration> {
+        if self.skipped.is_empty() || now < self.tell_at {
+            return Vec::new();
+        }
+        self.tell_at = now + TOLD_EVERY;
+        mem::take(&mut self.skipped)
     }
 }
 
@@ -188,19 +209,38 @@ impl Host {
 
     fn run(&mut self, commands: &mut UnboundedReceiver<Queued>) {
         let mut pacer = Pacer::new(Instant::now());
-        while !commands.is_closed() {
+        'open: while !commands.is_closed() {
             thread::sleep(pacer.next().saturating_duration_since(Instant::now()));
-            for _ in 0..pacer.due(Instant::now()) {
+            let now = Instant::now();
+            let ticks = pacer.due(now);
+            self.tell_of(&pacer.news(now));
+            for _ in 0..ticks {
                 // Before every step, so that an escape counts on the very tick it comes.
                 for (command, _place) in waiting(commands) {
                     if let Command::Stop = command {
-                        return;
+                        break 'open;
                     }
                     self.obey(command);
                 }
                 self.step();
             }
         }
+        // There is no next time for what the log does not know of yet.
+        self.tell_of(&pacer.skipped);
+    }
+
+    fn tell_of(&self, pauses: &[Duration]) {
+        let Some(longest) = pauses.iter().max() else {
+            return;
+        };
+        let total: Duration = pauses.iter().sum();
+        tracing::warn!(
+            world = LiveContent::map_name(self.kind),
+            pause_ms = longest.as_millis(),
+            pauses = pauses.len(),
+            total_ms = total.as_millis(),
+            "fell behind, time skipped"
+        );
     }
 
     fn obey(&mut self, command: Command) {
@@ -395,6 +435,31 @@ mod tests {
         assert_eq!(Pacer::new(start).due(first + MAX_LAG), 16);
         let more = first + MAX_LAG + Duration::from_micros(1);
         assert_eq!(Pacer::new(start).due(more), 1);
+    }
+
+    #[test]
+    fn skipped_time_is_told_at_once_but_not_all_the_time() {
+        const NOTHING: [Duration; 0] = [];
+        let start = Instant::now();
+        let mut pacer = Pacer::new(start);
+        let pause = Duration::from_secs(1);
+        let mut now = start;
+        let mut hold_up = |pacer: &mut Pacer| {
+            now = pacer.next() + pause;
+            assert_eq!(pacer.due(now), 1);
+            pacer.news(now)
+        };
+        assert_eq!(hold_up(&mut pacer), [pause]);
+        assert_eq!(hold_up(&mut pacer), NOTHING);
+        assert_eq!(hold_up(&mut pacer), NOTHING);
+        // Nothing is left out, even if the world keeps up from there on.
+        assert_eq!(pacer.news(now + TOLD_EVERY), [pause; 2]);
+        assert_eq!(pacer.news(now + 3 * TOLD_EVERY), NOTHING);
+
+        // What the world has made up for is no news.
+        let hiccup = pacer.next() + MAX_LAG;
+        assert_eq!(pacer.due(hiccup), 16);
+        assert_eq!(pacer.news(hiccup), NOTHING);
     }
 
     #[test]

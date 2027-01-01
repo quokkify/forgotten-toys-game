@@ -64,6 +64,15 @@ fn world(kind: WorldKind, content: Content) -> World {
     World::new(kind, map.clone().into(), content.into(), 7)
 }
 
+/// Nothing is lost on it.
+fn link(rtt_ms: u32, jitter_ms: u32) -> FakeLag {
+    FakeLag {
+        rtt_ms,
+        jitter_ms,
+        ..FakeLag::default()
+    }
+}
+
 /// An arena where rings of bullets keep coming from all sides, each announced as early as those
 /// of a boss will be.
 fn ring_storm(rtt_ms: u32, jitter_ms: u32, seed: u64) -> Harness {
@@ -71,7 +80,7 @@ fn ring_storm(rtt_ms: u32, jitter_ms: u32, seed: u64) -> Harness {
 }
 
 fn storm(world: World, rtt_ms: u32, jitter_ms: u32, seed: u64) -> Harness {
-    let mut harness = Harness::new(world, FakeLag { rtt_ms, jitter_ms }, seed);
+    let mut harness = Harness::new(world, link(rtt_ms, jitter_ms), seed);
     let mut random = Pcg32::seed_from_u64(seed);
     harness.before_step = Some(Box::new(move |world| {
         let Some(player) = world.player(PLAYER) else {
@@ -178,11 +187,8 @@ fn inputs_count_again_soon_after_a_stall() {
     ] {
         let mut worst = 0;
         for seed in 0..3 {
-            let lag = FakeLag {
-                rtt_ms,
-                jitter_ms: 0,
-            };
-            let mut harness = Harness::new(world(WorldKind::Town, quiet()), lag, seed);
+            let town = world(WorldKind::Town, quiet());
+            let mut harness = Harness::new(town, link(rtt_ms, 0), seed);
             harness.to_client.slow_start = true;
             harness.to_server.slow_start = inputs_trickle;
             harness.outages = vec![2.0..2.0 + secs];
@@ -567,7 +573,7 @@ impl Chronicle {
 
 /// Plays against `boss` for three minutes. Returns the patterns that have hit.
 fn hits_of(boss: &EnemyDefId, rtt_ms: u32, jitter_ms: u32) -> BTreeSet<PatternId> {
-    let lag = FakeLag { rtt_ms, jitter_ms };
+    let lag = link(rtt_ms, jitter_ms);
     let mut harness = Harness::new(shipped_fight(boss, 600), lag, 7);
     let mut brain = Hunter(RandomWalk::new(7));
     let mut told = Chronicle::default();
@@ -627,7 +633,7 @@ fn real_boss_hits_match_the_server() {
 fn a_volley_at_no_distance_hurts_the_same_on_the_screen() {
     let most = usize::from(BUNDLE.content.rules.player.hits_per_volley);
     for (rtt_ms, jitter_ms) in [(0, 0), (150, 0), (50, 100)] {
-        let lag = FakeLag { rtt_ms, jitter_ms };
+        let lag = link(rtt_ms, jitter_ms);
         // It does not fall within the run.
         let mouse = EnemyDefId("windup_mouse".to_owned());
         let mut harness = Harness::new(shipped_fight(&mouse, u32::MAX), lag, 7);
@@ -649,7 +655,7 @@ fn a_volley_at_no_distance_hurts_the_same_on_the_screen() {
 #[test]
 fn a_dead_boss_does_not_hurt_on_the_screen() {
     for (rtt_ms, jitter_ms) in [(0, 0), (150, 0), (50, 100)] {
-        let lag = FakeLag { rtt_ms, jitter_ms };
+        let lag = link(rtt_ms, jitter_ms);
         // So big that blind shots hit it.
         let mut harness = Harness::new(boss_fight(300, 4.0), lag, 7);
         let mut brain = RandomWalk::new(7);
@@ -692,11 +698,7 @@ fn every_shot_comes_with_a_warning() {
             content.rules.arena.rounds = vec![boss.clone()];
             let map = BUNDLE.maps["arena"].clone();
             let world = World::new(WorldKind::Arena, map.into(), content.into(), seed);
-            let lag = FakeLag {
-                rtt_ms: 0,
-                jitter_ms: 0,
-            };
-            let mut harness = Harness::new(world, lag, seed);
+            let mut harness = Harness::new(world, FakeLag::default(), seed);
             // Even harmless bullets cost a point each, and the king has hundreds of them.
             harness.world.protect(PLAYER);
             let mut brain = Hunter(RandomWalk::new(seed));
@@ -776,7 +778,7 @@ fn every_shot_comes_with_a_warning() {
 #[test]
 fn hits_of_a_real_boss_match_the_server() {
     for (rtt_ms, jitter_ms) in [(0, 0), (150, 0), (50, 100)] {
-        let lag = FakeLag { rtt_ms, jitter_ms };
+        let lag = link(rtt_ms, jitter_ms);
         let mut harness = Harness::new(boss_fight(u32::MAX, 0.9), lag, 7);
         let r = harness.run(60.0, &mut RandomWalk::new(7));
         println!(
@@ -793,7 +795,7 @@ fn hits_of_a_real_boss_match_the_server() {
 #[test]
 fn no_hit_comes_out_of_nowhere_from_round_to_round() {
     for (rtt_ms, jitter_ms) in [(0, 0), (150, 0), (50, 100)] {
-        let lag = FakeLag { rtt_ms, jitter_ms };
+        let lag = link(rtt_ms, jitter_ms);
         // So big that blind shots hit it.
         let mut harness = Harness::new(boss_fight(300, 4.0), lag, 7);
         let r = harness.run(180.0, &mut RandomWalk::new(7));
@@ -806,6 +808,40 @@ fn no_hit_comes_out_of_nowhere_from_round_to_round() {
         assert!(rounds > 3 && !r.server_hits.is_empty());
         assert_eq!(missing(&r.server_hits, &r.client_hits), []);
         assert_eq!((r.frozen_ticks, r.bullets_shown_late), (0, 0));
+    }
+}
+
+/// Ten minutes against the shipped bosses while one message in a hundred, or two, has to be sent
+/// again and holds up those behind it. The character is the only thing that lasts longer here.
+#[test]
+fn lost_packets_keep_the_player_in_the_arena() {
+    let mut content = harmless();
+    for class in content.classes.values_mut() {
+        class.base.hp = 1_000_000;
+    }
+    for loss_percent in [1, 2] {
+        // Regression guard: with the last one, the clock of the client went too far ahead.
+        for seed in [1, 2, 3, 228] {
+            let arena = BUNDLE.maps["arena"].clone();
+            let world = World::new(WorldKind::Arena, arena.into(), content.clone().into(), seed);
+            let lag = FakeLag {
+                loss_percent,
+                ..link(80, 0)
+            };
+            let mut harness = Harness::new(world, lag, seed);
+            let r = harness.run(600.0, &mut Hunter(RandomWalk::new(seed)));
+            println!(
+                "{loss_percent} % lost, seed {seed}: {} hits, {} ticks frozen, {} bullets late",
+                r.server_hits.len(),
+                r.frozen_ticks,
+                r.bullets_shown_late
+            );
+            assert_eq!(r.secs, 600.0, "sent to town");
+            assert!(r.server_hits.len() > 100);
+            assert_eq!(missing(&r.server_hits, &r.client_hits), []);
+            assert!(r.frozen_ticks > 0, "the losses were not noticed");
+            assert!(r.frozen_ticks <= 600 * TICK_RATE / 100);
+        }
     }
 }
 
@@ -843,11 +879,8 @@ fn shots_match_the_gear_within_a_round_trip() {
             class.gear[Slot::Ring as usize] = Some(ring.clone());
             class.cap.dex = 50;
         }
-        let lag = FakeLag {
-            rtt_ms: rtt,
-            jitter_ms: jitter,
-        };
-        let mut harness = Harness::new(world(WorldKind::Arena, content.clone()), lag, 7);
+        let arena = world(WorldKind::Arena, content.clone());
+        let mut harness = Harness::new(arena, link(rtt, jitter), 7);
         let fired: Rc<RefCell<Vec<PlayerShot>>> = Rc::default();
         let changes: Rc<RefCell<Vec<Tick>>> = Rc::default();
         let (shots, moments) = (fired.clone(), changes.clone());
@@ -922,14 +955,7 @@ fn shots_match_the_gear_within_a_round_trip() {
 #[test]
 fn loot_is_seen_and_taken_over_a_link() {
     let mouse = EnemyDefId("windup_mouse".to_owned());
-    let mut harness = Harness::new(
-        shipped_fight(&mouse, 300),
-        FakeLag {
-            rtt_ms: 80,
-            jitter_ms: 20,
-        },
-        7,
-    );
+    let mut harness = Harness::new(shipped_fight(&mouse, 300), link(80, 20), 7);
     let mut hunter = Hunter(RandomWalk::new(7));
     let mut bag = None;
     for _ in 0..600 {

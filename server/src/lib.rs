@@ -7,7 +7,8 @@ pub mod store;
 mod test_hooks;
 mod world_thread;
 
-use std::collections::HashSet;
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -33,6 +34,7 @@ use tokio::sync::{Notify, watch};
 use tokio::task::spawn_blocking;
 use tokio::time::{sleep, timeout};
 
+use crate::session::Holder;
 use crate::store::Store;
 #[cfg(feature = "test-hooks")]
 pub use crate::test_hooks::{TestHooks, copy_content, drop_pictures, edit_content};
@@ -234,7 +236,9 @@ struct Shared {
     /// By `WorldKind`.
     worlds: [WorldHandle; 2],
     /// The characters that belong to a living connection.
-    taken: Mutex<HashSet<CharacterId>>,
+    taken: Mutex<HashMap<CharacterId, Arc<Holder>>>,
+    /// Tells everyone who waits when one of them is free again.
+    freed: Notify,
     last_entity: AtomicU32,
     connections: watch::Sender<usize>,
     stop: Stop,
@@ -258,6 +262,7 @@ impl Shared {
             content: watch::Sender::new(content),
             worlds: [town, arena],
             taken: Mutex::default(),
+            freed: Notify::new(),
             last_entity: AtomicU32::new(0),
             connections: watch::Sender::new(0),
             stop,
@@ -283,17 +288,19 @@ impl Shared {
         EntityId(self.last_entity.fetch_add(1, Ordering::Relaxed) + 1)
     }
 
-    /// `None` if the character belongs to another connection.
-    fn claim(&self, character: CharacterId) -> Option<Claim<'_>> {
-        let free = self.taken().insert(character);
-        // Not `then_some`: a claim that is made and dropped again frees the character.
-        free.then(|| Claim {
-            server: self,
-            character,
-        })
+    /// The one who has it if the character belongs to another connection.
+    fn claim(&self, character: CharacterId, holder: Holder) -> Result<Claim<'_>, Arc<Holder>> {
+        match self.taken().entry(character) {
+            Entry::Occupied(taken) => Err(taken.get().clone()),
+            Entry::Vacant(free) => Ok(Claim {
+                server: self,
+                character,
+                holder: free.insert(Arc::new(holder)).clone(),
+            }),
+        }
     }
 
-    fn taken(&self) -> MutexGuard<'_, HashSet<CharacterId>> {
+    fn taken(&self) -> MutexGuard<'_, HashMap<CharacterId, Arc<Holder>>> {
         self.taken.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -313,11 +320,13 @@ type Threads = [JoinHandle<()>; 2];
 struct Claim<'a> {
     server: &'a Shared,
     character: CharacterId,
+    holder: Arc<Holder>,
 }
 
 impl Drop for Claim<'_> {
     fn drop(&mut self) {
         self.server.taken().remove(&self.character);
+        self.server.freed.notify_waiters();
     }
 }
 
