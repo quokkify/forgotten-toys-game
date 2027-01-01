@@ -1,4 +1,4 @@
-_commit: v5.2.0
+_commit: v5.3.0
 _src_path: https://github.com/quokkify/ci-kit.git
 module: allure
 project_name: "Забытые игрушки"
@@ -12,7 +12,8 @@ allure_group_by:
   - feature
 allure_publish_pages: true
 allure_pages_url: https://quokkify.github.io/forgotten-toys-game
-toolkit_version: v5.2.0
+toolkit_version: v5.3.0
 allure_external_artifact_prefix: allure-results-
 allure_categories_file: ""
 allure_pages_publisher: action
+allure_pages_keep: 30
