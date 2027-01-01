@@ -5,7 +5,7 @@ mod common;
 use std::process::Stdio;
 
 use common::{PATIENCE, config, write_content};
-use server::{ServerConfig, TestHooks};
+use server::{SHIPPED, ServerConfig, TestHooks};
 use tempfile::TempDir;
 use tokio::process::Command;
 use tokio::time::timeout;
@@ -13,7 +13,7 @@ use tokio::time::timeout;
 #[tokio::test(flavor = "multi_thread")]
 async fn several_bots_get_into_the_scene() {
     let dir = TempDir::new().unwrap();
-    write_content(dir.path(), &[]);
+    write_content(SHIPPED, dir.path(), &[]);
     let config = ServerConfig {
         bench: true,
         ..config(dir.path(), TestHooks::default())

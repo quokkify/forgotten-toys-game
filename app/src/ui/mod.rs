@@ -61,6 +61,8 @@ pub(crate) struct Shown<'a> {
     pub pace: Option<Pace>,
     /// What has been measured, until the player closes it.
     pub report: Option<&'a str>,
+    /// Whether the player shoots without holding anything.
+    pub auto: bool,
 }
 
 pub(crate) fn field(viewport: Viewport) -> Rect {

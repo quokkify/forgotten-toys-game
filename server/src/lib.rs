@@ -39,7 +39,7 @@ use crate::bench::Bench;
 use crate::session::Holder;
 use crate::store::Store;
 #[cfg(feature = "test-hooks")]
-pub use crate::test_hooks::{TestHooks, copy_content, drop_pictures, edit_content};
+pub use crate::test_hooks::{FIXED, SHIPPED, TestHooks, copy_content, drop_pictures, edit_content};
 use crate::world_thread::{Command, WorldHandle};
 
 const BACKUP_CHECK_EVERY: Duration = Duration::from_secs(3600);
@@ -367,7 +367,7 @@ pub async fn start(cfg: ServerConfig) -> anyhow::Result<RunningServer> {
         let store = Store::open(&cfg.data_dir)?;
         let (mut shared, threads) = Shared::new(addr.port(), store, content)?;
         if cfg.bench {
-            shared.world(WorldKind::Arena).send(Command::CountTicks);
+            shared.world(WorldKind::Arena).send(Command::Measure);
             shared.bench = Some(Bench::new(&cfg.data_dir));
         }
         #[cfg(feature = "test-hooks")]

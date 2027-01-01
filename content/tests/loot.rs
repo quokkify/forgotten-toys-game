@@ -10,6 +10,9 @@ use sim::character::Character;
 use sim::defs::{Content, ItemDefId, ItemKind, LootId, Tier};
 use sim::loot::roll;
 
+/// How many bags are opened to find out.
+const THROWS: u32 = 100_000;
+
 fn content() -> Content {
     load(Path::new("../data")).unwrap().content
 }
@@ -63,8 +66,10 @@ fn mean(content: &Content, table: &str, lap: u32, throws: u32) -> Mean {
     mean
 }
 
+/// `most` is what a single bag can hold of it at most. Chance stays well within what is allowed here.
 #[track_caller]
-fn assert_near(actual: f64, expected: f64, off: f64) {
+fn assert_near(actual: f64, expected: f64, most: f64) {
+    let off = 5.0 * (expected * most / f64::from(THROWS)).sqrt() + 1e-6;
     assert!(
         (actual - expected).abs() <= off,
         "{actual}, not {expected} ± {off}"
@@ -73,51 +78,56 @@ fn assert_near(actual: f64, expected: f64, off: f64) {
 
 #[test]
 fn drop_rates_match_the_table() {
-    let content = content();
-    // The potions, the chance of the unique thing and how far it may be off.
-    for (table, lap, pots, unique, off) in [
-        ("windup_mouse", 0, 0.5, 0.0, 0.0),
-        ("windup_mouse", 1, 1.5, 0.0, 0.0),
-        ("jack_box", 0, 1.0, 0.04, 0.003),
-        ("jack_box", 1, 2.0, 0.05, 0.003),
-        ("plush_king", 0, 2.0, 0.08, 0.004),
-        ("plush_king", 1, 3.0, 0.10, 0.004),
-    ] {
-        let mean = mean(&content, table, lap, 100_000);
-        println!(
-            "{table}, lap {lap}: {:.3} potions, {:.3} tea, gear {:.3?}",
-            mean.pots, mean.heals, mean.tiers
-        );
-        assert_near(mean.pots, pots, 0.01);
-        assert_near(mean.heals, 1.0, 1e-6);
-        assert_near(mean.tier(Tier::Unique), unique, off);
-        let tiers = match table {
-            "windup_mouse" => [0.6, 0.4, 0.0, 0.0],
-            "jack_box" => [0.0, 0.65, 0.35, 0.0],
-            _ => [0.0, 0.0, 0.7, 0.3],
-        };
-        for (tier, share) in [Tier::T1, Tier::T2, Tier::T3, Tier::T4]
-            .into_iter()
-            .zip(tiers)
-        {
-            assert_near(mean.tier(tier), share, 0.01);
-        }
-        // Chance alone decides which potion it is, and which of the four pieces of a tier.
-        for (id, share) in &mean.each {
-            match &content.items[id].kind {
-                ItemKind::StatPotion(_) => assert_near(*share, pots / 8.0, 0.01),
-                ItemKind::Gear { tier, .. } if *tier != Tier::Unique => {
-                    assert_near(*share, mean.tier(*tier) / 4.0, 0.01);
-                }
-                _ => {}
+    let mut content = content();
+    let count = |fits: &dyn Fn(&ItemKind) -> bool| {
+        let items = content.items.values();
+        items.filter(|item| fits(&item.kind)).count() as f64
+    };
+    let potions = count(&|kind| matches!(kind, ItemKind::StatPotion(_)));
+    let rules = &content.rules.arena;
+    for (id, table) in &content.loot {
+        for lap in [0, 1] {
+            let mean = mean(&content, &id.0, lap, THROWS);
+            println!(
+                "{}, lap {lap}: {:.3} potions, {:.3} tea, gear {:.3?}",
+                id.0, mean.pots, mean.heals, mean.tiers
+            );
+            let more = f64::from(rules.pots_per_lap * lap);
+            let pots = f64::from(table.pot_chance) * f64::from(table.pots) + more;
+            let most = f64::from(table.pots) + more;
+            assert_near(mean.pots, pots, most);
+            assert_near(mean.heals, table.heals.into(), 0.0);
+            let unique = table.unique.as_ref().map_or(0.0, |(_, chance)| {
+                f64::from(chance * rules.unique_per_lap.powi(lap as i32)).min(1.0)
+            });
+            assert_near(mean.tier(Tier::Unique), unique, 1.0);
+            for tier in [Tier::T1, Tier::T2, Tier::T3, Tier::T4] {
+                let chance = table.gear.iter().find(|(t, _)| *t == tier);
+                let share = chance.map_or(0.0, |(_, chance)| f64::from(*chance));
+                assert_near(mean.tier(tier), share, 1.0);
             }
+            // Chance alone decides which potion it is, and which of the pieces of a tier.
+            for (id, share) in &mean.each {
+                match &content.items[id].kind {
+                    ItemKind::StatPotion(_) => assert_near(*share, pots / potions, most),
+                    ItemKind::Gear { tier, .. } if *tier != Tier::Unique => {
+                        let same = |kind: &ItemKind| match kind {
+                            ItemKind::Gear { tier: other, .. } => other == tier,
+                            _ => false,
+                        };
+                        assert_near(*share, mean.tier(*tier) / count(&same), 1.0);
+                    }
+                    _ => {}
+                }
+            }
+            let fallen = mean.each.keys().filter(|id| id.0.starts_with("pot_"));
+            assert!(pots == 0.0 || fallen.count() as f64 == potions);
         }
-        let potions = mean.each.keys().filter(|id| id.0.starts_with("pot_"));
-        assert_eq!(potions.count(), 8);
     }
     // However many laps, no chance is more than certain.
+    content.rules.arena.unique_per_lap = 2.0;
     let late = mean(&content, "plush_king", 40, 1000);
-    assert_near(late.tier(Tier::Unique), 1.0, 1e-6);
+    assert_near(late.tier(Tier::Unique), 1.0, 0.0);
 }
 
 #[test]

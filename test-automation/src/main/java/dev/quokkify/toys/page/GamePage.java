@@ -21,6 +21,9 @@ import org.openqa.selenium.OutputType;
 @PageUrl("/?backend=webgl2")
 public class GamePage implements Page {
 
+  /** Instead of the game, the page tells whether it counts a fight the way the server does. */
+  private static final String SELF_TEST = "/?selftest";
+
   private static final String STATE = "return window.__toys ? window.__toys.state() : null;";
   private static final String LOADING = "return !document.getElementById('message').hidden;";
   // While the page only loads, there is no button.
@@ -39,6 +42,10 @@ public class GamePage implements Page {
     Selenide.open(baseUri + getUrl());
   }
 
+  public void openSelfTest(String baseUri) {
+    Selenide.open(baseUri + SELF_TEST);
+  }
+
   /** Empty until the first frame, and always in the page of the players. */
   public Optional<String> stateAsJson() {
     return Optional.ofNullable(Selenide.executeJavaScript(STATE));
@@ -52,7 +59,7 @@ public class GamePage implements Page {
     return Boolean.TRUE.equals(Selenide.executeJavaScript(LOADING));
   }
 
-  /** What the page says instead of the game, if it has given up. */
+  /** What the page says instead of the game: why it has given up, or the answer of the self-test. */
   public Optional<String> trouble() {
     return Optional.ofNullable(Selenide.executeJavaScript(TROUBLE));
   }

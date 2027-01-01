@@ -550,6 +550,21 @@ fn a_reset_lets_everyone_in_again() {
     assert!(matches!(rug.phase().0, ArenaPhase::Fight { round: 1, .. }));
 }
 
+/// For the scene of a measurement, whose fight is never over.
+#[test]
+fn an_unlocked_arena_lets_everyone_in_again() {
+    let mut rug = Rug::with(content(), 2);
+    rug.next_fight();
+    rug.w.leave(OTHER).unwrap();
+    assert!(rug.w.refuses(2));
+    rug.w.unlock();
+    rug.w.join(THIRD, toy(2)).unwrap();
+    // The next one who leaves is locked out as ever.
+    rug.play(10, stand);
+    rug.w.leave(THIRD).unwrap();
+    assert!(rug.w.refuses(2));
+}
+
 #[test]
 fn a_lost_link_is_an_escape_too() {
     let mut rug = Rug::with(content(), 2);

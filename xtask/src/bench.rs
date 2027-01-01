@@ -102,7 +102,7 @@ fn verdict(
     };
     let up_to = |name: &str, value: f64, digits: usize, most: f64, unit: &str| {
         let text = format!("{name}: {value:.digits$} {unit}, цель до {most} {unit}");
-        goal(value <= most, text)
+        goal(printed(value, digits) <= most, text)
     };
     let of = |name: &str, all: Count, seen: Count| {
         format!(
@@ -116,10 +116,12 @@ fn verdict(
     text += &of("Врагов", client.enemies, client.enemies_on_screen);
     text += "\n";
 
-    let per_second = client.per_second;
-    let text_of_rate = format!("Кадров в секунду: {per_second:.1}, цель {rate}");
+    let per_second = printed(client.per_second, 1);
     // As many as may be missed.
-    text += &goal(per_second >= rate * (1.0 - MISSED / 100.0), text_of_rate);
+    let least = printed(rate * (1.0 - MISSED / 100.0), 1);
+    let text_of_rate =
+        format!("Кадров в секунду: {per_second:.1}, цель {rate} (не меньше {least:.1})");
+    text += &goal(per_second >= least, text_of_rate);
     let missed = client.missed_percent;
     text += &up_to("Пропущено кадров", missed, 2, MISSED, "%");
     let longest = client.between.longest;
@@ -148,6 +150,12 @@ fn verdict(
         text += "Часы Safari считают целые миллисекунды: времена кадров верны до 1 мс.\n";
     }
     text
+}
+
+/// What a reader sees of a number. That is what the goals are for, or 4.00 would not be up to 4.
+fn printed(value: f64, digits: usize) -> f64 {
+    let text = format!("{value:.digits$}");
+    text.parse().expect("a printed number is one")
 }
 
 /// Where the game was drawn, and before that whether the goals are for another place.
@@ -254,7 +262,7 @@ mod tests {
         assert_eq!(
             goals(&text),
             [
-                "да   Кадров в секунду: 119.9, цель 120",
+                "да   Кадров в секунду: 119.9, цель 120 (не меньше 118.8)",
                 "да   Пропущено кадров: 0.11 %, цель до 1 %",
                 "да   Самый долгий кадр: 16.7 мс, цель до 25 мс",
                 "да   Работа процессора над кадром в 99 % случаев: 2.13 мс, цель до 4 мс",
@@ -304,6 +312,60 @@ mod tests {
         }
     }
 
+    /// Regression guard: 4.000000000001336 was printed as 4.00 and missed the goal of 4.
+    #[test]
+    fn what_is_printed_is_what_is_judged() {
+        type Measured<'a> = (&'a mut ClientReport, &'a mut ServerReport, &'a mut Memory);
+        type Case = (fn(Measured) -> &mut f64, [f64; 2], &'static str);
+        // For every goal, in its order: what still reaches it, what just does not, and what is
+        // printed of the first.
+        let cases: [Case; 6] = [
+            (
+                |(client, ..)| &mut client.per_second,
+                [59.3501, 59.3499],
+                ": 59.4,",
+            ),
+            (
+                |(client, ..)| &mut client.missed_percent,
+                [1.0049, 1.0051],
+                ": 1.00 %",
+            ),
+            (
+                |(client, ..)| &mut client.between.longest,
+                [25.049, 25.051],
+                ": 25.0 мс",
+            ),
+            (
+                |(client, ..)| &mut client.work.p99,
+                [4.000000000001336, 4.0051],
+                ": 4.00 мс",
+            ),
+            (
+                |(_, server, _)| &mut server.tick.p99,
+                [4.0049, 4.0051],
+                ": 4.00 мс",
+            ),
+            (
+                |(.., memory)| &mut memory.fight,
+                [300.49, 300.51],
+                ": 300 МБ",
+            ),
+        ];
+        for (line, (number, [fine, missed], printed)) in cases.into_iter().enumerate() {
+            let goal = |value| {
+                let (mut client, mut server) = measured();
+                let mut memory = modest().unwrap();
+                *number((&mut client, &mut server, &mut memory)) = value;
+                let text = verdict(Player::Safari, &client, &server, &Ok(memory));
+                goals(&text)[line].to_owned()
+            };
+            let (fine, missed) = (goal(fine), goal(missed));
+            assert!(fine.starts_with("да ") && fine.contains(printed), "{fine}");
+            assert!(missed.starts_with("нет "), "{missed}");
+            assert!(!missed.contains(printed), "{missed}");
+        }
+    }
+
     /// With fewer of them there is less to do, for everyone.
     #[test]
     fn without_all_the_bots_nothing_is_reached() {
@@ -338,7 +400,10 @@ mod tests {
         let (_, server) = measured();
         let text = verdict(Player::Safari, &in_safari([2560, 1300]), &server, &modest());
         let goals = goals(&text);
-        assert_eq!(goals[0], "да   Кадров в секунду: 60.0, цель 60");
+        assert_eq!(
+            goals[0],
+            "да   Кадров в секунду: 60.0, цель 60 (не меньше 59.4)"
+        );
         assert_eq!(goals[5], "да   Память в бою: 212 МБ, цель до 300 МБ");
         assert!(text.contains("целые миллисекунды"), "{text}");
         for part in ["страница 150 МБ", "62 МБ", "пустая вкладка", "строже"]

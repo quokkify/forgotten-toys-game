@@ -50,6 +50,12 @@ public class GamePageSteps extends PageSteps<GamePageSteps, GamePageVerification
     return this;
   }
 
+  @Step("Открыть проверку правил на странице для игрока")
+  public GamePageSteps openSelfTest() {
+    page.openSelfTest(ToysConfig.GAME_PAGE_URI);
+    return this;
+  }
+
   @Step("Создать героя")
   public GamePageSteps createHero() {
     pressEnter();
