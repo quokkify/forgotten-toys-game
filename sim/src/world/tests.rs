@@ -2174,7 +2174,8 @@ fn drop_takes_off_what_is_worn() {
     assert_eq!(w.character(ME).unwrap().gear[0], None);
 }
 
-/// However wildly they drop and take, each thing is in one place, and nobody has two of a number.
+/// However wildly they drop and take, each thing is in one place, nobody has two of a number, and
+/// what is not settled yet is hidden from everyone but its dropper.
 #[test]
 fn things_are_neither_lost_nor_doubled_between_players() {
     const PLAYERS: [EntityId; 3] = [ME, OTHER, EntityId(3)];
@@ -2202,8 +2203,22 @@ fn things_are_neither_lost_nor_doubled_between_players() {
         uids.dedup();
         uids.len() == count && !uids.contains(&0)
     };
+    // Returns how many things there are that only their droppers see.
+    let hidden = |w: &World, waiting: &[(EntityId, (BagId, u64))]| {
+        let mut count = 0;
+        for &(by, (bag, uid)) in waiting {
+            let sees = |id: &EntityId| seen(w, *id, bag).contains(&Some(uid));
+            let who: Vec<_> = PLAYERS.into_iter().filter(sees).collect();
+            assert!(
+                who.iter().all(|id| *id == by),
+                "{who:?} see {uid} of {by:?}"
+            );
+            count += who.len();
+        }
+        count
+    };
     let start = all(&w);
-    let (mut waiting, mut taken, mut merged) = (Vec::new(), 0, 0);
+    let (mut waiting, mut taken, mut merged, mut unseen) = (Vec::new(), 0, 0, 0);
     for _ in 0..20_000 {
         let id = PLAYERS[dice.random_range(0..3)];
         let to = w.map.spawn + Vec2::new(dice.random_range(0.0..4.0), 0.0);
@@ -2217,14 +2232,17 @@ fn things_are_neither_lost_nor_doubled_between_players() {
             4..6 => InvAction::Take(bag, dice.random_range(0..12)),
             6 => InvAction::TakeAll(bag),
             _ if !waiting.is_empty() => {
-                let (bag, uid) = waiting.swap_remove(dice.random_range(0..waiting.len()));
+                let (_, (bag, uid)) = waiting.swap_remove(dice.random_range(0..waiting.len()));
                 w.settle(bag, uid);
+                hidden(&w, &waiting);
                 continue;
             }
             _ => continue,
         };
         let done = w.inventory(id, action);
-        waiting.extend(done.ok().and_then(|done| done.dropped));
+        let dropped = done.ok().and_then(|done| done.dropped);
+        waiting.extend(dropped.map(|dropped| (id, dropped)));
+        unseen += hidden(&w, &waiting);
         taken += u32::from(done.is_ok() && !matches!(action, InvAction::Drop(_)));
         merged += u32::from(
             w.bags
@@ -2239,7 +2257,7 @@ fn things_are_neither_lost_nor_doubled_between_players() {
         }
     }
     assert!(
-        taken > 1000 && merged > 1000,
-        "{taken} taken, {merged} merged"
+        taken > 1000 && merged > 1000 && unseen > 1000,
+        "{taken} taken, {merged} merged, {unseen} unseen"
     );
 }

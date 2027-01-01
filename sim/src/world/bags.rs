@@ -209,7 +209,8 @@ impl World {
     }
 
     /// Whoever has put this thing down is on disk without it now, so everyone may see it. Nothing
-    /// happens if it is gone.
+    /// happens if it is gone. Both numbers must come from `Done::dropped` of this very world: in another
+    /// one, they may mean a thing that is still to be saved.
     pub fn settle(&mut self, bag: BagId, uid: u64) {
         if let Some(bag) = self.bags.get_mut(&bag) {
             bag.pending.retain(|(waiting, _)| *waiting != uid);

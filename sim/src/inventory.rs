@@ -30,7 +30,8 @@ pub enum InvAction {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Done {
     /// The bag for everyone in which something lies now, and its `Item::uid` there. Nobody else hears
-    /// of it until `World::settle` is told that the player is on disk without it.
+    /// of it until `World::settle` is told that the player is on disk without it. The two numbers mean
+    /// something only in the world that has returned them: each world counts its own bags.
     pub dropped: Option<(BagId, u64)>,
 }
 
