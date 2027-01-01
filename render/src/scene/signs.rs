@@ -1,5 +1,7 @@
 //! What tells the player how the fight stands: bars, warnings, numbers, the mark and the arrow.
 
+use std::mem;
+
 use client::{EnemyView, NumberView, TILE, ViewState};
 use glam::{Vec2, vec2};
 use sim::defs::{ClassId, OwnSprite};
@@ -60,17 +62,50 @@ impl<'a> Scene<'a> {
         self.bar(pos, ENEMY_BARS, ENEMY_BAR_WIDTH, sort, enemy.hp, colour);
         let at = self.cam.to_view(pos);
         let head = at.y + ENEMY_FOOT - size.y;
+        let sign = self.size(OwnSprite::TELEGRAPH);
         if self.in_sight(at.with_y(head + size.y / 2.0)) {
             if let Some(warning) = enemy.warning {
-                let top = GAP + self.size(OwnSprite::TELEGRAPH).y - self.half.y;
+                let top = GAP + sign.y - self.half.y;
                 self.warning(at.with_y(head.max(top)), warning, sort);
             }
         } else if enemy.boss {
             let beside = self.arrow(at, enemy.warning.is_some());
             if let Some(warning) = enemy.warning {
-                let foot = vec2(0.0, self.size(OwnSprite::TELEGRAPH).y / 2.0);
-                self.warning(beside + foot, warning, sort);
+                self.warning(beside + vec2(0.0, sign.y / 2.0), warning, sort);
             }
+        } else if let Some(warning) = enemy.warning.filter(|_| enemy.reaches) {
+            self.unseen.push((warning, pos));
+        }
+    }
+
+    /// The signs of `unseen`, once all others stand. One that would cover another is left out:
+    /// several who are in the same direction say the same.
+    pub(super) fn edge_signs(&mut self) {
+        let mut unseen = mem::take(&mut self.unseen);
+        // The attack that comes first. Of two alike, always the same one, or they would flicker: the
+        // enemies come in ascending order of ids.
+        unseen.sort_by(|(a, _), (b, _)| b.total_cmp(a));
+        let sign = self.size(OwnSprite::TELEGRAPH);
+        for (warning, pos) in unseen {
+            let at = self.beyond(self.cam.to_view(pos)) + vec2(0.0, sign.y / 2.0);
+            let covers = |other: &Vec2| (at - other).abs().cmplt(sign).all();
+            if !self.warnings.iter().any(covers) {
+                self.warning(at, warning, self.depth(pos));
+            }
+        }
+    }
+
+    /// The middle of the sign of something at `to` that has no arrow: at the edge of the field, or
+    /// before the arrow to the boss if that is there.
+    fn beyond(&self, to: Vec2) -> Vec2 {
+        let way = (to - self.cam.player).normalize();
+        let sign = self.size(OwnSprite::TELEGRAPH).max_element();
+        let at = self.edge(way, sign / 2.0 + GAP);
+        match self.arrow {
+            Some((arrow, size)) if at.distance(arrow) < (sign + size.max_element()) / 2.0 => {
+                self.before_arrow(arrow, size, way)
+            }
+            _ => at,
         }
     }
 
@@ -88,12 +123,13 @@ impl<'a> Scene<'a> {
         rect(back + 1.0, filled, colour);
     }
 
-    /// Clear from the start, and still clearer when it is time to go.
+    /// Clear from the start, and still clearer up to the first shot, when it is time to be gone.
     fn warning(&mut self, foot: Vec2, progress: f32, sort: f32) {
         let alpha = 155.0 + 100.0 * progress.clamp(0.0, 1.0);
         let tint = [255, 255, 255, alpha as u8];
         let sign = Shape::Upright(foot);
         self.push(Layer::Overlay, sort, OwnSprite::TELEGRAPH, sign, tint);
+        self.warnings.push(foot);
     }
 
     /// At the edge of the field on the way to `to`. Returns the middle of the place beside it for
@@ -105,6 +141,12 @@ impl<'a> Scene<'a> {
         let at = self.edge(way, size.max_element() / 2.0 + GAP);
         let quad = square(at, way.perp() * size.x, -way * size.y);
         self.push(Layer::Overlay, f32::MAX, OwnSprite::ARROW, quad, PLAIN);
+        self.arrow = Some((at, size));
+        self.before_arrow(at, size, way)
+    }
+
+    /// The middle of the place for a sign on this side of an arrow of `size` points at `at`.
+    fn before_arrow(&self, at: Vec2, size: Vec2, way: Vec2) -> Vec2 {
         let sign = self.size(OwnSprite::TELEGRAPH);
         let beside = at - way * (size.y / 2.0 + GAP + sign.y / 2.0);
         if beside.x.abs() + sign.x / 2.0 <= self.half.x - Viewport::PANEL_WIDTH {

@@ -448,7 +448,18 @@ mod tests {
             let (gain, limit) = growth(&c, Stat::Atk, &content).unwrap();
             assert_eq!((gain, limit), (u32::from(base < cap.atk), cap.atk));
         }
-        assert!(has_room_for_tea(&carrier(&[]), &content));
+    }
+
+    #[test]
+    fn a_full_store_has_no_room_for_tea() {
+        let content = testkit::content();
+        let max = content.rules.player.heal_max;
+        let mut c = carrier(&[]);
+        // More than that is left over if the rules have changed.
+        for (heals, room) in [(0, true), (max - 1, true), (max, false), (max + 1, false)] {
+            c.heals = heals;
+            assert_eq!(has_room_for_tea(&c, &content), room, "{heals} of {max}");
+        }
     }
 
     /// However wildly someone clicks, each thing is in one place, and it goes only where it should.

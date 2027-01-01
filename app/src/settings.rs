@@ -247,7 +247,10 @@ mod file {
         /// second value is what the player has to be told, in Russian.
         pub fn load(dir: &Path, profile: &str) -> (Self, Option<String>) {
             let file = file_of(profile);
-            take_over(dir, profile, &file);
+            if let Err(told) = take_over(dir, profile, &file) {
+                // Nothing is written, so the next start tries again.
+                return (Self::default(), Some(told));
+            }
             let path = dir.join(&file);
             let what = match fs::read(&path) {
                 Ok(bytes) => match parse(&file, &bytes) {
@@ -293,23 +296,28 @@ mod file {
     }
 
     /// Before the `+` marks, the name of the file was that of the profile as it is. Such a file
-    /// gets the name `file`, if there is none of that name yet.
-    fn take_over(dir: &Path, profile: &str, file: &str) {
+    /// gets the name `file`, if there is none of that name yet. If it cannot be renamed, returns what the
+    /// player has to be told.
+    fn take_over(dir: &Path, profile: &str, file: &str) -> Result<(), String> {
         let old = format!("settings-{profile}.ron");
         let new = dir.join(file);
         if profile == USUAL_PROFILE || old == file || !matches!(new.try_exists(), Ok(false)) {
-            return;
+            return Ok(());
         }
         // Asking for the old name is not enough: the usual disk of a Mac also gives a file whose
         // name differs in capitals, and that one is of another profile.
         let Ok(mut entries) = fs::read_dir(dir) else {
-            return;
+            return Ok(());
         };
         if entries.any(|entry| entry.is_ok_and(|entry| entry.file_name() == old.as_str()))
             && let Err(error) = fs::rename(dir.join(&old), &new)
         {
             log::warn!("cannot rename {}: {error}", dir.join(&old).display());
+            return Err(format!(
+                "Не удалось перенести настройки из {old}, взяты обычные."
+            ));
         }
+        Ok(())
     }
 
     /// Renames the file without overwriting another broken one. Returns its new name.
@@ -996,6 +1004,36 @@ pub(crate) mod tests {
         assert!(trouble.is_some_and(|told| told.contains("сломан")));
         let kept = dir.path().join(format!("{}.bad", file_of("Друг")));
         assert_eq!(fs::read_to_string(kept).unwrap(), "rubbish");
+    }
+
+    /// Regression guard: nobody was told, and the defaults that were written instead kept the old file
+    /// from being taken over later.
+    #[cfg(unix)]
+    #[test]
+    fn whose_old_file_cannot_be_taken_over_is_told_so() {
+        let dir = tempdir().unwrap();
+        let old = Settings {
+            bars: Bars::Health,
+            ..Settings::default()
+        };
+        // Of all that cannot be renamed, this is so for every user of the system: a folder does not
+        // take the place of a link, not even of one that leads nowhere.
+        let old_path = dir.path().join("settings-Друг.ron");
+        fs::create_dir(&old_path).unwrap();
+        let new_path = dir.path().join(file_of("Друг"));
+        std::os::unix::fs::symlink("nowhere", &new_path).unwrap();
+        let (settings, trouble) = Settings::load(dir.path(), "Друг");
+        assert_eq!(settings, Settings::default());
+        let trouble = trouble.expect("the player is not told");
+        assert!(trouble.contains("settings-Друг.ron"), "{trouble}");
+        assert!(trouble.contains("обычные"), "{trouble}");
+        assert!(old_path.exists());
+
+        // As soon as nothing is in the way, the next start takes it over.
+        fs::remove_dir(&old_path).unwrap();
+        fs::write(&old_path, text(&old).unwrap()).unwrap();
+        assert!(!new_path.exists());
+        assert_eq!(Settings::load(dir.path(), "Друг"), (old, None));
     }
 
     /// The usual disk of a Mac finds `settings-друг.ron` under the old name of `Друг` as well.

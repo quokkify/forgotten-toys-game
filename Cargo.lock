@@ -98,6 +98,7 @@ name = "app"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bot",
  "client",
  "content",
  "directories",

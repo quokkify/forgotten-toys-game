@@ -49,7 +49,7 @@ const HABIT: f32 = 0.2;
 const THIRSTY: f32 = 0.5;
 
 /// How far below the middle of the screen the left and the right panel reach in a fight, in points.
-/// The things of the player are on the left.
+/// The things of the player are on the left. A test in `app` compares it with the real ones.
 const PANELS: [f32; 2] = [54.0, 0.0];
 
 /// Whether everyone sees something of what is `radius` around `at`, in points from the middle of
@@ -455,6 +455,7 @@ mod tests {
             hp: 1.0,
             boss: true,
             warning: None,
+            reaches: false,
         }
     }
 

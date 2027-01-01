@@ -1,7 +1,7 @@
 //! The things of the player in the left column: what it wears, what it carries, and what lies on
 //! the rug before it.
 
-use egui::{PointerButton, RichText, Sense, Ui};
+use egui::{PointerButton, Response, RichText, Sense, Ui};
 use sim::EntityId;
 use sim::character::Item;
 use sim::defs::Slot;
@@ -87,7 +87,8 @@ fn loot(ui: &mut Ui, shown: &Shown, things: Things, touched: &mut Touched) {
         let button = button(ui, "Взять всё");
         // Or the key of the volley would press it.
         button.surrender_focus();
-        if button.clicked() {
+        // Whoever holds it through a portal stands before another bag.
+        if clicked(ui, &button, PointerButton::Primary, things.you) {
             touched.press = Some(Press::TakeAll);
         }
         key_of(ui, shown, Command::TakeAll);
@@ -143,12 +144,10 @@ fn thing(ui: &mut Ui, shown: &Shown, place: &Place, touched: &mut Touched) {
         slot(ui, place.kind, item, shown.bundle, sense)
     });
     let slot = slot.inner;
-    // A click is reported when the button is let go, and by then something else may be there.
     let you = shown.things.map(|things| things.you);
     let below: Below = you.zip(place.thing.map(|(_, item)| item.uid));
-    if slot.contains_pointer() && ui.input(|input| input.pointer.any_pressed()) {
-        ui.data_mut(|data| data.insert_temp(slot.id, below));
-    }
+    let [left, right] = [PointerButton::Primary, PointerButton::Secondary]
+        .map(|button| clicked(ui, &slot, button, below));
     let Some((spot, _)) = place.thing else {
         return;
     };
@@ -158,12 +157,22 @@ fn thing(ui: &mut Ui, shown: &Shown, place: &Place, touched: &mut Touched) {
     if slot.hovered() {
         touched.pointed = Some(Pointed::Thing(spot));
     }
-    if ui.data(|data| data.get_temp::<Below>(slot.id)) != Some(below) {
-        return;
-    }
-    if slot.clicked_by(PointerButton::Primary) {
+    if left {
         touched.press = Some(Press::Left(spot));
-    } else if slot.clicked_by(PointerButton::Secondary) {
+    } else if right {
         touched.press = Some(Press::Right(spot));
     }
+}
+
+/// Whether `at` was clicked and is still for `below`. A click is reported when the button is let go, and
+/// by then something else may be there.
+fn clicked<T>(ui: &Ui, at: &Response, button: PointerButton, below: T) -> bool
+where
+    T: Clone + PartialEq + Send + Sync + 'static,
+{
+    let id = at.id.with(button as usize);
+    if at.contains_pointer() && ui.input(|input| input.pointer.button_pressed(button)) {
+        ui.data_mut(|data| data.insert_temp(id, below.clone()));
+    }
+    at.clicked_by(button) && ui.data(|data| data.get_temp::<T>(id)) == Some(below)
 }

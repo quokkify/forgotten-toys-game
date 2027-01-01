@@ -270,15 +270,194 @@ fn offscreen_boss_has_an_arrow() {
         }
     }
     arrows_lead_to_the_boss(Sight::Centered);
-    // Those whom it has summoned get none.
-    let view = with(EnemyView {
+}
+
+/// One of those that a boss has summoned, in the middle of a warning.
+fn lump(pos: Vec2) -> EnemyView {
+    EnemyView {
+        kind: EnemyDefId("cotton_lump".to_owned()),
         boss: false,
         warning: Some(0.5),
-        ..mouse(middle + vec2(20.0, 0.0))
+        ..mouse(pos)
+    }
+}
+
+/// Regression guard: whoever had it behind the back was hit without having been told. The arrow
+/// stays that of the boss.
+#[test]
+fn others_warn_from_beyond_the_edge_with_the_sign_alone() {
+    let (map, middle) = rug();
+    let with = |enemy: EnemyView| ViewState {
+        enemies: vec![enemy],
+        ..alone(middle)
+    };
+    let in_sight = with(lump(middle + vec2(3.0, 0.0)));
+    let in_sight = all(&scene(&in_sight, &map, 0.0, HALF), "telegraph")[0].tint;
+    for sight in [Sight::Centered, Sight::Ahead] {
+        for field in fields() {
+            for (degrees, step) in ODD_ANGLES
+                .into_iter()
+                .flat_map(|d| (0..24).map(move |s| (d, s)))
+            {
+                let enemy = lump(middle + Vec2::from_angle(step as f32 * 0.27) * 22.0);
+                let camera = camera_of(sight, middle, degrees);
+                let on_screen = (camera.to_view(enemy.pos) - camera.player).normalize();
+                let view = with(enemy.clone());
+                let shown = build_scene(&view, &map, bundle(), &camera, field);
+                assert_eq!(all(&shown, "arrow"), []);
+                let [sign] = all(&shown, "telegraph")[..] else {
+                    panic!("one sign expected towards {on_screen}");
+                };
+                assert_not_covered(&sign, field);
+                assert_eq!(sign.tint, in_sight);
+                // On the way there, and close to an edge: of the field or of a column.
+                let (at, size) = placed(&sign);
+                assert_eq!(size, vec2(28.0, 28.0));
+                let from_player = (at - camera.player).normalize();
+                assert!(from_player.distance(on_screen) < 1e-3, "{at}");
+                let beside = free(at - vec2(0.0, 20.0), field) - at.x.abs();
+                let mut gap = beside.min(field.half.y - at.y.abs());
+                if at.x.abs() > field.half.x - 130.0 {
+                    gap = gap.min(at.y - below_column(at, field));
+                }
+                assert!(
+                    gap < 20.0,
+                    "{at} is {gap} points from the edge of {field:?}"
+                );
+
+                // Too far away to hurt, it is no news.
+                let view = with(EnemyView {
+                    reaches: false,
+                    ..enemy
+                });
+                let shown = build_scene(&view, &map, bundle(), &camera, field);
+                assert_eq!(all(&shown, "telegraph"), []);
+            }
+        }
+    }
+    // Above a head that the player sees, it is always there.
+    let view = with(EnemyView {
+        reaches: false,
+        ..lump(middle + vec2(3.0, 0.0))
     });
-    let shown = scene(&view, &map, 0.0, HALF);
-    assert_eq!(all(&shown, "arrow"), []);
-    assert_eq!(all(&shown, "telegraph"), []);
+    assert_eq!(all(&scene(&view, &map, 0.0, HALF), "telegraph").len(), 1);
+}
+
+/// Several who are in the same direction say the same.
+#[test]
+fn signs_at_the_edge_do_not_cover_each_other() {
+    let (map, middle) = rug();
+    let boss = |warning| EnemyView {
+        warning,
+        ..mouse(middle + vec2(20.0, 1.0))
+    };
+    let signs = |enemies: Vec<EnemyView>| {
+        let view = ViewState {
+            enemies,
+            ..alone(middle)
+        };
+        let scene = scene(&view, &map, 0.0, HALF);
+        let place = |sprite| all(&scene, sprite).iter().map(placed).collect::<Vec<_>>();
+        (place("arrow"), place("telegraph"))
+    };
+    let at = |x, y| lump(middle + vec2(x, y));
+    let (_, one) = signs(vec![at(20.0, 0.0)]);
+    let (_, same) = signs(vec![at(20.0, 0.0), at(17.0, 0.5), at(21.0, -1.0)]);
+    assert_eq!((one.len(), &same), (1, &one));
+    let (_, apart) = signs(vec![at(20.0, 0.0), at(0.0, 20.0), at(-20.0, 0.0)]);
+    assert_eq!(apart.len(), 3);
+
+    // The arrow to the boss would cover it, so it stands before that one, as the sign of the boss does.
+    let (arrow, before) = signs(vec![boss(None), at(20.0, 0.0)]);
+    let ([(arrow, size)], [(sign, _)]) = (&arrow[..], &before[..]) else {
+        panic!("an arrow and a sign expected: {arrow:?}, {before:?}");
+    };
+    assert!(arrow.distance(*sign) >= 14.0 + size.max_element() / 2.0);
+    assert!(arrow.distance(*sign) < 50.0 && sign.x < arrow.x, "{sign}");
+    for field in fields() {
+        for step in 0..24 {
+            let way = Vec2::from_angle(step as f32 * 0.27);
+            let view = ViewState {
+                enemies: vec![
+                    mouse(middle + way * 22.0),
+                    lump(middle + way * 20.0 + way.perp()),
+                ],
+                ..alone(middle)
+            };
+            let shown = scene(&view, &map, 0.0, field);
+            let ([arrow], [sign]) = (&all(&shown, "arrow")[..], &all(&shown, "telegraph")[..])
+            else {
+                panic!("an arrow and a sign expected towards {way}");
+            };
+            assert_not_covered(sign, field);
+            let apart = placed(arrow).0.distance(placed(sign).0);
+            assert!(apart > 26.0, "{apart} points apart on {field:?}");
+        }
+    }
+    // And when the boss warns as well, one of them is enough.
+    let (_, alone) = signs(vec![boss(Some(0.5))]);
+    let (_, both) = signs(vec![boss(Some(0.5)), at(20.0, 0.0)]);
+    assert_eq!((alone.len(), &both), (1, &alone));
+    let (_, both) = signs(vec![boss(Some(0.5)), at(-20.0, 0.0)]);
+    assert_eq!(both.len(), 2);
+}
+
+/// The places and the colours of all signs of `enemies`, who are in ascending order of ids.
+fn signs(enemies: &[&EnemyView], field: Field) -> Vec<((Vec2, Vec2), [u8; 4])> {
+    let (map, middle) = rug();
+    let view = ViewState {
+        enemies: enemies.iter().copied().cloned().collect(),
+        ..alone(middle)
+    };
+    let shown = scene(&view, &map, 0.0, field);
+    let signs = all(&shown, "telegraph");
+    signs.iter().map(|sign| (placed(sign), sign.tint)).collect()
+}
+
+/// Regression guard: if the one beyond the edge had the lower id, the two signs lay on each other.
+#[test]
+fn a_sign_at_the_edge_gives_way_to_one_above_a_head() {
+    let (_, middle) = rug();
+    let (seen, beyond) = (
+        lump(middle + vec2(0.5, -7.0)),
+        lump(middle + vec2(0.0, -12.0)),
+    );
+    for field in fields() {
+        let above = signs(&[&seen], field);
+        assert_eq!(above.len(), 1);
+        assert_ne!(signs(&[&beyond], field), above);
+        assert_eq!(signs(&[&seen, &beyond], field), above);
+        assert_eq!(signs(&[&beyond, &seen], field), above);
+    }
+    // Where there is room for both, both are there.
+    let aside = lump(middle + vec2(4.0, -7.0));
+    assert_eq!(signs(&[&aside, &beyond], HALF.into()).len(), 2);
+    assert_eq!(signs(&[&beyond, &aside], HALF.into()).len(), 2);
+}
+
+#[test]
+fn of_signs_in_one_place_at_the_edge_that_of_the_first_attack_stays() {
+    let (_, middle) = rug();
+    let lump = |pos, progress| EnemyView {
+        warning: Some(progress),
+        ..lump(middle + pos)
+    };
+    let (here, there) = (vec2(20.0, 0.0), vec2(17.0, 0.5));
+    for (soon, later) in [(here, there), (there, here)] {
+        let (soon, later) = (lump(soon, 0.8), lump(later, 0.3));
+        let brighter = signs(&[&soon], HALF.into());
+        assert_eq!(brighter.len(), 1);
+        assert_eq!(signs(&[&soon, &later], HALF.into()), brighter);
+        assert_eq!(signs(&[&later, &soon], HALF.into()), brighter);
+    }
+    // Of two alike, always the same one, or it would flicker.
+    let (first, second) = (lump(here, 0.5), lump(there, 0.5));
+    for [one, other] in [[&first, &second], [&second, &first]] {
+        assert_eq!(
+            signs(&[one, other], HALF.into()),
+            signs(&[one], HALF.into())
+        );
+    }
 }
 
 #[test]

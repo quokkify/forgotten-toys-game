@@ -132,7 +132,10 @@ pub(super) fn thing(ui: &mut Ui, shown: &Shown, spot: Spot) {
         }
     };
     let click = match spot {
-        Spot::Worn(_) => Some("Щелчок – снять"),
+        Spot::Worn(_) => {
+            let room = can_take(things.character, item, things.content);
+            room.then_some("Щелчок – снять")
+        }
         Spot::Bag(_) if can_take(things.character, item, things.content) => Some("Щелчок – взять"),
         Spot::Bag(_) => {
             // Why tea cannot be taken is told above.

@@ -6,12 +6,12 @@ use protocol::{MAX_FRAMES, Snapshot};
 use sim::arena::ArenaPhase;
 use sim::bullets::bullet_pos;
 use sim::character::Character;
-use sim::defs::Bundle;
+use sim::defs::{Action, Bundle, Content, EnemyDefId};
 use sim::loot::LootBag;
 use sim::map::Map;
 use sim::math::{Angle, secs};
 use sim::player::{Hit, InputFrame, PlayerShot, PlayerState, shot_def, shot_pos};
-use sim::timeline::Timeline;
+use sim::timeline::{Timeline, Warning};
 use sim::world::{CombatEvent, WorldKind};
 use sim::{EntityId, Tick};
 
@@ -294,7 +294,8 @@ impl Stay {
         view.phase = self.phase;
         view.lap = self.lap;
         view.enemies.clear();
-        view.enemies.extend(self.enemies(tick));
+        view.enemies
+            .extend(self.enemies(tick, view.me.pos, content));
         view.loot.clone_from(&self.loot);
         view.numbers.clear();
         view.numbers.extend(self.numbers.show(now, view.me.pos));
@@ -331,7 +332,8 @@ impl Stay {
         }
     }
 
-    fn enemies(&self, tick: f64) -> impl Iterator<Item = EnemyView> {
+    /// As seen by a player who is at `me`.
+    fn enemies(&self, tick: f64, me: Vec2, content: &Content) -> impl Iterator<Item = EnemyView> {
         let phase = self.phase;
         let enemies = self.timeline.enemies(tick).enumerate();
         enemies.map(move |(i, enemy)| EnemyView {
@@ -346,7 +348,23 @@ impl Stay {
                 ArenaPhase::Countdown { .. } => i == 0,
                 ArenaPhase::Empty | ArenaPhase::Loot { .. } => false,
             },
-            warning: enemy.warning,
+            warning: enemy
+                .warning
+                .map(|warning| progress(warning, tick, enemy.def, content)),
+            reaches: enemy
+                .warning
+                .is_some_and(|warning| enemy.pos.distance(me) <= self.range(warning, content)),
+        })
+    }
+
+    /// How far from the enemy its shots can touch a player. Without the pattern there is no telling,
+    /// and a warning too many does no harm.
+    fn range(&self, warning: &Warning, content: &Content) -> f32 {
+        let rules = &content.rules;
+        let speed_mul = rules.arena.bullet_speed_mul(self.lap);
+        let pattern = content.patterns.get(&warning.pattern);
+        pattern.map_or(f32::INFINITY, |pattern| {
+            pattern.speed * speed_mul * pattern.life + pattern.radius + rules.player.radius
         })
     }
 
@@ -358,4 +376,29 @@ impl Stay {
         let (offset, since) = self.offset;
         offset * (1.0 - (now - since) / FADE).max(0.0) as f32
     }
+}
+
+/// How near the first shot is: 1 is when it comes. The message tells only of the last one, but the
+/// content has the attack. Without it, the last one has to do.
+fn progress(warning: &Warning, tick: f64, by: &EnemyDefId, content: &Content) -> f32 {
+    let whole = warning.to_tick - warning.from_tick;
+    let phases = content.enemies.get(by).into_iter();
+    let actions = phases.flat_map(|def| def.phases.iter().flat_map(|phase| &phase.actions));
+    let first = actions.filter_map(|action| match action {
+        Action::Attack {
+            telegraph,
+            pattern,
+            times,
+            every,
+            ..
+        } if *pattern == warning.pattern => {
+            let first = secs(*telegraph);
+            let rest = secs(*every).saturating_mul(times.saturating_sub(1));
+            (first.saturating_add(rest) == whole).then_some(first)
+        }
+        _ => None,
+    });
+    let first = first.min().unwrap_or(whole);
+    let passed = tick - f64::from(warning.from_tick);
+    (passed / f64::from(first)).min(1.0) as f32
 }

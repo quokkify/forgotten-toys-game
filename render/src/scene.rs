@@ -87,6 +87,9 @@ pub fn build_scene<'a>(
         half,
         columns,
         down: Vec2::from_angle(cam.angle).perp(),
+        arrow: None,
+        warnings: Vec::new(),
+        unseen: Vec::new(),
     };
     let me = &v.me;
     scene.map(map);
@@ -95,6 +98,7 @@ pub fn build_scene<'a>(
     for enemy in &v.enemies {
         scene.enemy(enemy);
     }
+    scene.edge_signs();
     for other in &v.others {
         scene.player(&other.class, other.pos);
         let sort = scene.depth(other.pos);
@@ -134,6 +138,12 @@ struct Scene<'a> {
     columns: [f32; 2],
     /// The way down the screen in the world.
     down: Vec2,
+    /// The middle and the size of the arrow, if there is one.
+    arrow: Option<(Vec2, Vec2)>,
+    /// Where the signs of all warnings so far stand.
+    warnings: Vec<Vec2>,
+    /// Who warns from out of sight without an arrow: how near the attack is, and where in the world.
+    unseen: Vec<(f32, Vec2)>,
 }
 
 impl<'a> Scene<'a> {

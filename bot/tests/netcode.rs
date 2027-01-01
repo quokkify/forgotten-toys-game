@@ -495,8 +495,11 @@ struct Chronicle {
     bosses: BTreeSet<EntityId>,
     /// Who has died, and when.
     died: BTreeMap<EntityId, Tick>,
-    /// When the player has fired.
-    shots: BTreeSet<Tick>,
+    /// When an enemy has died of a shot on the very tick on which it was fired.
+    at_once: BTreeSet<Tick>,
+    /// All that the player has fired.
+    shots: Vec<PlayerShot>,
+    timeline: Timeline,
 }
 
 impl Chronicle {
@@ -509,10 +512,11 @@ impl Chronicle {
                 }
                 CombatEvent::EnemyDied { enemy, tick } => {
                     self.died.insert(*enemy, *tick);
+                    if self.is_shot_at_once(*enemy, *tick, world.content()) {
+                        self.at_once.insert(*tick);
+                    }
                 }
-                CombatEvent::PlayerFired(shot) => {
-                    self.shots.insert(shot.tick);
-                }
+                CombatEvent::PlayerFired(shot) => self.shots.push(shot.clone()),
                 CombatEvent::Arena {
                     phase: ArenaPhase::Fight { boss, .. },
                     ..
@@ -521,7 +525,22 @@ impl Chronicle {
                 }
                 _ => {}
             }
+            self.timeline.apply(event);
         }
+    }
+
+    /// Whether a shot that was fired on `tick` began its way in `enemy`, who is still there.
+    fn is_shot_at_once(&self, enemy: EntityId, tick: Tick, content: &Content) -> bool {
+        let mut there = self.timeline.enemies(f64::from(tick));
+        let Some(body) = there.find(|body| body.id == enemy) else {
+            return false;
+        };
+        let radius = content.enemies[body.def].radius;
+        let mut shots = self.shots.iter().filter(|shot| shot.tick == tick);
+        shots.any(|shot| {
+            let def = shot_def(&shot.item, content).unwrap();
+            shot.origin.distance(body.pos) < radius + def.radius
+        })
     }
 
     fn beaten(&self) -> usize {
@@ -539,8 +558,8 @@ impl Chronicle {
     /// kills on the very tick on which it leaves, and whatever hits the player on that tick is
     /// simultaneous.
     fn should_have_missed(&self, hit: &(Tick, Hit)) -> bool {
-        let died = self.died.get(&self.fired[&hit.1.emission].enemy);
-        let together = died == Some(&hit.0) && self.shots.contains(&hit.0);
+        let enemy = self.fired[&hit.1.emission].enemy;
+        let together = self.died.get(&enemy) == Some(&hit.0) && self.at_once.contains(&hit.0);
         self.is_from_the_dead(hit) && !together
     }
 }

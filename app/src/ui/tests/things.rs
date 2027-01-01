@@ -387,6 +387,60 @@ fn a_click_is_for_what_was_there_when_the_button_went_down() {
     assert_eq!(stage.pass(vec![button(false)]).press, None);
 }
 
+/// Regression guard: what the left button was for was forgotten as soon as the right one went down.
+#[test]
+fn each_button_remembers_for_itself_what_it_was_for() {
+    use PointerButton::{Primary, Secondary};
+    for (first, second, press) in [
+        (Primary, Secondary, Press::Left(Backpack(2))),
+        (Secondary, Primary, Press::Right(Backpack(2))),
+    ] {
+        for changes in [false, true] {
+            let mut stage = stage();
+            let place = stage.settled().picture("armor_t4") / viewport(stage.window).scale;
+            let pos = place.center();
+            let button = |button, pressed| Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            stage.pass(vec![Event::PointerMoved(pos)]);
+            stage.pass(vec![button(first, true)]);
+            if changes {
+                stage.character.bag[2] = item(70, "armor_t4");
+            }
+            stage.pass(vec![button(second, true)]);
+            let up = stage.pass(vec![button(first, false)]);
+            assert_eq!(up.press, (!changes).then_some(press), "{first:?} {changes}");
+        }
+    }
+}
+
+/// Regression guard: whoever held the button through a portal emptied the bag at the other side.
+#[test]
+fn taking_all_is_for_the_bag_that_was_there_when_the_button_went_down() {
+    for (you, expected) in [(1, Some(Press::TakeAll)), (2, None)] {
+        let mut stage = stage();
+        stage.view.loot = Some(heap(stage.view.me.pos));
+        let pos = stage.settled().find("Взять всё").center();
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        stage.pass(vec![Event::PointerMoved(pos)]);
+        stage.pass(vec![button(true)]);
+        stage.you = EntityId(you);
+        stage.pass(Vec::new());
+        assert_eq!(stage.pass(vec![button(false)]).press, expected);
+        // The next press is a new one.
+        stage.wait();
+        assert_eq!(stage.click_at(pos).press, Some(Press::TakeAll));
+    }
+}
+
 #[test]
 fn the_hint_compares_with_what_is_worn() {
     let mut stage = stage();
@@ -591,8 +645,14 @@ fn a_full_backpack_is_told_of_before_the_click() {
     let (_, said) = hint(&stage, "heal");
     assert!(said.contains(&"Щелчок – взять".to_owned()), "{said:?}");
     assert!(!said.iter().any(|said| said == full), "{said:?}");
+    // What is taken off goes there, too.
+    let (_, said) = hint(&stage, "ring_t2");
+    assert_eq!(said[0], "Медное колечко");
+    assert!(!said.join("\n").contains("Щелчок"), "{said:?}");
 
     stage.character.bag[5] = None;
+    let (_, said) = hint(&stage, "ring_t2");
+    assert!(said.contains(&"Щелчок – снять".to_owned()), "{said:?}");
     for picture in ["armor_t3", "pot_atk"] {
         let (_, said) = hint(&stage, picture);
         assert!(said.contains(&"Щелчок – взять".to_owned()), "{said:?}");

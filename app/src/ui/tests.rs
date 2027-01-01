@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::io::Cursor;
 use std::sync::LazyLock;
 
-use client::{BulletView, EnemyView, Screen, Sight};
+use client::{BulletView, EnemyView, HALF, Screen, Sight};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Shape, TextureId};
 use glam::{UVec2, Vec2, uvec2, vec2};
 use image::{ImageFormat, Rgba, RgbaImage, imageops};
@@ -664,6 +664,7 @@ fn phases() -> Vec<(ViewState, Vec<&'static str>)> {
         hp,
         boss: true,
         warning: None,
+        reaches: false,
     };
     let countdown = |round| ArenaPhase::Countdown {
         round,
@@ -1002,6 +1003,21 @@ fn the_columns_tell_how_high_they_are() {
         }
     }
     assert_eq!(characters(Vec::new()).settled().columns, [0.0; 2]);
+}
+
+/// The bot judges whether a fight is fair. So the columns cover as much for it as for a player.
+#[test]
+fn the_bot_knows_how_high_the_columns_are_in_a_fight() {
+    let in_fight = |view: &ViewState| matches!(view.phase, ArenaPhase::Fight { .. });
+    let mut views = phases().into_iter().map(|(view, _)| view);
+    let fight = views.find(in_fight).unwrap();
+    let columns = Stage::new(fight).settled().columns;
+    for (side, height) in [-1.0, 1.0].into_iter().zip(columns) {
+        let sees = |y: f32| bot::on_screen(vec2(side * (HALF.x - 1.0), y - HALF.y), 0.0);
+        let covered = (0..360).take_while(|y| !sees(*y as f32)).count() as f32;
+        // To within the thickness of a frame.
+        assert!((covered - height).abs() <= 4.0, "{covered}, but {height}");
+    }
 }
 
 // --- Settings --------------------------------------------------------------------------------------
