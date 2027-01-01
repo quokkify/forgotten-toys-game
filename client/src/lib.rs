@@ -17,7 +17,8 @@ use std::sync::Arc;
 
 use glam::Vec2;
 use protocol::{
-    ClientMsg, ContentParts, DecodeError, PROTOCOL_VERSION, Refusal, ServerMsg, decode,
+    ClientMsg, ContentParts, DecodeError, MAX_SERVER_MESSAGE, PROTOCOL_VERSION, Refusal, ServerMsg,
+    decode,
 };
 use sim::character::{Character, CharacterSummary};
 use sim::defs::Bundle;
@@ -152,6 +153,10 @@ impl Client {
     }
 
     pub fn on_message(&mut self, now: f64, bytes: &[u8]) -> Result<(), DecodeError> {
+        // In memory, it could take many times its size.
+        if bytes.len() > MAX_SERVER_MESSAGE {
+            return Err(DecodeError::TooLarge(bytes.len()));
+        }
         match decode(bytes)? {
             ServerMsg::Welcome { characters } => {
                 if self.stay.take().is_some() {

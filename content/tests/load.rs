@@ -1283,15 +1283,22 @@ fn a_huge_sprite_gets_its_own_page() {
 fn little_of_a_page_is_empty() {
     let bundle = load(Path::new("../data")).unwrap();
     for (number, page) in pages(&bundle).iter().enumerate() {
-        let sprites = bundle.sprites.values();
-        let there = sprites.filter(|sprite| usize::from(sprite.page) == number);
-        let filled = there.map(|sprite| {
+        let sprites = bundle.sprites.iter();
+        let there = sprites.filter(|(_, sprite)| usize::from(sprite.page) == number);
+        let filled = there.clone().map(|(_, sprite)| {
             let padding = if sprite.density == 1 { 2 } else { 8 };
             let [_, _, w, h] = sprite.rect.map(u32::from);
             (w + 2 * padding) * (h + 2 * padding)
         });
         let share = f64::from(filled.sum::<u32>()) / f64::from(page.width() * page.height());
-        assert!(share >= 0.75, "page {number} is filled to {share:.2}");
+        let (tallest, _) = there.max_by_key(|(_, sprite)| sprite.rect[3]).unwrap();
+        assert!(
+            share >= 0.75,
+            "page {number} is filled to {share:.2}. Its sprites stand on shelves, the tallest \
+             first, and one that is much taller than the next ones leaves its shelf empty. The \
+             tallest is {tallest:?}: make it smaller, or lower `HUGE` in content/src/atlas.rs \
+             below its longer side, and it gets a page of its own"
+        );
     }
 }
 

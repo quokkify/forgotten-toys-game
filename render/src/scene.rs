@@ -2,6 +2,7 @@
 //! list.
 
 mod decor;
+mod name;
 mod signs;
 
 use client::{BulletView, Camera, EnemyView, TILE, ViewState};
@@ -11,6 +12,7 @@ use sim::map::Map;
 
 use crate::viewport::{Bars, Field};
 use crate::walls;
+use name::Name;
 use signs::{HEALTH, MANA};
 
 /// How far below its point in the world a sprite ends.
@@ -122,23 +124,6 @@ fn share(value: f32, max: f32) -> f32 {
     if max > 0.0 { value / max } else { 0.0 }
 }
 
-/// What a sprite is called. The code cannot make up a name: those of the content are `String`s, and
-/// its own are `OwnSprite`s. So `content` knows all of them when it decides which map needs a sprite.
-#[derive(Clone, Copy)]
-struct Name<'a>(&'a str);
-
-impl<'a> From<&'a String> for Name<'a> {
-    fn from(name: &'a String) -> Self {
-        Self(name)
-    }
-}
-
-impl From<OwnSprite> for Name<'_> {
-    fn from(sprite: OwnSprite) -> Self {
-        Self(sprite.name())
-    }
-}
-
 struct Scene<'a> {
     items: Vec<DrawItem<'a>>,
     bundle: &'a Bundle,
@@ -161,7 +146,7 @@ impl<'a> Scene<'a> {
         tint: [u8; 4],
     ) {
         self.items.push(DrawItem {
-            sprite: sprite.into().0,
+            sprite: sprite.into().get(),
             shape,
             layer,
             sort,
@@ -178,7 +163,7 @@ impl<'a> Scene<'a> {
 
     /// In points. Zero for an unknown sprite: the renderer is the one to report it.
     fn size<'b>(&self, sprite: impl Into<Name<'b>>) -> Vec2 {
-        let sprite = self.bundle.sprites.get(sprite.into().0);
+        let sprite = self.bundle.sprites.get(sprite.into().get());
         sprite.map_or(Vec2::ZERO, Sprite::size)
     }
 
@@ -257,7 +242,7 @@ impl<'a> Scene<'a> {
 
     /// The sprite `<sprite>.<what>`, or `sprite` itself if there is none.
     fn variant(&self, sprite: Name<'a>, what: &str) -> Name<'a> {
-        let name = format!("{}.{what}", sprite.0);
+        let name = format!("{}.{what}", sprite.get());
         let variant = self.bundle.sprites.get_key_value(&name);
         variant.map_or(sprite, |(name, _)| name.into())
     }

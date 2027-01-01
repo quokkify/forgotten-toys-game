@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use js_sys::{ArrayBuffer, Function, Uint8Array};
+use protocol::MAX_SERVER_MESSAGE;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{BinaryType, MessageEvent};
@@ -31,7 +32,12 @@ impl WebSocket {
         let inbox = events.clone();
         let on_message = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
             if let Ok(buffer) = event.data().dyn_into::<ArrayBuffer>() {
-                let bytes = Uint8Array::new(&buffer).to_vec();
+                // One that is too large is not copied: an empty message makes the client hang up
+                // just as well.
+                let bytes = match buffer.byte_length() as usize {
+                    0..=MAX_SERVER_MESSAGE => Uint8Array::new(&buffer).to_vec(),
+                    _ => Vec::new(),
+                };
                 inbox.borrow_mut().push(SocketEvent::Message(bytes));
             }
         });

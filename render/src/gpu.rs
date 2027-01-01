@@ -208,6 +208,28 @@ impl Painter {
             ensure!(sprite.is_sound(&sizes), "{name} is not on its page");
         }
 
+        let mut result = Ok(());
+        for (number, hash, levels) in self.make_room(b, map) {
+            let index = usize::from(number);
+            match self.upload(&b.pages[index], sizes[index], levels) {
+                Ok((texture, group)) => {
+                    let page = Page {
+                        hash,
+                        texture,
+                        group,
+                    };
+                    self.pages.insert(number, page);
+                }
+                Err(error) => result = result.and(Err(error.context(title(number)))),
+            }
+        }
+        self.sprites = Sprites::new(b, |page| self.pages.contains_key(&page));
+        result
+    }
+
+    /// Destroys all pages that `b` does not need where `map` is. Returns the number of each that is
+    /// still missing, its hash and how many levels it needs.
+    fn make_room(&mut self, b: &Bundle, map: Option<&str>) -> Vec<(u8, u64, u32)> {
         let mut old = mem::take(&mut self.pages);
         let mut missing = Vec::new();
         for (number, page) in (0..).zip(&b.pages) {
@@ -229,24 +251,7 @@ impl Painter {
         }
         // A browser would keep one that is only dropped for a while.
         old.values().for_each(|page| page.texture.destroy());
-
-        let mut result = Ok(());
-        for (number, hash, levels) in missing {
-            let index = usize::from(number);
-            match self.upload(&b.pages[index], sizes[index], levels) {
-                Ok((texture, group)) => {
-                    let page = Page {
-                        hash,
-                        texture,
-                        group,
-                    };
-                    self.pages.insert(number, page);
-                }
-                Err(error) => result = result.and(Err(error.context(title(number)))),
-            }
-        }
-        self.sprites = Sprites::new(b, |page| self.pages.contains_key(&page));
-        result
+        missing
     }
 
     /// Unpacks one strip after the other, so that the memory for a whole page is never needed.
@@ -260,7 +265,9 @@ impl Painter {
         let levels = levels.min(extent(size).max_mips(wgpu::TextureDimension::D2));
         let texture = self.texture("page", size, levels);
         for (number, strip) in (0..).zip(&page.strips) {
-            let mut strip = unpack(strip)?;
+            // As in `make_room`.
+            let strip = unpack(strip).inspect_err(|_| texture.destroy());
+            let mut strip = strip?;
             for level in 0..levels {
                 if level > 0 {
                     strip = half(&strip, number == 0);
@@ -618,12 +625,20 @@ pub(crate) mod tests {
         assert!(page_size(page, 64).is_ok());
     }
 
-    /// Two places together would be what the player does not have the memory for. That the next one
-    /// cannot be loaded shows that the last one was gone before.
+    /// Two places together would be what the player does not have the memory for.
     #[test]
     fn the_old_place_makes_room_for_the_new_one() {
         let mut painter = painter();
         let mut bundle = three_places();
+        painter.load(&bundle, Some("town")).unwrap();
+        let [common, town] = ["a", "b"].map(|sprite| texture_of(&mut painter, sprite));
+        // Nothing is loaded before this is done.
+        let missing = painter.make_room(&bundle, Some("arena"));
+        assert!(is_destroyed(&painter, &town) && !is_destroyed(&painter, &common));
+        let missing: Vec<_> = missing.iter().map(|(number, ..)| *number).collect();
+        assert_eq!(missing, [2]);
+        assert!(painter.pages.keys().eq(&[0]));
+
         cut_short(&mut bundle.pages[2]);
         painter.load(&bundle, Some("town")).unwrap();
         let [common, town] = ["a", "b"].map(|sprite| texture_of(&mut painter, sprite));

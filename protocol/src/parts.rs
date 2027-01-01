@@ -8,8 +8,9 @@ use sim::defs::Bundle;
 
 use crate::{DecodeError, ServerMsg, decode};
 
-/// The most bytes of the whole content.
-pub const MAX_CONTENT: usize = 128 << 20;
+/// The most bytes of the whole content. In memory, its lists can take 48 times that, 0.8 GB. The game
+/// never needs more: all that a browser downloads has to stay below 10 MB, see `./size`.
+pub const MAX_CONTENT: usize = 16 << 20;
 /// The most bytes of one part: half a second of a link with 1 Mbit/s.
 pub const MAX_PART: usize = 64 << 10;
 

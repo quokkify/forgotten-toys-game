@@ -7,12 +7,14 @@ mod validate;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
-use std::iter;
 use std::path::Path;
 
 use serde::de::DeserializeOwned;
 use serde_path_to_error::{Path as FieldPath, Segment};
-use sim::defs::{Action, Bundle, Content, ItemDef, ItemDefId, ItemKind, OwnSprite};
+use sim::defs::{
+    Action, Bundle, ClassDef, Content, EnemyDef, ItemDef, ItemDefId, ItemKind, LootDef, OwnSprite,
+    PatternDef, Phase, Rules, ShotDef,
+};
 use sim::map::Map;
 
 use crate::atlas::Places;
@@ -126,26 +128,129 @@ fn places(content: &Content, maps: &BTreeMap<String, Map>) -> Places {
     of_one_map.collect()
 }
 
-/// Everything that the tables name.
-fn sprites_of(content: &Content) -> impl Iterator<Item = String> {
-    let classes = content.classes.values().map(|class| class.sprite.clone());
-    let items = content.items.values().flat_map(|item| {
-        let shot = match &item.kind {
-            ItemKind::Gear { shot, .. } => shot.as_ref(),
-            ItemKind::StatPotion(_) | ItemKind::HealPotion => None,
-        };
-        iter::once(item.sprite.clone()).chain(shot.map(|shot| shot.sprite.clone()))
-    });
-    let patterns = content.patterns.values().map(|shot| shot.sprite.clone());
-    let enemies = content.enemies.values().flat_map(|enemy| {
-        let actions = enemy.phases.iter().flat_map(|phase| &phase.actions);
-        let poses = actions.filter_map(|action| match action {
-            Action::Pose(pose) => Some(format!("{}.{pose}", enemy.sprite)),
-            _ => None,
-        });
-        iter::once(enemy.sprite.clone()).chain(poses)
-    });
-    classes.chain(items).chain(patterns).chain(enemies)
+/// Everything that the tables name. All of their fields and actions are spelled out, so that nothing
+/// new compiles until someone decides whether it names a sprite. One that is forgotten here could end
+/// up on the page of a single map.
+fn sprites_of(content: &Content) -> Vec<String> {
+    let Content {
+        rules: Rules {
+            player: _,
+            arena: _,
+        },
+        classes,
+        items,
+        patterns,
+        enemies,
+        loot,
+    } = content;
+    let mut names = Vec::new();
+    for ClassDef {
+        name: _,
+        sprite,
+        base: _,
+        cap: _,
+        gear: _,
+        heals: _,
+    } in classes.values()
+    {
+        names.push(sprite.clone());
+    }
+    for ItemDef {
+        name: _,
+        sprite,
+        kind,
+    } in items.values()
+    {
+        names.push(sprite.clone());
+        match kind {
+            ItemKind::Gear {
+                slot: _,
+                tier: _,
+                stats: _,
+                shot,
+            } => {
+                if let Some(ShotDef {
+                    count: _,
+                    arc_deg: _,
+                    damage: _,
+                    speed: _,
+                    life: _,
+                    radius: _,
+                    mana: _,
+                    sprite,
+                }) = shot
+                {
+                    names.push(sprite.clone());
+                }
+            }
+            ItemKind::StatPotion(_) | ItemKind::HealPotion => {}
+        }
+    }
+    for PatternDef {
+        count: _,
+        arc_deg: _,
+        speed: _,
+        life: _,
+        damage: _,
+        radius: _,
+        sprite,
+    } in patterns.values()
+    {
+        names.push(sprite.clone());
+    }
+    for EnemyDef {
+        name: _,
+        sprite,
+        radius: _,
+        hp: _,
+        phases,
+        loot: _,
+    } in enemies.values()
+    {
+        names.push(sprite.clone());
+        for Phase {
+            until_hp: _,
+            actions,
+        } in phases
+        {
+            for action in actions {
+                match action {
+                    Action::Pose(pose) => names.push(format!("{sprite}.{pose}")),
+                    Action::Wait(_)
+                    | Action::Invulnerable(_)
+                    | Action::Teleport(_)
+                    | Action::MoveTo {
+                        to: _,
+                        speed: _,
+                        wait: _,
+                    }
+                    | Action::Attack {
+                        telegraph: _,
+                        pattern: _,
+                        aim: _,
+                        times: _,
+                        every: _,
+                        spin_deg: _,
+                    }
+                    | Action::Summon {
+                        enemy: _,
+                        count: _,
+                        radius: _,
+                    } => {}
+                }
+            }
+        }
+    }
+    // No picture in it.
+    for LootDef {
+        pot_chance: _,
+        pots: _,
+        heals: _,
+        gear: _,
+        unique: _,
+    } in loot.values()
+    {}
+    names
 }
 
 fn table<K, V>(dir: &Path, file: &str, errors: &mut Vec<ContentError>) -> Option<BTreeMap<K, V>>

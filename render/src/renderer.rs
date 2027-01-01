@@ -152,7 +152,8 @@ impl Renderer {
     }
 
     /// The sprites of `b` replace all others: those that are needed everywhere, and those of `map`,
-    /// where the player is. What is broken is left out.
+    /// where the player is. A page that cannot be unpacked is left out. If `b` is broken as a whole,
+    /// as with a sprite that is not on its page, everything stays as it was.
     pub fn load(&mut self, b: &Bundle, map: Option<&str>) {
         if let Err(e) = self.painter.load(b, map) {
             log::error!("the sprites cannot be used: {e:#}");

@@ -8,7 +8,7 @@ use app::{Game, Settings, set_style};
 use client::{Screen, Socket, SocketEvent};
 use egui::{Event, Modifiers, PointerButton, Pos2, Shape};
 use glam::{UVec2, Vec2};
-use protocol::{ClientMsg, Feed, Notice, ServerMsg, decode, encode};
+use protocol::{ClientMsg, ContentPart, Feed, Notice, ServerMsg, decode, encode};
 use sim::EntityId;
 use sim::character::Character;
 use sim::defs::{Bundle, ItemDefId, Slot};
@@ -39,7 +39,10 @@ impl Server {
     fn hear(&mut self, message: ClientMsg) {
         match message {
             ClientMsg::Hello { .. } => {
-                self.say(ServerMsg::Content(Box::new(self.bundle.clone())));
+                let content = encode(&ServerMsg::Content(Box::new(self.bundle.clone())));
+                for part in ContentPart::split(&content) {
+                    self.say(ServerMsg::Part(part));
+                }
                 let (class, def) = self.bundle.content.classes.first_key_value().unwrap();
                 let mut uid = 0;
                 let character = Character::new(class.clone(), def, || {

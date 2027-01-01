@@ -13,13 +13,15 @@ use render::{BACKGROUND_ID, BackgroundChange, Bars, viewport};
 use sim::EntityId;
 use sim::arena::ArenaPhase;
 use sim::character::{Character, CharacterSummary, Item};
-use sim::defs::{ClassId, EnemyDefId, ItemDefId, Page as SpritePage, STRIP, Sprite};
+use sim::defs::{
+    ClassId, EnemyDefId, ItemDef, ItemDefId, ItemKind, Page as SpritePage, STRIP, Sprite,
+};
 use sim::loot::LootBag;
 use sim::world::WorldKind;
 use winit::keyboard::KeyCode;
 
 use super::settings::{Choosing, Page, Place};
-use super::skin::{BACKGROUNDS, PIECES, Skin, cut, shrink, shrunk};
+use super::skin::{ALL_ICONS, BACKGROUNDS, LARGEST_ICON, PIECES, Skin, TEA, cut, shrink, shrunk};
 use super::*;
 use crate::fit::{Fit, REST, Steady};
 use crate::settings::{Binding, Command, MouseKey, Turning};
@@ -1871,6 +1873,55 @@ fn an_icon_on_several_strips_is_whole() {
     let mut names: Vec<_> = icons.keys().map(String::as_str).collect();
     names.sort_unstable();
     assert_eq!(names, ["musket", "toy_soldier", "volley"]);
+}
+
+#[test]
+fn every_icon_of_the_game_is_there() {
+    let bundle = bundle();
+    let items = bundle.content.items.values().map(|item| &*item.sprite);
+    let classes = bundle.content.classes.values().map(|class| &*class.sprite);
+    let icons = cut(&bundle);
+    let mut names = items.chain(classes).chain([TEA]);
+    let missing = names.find(|name| !icons.contains_key(*name));
+    assert_eq!(missing, None, "larger than `LARGEST_ICON`, or no room");
+}
+
+/// The content of a foreign server must not fill the memory with them.
+#[test]
+fn icons_that_are_too_large_are_left_out() {
+    fn add(bundle: &mut Bundle, name: String, width: u32) {
+        let sprite = Sprite {
+            page: 0,
+            rect: [0, 0, width, STRIP].map(|side| side as u16),
+            density: 8,
+        };
+        let item = ItemDef {
+            name: String::new(),
+            sprite: name.clone(),
+            kind: ItemKind::HealPotion,
+        };
+        bundle.sprites.insert(name.clone(), sprite);
+        bundle.content.items.insert(ItemDefId(name), item);
+    }
+    let mut strip = Cursor::new(Vec::new());
+    let picture = RgbaImage::new(2048, STRIP);
+    picture.write_to(&mut strip, ImageFormat::WebP).unwrap();
+    let mut bundle = bundle();
+    bundle.pages[0].strips = vec![strip.into_inner()];
+    bundle.sprites.clear();
+    let widest = LARGEST_ICON / STRIP;
+    add(&mut bundle, "large".to_owned(), widest);
+    add(&mut bundle, "too large".to_owned(), widest + 1);
+    let icons = cut(&bundle);
+    assert!(icons.keys().eq(["large"]), "{:?}", icons.keys());
+
+    // Each of them would do, but not all together.
+    for number in 0..2 * ALL_ICONS / LARGEST_ICON {
+        add(&mut bundle, number.to_string(), widest);
+    }
+    let icons = cut(&bundle);
+    let area = icons.values().map(|icon| icon.width() * icon.height());
+    assert_eq!(area.sum::<u32>(), ALL_ICONS);
 }
 
 // --- Pictures --------------------------------------------------------------------------------------
