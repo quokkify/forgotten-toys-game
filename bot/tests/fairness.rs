@@ -422,16 +422,15 @@ fn later_bosses_are_beatable_with_better_gear() {
 }
 
 /// Whoever comes to the last round with nothing gained on the way has made a mistake. Only
-/// deaths count, not a fight that has gone on for too long. Three of four fights end with one, and
-/// twenty are so few that a limit near to that would be missed by chance.
+/// deaths count, not a fight that has gone on for too long.
 #[test]
 fn starter_struggles_with_the_king() {
     let fights = fights(&against("plush_king"));
     let died = fights.iter().filter(|f| f.killer.is_some()).count();
     assert!(
-        died >= 10,
+        died >= 15,
         "{UNFAIR} последний босс слишком лёгкий: новичок без новых вещей погибает в {died} боях из \
-         20, а нужно не меньше чем в 10. {NUMBERS}"
+         20, а нужно не меньше чем в 15. {NUMBERS}"
     );
 }
 
@@ -509,6 +508,11 @@ fn lap(seed: u64) -> Option<(f32, f64)> {
 /// On average: a boss goes where it likes, and no two laps are the same.
 #[test]
 fn full_lap_takes_6_to_8_minutes() {
+    let bosses = BUNDLE.content.rules.arena.rounds.len();
+    assert_eq!(
+        bosses, 3,
+        "{UNFAIR} в первом заходе боссов {bosses}, а нужно 3. Их список – в data/rules.ron (rounds)."
+    );
     let laps: Option<Vec<_>> = thread::scope(|scope| {
         let laps: Vec<_> = (1..=8).map(|seed| scope.spawn(move || lap(seed))).collect();
         laps.into_iter().map(|lap| lap.join().unwrap()).collect()
