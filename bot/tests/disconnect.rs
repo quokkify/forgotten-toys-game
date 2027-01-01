@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use common::{CLOSE_AND_DEADLY, LEAD, NOTICE, PATIENCE, Player, config, ring, write_content};
 use protocol::{ClientMsg, ServerMsg, Snapshot};
-use server::{RunningServer, TestHooks};
+use server::{FIXED, RunningServer, TestHooks};
 use sim::character::Character;
 use sim::player::SHOOT;
 use sim::world::{CombatEvent, GONE_AFTER, WorldKind};
@@ -20,7 +20,7 @@ const ATTEMPTS: usize = 10;
 
 async fn start() -> (TempDir, RunningServer) {
     let dir = TempDir::new().unwrap();
-    write_content(dir.path(), &CLOSE_AND_DEADLY);
+    write_content(FIXED, dir.path(), &CLOSE_AND_DEADLY);
     let hooks = TestHooks {
         pause_mul: 0.1,
         ..TestHooks::default()

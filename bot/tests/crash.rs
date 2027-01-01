@@ -15,8 +15,8 @@ use glam::{Vec2, vec2};
 use protocol::{ClientMsg, Notice, Refusal, ServerMsg};
 use rand::{RngExt, SeedableRng};
 use rand_pcg::Pcg32;
-use server::TestHooks;
 use server::store::Store;
+use server::{FIXED, TestHooks};
 use sim::Tick;
 use sim::character::{Character, CharacterId};
 use sim::defs::{Content, Slot};
@@ -322,7 +322,7 @@ async fn killed_server_keeps_items_consistent() {
         return serve(dir.as_ref()).await;
     }
     let dir = TempDir::new().unwrap();
-    write_content(dir.path(), &CLOSE_AND_DEADLY);
+    write_content(FIXED, dir.path(), &CLOSE_AND_DEADLY);
     let content = content::load(&dir.path().join("content")).unwrap().content;
     let mut random = Pcg32::seed_from_u64(SEED);
     let mut counts = [(); 3].map(|()| Between::default());

@@ -55,8 +55,9 @@ pub(crate) enum Command {
     Inv(EntityId, InvAction, OwnedSemaphorePermit),
     SetContent(Arc<LiveContent>),
     Stop,
-    /// From now on, the world keeps in mind how long its ticks take.
-    CountTicks,
+    /// From now on, the world is that of a measurement: it keeps in mind how long its ticks take, and
+    /// whoever leaves may come back at once.
+    Measure,
     /// Asks for that. There is no answer before the first tick that was counted.
     TellTicks(oneshot::Sender<ServerReport>),
     #[cfg(feature = "test-hooks")]
@@ -195,7 +196,7 @@ struct Host {
     content: Arc<LiveContent>,
     /// Everyone in `world`.
     guests: BTreeMap<EntityId, Guest>,
-    /// `None` if nobody wants to know.
+    /// `None` if this is no measurement.
     ticks: Option<Ticks>,
 }
 
@@ -281,7 +282,7 @@ impl Host {
                 self.content = content;
             }
             Command::Stop => {}
-            Command::CountTicks => self.ticks = Some(Ticks::default()),
+            Command::Measure => self.ticks = Some(Ticks::default()),
             Command::TellTicks(answer) => {
                 if let Some(report) = self.ticks.as_ref().and_then(Ticks::report) {
                     let _ = answer.send(report);
@@ -316,6 +317,9 @@ impl Host {
         };
         if let Some(character) = self.world.leave(id) {
             let _ = guest.link.events.send(WorldEvent::Left { character, to });
+        }
+        if self.ticks.is_some() {
+            self.world.unlock();
         }
     }
 
@@ -427,6 +431,7 @@ mod tests {
     use tokio::sync::mpsc::Receiver;
 
     use super::*;
+    use crate::FIXED;
     use crate::session::{Parcel, newcomer};
 
     const ME: EntityId = EntityId(1);
@@ -501,7 +506,7 @@ mod tests {
     }
 
     fn host(kind: WorldKind) -> (Host, Arc<LiveContent>) {
-        let content = Arc::new(LiveContent::load("../data".as_ref()).unwrap());
+        let content = Arc::new(LiveContent::load(FIXED.as_ref()).unwrap());
         (Host::new(kind, &content), content)
     }
 
@@ -587,7 +592,7 @@ mod tests {
     #[test]
     fn a_world_that_counts_its_ticks_knows_how_many_were_there() {
         let (mut host, content) = host(WorldKind::Arena);
-        host.obey(Command::CountTicks);
+        host.obey(Command::Measure);
         let _me = join(&mut host, &content, ME);
         let _other = join(&mut host, &content, OTHER);
         let players = |host: &mut Host| {
@@ -671,7 +676,7 @@ mod tests {
         host.step();
         assert_eq!(kinds(&mut mine), ["enter", "events"]);
 
-        let mut new = LiveContent::load("../data".as_ref()).unwrap();
+        let mut new = LiveContent::load(FIXED.as_ref()).unwrap();
         new.version = 1;
         let new = Arc::new(new);
         host.obey(Command::SetContent(new.clone()));
@@ -737,7 +742,7 @@ mod tests {
     fn a_bag_is_shown_to_its_owner_alone_and_emptied_once() {
         let (mut host, content) = host(WorldKind::Arena);
         // A boss that nobody can miss, and that lets both of them shoot a few times.
-        let mut easy = LiveContent::load("../data".as_ref()).unwrap();
+        let mut easy = LiveContent::load(FIXED.as_ref()).unwrap();
         let rules = Arc::make_mut(&mut easy.rules);
         let mouse = EnemyDefId("windup_mouse".to_owned());
         let boss = rules.enemies.get_mut(&mouse).unwrap();
@@ -888,7 +893,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_crash_stops_the_server_and_lets_the_players_go() {
-        let mut content = LiveContent::load("../data".as_ref()).unwrap();
+        let mut content = LiveContent::load(FIXED.as_ref()).unwrap();
         // The first step of a player looks for a wall that is not there.
         Arc::make_mut(&mut content.town).solid.clear();
         let content = Arc::new(content);

@@ -113,6 +113,11 @@ impl Arena {
         }
     }
 
+    /// Whoever has left may come back at once.
+    pub fn unlock(&mut self) {
+        self.escaped.clear();
+    }
+
     pub fn lap(&self) -> u32 {
         self.key.lap
     }

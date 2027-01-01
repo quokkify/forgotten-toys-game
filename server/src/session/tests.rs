@@ -8,7 +8,7 @@ use tempfile::{TempDir, tempdir};
 use tokio::sync::mpsc::unbounded_channel;
 
 use super::*;
-use crate::PONG_LIMIT;
+use crate::{FIXED, PONG_LIMIT};
 
 const PING_EVERY: Duration = Duration::from_secs(5);
 /// For a thread of its own, which the paused clock of a test does not hurry.
@@ -17,7 +17,7 @@ const MBIT: u32 = 1_000_000 / 8;
 
 fn visit() -> (TempDir, Visit) {
     let data = tempdir().unwrap();
-    let content = LiveContent::load("../data".as_ref()).unwrap();
+    let content = LiveContent::load(FIXED.as_ref()).unwrap();
     let store = Store::open(data.path()).unwrap();
     let (shared, _threads) = Shared::new(0, store, content).unwrap();
     (data, Shared::visit(Arc::new(shared)))
@@ -148,8 +148,8 @@ async fn new_content_holds_up_nothing() {
     const FRAMES: u32 = 1800;
     /// Half of the first content is through by then.
     const NEWER_AT: u32 = 500;
-    let content = LiveContent::load("../data".as_ref()).unwrap();
-    let mut newer = LiveContent::load("../data".as_ref()).unwrap();
+    let content = LiveContent::load(FIXED.as_ref()).unwrap();
+    let mut newer = LiveContent::load(FIXED.as_ref()).unwrap();
     newer.version = 1;
     let (out, parcels) = Outgoing::new();
     let (near_end, mut far_end) = link(MBIT);
@@ -319,7 +319,7 @@ async fn the_report_of_a_death_does_not_depend_on_newer_content() {
     let (class, def) = rules.classes.first_key_value().unwrap();
     let mut character = newcomer(class.clone(), def);
     character.id = server.store.create(profile, &character).unwrap();
-    let mut newer = LiveContent::load("../data".as_ref()).unwrap();
+    let mut newer = LiveContent::load(FIXED.as_ref()).unwrap();
     Arc::make_mut(&mut newer.rules).enemies.clear();
     server.content.send_replace(Arc::new(newer));
 

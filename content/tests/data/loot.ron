@@ -1,0 +1,17 @@
+// A balance for tests, which look for its numbers. The one of the game is in `data/`.
+{
+    "windup_mouse": (
+        pot_chance: 0.5,
+        pots: 1,
+        heals: 1,
+        gear: [(T1, 0.6), (T2, 0.4)],
+        unique: None,
+    ),
+    "jack_box": (
+        pot_chance: 1.0,
+        pots: 1,
+        heals: 1,
+        gear: [(T2, 1.0)],
+        unique: Some(("musket_spring", 0.04)),
+    ),
+}

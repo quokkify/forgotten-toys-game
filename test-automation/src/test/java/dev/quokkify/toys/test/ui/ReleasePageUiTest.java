@@ -16,4 +16,12 @@ public class ReleasePageUiTest extends BaseUiTest {
         .loadingMessageIsGone()
         .somethingIsPainted();
   }
+
+  @Test(description = "Браузер считает бой так же, как сервер")
+  public void browserCountsLikeTheServer() {
+    gamePageSteps
+        .openSelfTest()
+        .verify()
+        .rulesAreThoseOfTheServer();
+  }
 }

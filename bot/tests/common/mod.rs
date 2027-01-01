@@ -47,12 +47,12 @@ pub const CLOSE_AND_DEADLY: [(&str, &str, &str); 6] = [
     ("patterns.ron", "damage: 45", "damage: 1"),
 ];
 
-/// Puts a copy of the shipped content into `dir/content`, with some texts replaced and without the
-/// detailed pictures, which take long to pack and to send.
-pub fn write_content(dir: &Path, edits: &[(&str, &str, &str)]) {
-    let content = dir.join("content");
-    copy_content(&content, edits).unwrap();
-    drop_pictures(&content, &[]).unwrap();
+/// Puts a copy of `content` into `dir/content`, with some texts replaced and without the detailed
+/// pictures, which take long to pack and to send.
+pub fn write_content(content: &str, dir: &Path, edits: &[(&str, &str, &str)]) {
+    let copy = dir.join("content");
+    copy_content(content, &copy, edits).unwrap();
+    drop_pictures(&copy, &[]).unwrap();
 }
 
 /// With the content of `write_content` and the characters in `dir/data`.

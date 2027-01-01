@@ -11,7 +11,7 @@ use client::{Client, Driver, Intent, OtherView, Screen, ViewState, connect, near
 use common::{config, write_content};
 use glam::Vec2;
 use protocol::{ClientMsg, DeathReport};
-use server::TestHooks;
+use server::{SHIPPED, TestHooks};
 use sim::TICK_RATE;
 use sim::arena::ArenaPhase;
 use sim::character::{CharacterSummary, Item};
@@ -30,14 +30,12 @@ const FRAME: Duration = Duration::from_nanos(1_000_000_000 / TICK_RATE as u64);
 const THERE: f32 = 0.5;
 /// For the whole run, which takes less than a minute.
 const LONGEST_RUN: Duration = Duration::from_secs(120);
-/// How many tiles a new character walks in a tick.
-const STEP: f32 = 4.0 / TICK_RATE as f32;
-/// How many tiles behind its place on the server the others see a player who walks: they see it 4 ticks
+/// How many ticks behind its place on the server the others see a player who walks: they see it 4 ticks
 /// before the last snapshot, and the next one comes 2 ticks later.
-const BEHIND: f32 = 6.0 * STEP;
+const BEHIND: f32 = 6.0;
 /// The same when snapshots come unevenly. The moment shown is then up to 10 ticks off, and beyond that it
 /// jumps to where it should be.
-const FAR_BEHIND: f32 = BEHIND + 10.0 * STEP;
+const FAR_BEHIND: f32 = BEHIND + 10.0;
 
 /// What a bot does until it is told otherwise.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -236,15 +234,22 @@ impl Debug for Bot {
 
 struct Party {
     start: Instant,
+    /// How many tiles a newcomer walks in a tick.
+    step: f32,
     winner: Bot,
     watcher: Bot,
     loser: Bot,
 }
 
 impl Party {
-    fn new(server: SocketAddr) -> Self {
+    fn new(server: SocketAddr, content: &Content) -> Self {
+        let rules = &content.rules.player;
+        let (_, class) = content.classes.first_key_value().unwrap();
+        let extra = class.base.spd as f32 - rules.stat_origin as f32;
+        let speed = rules.speed_base + rules.speed_per_point * extra;
         Self {
             start: Instant::now(),
+            step: speed.min(rules.speed_max) / TICK_RATE as f32,
             winner: Bot::new(WINNER, server),
             watcher: Bot::new(WATCHER, server),
             loser: Bot::new(LOSER, server),
@@ -306,7 +311,7 @@ impl Party {
             party.winner.view().me.pos.distance(others) > 7.0
         };
         self.until("the winner to be ahead", ahead).await;
-        assert_near(behind);
+        assert_near(behind, self.step);
         self.plan(Plan::ToThePortal);
         let there = |party: &Self| {
             party.winner.is_at_the_portal()
@@ -331,7 +336,7 @@ impl Party {
             party.are_all(|bot| bot.rounds() == Some(1))
         })
         .await;
-        assert_near(behind);
+        assert_near(behind, self.step);
         assert!(seen, "the watcher has not seen the winner as it is");
     }
 
@@ -452,15 +457,18 @@ impl Party {
 /// `behind` tells for every frame how many tiles behind a player was seen. When the computer is busy, the
 /// picture may stop for a moment, so some of them may be worse.
 #[track_caller]
-fn assert_near(mut behind: Vec<f32>) {
+fn assert_near(mut behind: Vec<f32>, step: f32) {
     let frames = behind.len();
     assert!(frames > 30, "only {frames} frames");
     behind.sort_unstable_by(f32::total_cmp);
     let (half, most) = (behind[frames / 2], behind[frames * 9 / 10]);
     println!("half of the time {half} tiles behind, mostly {most}");
-    assert!(half <= BEHIND, "half of the time {half} tiles behind");
     assert!(
-        most <= FAR_BEHIND,
+        half <= BEHIND * step,
+        "half of the time {half} tiles behind"
+    );
+    assert!(
+        most <= FAR_BEHIND * step,
         "a tenth of the time {most} tiles behind"
     );
 }
@@ -477,13 +485,13 @@ fn hooks() -> TestHooks {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn full_run() {
     let dir = TempDir::new().unwrap();
-    write_content(dir.path(), &[]);
-    let Content { rules, enemies, .. } =
-        content::load(&dir.path().join("content")).unwrap().content;
+    write_content(SHIPPED, dir.path(), &[]);
+    let content = content::load(&dir.path().join("content")).unwrap().content;
+    let Content { rules, enemies, .. } = &content;
     let bosses = &rules.arena.rounds;
     let server = server::start(config(dir.path(), hooks())).await.unwrap();
 
-    let mut party = Party::new(server.addr);
+    let mut party = Party::new(server.addr, &content);
     party.plan(Plan::Play);
     party
         .until("everyone in the town", |party| {

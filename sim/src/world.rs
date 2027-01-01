@@ -163,6 +163,14 @@ impl World {
         arena.is_some_and(|arena| arena.refuses(character))
     }
 
+    /// Lets those in again who have left others in the arena. Not for the game: there is a fight that
+    /// is never over, the one of a measurement.
+    pub fn unlock(&mut self) {
+        if let Some(arena) = &mut self.arena {
+            arena.unlock();
+        }
+    }
+
     /// Takes the player out at once, whatever inputs are still waiting.
     pub fn leave(&mut self, id: EntityId) -> Option<Character> {
         let seat = self.players.remove(&id)?;
