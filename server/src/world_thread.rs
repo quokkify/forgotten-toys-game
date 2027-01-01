@@ -55,8 +55,9 @@ pub(crate) enum Command {
     Inv(EntityId, InvAction, OwnedSemaphorePermit),
     SetContent(Arc<LiveContent>),
     Stop,
-    /// From now on, the world keeps in mind how long its ticks take.
-    CountTicks,
+    /// From now on, the world is that of a measurement: it keeps in mind how long its ticks take, and
+    /// whoever leaves may come back at once.
+    Measure,
     /// Asks for that. There is no answer before the first tick that was counted.
     TellTicks(oneshot::Sender<ServerReport>),
     #[cfg(feature = "test-hooks")]
@@ -195,7 +196,7 @@ struct Host {
     content: Arc<LiveContent>,
     /// Everyone in `world`.
     guests: BTreeMap<EntityId, Guest>,
-    /// `None` if nobody wants to know.
+    /// `None` if this is no measurement.
     ticks: Option<Ticks>,
 }
 
@@ -281,7 +282,7 @@ impl Host {
                 self.content = content;
             }
             Command::Stop => {}
-            Command::CountTicks => self.ticks = Some(Ticks::default()),
+            Command::Measure => self.ticks = Some(Ticks::default()),
             Command::TellTicks(answer) => {
                 if let Some(report) = self.ticks.as_ref().and_then(Ticks::report) {
                     let _ = answer.send(report);
@@ -316,6 +317,9 @@ impl Host {
         };
         if let Some(character) = self.world.leave(id) {
             let _ = guest.link.events.send(WorldEvent::Left { character, to });
+        }
+        if self.ticks.is_some() {
+            self.world.unlock();
         }
     }
 
@@ -586,7 +590,7 @@ mod tests {
     #[test]
     fn a_world_that_counts_its_ticks_knows_how_many_were_there() {
         let (mut host, content) = host(WorldKind::Arena);
-        host.obey(Command::CountTicks);
+        host.obey(Command::Measure);
         let _me = join(&mut host, &content, ME);
         let _other = join(&mut host, &content, OTHER);
         let players = |host: &mut Host| {

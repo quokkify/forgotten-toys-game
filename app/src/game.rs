@@ -518,6 +518,7 @@ pub(crate) mod tests {
     use client::SocketEvent;
     use egui::{Event, Modifiers, PointerButton, Pos2, Rect, Shape};
     use glam::vec2;
+    use protocol::bench::{BULLETS, Display, ENEMIES};
     use protocol::{ContentPart, ServerMsg, Snapshot, decode, encode};
     use sim::EntityId;
     use sim::character::{Character, CharacterSummary, Item};
@@ -528,6 +529,7 @@ pub(crate) mod tests {
     use sim::player::{ABILITY, HEAL, InputFrame, PlayerState, SHOOT};
 
     use super::*;
+    use crate::bench::{Bench, Frame};
     use crate::settings::USUAL_PROFILE;
     use crate::settings::tests::{FORBIDDEN, kept};
     use crate::ui::settings;
@@ -743,6 +745,92 @@ pub(crate) mod tests {
         });
         let input = inputs.expect("inputs are sent");
         assert!(input.mv.is_some() && input.buttons == SHOOT, "{input:?}");
+    }
+
+    /// Answers what the game has sent like a server with `--bench`.
+    fn serve(line: &RefCell<Line>) {
+        let sent = std::mem::take(&mut line.borrow_mut().sent);
+        for message in sent {
+            match message {
+                ClientMsg::Hello { .. } => {
+                    say_content(line, scene());
+                    let characters = vec![newcomer(&scene()).into()];
+                    say(line, ServerMsg::Welcome { characters });
+                }
+                ClientMsg::Play { .. } | ClientMsg::Hidden => {
+                    say(line, enter(&scene(), WorldKind::Town, "town"));
+                }
+                ClientMsg::EnterPortal => say(line, enter(&scene(), WorldKind::Arena, "arena")),
+                _ => {}
+            }
+        }
+    }
+
+    /// The window of the app and the page of a browser, which leaves after a minute.
+    #[test]
+    fn a_measurement_begins_anew_when_the_game_is_seen_again() {
+        fn measure(game: &mut Game, line: &RefCell<Line>, bench: &mut Bench, now: f64) -> bool {
+            game.play_scene();
+            assert!(game.frame(now));
+            serve(line);
+            let crowd = Crowd {
+                bullets: BULLETS,
+                enemies: ENEMIES,
+                ..Crowd::default()
+            };
+            let frame = Frame {
+                now,
+                work: 0.002,
+                period: 1.0 / 60.0,
+                stage: game.stage(),
+                crowd,
+            };
+            let display = || Display {
+                size: [1280, 720],
+                density: 1.0,
+                graphics: String::new(),
+            };
+            bench.count(frame, display).is_some()
+        }
+        let times = |from: f64, secs: u32| (1..=secs * 60).map(move |n| from + f64::from(n) / 60.0);
+        for (page, secs) in [(false, 2), (false, 90), (true, 2), (true, 90)] {
+            let (mut game, line) = connected();
+            serve(&line);
+            let mut bench = Bench::new(4);
+            let mut now = 1.0;
+            for time in times(now, 6) {
+                now = time;
+                assert!(!measure(&mut game, &line, &mut bench, now), "too early");
+            }
+            assert_eq!(game.stage(), Stage::Scene);
+
+            match page {
+                true => game.hide_page(now),
+                false => game.hide(),
+            }
+            serve(&line);
+            let attempts = line.borrow().attempts;
+            for _ in 0..secs {
+                now += 1.0;
+                match page {
+                    true => drop(game.frame_unseen(now)),
+                    false => assert!(!game.frame(now)),
+                }
+                serve(&line);
+            }
+            game.show();
+            let left = page && secs > 60;
+            if left {
+                // The new connection is there as soon as the page asks for it.
+                line.borrow_mut().events.push(SocketEvent::Open);
+            }
+
+            // Three seconds until it counts, the measurement itself and the way back.
+            let report = times(now, 10).find(|now| measure(&mut game, &line, &mut bench, *now));
+            let took = report.expect("no report") - now;
+            assert!((7.0..9.0).contains(&took), "{page}, {secs}: {took}");
+            assert_eq!(line.borrow().attempts, attempts + usize::from(left));
+        }
     }
 
     /// `?bench=60` measures there too, but the character is the player's.

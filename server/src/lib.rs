@@ -367,7 +367,7 @@ pub async fn start(cfg: ServerConfig) -> anyhow::Result<RunningServer> {
         let store = Store::open(&cfg.data_dir)?;
         let (mut shared, threads) = Shared::new(addr.port(), store, content)?;
         if cfg.bench {
-            shared.world(WorldKind::Arena).send(Command::CountTicks);
+            shared.world(WorldKind::Arena).send(Command::Measure);
             shared.bench = Some(Bench::new(&cfg.data_dir));
         }
         #[cfg(feature = "test-hooks")]
