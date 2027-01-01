@@ -2806,6 +2806,30 @@ async fn a_developer_is_let_into_any_fight() {
     stop(server).await;
 }
 
+/// The panel shows it as switched on, and the player trusts in that.
+#[tokio::test]
+async fn a_switch_works_even_after_too_many_wishes() {
+    let content = content_at_the_portal(&[DEADLY]);
+    let (_data, server) = launch_dev(content.path()).await;
+    let (mut client, _) = Client::newcomer(server.addr, "owner").await;
+    client.enter_arena().await;
+    client.play(None, 0, |s| !s.frozen).await;
+    let health = develop(client.you, DevCommand::OwnHealth(100));
+    let switches = Switches {
+        safe: true,
+        still: false,
+    };
+    let mut wishes = vec![health; 200];
+    wishes.push(develop(client.you, DevCommand::Switches(switches)));
+    client.send_together(wishes).await;
+    assert_eq!(client.notice().await, Notice::TooFast);
+    let target = client.play(None, 0, |s| !s.frozen).await;
+    shoot(&server, &target);
+    // Long after it has hit.
+    client.play(None, 0, |s| s.tick > target.tick + 120).await;
+    stop(server).await;
+}
+
 #[tokio::test]
 async fn a_flood_of_wishes_of_a_developer_is_held_back() {
     let (data, server) = launch_dev(Path::new(DATA)).await;

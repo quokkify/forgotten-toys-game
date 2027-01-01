@@ -423,11 +423,17 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
-    /// Whoever calls a boss from town goes to the rug for it, even if it has left others there.
+    /// Whoever calls a boss from town goes to the rug for it, even if it has left others there. So may
+    /// everyone else who has.
     #[cfg(feature = "dev")]
     async fn develop(&mut self, command: DevCommand) -> Result<(), End> {
-        let Some(place) = self.place_for_action() else {
-            return Ok(());
+        // A switch is no action: the panel shows it as it was asked for, so it must never get lost.
+        let place = match command {
+            DevCommand::Switches(_) => None,
+            _ => match self.place_for_action() {
+                None => return Ok(()),
+                place => place,
+            },
         };
         tracing::info!("developer command");
         let in_town = |stay: &Stay| stay.world == WorldKind::Town;

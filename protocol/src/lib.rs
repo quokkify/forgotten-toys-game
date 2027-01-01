@@ -820,6 +820,12 @@ mod tests {
         assert_eq!((last(Notice::TooFast), last(dev)), (4, 5));
         let last = |refusal: Refusal| encode(&refusal)[0];
         assert_eq!((last(Refusal::Malformed), last(Refusal::NoDev)), (5, 6));
+
+        // Nobody knows the next number. Of one with something in it, the rest would be missing.
+        let unknown = DecodeError::from(postcard::Error::SerdeDeCustom);
+        assert_eq!(decode::<ClientMsg>(&[11]).unwrap_err(), unknown);
+        assert_eq!(decode::<Notice>(&[6]).unwrap_err(), unknown);
+        assert_eq!(decode::<Refusal>(&[7]).unwrap_err(), unknown);
     }
 
     #[test]

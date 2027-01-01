@@ -55,10 +55,10 @@ pub(crate) enum Command {
     /// The place is one of the few that a player has for this. It is free again when what comes of
     /// the action is on disk.
     Inv(EntityId, InvAction, OwnedSemaphorePermit),
-    /// What the developer panel asks for. The place is as in `Inv`.
+    /// What the developer panel asks for. The place is as in `Inv`, and a switch needs none.
     #[cfg(feature = "dev")]
-    Dev(EntityId, DevCommand, OwnedSemaphorePermit),
-    /// Whoever has left others here may come back.
+    Dev(EntityId, DevCommand, Option<OwnedSemaphorePermit>),
+    /// Everyone who has left others here may come back, not only whoever asks for a boss.
     #[cfg(feature = "dev")]
     Unlock,
     SetContent(Arc<LiveContent>),
@@ -374,12 +374,12 @@ impl Host {
             guest.link.client.send(&notice);
             return;
         }
-        self.save(id, place);
+        self.save(id, Some(place));
     }
 
     /// Only things are ever saved.
     #[cfg(feature = "dev")]
-    fn develop(&mut self, id: EntityId, command: &DevCommand, place: OwnedSemaphorePermit) {
+    fn develop(&mut self, id: EntityId, command: &DevCommand, place: Option<OwnedSemaphorePermit>) {
         let Some(guest) = self.guests.get(&id) else {
             return;
         };
@@ -394,11 +394,11 @@ impl Host {
     }
 
     /// What an action with things has made of the character. The place is that of the action.
-    fn save(&self, id: EntityId, place: OwnedSemaphorePermit) {
+    fn save(&self, id: EntityId, place: Option<OwnedSemaphorePermit>) {
         if let (Some(guest), Some(character)) = (self.guests.get(&id), self.world.character(id)) {
             let _ = guest.link.events.send(WorldEvent::Changed {
                 character: character.clone(),
-                place: Some(place),
+                place,
             });
         }
     }
