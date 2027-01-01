@@ -2191,8 +2191,10 @@ fn a_message_that_makes_no_sense_ends_the_connection() {
     assert_eq!(driver.client.view().screen, Screen::ServerDown);
     let notice = |driver: &Driver| driver.client.view().notice.clone();
     let unclear = notice(&driver).expect("the player is not told why");
-    pump(&mut driver, &mut now, 1.0);
-    assert_eq!(line.borrow().attempts, 2);
+    // Attempts that fail say nothing new.
+    pump(&mut driver, &mut now, 4.5);
+    assert_eq!(line.borrow().attempts, 5);
+    assert_eq!(notice(&driver), Some(unclear.clone()));
 
     // Nor is there a way on when a part of the content is missing.
     line.borrow_mut().down = false;

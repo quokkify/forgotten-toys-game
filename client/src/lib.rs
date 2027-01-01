@@ -146,13 +146,17 @@ impl Client {
     }
 
     fn end(&mut self, link: Link) {
+        // An attempt to connect that fails ends nothing: the player goes on reading why the last
+        // connection is over.
+        if self.link == Link::Open {
+            // Everything else was about what is over now.
+            let lasts = Notice::SaveFailed.text();
+            self.view.notice.take_if(|notice| notice != lasts);
+        }
         if !self.has_given_up() {
             self.link = link;
         }
         self.stay = None;
-        // Everything else was about what is over now.
-        let lasts = Notice::SaveFailed.text();
-        self.view.notice.take_if(|notice| notice != lasts);
         self.turn_to(self.link.screen());
     }
 
