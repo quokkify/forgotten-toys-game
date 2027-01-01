@@ -1,5 +1,6 @@
 mod backgrounds;
 mod bench;
+mod boss;
 mod changed;
 mod gallery;
 mod memory;
@@ -21,6 +22,7 @@ const USAGE: &str = "usage: cargo run -p xtask -- sprites
        cargo run -p xtask -- content-size
        cargo run -p xtask -- weight <check | page limit total> [--all] [--with <path> ...]
        cargo run -p xtask -- gallery [--open]
+       cargo run -p xtask -- boss [<enemy> ...] [--seconds 30] [--seed 1] [--open]
        cargo run -p xtask -- shot [--map town] [--at 24.5,30] [--angle 0] [--size 1920x1080] <out.png>
        cargo run -p xtask -- bench <app|safari|safari-webgl2> <report> <processes> <commit> <out.json>";
 
@@ -70,6 +72,7 @@ fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Some("gallery") => gallery::run(&data, &args[1..]),
+        Some("boss") => boss::run(&data, &args[1..]),
         Some("shot") => shot::run(&data, &args[1..]),
         Some("bench") => bench::run(&args[1..]),
         _ => bail!(USAGE),

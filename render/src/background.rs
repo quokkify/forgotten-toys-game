@@ -32,7 +32,7 @@ pub(crate) struct Background {
 impl Background {
     /// `ui` must not know any other texture that is not its own.
     pub fn new(painter: &Painter, ui: &mut egui_wgpu::Renderer) -> anyhow::Result<Self> {
-        let texture = painter.texture("no background", UVec2::ONE, 1);
+        let texture = nothing(painter);
         let view = texture.create_view(&Default::default());
         let filter = wgpu::FilterMode::Linear;
         let id = ui.register_native_texture(&painter.device, &view, filter);
@@ -48,15 +48,23 @@ impl Background {
     ) {
         // What has been drawn with it will still be finished.
         self.texture.destroy();
-        let BackgroundChange::New { name, size, rows } = change else {
-            return;
+        self.texture = match change {
+            BackgroundChange::New { name, size, rows } => {
+                let texture = painter.texture(&name, size, 1);
+                painter.fill(&texture, rows);
+                texture
+            }
+            // Safari keeps the picture as long as egui has what it is drawn with.
+            BackgroundChange::Gone => nothing(painter),
         };
-        self.texture = painter.texture(&name, size, 1);
-        painter.fill(&self.texture, rows);
         let view = self.texture.create_view(&Default::default());
         let filter = wgpu::FilterMode::Linear;
         ui.update_egui_texture_from_wgpu_texture(&painter.device, &view, filter, BACKGROUND_ID);
     }
+}
+
+fn nothing(painter: &Painter) -> wgpu::Texture {
+    painter.texture("no background", UVec2::ONE, 1)
 }
 
 #[cfg(test)]
@@ -186,8 +194,11 @@ mod tests {
         background.change(&painter, &mut ui, new(2, uvec2(640, 360)));
         let second = background.texture.clone();
         assert!(destroyed(&first) && !destroyed(&second));
+        let group = ui.texture(&BACKGROUND_ID).unwrap().bind_group.clone();
         background.change(&painter, &mut ui, BackgroundChange::Gone);
         assert!(destroyed(&second));
+        // Regression: Safari kept the picture, because egui still had what it is drawn with.
+        assert!(ui.texture(&BACKGROUND_ID).unwrap().bind_group != group);
         // Back in the menu.
         background.change(&painter, &mut ui, new(1, uvec2(640, 360)));
         assert!(!destroyed(&background.texture));

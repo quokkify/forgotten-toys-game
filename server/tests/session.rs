@@ -6,6 +6,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
@@ -33,6 +34,7 @@ use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::process::{Child, Command};
+use tokio::sync::Barrier;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -262,6 +264,8 @@ struct Client {
     patience: Duration,
     /// Of the content that is on its way.
     parts: ContentParts,
+    /// How long it has taken so far to decode what came.
+    decoding: Duration,
     /// How often new content has begun to come, and whether any has come to its end.
     begun: u32,
     up_to_date: bool,
@@ -293,6 +297,7 @@ impl Client {
             ws,
             patience: WAIT,
             parts: ContentParts::default(),
+            decoding: Duration::ZERO,
             begun: 0,
             up_to_date: false,
             you: EntityId(0),
@@ -384,17 +389,14 @@ impl Client {
         let message = within(self.patience, "any message", async {
             loop {
                 match self.ws.next().await {
-                    Some(Ok(Message::Binary(bytes))) => match decode(&bytes).unwrap() {
-                        ServerMsg::Part(part) => {
-                            self.begun += u32::from(part.start == 0);
-                            if let Some(bundle) = self.parts.add(part).unwrap() {
-                                self.up_to_date = true;
-                                return Some(ServerMsg::Content(bundle));
-                            }
+                    Some(Ok(Message::Binary(bytes))) => {
+                        let start = Instant::now();
+                        let message = self.unpack(&bytes);
+                        self.decoding += start.elapsed();
+                        if message.is_some() {
+                            return message;
                         }
-                        ServerMsg::Content(_) => panic!("the content came in one piece"),
-                        message => return Some(message),
-                    },
+                    }
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
                     Some(Ok(Message::Close(_)) | Err(_)) | None => return None,
                     Some(Ok(other)) => panic!("unexpected {other:?}"),
@@ -408,6 +410,20 @@ impl Client {
             self.seen = *number;
         }
         message
+    }
+
+    /// `None` if it is a part of the content, but not the last one.
+    fn unpack(&mut self, bytes: &[u8]) -> Option<ServerMsg> {
+        match decode(bytes).unwrap() {
+            ServerMsg::Part(part) => {
+                self.begun += u32::from(part.start == 0);
+                let bundle = self.parts.add(part).unwrap()?;
+                self.up_to_date = true;
+                Some(ServerMsg::Content(bundle))
+            }
+            ServerMsg::Content(_) => panic!("the content came in one piece"),
+            message => Some(message),
+        }
     }
 
     /// The first message that `pick` takes; the ones before it are dropped.
@@ -818,14 +834,19 @@ async fn silence() {
 /// the character was in the game already.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_lost_connection_lets_go_of_its_character() {
+    const PLAYERS: usize = 20;
     let content = content_at_the_portal(&[
         HARMLESS,
         ("patterns.ron", "damage: 45", "damage: 1"),
         ("rules.ron", "countdown: 5.0", "countdown: 0.5"),
     ]);
+    // To decode them, the clients would need far longer than the server for all that it does here.
+    drop_pictures(content.path(), &[]).unwrap();
     let (_data, server) = launch(content.path()).await;
     let addr = server.addr;
-    let players = (0..20).map(|number| {
+    let all_ready = Arc::new(Barrier::new(PLAYERS));
+    let players = (0..PLAYERS).map(|number| {
+        let all_ready = all_ready.clone();
         tokio::spawn(async move {
             let profile = format!("player-{number}");
             let (mut lost, id) = Client::newcomer(addr, &profile).await;
@@ -837,20 +858,41 @@ async fn a_lost_connection_lets_go_of_its_character() {
             silence().await;
 
             let start = Instant::now();
-            let mut again = ready(addr, &profile).await;
+            let (mut again, _) = Client::hello(addr, &profile).await;
+            let hello = start.elapsed();
+            again.content().await;
+            let content = start.elapsed() - hello;
+            let decode = again.decoding;
+            // The clients share the threads of the test: one that still decodes would hold up
+            // another whose time is running.
+            in_time("everyone to be ready", all_ready.wait()).await;
+
+            let asked = Instant::now();
             again.send(&ClientMsg::Play { id }).await;
             let entered = again.admitted().await;
             assert_eq!(entered.map(|e| e.character.id), Ok(id), "{profile}");
+            let entered = asked.elapsed();
             again.play(None, 0, |s| !s.frozen).await;
-            (start.elapsed(), lost, again)
+            let back = asked.elapsed();
+            let parts = [
+                ("Play to Enter", entered),
+                ("Enter to unfrozen", back - entered),
+                ("before: hello", hello),
+                ("receive", content.saturating_sub(decode)),
+                ("decode", decode),
+            ];
+            (back, parts, lost, again)
         })
     });
-    let mut slowest = Duration::ZERO;
+    let mut back = Vec::new();
     for player in Vec::from_iter(players) {
-        slowest = slowest.max(player.await.unwrap().0);
+        back.push(player.await.unwrap());
     }
-    println!("the slowest of 20 was back after {slowest:.1?}");
-    assert!(slowest < Duration::from_secs(5), "{slowest:?}");
+    let decoding: Duration = back.iter().map(|(.., again)| again.decoding).sum();
+    let (slowest, parts, ..) = back.iter().max_by_key(|(time, ..)| *time).unwrap();
+    println!("the slowest of {PLAYERS} was back after {slowest:.1?}: {parts:.1?}");
+    println!("all {PLAYERS} together decoded for {decoding:.1?}");
+    assert!(*slowest < Duration::from_secs(5), "{slowest:?}");
     stop(server).await;
 }
 
@@ -1194,7 +1236,7 @@ async fn slow_reader_is_dropped_and_saved() {
 /// taken for gone and had to begin all over again, every time.
 #[tokio::test]
 async fn a_slow_link_still_gets_in() {
-    const RATE: u32 = 1_000_000 / 8;
+    const RATE: u32 = 750_000 / 8;
     let content = content_with(&[]);
     drop_pictures(content.path(), &["rug@4x.png"]).unwrap();
     let data = TempDir::new().unwrap();
@@ -2076,12 +2118,23 @@ async fn signal(program: &Program, name: &str) {
     assert!(sent.unwrap().success());
 }
 
+/// Waits for both. The address of the server can be there before they have begun, and a world that has
+/// not begun has no time to skip.
+#[cfg(unix)]
+async fn worlds_run(addr: SocketAddr) {
+    let (mut client, _) = Client::newcomer(addr, "owner").await;
+    // The arena is asked first, then the town answers.
+    client.send(&ClientMsg::EnterPortal).await;
+    assert_eq!(client.notice().await, Notice::PortalTooFar);
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn a_world_that_was_held_up_says_so_once() {
     const PAUSE: Duration = Duration::from_secs(1);
     let data = TempDir::new().unwrap();
     let mut program = launch_program(&data, "info").await;
+    worlds_run(program.addr).await;
     let start = Instant::now();
     signal(&program, "-STOP").await;
     let stopped = Instant::now();
@@ -2116,6 +2169,7 @@ async fn a_pause_right_before_the_end_is_told_too() {
     const PAUSE: Duration = Duration::from_millis(500);
     let data = TempDir::new().unwrap();
     let mut program = launch_program(&data, "info").await;
+    worlds_run(program.addr).await;
     for _ in 0..2 {
         signal(&program, "-STOP").await;
         tokio::time::sleep(PAUSE).await;
@@ -2247,7 +2301,7 @@ async fn serves_web_build_with_correct_types() {
         ("index.html", "text/html"),
         ("app-1a2b_bg.wasm", "application/wasm"),
         ("app-1a2b.js", "text/javascript"),
-        ("bg_menu.jpg", "image/jpeg"),
+        ("bg_menu.webp", "image/webp"),
     ];
     for (name, _) in files {
         fs::write(web.join(name), format!("this is {name}")).unwrap();

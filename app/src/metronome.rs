@@ -27,6 +27,68 @@ impl Metronome {
     }
 }
 
+/// Decides whether the game needs a third image. It does if only every second frame of the screen is a
+/// new one, and if that is over with the third. Starts anew on another screen and when the game no
+/// longer fills it.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+pub(crate) struct Spare {
+    last: f64,
+    period: f64,
+    /// How many periods the last frame took.
+    pace: u32,
+    /// In a row, each of which took as many.
+    frames: u32,
+    third: Third,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default, Clone, Copy)]
+enum Third {
+    #[default]
+    NotNeeded,
+    OnTrial,
+    Helps,
+    DoesNotHelp,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Spare {
+    /// In frames. Longer than a window takes to fill the screen, which is uneven.
+    const ENOUGH: u32 = 60;
+
+    /// The loop has got to a frame at `now`, and the screen shows one for `period`, both in seconds.
+    /// Returns whether there should be a third image.
+    pub fn beat(&mut self, now: f64, period: f64, whole_screen: bool) -> bool {
+        if !whole_screen || period != self.period {
+            *self = Self {
+                last: now,
+                period,
+                ..Self::default()
+            };
+        }
+        let pace = ((now - self.last) / period).round() as u32;
+        self.last = now;
+        self.frames = if pace == self.pace {
+            self.frames + 1
+        } else {
+            1
+        };
+        self.pace = pace;
+        if self.frames >= Self::ENOUGH {
+            let third = match (self.third, pace) {
+                (Third::NotNeeded, 2) => Third::OnTrial,
+                (Third::OnTrial, 2) => Third::DoesNotHelp,
+                (Third::OnTrial, 1) => Third::Helps,
+                (third, _) => third,
+            };
+            self.third = third;
+            self.frames = 0;
+        }
+        matches!(self.third, Third::OnTrial | Third::Helps)
+    }
+}
+
 /// Finds out how long the screen shows a frame from how the frames come. A browser does not tell.
 #[cfg(any(test, target_arch = "wasm32"))]
 #[derive(Default)]
@@ -105,6 +167,102 @@ mod tests {
             assert!(time > last, "{time} after {last}");
             last = time;
         }
+    }
+
+    /// A game on a screen that it fills.
+    struct Walk {
+        spare: Spare,
+        now: f64,
+        period: f64,
+        whole_screen: bool,
+    }
+
+    impl Walk {
+        fn new() -> Self {
+            Self {
+                spare: Spare::default(),
+                now: 5.0,
+                period: PERIOD,
+                whole_screen: true,
+            }
+        }
+
+        /// Goes on with `frames` that take so many periods each. Returns whether there is a third
+        /// image after the last one.
+        fn go(&mut self, frames: u32, periods: f64) -> bool {
+            let mut third = false;
+            for frame in 0..frames {
+                self.now += periods * self.period;
+                let late = f64::from(frame % 3) * 0.0005;
+                third = self
+                    .spare
+                    .beat(self.now + late, self.period, self.whole_screen);
+            }
+            third
+        }
+
+        /// Until there is a third image.
+        fn limp(&mut self) {
+            assert!(!self.go(59, 2.0));
+            // The very first one has nothing before it.
+            assert!(self.go(2, 2.0));
+        }
+    }
+
+    #[test]
+    fn only_two_periods_for_every_frame_ask_for_a_third_image() {
+        let mut walk = Walk::new();
+        assert!(!walk.go(600, 1.0), "every frame is shown");
+        for periods in [1.0, 3.0, 20.0] {
+            assert!(!walk.go(59, 2.0), "it may pass");
+            assert!(!walk.go(1, periods), "{periods}");
+        }
+        assert!(!walk.go(600, 3.0), "the game is too slow");
+        assert!(!walk.go(59, 2.0));
+        assert!(walk.go(1, 2.0));
+    }
+
+    #[test]
+    fn a_third_image_that_helps_stays() {
+        let mut walk = Walk::new();
+        walk.limp();
+        // One that is free at once comes early, and that is not yet help.
+        assert!(walk.go(1, 1.0));
+        assert!(walk.go(59, 2.0));
+        assert!(walk.go(60, 1.0));
+        // A fight that is too much for a while. With two it would limp on after that.
+        assert!(walk.go(600, 2.0));
+        assert!(walk.go(600, 1.0));
+    }
+
+    #[test]
+    fn a_third_image_that_does_not_help_goes_for_good() {
+        let mut walk = Walk::new();
+        walk.limp();
+        assert!(walk.go(59, 2.0), "it has to show");
+        assert!(!walk.go(1, 2.0));
+        assert!(!walk.go(600, 2.0));
+        assert!(!walk.go(600, 1.0));
+        assert!(!walk.go(600, 2.0));
+    }
+
+    #[test]
+    fn a_third_image_is_for_one_screen_that_the_game_fills() {
+        let mut walk = Walk::new();
+        walk.whole_screen = false;
+        assert!(!walk.go(600, 2.0));
+        walk.whole_screen = true;
+        walk.limp();
+        assert!(walk.go(60, 1.0));
+        walk.whole_screen = false;
+        assert!(!walk.go(1, 1.0));
+        walk.whole_screen = true;
+        walk.limp();
+        assert!(walk.go(60, 1.0));
+        // On another screen.
+        walk.period = 1.0 / 60.0;
+        assert!(!walk.go(1, 1.0));
+        walk.limp();
     }
 
     #[test]
