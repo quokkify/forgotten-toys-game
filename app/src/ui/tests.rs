@@ -1274,6 +1274,7 @@ fn every_command_but_the_way_to_the_characters_has_a_row() {
         ("A", Command::Left),
         ("D", Command::Right),
         ("ЛКМ", Command::Shoot),
+        ("I", Command::AutoFire),
         ("Пробел", Command::Ability),
         ("F", Command::Heal),
         ("X", Command::Portal),

@@ -37,6 +37,8 @@ pub enum Command {
     Sight,
     /// Empties the bag on the rug into the backpack.
     TakeAll,
+    /// Shoots on its own until it is pressed again.
+    AutoFire,
 }
 
 /// What the player presses. In the file, either is a single word, like `KeyW` or `MouseLeft`. So a
@@ -129,7 +131,7 @@ impl Binding {
     }
 }
 
-const KEYS: [(Command, Binding); 17] = [
+const KEYS: [(Command, Binding); 18] = [
     (Command::Up, Key(KeyCode::KeyW)),
     (Command::Down, Key(KeyCode::KeyS)),
     (Command::Left, Key(KeyCode::KeyA)),
@@ -147,14 +149,16 @@ const KEYS: [(Command, Binding); 17] = [
     (Command::Hints, Key(KeyCode::KeyH)),
     (Command::Sight, Key(KeyCode::KeyC)),
     (Command::TakeAll, Key(KeyCode::KeyG)),
+    (Command::AutoFire, Key(KeyCode::KeyI)),
 ];
 /// These are younger than some files. Whoever has given their usual key to another command keeps it
 /// there.
-const NEW: [Command; 4] = [
+const NEW: [Command; 5] = [
     Command::Shoot,
     Command::Hints,
     Command::Sight,
     Command::TakeAll,
+    Command::AutoFire,
 ];
 const ROTATE_DEG_PER_S: f32 = 140.0;
 /// Whoever chooses no profile plays as this one. A page always does, so both play the same
@@ -777,6 +781,7 @@ pub(crate) mod tests {
         assert_eq!(expected.bars, Bars::HealthAndMana);
         assert_eq!(expected.keys[&Command::Sight], Key(KeyCode::KeyC));
         assert_eq!(expected.keys[&Command::TakeAll], Key(KeyCode::KeyG));
+        assert_eq!(expected.keys[&Command::AutoFire], Key(KeyCode::KeyI));
         assert_eq!(expected.sight, Sight::Ahead);
         assert_eq!(expected.turning, Turning::Steps);
 
@@ -789,6 +794,7 @@ pub(crate) mod tests {
         for (command, key) in [
             (Command::Sight, KeyCode::KeyC),
             (Command::TakeAll, KeyCode::KeyG),
+            (Command::AutoFire, KeyCode::KeyI),
         ] {
             let (settings, trouble) = load(&old.replace("Heal: KeyF", &format!("Heal: {key:?}")));
             assert_eq!(trouble, None);
