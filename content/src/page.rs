@@ -5,12 +5,13 @@ use std::collections::VecDeque;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::iter;
 use std::num::NonZero;
+use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
 use image::{Rgba, RgbaImage};
-use sim::defs::{MAX_PAGE_SIDE, MAX_PAGES, STRIP};
+use sim::defs::{MAX_PAGES, MAX_STRIPS, STRIP};
 use webp::{Encoder, PixelLayout, WebPConfig};
 
 /// Of 6. Less of it saves a second and makes larger files, and more of it saves next to nothing.
@@ -21,7 +22,7 @@ const EFFORT: f32 = 50.0;
 /// exact have half its resolution and are smoothed.
 const REACH: u32 = 4;
 /// How many strips are remembered: as many as there can be at once.
-const KEPT: usize = MAX_PAGES * MAX_PAGE_SIDE.div_ceil(STRIP) as usize;
+const KEPT: usize = MAX_PAGES * MAX_STRIPS;
 
 /// How much of its colours a page keeps. How much of it can be seen never changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -36,8 +37,11 @@ pub enum Quality {
 /// Some whole rows of a page.
 #[derive(Hash)]
 struct Strip<'a> {
+    /// Together with the rows around it that its hidden colours come from.
     pixels: &'a [u8],
     width: u32,
+    /// Those of `pixels` that are its own.
+    rows: Range<u32>,
     quality: Quality,
 }
 
@@ -49,14 +53,6 @@ static LAST: Mutex<VecDeque<(u64, Arc<[u8]>)>> = Mutex::new(VecDeque::new());
 
 /// The strips of each page as WebP files. What cannot be seen of them loses its colour.
 pub fn files(pages: &[(RgbaImage, Quality)]) -> Result<Vec<Vec<Vec<u8>>>, String> {
-    // Of a whole page, or the edge of a strip would show.
-    let pages = in_parallel(pages, |(page, quality)| {
-        let page = match quality {
-            Quality::Exact => Cow::Borrowed(page),
-            Quality::Fine | Quality::Good => Cow::Owned(with_hidden_colours(page)),
-        };
-        (page, *quality)
-    });
     let strips = pages.iter().flat_map(|(page, quality)| cut(page, *quality));
     let strips: Vec<_> = strips.collect();
     let mut files = in_parallel(&strips, file).into_iter();
@@ -68,13 +64,25 @@ pub fn files(pages: &[(RgbaImage, Quality)]) -> Result<Vec<Vec<Vec<u8>>>, String
 }
 
 fn cut(page: &RgbaImage, quality: Quality) -> impl Iterator<Item = Strip<'_>> {
-    let width = page.width();
-    let strips = page.as_raw().chunks((width * STRIP * 4) as usize);
-    strips.map(move |pixels| Strip {
-        pixels,
-        width,
-        quality,
+    let (width, height) = page.dimensions();
+    let reach = if quality == Quality::Exact { 0 } else { REACH };
+    (0..height).step_by(STRIP as usize).map(move |top| {
+        let end = height.min(top + STRIP);
+        let (first, last) = (top.saturating_sub(reach), height.min(end + reach));
+        let around = bytes(&(first..last), width);
+        Strip {
+            pixels: &page.as_raw()[around],
+            width,
+            rows: top - first..end - first,
+            quality,
+        }
     })
+}
+
+/// Where these rows are in the pixels of a picture.
+fn bytes(rows: &Range<u32>, width: u32) -> Range<usize> {
+    let row = 4 * width as usize;
+    rows.start as usize * row..rows.end as usize * row
 }
 
 /// What `work` makes of every item, on as many threads as the machine has room for.
@@ -130,8 +138,10 @@ fn pack(strip: &Strip) -> File {
     let &Strip {
         pixels,
         width,
+        ref rows,
         quality,
     } = strip;
+    let mut pixels = Cow::Borrowed(pixels);
     let mut config = WebPConfig::new().map_err(|()| "WebP does not work")?;
     config.method = METHOD;
     config.lossless = i32::from(quality == Quality::Exact);
@@ -141,23 +151,25 @@ fn pack(strip: &Strip) -> File {
         Quality::Good => 90.0,
     };
     if quality != Quality::Exact {
+        pixels = Cow::Owned(with_hidden_colours(&pixels, width));
         // Otherwise the colours of thin lines run.
         config.use_sharp_yuv = 1;
         // Keeps the hidden colours, which are there for a reason.
         config.exact = 1;
     }
-    let height = pixels.len() as u32 / 4 / width;
-    let encoder = Encoder::new(pixels, PixelLayout::Rgba, width, height);
+    let own = &pixels[bytes(rows, width)];
+    let encoder = Encoder::new(own, PixelLayout::Rgba, width, rows.len() as u32);
     let file = encoder.encode_advanced(&config);
     let file = file.map_err(|error| format!("cannot be packed: {error:?}"))?;
     Ok(Arc::from(&*file))
 }
 
-/// The page with the colours of its figures repeated around them where nothing can be seen. They
-/// mix into the edges, and any other colour would show there.
-fn with_hidden_colours(page: &RgbaImage) -> RgbaImage {
-    let mut page = page.clone();
-    let (width, height) = page.dimensions();
+/// Some rows of a page with the colours of its figures repeated around them where nothing can be
+/// seen. They mix into the edges, and any other colour would show there.
+fn with_hidden_colours(pixels: &[u8], width: u32) -> Vec<u8> {
+    let height = pixels.len() as u32 / 4 / width;
+    let mut page = RgbaImage::new(width, height);
+    page.copy_from_slice(pixels);
     let mut known: Vec<bool> = page.pixels().map(|pixel| pixel[3] > 0).collect();
     let index = |x: u32, y: u32| (y * width + x) as usize;
     for _ in 0..REACH {
@@ -186,7 +198,7 @@ fn with_hidden_colours(page: &RgbaImage) -> RgbaImage {
             known[index(x, y)] = true;
         }
     }
-    page
+    page.into_raw()
 }
 
 #[cfg(test)]
@@ -250,23 +262,27 @@ mod tests {
         }
     }
 
-    /// Regression guard: the figure is on one strip, and what is around it on the next one. Were
+    /// Regression guard: the figure is on one strip, and what is around it on the other one. Were
     /// that black, the smaller levels of the page and its smoothing would show it as an edge.
     #[test]
     fn hidden_colours_do_not_end_with_a_strip() {
-        let colour = [200, 60, 50];
-        let [r, g, b] = colour;
-        let page = RgbaImage::from_fn(64, 300, |_, y| match y {
-            ..STRIP => Rgba([r, g, b, 255]),
-            _ => Rgba([0; 4]),
-        });
-        for quality in [Quality::Fine, Quality::Good] {
-            let strips = strips(&page, quality);
-            // The rows after them are too far away.
-            for (x, y) in (0..64).flat_map(|x| (0..2).map(move |y| (x, y))) {
-                let there = strips[1].get_pixel(x, y);
-                let shift = (0..3).map(|i| there[i].abs_diff(colour[i])).max().unwrap();
-                assert!(there[3] == 0 && shift < 20, "{there:?} at {x}, {y}");
+        // The strip without the figure is the same every time, but not what belongs under it.
+        for colour in [[200, 60, 50], [50, 60, 200]] {
+            let [r, g, b] = colour;
+            for (figure, other, rows) in [(0, 1, 0..2), (1, 0, 254..256)] {
+                let page = RgbaImage::from_fn(64, 300, |_, y| match y / STRIP {
+                    strip if strip == figure => Rgba([r, g, b, 255]),
+                    _ => Rgba([0; 4]),
+                });
+                for quality in [Quality::Fine, Quality::Good] {
+                    let strip = &strips(&page, quality)[other];
+                    // The rows after them are too far away.
+                    for (x, y) in (0..64).flat_map(|x| rows.clone().map(move |y| (x, y))) {
+                        let there = strip.get_pixel(x, y);
+                        let shift = (0..3).map(|i| there[i].abs_diff(colour[i])).max().unwrap();
+                        assert!(there[3] == 0 && shift < 20, "{there:?} at {x}, {y}");
+                    }
+                }
             }
         }
     }
@@ -329,9 +345,21 @@ mod tests {
         packed(&small, Quality::Exact);
         assert_eq!(read(&packed(&turned, Quality::Exact)[0]), turned);
 
+        // It is found by what is on the page, before anyone looks for its hidden colours.
+        let figure = RgbaImage::from_fn(24, 300, |x, _| match x {
+            ..12 => Rgba([70, 80, 90, 255]),
+            _ => Rgba([0; 4]),
+        });
+        let pages = [(figure, Quality::Fine)];
+        files(&pages).unwrap();
+        for strip in cut(&pages[0].0, Quality::Fine) {
+            let last = LAST.lock().unwrap();
+            assert!(last.iter().any(|(hash, _)| *hash == hash_of(&strip)));
+        }
+
         // Not all of them are kept forever, but as many as the largest content has.
         let last = packed(&picture(24, 17), Quality::Exact);
-        let others = |numbers: std::ops::Range<usize>| {
+        let others = |numbers: Range<usize>| {
             for number in numbers {
                 let colour = Rgba([number as u8, (number >> 8) as u8, 0, 255]);
                 packed(&RgbaImage::from_pixel(8, 8, colour), Quality::Exact);
