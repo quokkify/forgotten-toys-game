@@ -1,29 +1,21 @@
 //! The things of the player on the panel: what it wears, what it carries, and what lies on the rug
 //! before it.
 
-use egui::{
-    Align, FontFamily, Layout, PointerButton, Rect, Response, Sense, Ui, UiBuilder, Vec2, vec2,
-};
+use egui::{PointerButton, Rect, Response, Sense, Ui, UiBuilder, Vec2, vec2};
 use sim::EntityId;
 use sim::character::Item;
 use sim::defs::Slot;
 use sim::loot::Bag;
 
-use super::keys::{OVER, small_key_of};
-use super::widgets::{SLOT_SIZE, frame_around, line_of, slot};
-use super::{ACCENT, DIM, Shown, TEXT, WARNING, bold};
+use super::widgets::{SLOT_SIZE, frame_around, slot};
+use super::{Shown, WARNING};
 use crate::hands::{Press, Spot, Things};
-use crate::settings::Command;
 
 /// In the order of `Character::gear`.
 pub(super) const SLOTS: [Slot; 4] = [Slot::Weapon, Slot::Ability, Slot::Armor, Slot::Ring];
 pub(super) const SLOT_GAP: f32 = 2.0;
 /// How many slots stand beside each other.
 const COLUMNS: usize = SLOTS.len();
-/// Of the line above the bag, between two things.
-const GAP: f32 = 3.0;
-/// At most so much of that line is for the key.
-const KEY: f32 = 38.0;
 /// How much is left to see of a thing with which nothing can be done for the moment.
 const FADED: f32 = 0.45;
 
@@ -68,17 +60,15 @@ pub(super) fn backpack(
     slots(ui, shown, "backpack", backpack, at, touched);
 }
 
-/// The one on the rug, with how to take all of it at the right end of `line`. Returns what else the
-/// line may tell of it, and the room that is left there.
+/// The one on the rug. Returns what the line above may tell of it.
 pub(super) fn bag(
     ui: &mut Ui,
     shown: &Shown,
     things: Things,
     bag: &Bag,
-    line: Rect,
     at: Rect,
     touched: &mut Touched,
-) -> (String, Rect) {
+) -> String {
     let cells = &shown.hands.cells;
     let mut what = "Мешок".to_owned();
     // More than the slots show.
@@ -88,39 +78,9 @@ pub(super) fn bag(
     if let Some(until) = bag.until {
         what += &format!(", {} с", shown.view.seconds_until(until));
     }
-    let take_all = take_all(ui, shown, line, &what);
-    // Whoever holds it while the bag goes, or through a portal, stands before another one.
-    if clicked(ui, &take_all, PointerButton::Primary, (things.you, bag.id)) {
-        touched.press = Some(Press::TakeAll);
-    }
     let places = places(things, cells.places(), Spot::Bag);
     slots(ui, shown, "bag", places, at, touched);
-    (what, line.with_max_x(take_all.rect.left() - GAP))
-}
-
-/// At the right end of `line`. If the key has a name so long that `what` would be cut beside it, only
-/// the key is there. It takes no focus, or the key of the volley would press it.
-fn take_all(ui: &mut Ui, shown: &Shown, line: Rect, what: &str) -> Response {
-    let line = line.expand2(OVER);
-    let builder = UiBuilder::new()
-        .scope_id(ui.scope_id().with("take all"))
-        .max_rect(line)
-        .layout(Layout::right_to_left(Align::Center))
-        .sense(Sense::CLICK);
-    let inside = ui.scope_builder(builder, |ui| {
-        ui.spacing_mut().item_spacing.x = GAP;
-        ui.allocate_ui_with_layout(vec2(KEY, line.height()), *ui.layout(), |ui| {
-            small_key_of(ui, shown, Command::TakeAll);
-        });
-        let colour = if ui.response().hovered() { TEXT } else { DIM };
-        let room = ui.available_width();
-        let words = line_of(ui, "взять всё", room, colour, FontFamily::Proportional);
-        let beside = room - words.size().x - GAP;
-        if !line_of(ui, what, beside, ACCENT, bold()).elided {
-            ui.label(words);
-        }
-    });
-    inside.response
+    what
 }
 
 struct Place<'a> {
@@ -206,20 +166,17 @@ fn thing(ui: &mut Ui, shown: &Shown, place: &Place, touched: &mut Touched) {
 /// Whether `at` was clicked and is still for `below`. A click is reported when the button is let go, and
 /// by then something else may be there. What the press was for is forgotten then, or it would also do for
 /// a click that began elsewhere.
-fn clicked<T>(ui: &Ui, at: &Response, button: PointerButton, below: T) -> bool
-where
-    T: Clone + PartialEq + Send + Sync + 'static,
-{
+fn clicked(ui: &Ui, at: &Response, button: PointerButton, below: Below) -> bool {
     let id = at.id.with(button as usize);
-    let mut pressed_for = ui.data(|data| data.get_temp::<T>(id));
+    let mut pressed_for = ui.data(|data| data.get_temp::<Below>(id));
     if at.contains_pointer() && ui.input(|input| input.pointer.button_pressed(button)) {
-        ui.data_mut(|data| data.insert_temp(id, below.clone()));
+        ui.data_mut(|data| data.insert_temp(id, below));
         // A press from before this frame has ended first, and the click is that one.
-        pressed_for.get_or_insert_with(|| below.clone());
+        pressed_for.get_or_insert(below);
     }
     let clicked = at.clicked_by(button) && pressed_for == Some(below);
     if !ui.input(|input| input.pointer.button_down(button)) {
-        ui.data_mut(|data| data.remove::<T>(id));
+        ui.data_mut(|data| data.remove::<Below>(id));
     }
     clicked
 }

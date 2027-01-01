@@ -1,12 +1,12 @@
 //! The things of the player and what is told of them.
 
 use sim::defs::{ItemKind, Slot, Stat, StatBonus};
-use sim::loot::{BAG_REACH, BagId};
+use sim::loot::BAG_REACH;
 use sim::player::damage_to_enemy;
 
 use super::*;
 use crate::hands::Spot::{Backpack, Bag, Worn};
-use crate::hands::tests::{BAG, bag};
+use crate::hands::tests::bag;
 
 pub(super) fn item(uid: u64, def: &str) -> Option<Item> {
     let def = ItemDefId(def.to_owned());
@@ -126,7 +126,7 @@ fn mark(stage: &Stage, place: u8) {
         content: &stage.bundle.content,
     };
     let press = Press::Right(Backpack(place));
-    let pressed = stage.hands.borrow_mut().press(press, things, &[]);
+    let pressed = stage.hands.borrow_mut().press(press, things);
     assert_eq!(pressed, None);
 }
 
@@ -176,17 +176,14 @@ fn the_slots_show_what_is_worn_and_carried() {
 fn the_bag_is_shown_only_near_it() {
     let mut stage = stage();
     let me = stage.view.me.pos;
-    let far = "взять всё";
-    assert!(!stage.settled().text().contains(far));
+    assert!(!stage.settled().text().contains("Мешок"));
     for (distance, near) in [(0.0, true), (0.99, true), (1.01, false), (5.0, false)] {
         let pos = me + vec2(0.6, 0.8) * BAG_REACH * distance;
         stage.view.loot = vec![heap(pos)];
         let painted = stage.settled();
         assert_eq!(slots(&painted).len(), if near { 20 } else { 12 });
-        for told in ["взять всё", "Мешок +3", "G"] {
-            let there = painted.texts.iter().any(|(text, _)| text == told);
-            assert_eq!(there, near, "{told} at {distance}");
-        }
+        let there = painted.texts.iter().any(|(text, _)| text == "Мешок +3");
+        assert_eq!(there, near, "{distance}");
     }
     // Neither is one that is empty.
     let mut bag = heap(me);
@@ -341,8 +338,11 @@ fn a_click_tells_which_place_it_was() {
         assert_eq!(up.press, Some(Press::Right(spot)), "{picture}");
         assert!(stage.covers(pos));
     }
-    let take_all = stage.settled().find("взять всё").center();
-    assert_eq!(stage.click_at(take_all).press, Some(Press::TakeAll));
+    // Nothing takes more than one of them: what is said of the bag is no button.
+    for x in [35.0, 110.0, 135.0] {
+        let line = stage.panel().min + egui::vec2(x, 282.0);
+        assert_eq!(stage.click_at(line).press, None);
+    }
     // Neither Space nor Enter does anything there, whatever was clicked last.
     for pressed in [Key::Tab, Key::Space, Key::Tab, Key::Enter, Key::Space] {
         for down in [true, false] {
@@ -359,8 +359,6 @@ fn a_click_tells_which_place_it_was() {
         let place = stage.settled().picture(picture) / viewport(stage.window).scale;
         assert_eq!(stage.click_at(place.center()).press, None, "{picture}");
     }
-    let take_all = stage.settled().find("взять всё").center();
-    assert_eq!(stage.click_at(take_all).press, None);
 }
 
 /// A click is reported when the button is let go, and by then something else may be below the mouse.
@@ -531,36 +529,6 @@ fn a_click_that_ends_as_the_next_one_begins_is_for_its_own_press() {
         assert_eq!(both.press, expected.filter(|_| !changes), "{changes}");
         // The second one is for what is there now.
         assert_eq!(stage.pass(vec![button(false)]).press, expected);
-    }
-}
-
-/// Regression guard: whoever held the button through a portal emptied the bag at the other side.
-#[test]
-fn taking_all_is_for_the_bag_that_was_there_when_the_button_went_down() {
-    let other = BagId(BAG.0 + 1);
-    for (you, id, expected) in [
-        (1, BAG, Some(Press::TakeAll)),
-        (2, BAG, None),
-        (1, other, None),
-    ] {
-        let mut stage = stage();
-        stage.view.loot = vec![heap(stage.view.me.pos)];
-        let pos = stage.settled().find("взять всё").center();
-        let button = |pressed| Event::PointerButton {
-            pos,
-            button: PointerButton::Primary,
-            pressed,
-            modifiers: Modifiers::NONE,
-        };
-        stage.pass(vec![Event::PointerMoved(pos)]);
-        stage.pass(vec![button(true)]);
-        stage.you = EntityId(you);
-        stage.view.loot[0].id = id;
-        stage.pass(Vec::new());
-        assert_eq!(stage.pass(vec![button(false)]).press, expected);
-        // The next press is a new one.
-        stage.wait();
-        assert_eq!(stage.click_at(pos).press, Some(Press::TakeAll));
     }
 }
 
@@ -981,7 +949,7 @@ fn a_thing_fades_until_the_server_has_answered() {
     stage
         .hands
         .borrow_mut()
-        .press(Press::Left(Backpack(2)), things, &[]);
+        .press(Press::Left(Backpack(2)), things);
     assert!(opacity(&stage, "armor_t4") < 160);
     assert_eq!(opacity(&stage, "ring_t3"), 255);
 }

@@ -132,8 +132,7 @@ pub(super) fn show(ui: &Ui, at: Rect, shown: &Shown) -> Answer {
                 inventory::backpack(ui, shown, things, to(BACKPACK), &mut touched);
                 if let Some(bag) = things.bag {
                     let lowest = to(LOWEST);
-                    let what = inventory::bag(ui, shown, things, bag, room, lowest, &mut touched);
-                    (in_bag, room) = (Some(what.0), what.1);
+                    in_bag = Some(inventory::bag(ui, shown, things, bag, lowest, &mut touched));
                 }
             });
             if things.bag.is_none() {

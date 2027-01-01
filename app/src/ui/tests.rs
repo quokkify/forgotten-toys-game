@@ -26,7 +26,7 @@ use super::skin::{ALL_ICONS, BACKGROUNDS, LARGEST_ICON, PIECES, Skin, TEA, cut, 
 use super::*;
 use crate::fit::{Fit, REST, Steady};
 use crate::game::UNSAVED;
-use crate::hands::{LEFT_OVER, UNKNOWN};
+use crate::hands::{Spot, UNKNOWN};
 use crate::settings::{Binding, Command, MouseKey, Turning, Volume};
 
 /// As on the screen of the owner's Mac.
@@ -669,7 +669,6 @@ fn nothing_on_the_panel_overlaps() {
             // With the longest names of keys.
             for (command, key) in [
                 (Command::Heal, KeyCode::MediaTrackPrevious),
-                (Command::TakeAll, KeyCode::NumpadBackspace),
                 (Command::Portal, KeyCode::NumpadBackspace),
                 (Command::Escape, KeyCode::NumpadBackspace),
             ] {
@@ -791,7 +790,6 @@ fn every_key_can_be_told_from_every_other() {
     let mut stages = [
         (fighting(), Command::Heal),
         (fighting(), Command::Escape),
-        (fighting(), Command::TakeAll),
         (
             Stage::new(world(WorldKind::Town, vec2(23.9, 11.75))),
             Command::Portal,
@@ -799,7 +797,6 @@ fn every_key_can_be_told_from_every_other() {
         (settings(Place::Town, None), Command::Ability),
     ];
     stages[0].0.view.me.heals = bundle().content.rules.player.heal_max;
-    stages[2].0.view.loot = vec![things::heap(stages[2].0.view.me.pos)];
     for (stage, command) in &mut stages {
         for key in &keys {
             stage.settings.keys = Settings::default().keys;
@@ -957,7 +954,7 @@ fn messages() -> Vec<&'static str> {
         Notice::TooFast,
     ];
     let notices = things.into_iter().chain(others).map(Notice::text);
-    let own = [LEFT_OVER, UNKNOWN, UNSAVED];
+    let own = [UNKNOWN, UNSAVED];
     notices.chain(own).collect()
 }
 
@@ -1167,7 +1164,6 @@ fn long_names_of_keys_stay_in_the_corner() {
         (Command::TurnLeft, KeyCode::BracketLeft),
         (Command::TurnRight, KeyCode::BracketRight),
         (Command::Ability, KeyCode::ControlRight),
-        (Command::TakeAll, KeyCode::NumpadBackspace),
     ] {
         stage.settings.keys.insert(command, key.into());
     }
@@ -1435,26 +1431,25 @@ fn the_line_tells_what_matters_most() {
             // Another one, or its things would stay where they were.
             bag.id.0 += until.unwrap_or(0) + hidden as u32;
             stage.view.loot = vec![bag];
-            tells(&mut stage, &[text, "взять всё", "G"]);
+            tells(&mut stage, &[text]);
         }
-        // The youngest first. With the words beside it, there is not much room.
+        // The youngest first.
         stage.unsaved = Some("Не записано");
-        tells(&mut stage, &["Не записано", "взять всё", "G"]);
-        stage.view.notice = Some("Там стена".to_owned());
-        tells(&mut stage, &["Там стена", "взять всё", "G"]);
-        stage.view.loot.clear();
-        tells(&mut stage, &["Там стена"]);
-        // Nothing is there to take, so the hands have something to say.
-        stage.view.loot = vec![things::heap(me + vec2(9.0, 0.0))];
+        tells(&mut stage, &["Не записано"]);
+        stage.view.notice = Some("Подойдите ближе к мешку".to_owned());
+        tells(&mut stage, &["Подойдите ближе к мешку"]);
+        stage.character = things::rich();
         let things = Things {
             you: stage.you,
             character: &stage.character,
             bag: None,
             content: &stage.bundle.content,
         };
-        let loot = &stage.view.loot;
-        stage.hands.borrow_mut().press(Press::TakeAll, things, loot);
-        tells(&mut stage, &["Подойдите ближе к мешку"]);
+        let unknown = Press::Left(Spot::Backpack(6));
+        stage.hands.borrow_mut().press(unknown, things);
+        let painted = stage.settled();
+        assert_eq!(stage.line(&painted), [""; 0]);
+        assert_eq!(corner_of(&stage, painted).last().unwrap(), UNKNOWN);
     }
 }
 
@@ -1474,13 +1469,8 @@ fn countdown_bad_link_name_and_bag_are_there_at_once() {
     for window in WINDOWS {
         stage.window = window;
         let painted = stage.settled();
-        for text in [
-            "Солдатик",
-            "Следующий через 9 с",
-            "Мешок +3, 12 с",
-            "взять всё",
-            "G",
-        ] {
+        for text in ["Солдатик", "Следующий через 9 с", "Мешок +3, 12 с"]
+        {
             painted.find(text);
         }
         assert_eq!(stage.on_panel(&painted, "icon_link").len(), 1, "{window}");
@@ -1519,17 +1509,12 @@ fn a_message_that_is_too_long_gets_a_card() {
             assert!(stage.field().expand(0.5).contains_rect(card), "{card}");
             let slots = stage.on_panel(&painted, "slot").len();
             assert_eq!(slots, if bag { 20 } else { 12 });
-            let rest: &[&str] = if bag {
-                &["взять всё", "G"]
-            } else {
-                &[]
-            };
-            assert_eq!(stage.line(&painted), rest, "{window}");
+            assert_eq!(stage.line(&painted), [""; 0], "{window}");
         }
     }
-    // Each of them is in the one place or in the other.
+    // Each of them is in the one place or in the other, and a bag takes no room from it.
     for message in messages() {
-        for bag in [false, true] {
+        let in_line = [false, true].map(|bag| {
             let mut stage = fighting();
             stage.view.notice = Some(message.to_owned());
             if bag {
@@ -1540,7 +1525,9 @@ fn a_message_that_is_too_long_gets_a_card() {
             let in_line = stage.line(&painted).contains(&message.to_owned());
             let in_card = corner_of(&stage, painted).contains(&message.to_owned());
             assert!(in_line != in_card, "{message}: {in_line} {in_card}");
-        }
+            in_line
+        });
+        assert_eq!(in_line[0], in_line[1], "{message}");
     }
 }
 
@@ -2121,7 +2108,6 @@ fn every_command_but_the_way_to_the_characters_has_a_row() {
         ("Z", Command::ResetView),
         ("H", Command::Hints),
         ("C", Command::Sight),
-        ("G", Command::TakeAll),
         ("F3", Command::Debug),
     ];
     for (key, command) in rows {

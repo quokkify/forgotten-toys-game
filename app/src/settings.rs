@@ -8,7 +8,7 @@ use anyhow::ensure;
 use client::Sight;
 use render::Bars;
 use ron::ser::PrettyConfig;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
 
@@ -35,8 +35,6 @@ pub enum Command {
     Hints,
     /// Puts the player in the middle of the screen, or below it again.
     Sight,
-    /// Empties the bag on the rug into the backpack.
-    TakeAll,
     /// Shoots on its own until it is pressed again.
     AutoFire,
 }
@@ -131,7 +129,7 @@ impl Binding {
     }
 }
 
-const KEYS: [(Command, Binding); 18] = [
+const KEYS: [(Command, Binding); 17] = [
     (Command::Up, Key(KeyCode::KeyW)),
     (Command::Down, Key(KeyCode::KeyS)),
     (Command::Left, Key(KeyCode::KeyA)),
@@ -148,16 +146,14 @@ const KEYS: [(Command, Binding); 18] = [
     (Command::Shoot, Mouse(MouseKey::Left)),
     (Command::Hints, Key(KeyCode::KeyH)),
     (Command::Sight, Key(KeyCode::KeyC)),
-    (Command::TakeAll, Key(KeyCode::KeyG)),
     (Command::AutoFire, Key(KeyCode::KeyI)),
 ];
 /// These are younger than some files. Whoever has given their usual key to another command keeps it
 /// there.
-const NEW: [Command; 5] = [
+const NEW: [Command; 4] = [
     Command::Shoot,
     Command::Hints,
     Command::Sight,
-    Command::TakeAll,
     Command::AutoFire,
 ];
 const ROTATE_DEG_PER_S: f32 = 140.0;
@@ -210,6 +206,7 @@ impl Volume {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    #[serde(deserialize_with = "without_gone")]
     pub keys: BTreeMap<Command, Binding>,
     pub turning: Turning,
     /// If it turns smoothly.
@@ -221,6 +218,29 @@ pub struct Settings {
     pub bars: Bars,
     pub sight: Sight,
     pub volume: Volume,
+}
+
+/// A command that only older games have had. Their files still name it, and are not broken for that.
+#[derive(PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+enum Gone {
+    TakeAll,
+}
+
+fn without_gone<'de, D: Deserializer<'de>>(
+    keys: D,
+) -> Result<BTreeMap<Command, Binding>, D::Error> {
+    #[derive(PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+    #[serde(untagged)]
+    enum Name {
+        Known(Command),
+        Gone(Gone),
+    }
+    let keys = BTreeMap::<Name, Binding>::deserialize(keys)?.into_iter();
+    let known = keys.filter_map(|(name, key)| match name {
+        Name::Known(command) => Some((command, key)),
+        Name::Gone(Gone::TakeAll) => None,
+    });
+    Ok(known.collect())
 }
 
 impl Default for Settings {
@@ -658,6 +678,50 @@ pub(crate) mod tests {
         }
     }
 
+    /// An older game had `TakeAll`, which emptied a bag. Its files still name it.
+    #[test]
+    fn a_command_that_is_gone_leaves_its_key_to_the_others() {
+        let load =
+            |text: &str| Settings::load_from(&kept(&[("settings.ron", text)]), USUAL_PROFILE);
+        let (mut settings, trouble) = load(
+            "(keys: {Up: ArrowUp, TakeAll: KeyG, Shoot: Mouse4}, rotate_deg_per_s: 200, \
+             hints: false, bars: Health, volume: (all: 75, effects: 5))",
+        );
+        assert_eq!(trouble, None);
+        let mut expected = Settings {
+            rotate_deg_per_s: 200.0,
+            hints: false,
+            bars: Bars::Health,
+            volume: Volume {
+                all: 75,
+                effects: 5,
+            },
+            ..Settings::default()
+        };
+        expected.keys.insert(Command::Up, Key(KeyCode::ArrowUp));
+        expected.keys.insert(Command::Shoot, Mouse(MouseKey::Back));
+        assert_eq!(settings, expected);
+
+        // Nobody else gets another key for it.
+        settings.bind(Command::Heal, Key(KeyCode::KeyG));
+        expected.keys.insert(Command::Heal, Key(KeyCode::KeyG));
+        assert_eq!(settings, expected);
+        assert!(!text(&settings).unwrap().contains("TakeAll"));
+        // Nor does it matter which one it had.
+        for text in [
+            "(keys: {Heal: KeyG, TakeAll: KeyG})",
+            "(keys: {TakeAll: KeyF, Heal: KeyG})",
+        ] {
+            let (settings, trouble) = load(text);
+            assert_eq!(trouble, None, "{text}");
+            let mut expected = Settings::default();
+            expected.keys.insert(Command::Heal, Key(KeyCode::KeyG));
+            assert_eq!(settings, expected, "{text}");
+        }
+        // Another word is still a mistake.
+        assert!(load("(keys: {TakeNone: KeyG})").1.is_some());
+    }
+
     /// `None` if the player has forbidden the page to keep anything.
     pub(crate) struct Kept(Option<RefCell<BTreeMap<String, String>>>);
 
@@ -832,7 +896,6 @@ pub(crate) mod tests {
         assert!(expected.hints);
         assert_eq!(expected.bars, Bars::HealthAndMana);
         assert_eq!(expected.keys[&Command::Sight], Key(KeyCode::KeyC));
-        assert_eq!(expected.keys[&Command::TakeAll], Key(KeyCode::KeyG));
         assert_eq!(expected.keys[&Command::AutoFire], Key(KeyCode::KeyI));
         assert_eq!(expected.sight, Sight::Ahead);
         assert_eq!(expected.turning, Turning::Steps);
@@ -845,7 +908,6 @@ pub(crate) mod tests {
         // Every command that has come later is a new one.
         for (command, key) in [
             (Command::Sight, KeyCode::KeyC),
-            (Command::TakeAll, KeyCode::KeyG),
             (Command::AutoFire, KeyCode::KeyI),
         ] {
             let (settings, trouble) = load(&old.replace("Heal: KeyF", &format!("Heal: {key:?}")));
@@ -909,7 +971,6 @@ pub(crate) mod tests {
             "Shoot: MouseLeft,",
             "Hints: KeyH,",
             "Sight: KeyC,",
-            "TakeAll: KeyG,",
             "hints: false,",
             "hints_in_fight: true,",
             "bars: Health,",

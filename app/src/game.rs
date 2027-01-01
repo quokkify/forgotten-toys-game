@@ -223,7 +223,6 @@ impl Game {
                     let shown = self.input.settings().hints_in_fight;
                     self.change(Change::HintsInFight(!shown));
                 }
-                Command::TakeAll if playing => self.handle(Press::TakeAll),
                 Command::AutoFire if playing => {
                     self.input.toggle_auto();
                     self.auto_for = things(&self.driver.client).map(|things| things.you);
@@ -557,8 +556,7 @@ impl Game {
 
     fn handle(&mut self, press: Press) {
         let client = &self.driver.client;
-        let loot = &client.view().loot;
-        let action = things(client).and_then(|things| self.hands.press(press, things, loot));
+        let action = things(client).and_then(|things| self.hands.press(press, things));
         if let Some(request) = action.and_then(|action| client.handle(action)) {
             self.driver.send(request);
         }
@@ -1911,9 +1909,44 @@ pub(crate) mod tests {
                 game.frame(game.now + 0.1);
                 line.borrow_mut().sent.clear();
             }
-            page.click(&mut game, "взять всё");
-            assert_eq!(asked(&line), [InvAction::TakeAll(BAG)]);
         }
+    }
+
+    /// There is no other way, and what had no room in the slots comes into sight meanwhile.
+    #[test]
+    fn a_full_bag_is_emptied_one_thing_at_a_time() {
+        let (mut game, line) = in_town();
+        let page = Page::new();
+        let things = [
+            "king_pillow",
+            "musket_t4",
+            "volley_t4",
+            "armor_t3",
+            "ring_t3",
+            "musket_t2",
+            "volley_t2",
+            "armor_t2",
+            "pot_def",
+            "pot_dex",
+            "pot_wis",
+        ];
+        put_down(&mut game, &line, &things);
+        press(&mut game, KeyCode::KeyG);
+        assert_eq!(asked(&line), []);
+        for (place, picture) in (0..).zip(things) {
+            // Eight of them have a slot.
+            let hidden = (things.len() - usize::from(place)).saturating_sub(8);
+            let more = format!("Мешок +{hidden}");
+            assert_eq!(says(&page, &mut game, &more), hidden > 0, "{more}");
+            let there = page.find(&mut game, picture);
+            page.click_at(&mut game, there, MouseButton::Left);
+            assert_eq!(asked(&line), [InvAction::Take(BAG, place)], "{picture}");
+            let mut bags = game.view().loot.clone();
+            bags[0].items[usize::from(place)] = None;
+            say(&line, ServerMsg::Loot(bags));
+            game.frame(game.now + 1.0);
+        }
+        assert!(!says(&page, &mut game, "Мешок"));
     }
 
     /// The server is quick, and the second click falls on what has come out of the hidden part.
@@ -1961,14 +1994,12 @@ pub(crate) mod tests {
             let there = page.find(&mut game, picture);
             page.click_at(&mut game, there, MouseButton::Left);
             assert_eq!(asked(&line), [InvAction::Take(id, place)]);
-            page.click(&mut game, "взять всё");
-            assert_eq!(asked(&line), [InvAction::TakeAll(id)]);
             bags.pop();
         }
     }
 
     #[test]
-    fn a_held_button_or_key_asks_once() {
+    fn a_held_button_asks_once() {
         let (mut game, line) = in_town();
         let page = Page::new();
         put_down(&mut game, &line, &["armor_t2", "pot_hp"]);
@@ -1982,40 +2013,7 @@ pub(crate) mod tests {
         // Whoever holds it that long has thought better of it.
         assert_eq!(asked(&line), []);
         page.click_at(&mut game, place, MouseButton::Left);
-        game.key(KeyCode::KeyG, true);
-        for _ in 0..180 {
-            game.frame(game.now + 1.0 / 60.0);
-            page.draw(&mut game, Vec::new());
-        }
-        assert_eq!(
-            asked(&line),
-            [InvAction::Take(BAG, 0), InvAction::TakeAll(BAG)]
-        );
-        game.key(KeyCode::KeyG, false);
-        press(&mut game, KeyCode::KeyG);
-        assert_eq!(asked(&line), [InvAction::TakeAll(BAG)]);
-    }
-
-    #[test]
-    fn the_key_tells_of_a_bag_out_of_reach() {
-        let (mut game, line) = in_town();
-        let page = Page::new();
-        let closer = protocol::Notice::Inv(sim::inventory::InvReject::TooFar).text();
-        let pos = game.view().me.pos;
-        for (bags, told) in [
-            (vec![], false),
-            (
-                vec![bag(pos + vec2(5.0, 0.0), vec![item(100, "tea")])],
-                true,
-            ),
-        ] {
-            say(&line, ServerMsg::Loot(bags));
-            game.frame(game.now + 1.0);
-            press(&mut game, KeyCode::KeyG);
-            let texts = page.draw(&mut game, Vec::new());
-            assert_eq!(texts.iter().any(|(text, _)| text == closer), told);
-            assert_eq!(asked(&line), []);
-        }
+        assert_eq!(asked(&line), [InvAction::Take(BAG, 0)]);
     }
 
     #[test]
@@ -2044,13 +2042,14 @@ pub(crate) mod tests {
         assert_eq!(right(&mut game, "musket_t3", 0.5), gone);
         // The key of the mouse may have a command, but not here.
         game.change(Change::Bind(
-            Command::TakeAll,
+            Command::Hints,
             Binding::Mouse(MouseKey::Right),
         ));
         put_down(&mut game, &line, &["ring_t1"]);
         for picture in ["ring_t1", "ring_t1", "volley", "volley"] {
             assert_eq!(right(&mut game, picture, 0.5), (vec![], false), "{picture}");
         }
+        assert!(game.input.settings().hints);
     }
 
     /// After a portal, the same things are with another entity.
@@ -2100,8 +2099,6 @@ pub(crate) mod tests {
                 page.click_at(&mut game, place, button);
             }
         }
-        page.click(&mut game, "взять всё");
-        press(&mut game, KeyCode::KeyG);
         assert_eq!(asked(&line), []);
         assert_eq!(game.hands.notice(), None);
     }

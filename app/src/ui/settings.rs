@@ -85,7 +85,7 @@ const LINE: f32 = 18.0;
 const BUTTONS: f32 = 20.0;
 /// Of what changes from page to page. All take as much as the longest one, so the buttons above and
 /// below stay where they are.
-const PAGE: f32 = 216.0;
+const PAGE: f32 = 196.0;
 /// Between the two columns of commands.
 const GAP: f32 = 10.0;
 /// Between two things to choose about the view.
@@ -108,7 +108,6 @@ const COMMANDS: [&[(Command, &str)]; 2] = [
         (Command::AutoFire, "Авто-атака"),
         (Command::Ability, "Залп"),
         (Command::Heal, "Лечиться"),
-        (Command::TakeAll, "Взять всё"),
     ],
     &[
         (Command::Portal, "На ковёр"),
