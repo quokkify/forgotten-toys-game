@@ -402,6 +402,64 @@ fn signs_at_the_edge_do_not_cover_each_other() {
     assert_eq!(both.len(), 2);
 }
 
+/// The places and the colours of all signs of `enemies`, who are in ascending order of ids.
+fn signs(enemies: &[&EnemyView], field: Field) -> Vec<((Vec2, Vec2), [u8; 4])> {
+    let (map, middle) = rug();
+    let view = ViewState {
+        enemies: enemies.iter().copied().cloned().collect(),
+        ..alone(middle)
+    };
+    let shown = scene(&view, &map, 0.0, field);
+    let signs = all(&shown, "telegraph");
+    signs.iter().map(|sign| (placed(sign), sign.tint)).collect()
+}
+
+/// Regression guard: if the one beyond the edge had the lower id, the two signs lay on each other.
+#[test]
+fn a_sign_at_the_edge_gives_way_to_one_above_a_head() {
+    let (_, middle) = rug();
+    let (seen, beyond) = (
+        lump(middle + vec2(0.5, -7.0)),
+        lump(middle + vec2(0.0, -12.0)),
+    );
+    for field in fields() {
+        let above = signs(&[&seen], field);
+        assert_eq!(above.len(), 1);
+        assert_ne!(signs(&[&beyond], field), above);
+        assert_eq!(signs(&[&seen, &beyond], field), above);
+        assert_eq!(signs(&[&beyond, &seen], field), above);
+    }
+    // Where there is room for both, both are there.
+    let aside = lump(middle + vec2(4.0, -7.0));
+    assert_eq!(signs(&[&aside, &beyond], HALF.into()).len(), 2);
+    assert_eq!(signs(&[&beyond, &aside], HALF.into()).len(), 2);
+}
+
+#[test]
+fn of_signs_in_one_place_at_the_edge_that_of_the_first_attack_stays() {
+    let (_, middle) = rug();
+    let lump = |pos, progress| EnemyView {
+        warning: Some(progress),
+        ..lump(middle + pos)
+    };
+    let (here, there) = (vec2(20.0, 0.0), vec2(17.0, 0.5));
+    for (soon, later) in [(here, there), (there, here)] {
+        let (soon, later) = (lump(soon, 0.8), lump(later, 0.3));
+        let brighter = signs(&[&soon], HALF.into());
+        assert_eq!(brighter.len(), 1);
+        assert_eq!(signs(&[&soon, &later], HALF.into()), brighter);
+        assert_eq!(signs(&[&later, &soon], HALF.into()), brighter);
+    }
+    // Of two alike, always the same one, or it would flicker.
+    let (first, second) = (lump(here, 0.5), lump(there, 0.5));
+    for [one, other] in [[&first, &second], [&second, &first]] {
+        assert_eq!(
+            signs(&[one, other], HALF.into()),
+            signs(&[one], HALF.into())
+        );
+    }
+}
+
 #[test]
 fn the_arrow_points_from_the_player() {
     arrows_lead_to_the_boss(Sight::Ahead);

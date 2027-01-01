@@ -1,5 +1,7 @@
 //! What tells the player how the fight stands: bars, warnings, numbers, the mark and the arrow.
 
+use std::mem;
+
 use client::{EnemyView, NumberView, TILE, ViewState};
 use glam::{Vec2, vec2};
 use sim::defs::{ClassId, OwnSprite};
@@ -61,7 +63,6 @@ impl<'a> Scene<'a> {
         let at = self.cam.to_view(pos);
         let head = at.y + ENEMY_FOOT - size.y;
         let sign = self.size(OwnSprite::TELEGRAPH);
-        let foot = vec2(0.0, sign.y / 2.0);
         if self.in_sight(at.with_y(head + size.y / 2.0)) {
             if let Some(warning) = enemy.warning {
                 let top = GAP + sign.y - self.half.y;
@@ -70,14 +71,26 @@ impl<'a> Scene<'a> {
         } else if enemy.boss {
             let beside = self.arrow(at, enemy.warning.is_some());
             if let Some(warning) = enemy.warning {
-                self.warning(beside + foot, warning, sort);
+                self.warning(beside + vec2(0.0, sign.y / 2.0), warning, sort);
             }
         } else if let Some(warning) = enemy.warning.filter(|_| enemy.reaches) {
-            let at = self.beyond(at) + foot;
-            // Several who are in the same direction say the same.
+            self.unseen.push((warning, pos));
+        }
+    }
+
+    /// The signs of `unseen`, once all others stand. One that would cover another is left out:
+    /// several who are in the same direction say the same.
+    pub(super) fn edge_signs(&mut self) {
+        let mut unseen = mem::take(&mut self.unseen);
+        // The attack that comes first. Of two alike, always the same one, or they would flicker: the
+        // enemies come in ascending order of ids.
+        unseen.sort_by(|(a, _), (b, _)| b.total_cmp(a));
+        let sign = self.size(OwnSprite::TELEGRAPH);
+        for (warning, pos) in unseen {
+            let at = self.beyond(self.cam.to_view(pos)) + vec2(0.0, sign.y / 2.0);
             let covers = |other: &Vec2| (at - other).abs().cmplt(sign).all();
             if !self.warnings.iter().any(covers) {
-                self.warning(at, warning, sort);
+                self.warning(at, warning, self.depth(pos));
             }
         }
     }
