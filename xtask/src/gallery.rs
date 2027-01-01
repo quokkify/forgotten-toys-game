@@ -545,6 +545,7 @@ pub fn in_url(file: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::fs;
     use std::path::Path;
 
@@ -621,9 +622,11 @@ mod tests {
         assert_eq!(groups("shadow"), [Group::Code]);
         assert!(groups("floor_wood").contains(&Group::Map));
         assert!(uses["floor_wood"].iter().any(|u| u.what == "arena"));
-        // Every sprite of the game is used somewhere: nothing is loaded for nothing.
+        // The pictures of the attic came before the map that names them, and that map ends this.
+        let waiting: BTreeSet<_> = crate::attic::all().map(|(name, _)| name).collect();
+        // Every other sprite of the game is used somewhere: nothing is loaded for nothing.
         for name in bundle.sprites.keys() {
-            assert!(uses.contains_key(name), "{name}");
+            assert_ne!(uses.contains_key(name), waiting.contains(&**name), "{name}");
         }
     }
 

@@ -132,15 +132,15 @@ fn a_block_has_one_top_and_faces_only_where_it_looks_down() {
 fn a_block_has_no_face_towards_a_wall_or_another_block() {
     let mut map = common::map(uvec2(30, 24), "floor_wood", &[uvec2(10, 12)]);
     map.put_block(uvec2(10, 8), uvec2(6, 4), "trunk").unwrap();
-    map.put_block(uvec2(14, 12), uvec2(3, 2), "box").unwrap();
+    map.put_block(uvec2(14, 12), uvec2(3, 2), "parcel").unwrap();
     let view = alone(vec2(4.0, 4.0));
     let scene = scene(&map, &view, &camera(vec2(13.0, 10.0), 0.0));
     let count = |name| scene.iter().filter(|item| item.sprite == name).count();
-    // The wall is before one of the six tiles, and the box before two.
+    // The wall is before one of the six tiles, and the parcel before two.
     assert_eq!(count("trunk"), 3);
     assert_eq!(count("wall_house"), 1);
     // It has no picture for its top, which looks like its three faces then.
-    assert_eq!(count("box"), 3 + 1);
+    assert_eq!(count("parcel"), 3 + 1);
 }
 
 #[test]

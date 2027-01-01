@@ -1,3 +1,4 @@
+mod attic;
 mod backgrounds;
 mod bench;
 mod boss;

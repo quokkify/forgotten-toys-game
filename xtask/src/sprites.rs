@@ -4,7 +4,7 @@ use client::TILE;
 use image::RgbaImage;
 
 use crate::pen::{OUTLINE, Pen, Rng, alpha, hex};
-use crate::town;
+use crate::{attic, town};
 
 pub fn all() -> Vec<(String, RgbaImage)> {
     let mut sprites: Vec<(String, Pen)> = [
@@ -84,7 +84,8 @@ pub fn all() -> Vec<(String, RgbaImage)> {
     .map(|(name, pen)| (name.to_owned(), pen))
     .into();
     sprites.extend((0..10).map(|n| (format!("digit_{n}"), digit(n))));
-    sprites.extend(town::all().map(|(name, pen)| (name.to_owned(), pen)));
+    let places = town::all().chain(attic::all());
+    sprites.extend(places.map(|(name, pen)| (name.to_owned(), pen)));
     sprites
         .into_iter()
         .map(|(name, pen)| (name, pen.0))
