@@ -8,9 +8,9 @@ use anyhow::anyhow;
 use js_sys::Uint8Array;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
-use web_sys::{AudioBuffer, AudioContext, AudioContextState};
+use web_sys::{AudioBuffer, AudioContext, AudioContextState, GainNode};
 
-use super::{FILES, Played};
+use super::{FILES, HUSH, Played};
 use crate::web::page;
 
 pub(crate) struct Speaker(Rc<Shared>);
@@ -20,6 +20,8 @@ struct Shared {
     context: RefCell<Option<AudioContext>>,
     /// They come one by one once there is a context.
     files: RefCell<[Option<AudioBuffer>; FILES.len()]>,
+    /// What every sound goes through, until one is heard alone: then the next ones get a new one.
+    voices: RefCell<Option<GainNode>>,
     /// The browser has refused. Asking again with every key would not help.
     refused: Cell<bool>,
     /// How many sounds have begun.
@@ -42,12 +44,19 @@ impl Speaker {
         let Some(context) = context.as_ref().filter(running) else {
             return;
         };
+        if played.iter().any(|played| played.alone)
+            && let Some(voices) = self.0.voices.take()
+            && let Err(error) = hush(context, &voices)
+        {
+            log::warn!("the other sounds go on: {error:?}");
+        }
         let files = self.0.files.borrow();
-        for Played { file, gain } in played {
+        for Played { file, gain, .. } in played {
             let Some(file) = &files[*file] else {
                 continue;
             };
-            match start(context, file, *gain) {
+            let voices = self.0.voices(context);
+            match voices.and_then(|voices| start(context, file, *gain, &voices)) {
                 #[cfg(feature = "e2e")]
                 Ok(()) => self.0.count.set(self.0.count.get() + 1),
                 #[cfg(not(feature = "e2e"))]
@@ -63,13 +72,37 @@ impl Speaker {
     }
 }
 
-fn start(context: &AudioContext, file: &AudioBuffer, gain: f32) -> Result<(), JsValue> {
+impl Shared {
+    fn voices(&self, context: &AudioContext) -> Result<GainNode, JsValue> {
+        let mut voices = self.voices.borrow_mut();
+        if let Some(voices) = &*voices {
+            return Ok(voices.clone());
+        }
+        let new = context.create_gain()?;
+        new.connect_with_audio_node(&context.destination())?;
+        Ok(voices.insert(new).clone())
+    }
+}
+
+fn hush(context: &AudioContext, voices: &GainNode) -> Result<(), JsValue> {
+    let (gain, now) = (voices.gain(), context.current_time());
+    gain.set_value_at_time(1.0, now)?;
+    gain.linear_ramp_to_value_at_time(0.0, now + f64::from(HUSH))?;
+    Ok(())
+}
+
+fn start(
+    context: &AudioContext,
+    file: &AudioBuffer,
+    gain: f32,
+    voices: &GainNode,
+) -> Result<(), JsValue> {
     let source = context.create_buffer_source()?;
     source.set_buffer(Some(file));
     let volume = context.create_gain()?;
     volume.gain().set_value(gain);
     source.connect_with_audio_node(&volume)?;
-    volume.connect_with_audio_node(&context.destination())?;
+    volume.connect_with_audio_node(voices)?;
     source.start()
 }
 

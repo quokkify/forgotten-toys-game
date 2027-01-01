@@ -8,6 +8,7 @@ use protocol::OtherPlayer;
 use sim::defs::ClassId;
 use sim::{EntityId, TICK_RATE, Tick};
 
+use crate::fired::Fired;
 use crate::view::OtherView;
 
 /// How many ticks behind the last snapshot they are shown.
@@ -65,7 +66,8 @@ impl Others {
         }
     }
 
-    pub fn show(&self, view: &mut Vec<OtherView>) {
+    /// `tick` is the moment that the bullets are shown at: the pose goes with the shot.
+    pub fn show(&self, fired: &Fired, tick: f64, view: &mut Vec<OtherView>) {
         view.clear();
         view.extend(self.players.iter().filter_map(|(&id, track)| {
             Some(OtherView {
@@ -73,6 +75,7 @@ impl Others {
                 class: track.class.clone(),
                 pos: track.pos(self.time)?,
                 hp: track.hp,
+                shooting: fired.aim(id, tick),
             })
         }));
     }

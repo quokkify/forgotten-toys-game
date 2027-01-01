@@ -19,6 +19,7 @@ use sim::{EntityId, Tick};
 
 use crate::Intent;
 use crate::clock::{Clock, MAX_BREAK};
+use crate::fired::Fired;
 use crate::numbers::Numbers;
 use crate::others::Others;
 use crate::predict::Prediction;
@@ -49,6 +50,8 @@ pub(crate) struct Stay {
     /// Of all players. The own ones come from the first prediction of their tick: neither the server
     /// nor a replay adds them again, unless they were guessed with other gear or stats.
     shots: Vec<PlayerShot>,
+    /// Who is shown shooting.
+    fired: Fired,
     others: Others,
     /// The number of the last event that has come.
     seen_event: u32,
@@ -81,6 +84,8 @@ pub(crate) struct News {
     pub dealt: usize,
     pub warnings: usize,
     pub teas: usize,
+    pub hurt: bool,
+    pub died: bool,
 }
 
 impl News {
@@ -90,6 +95,8 @@ impl News {
         self.dealt = 0;
         self.warnings = 0;
         self.teas = 0;
+        self.hurt = false;
+        self.died = false;
     }
 }
 
@@ -129,6 +136,7 @@ impl Stay {
             lap: 0,
             numbers: Numbers::default(),
             shots: Vec::new(),
+            fired: Fired::default(),
             others: Others::default(),
             seen_event: entry.seen_event,
             confirmed_event: entry.seen_event,
@@ -140,7 +148,7 @@ impl Stay {
             confirmed: None,
         };
         for event in entry.events {
-            stay.hear_event(now, event);
+            stay.hear_event(now, event, false);
         }
         // These go on already, and a newcomer would hear all of them at once.
         let underway = stay.underway();
@@ -221,7 +229,7 @@ impl Stay {
             if matches!(event, CombatEvent::EnemyHit { by, .. } if by == self.you()) {
                 self.dealt += 1;
             }
-            self.hear_event(now, event);
+            self.hear_event(now, event, true);
         }
         if let Some(map) = self.map(bundle) {
             let before = self.prediction.state.pos;
@@ -230,6 +238,7 @@ impl Stay {
                 self.prediction
                     .correct(snapshot.me, snapshot.frozen, timeline, map, content);
             if guessed_wrong {
+                shots.iter().for_each(|shot| self.fired.note(shot));
                 self.shots.extend(shots);
             }
             let after = self.prediction.state.pos;
@@ -249,13 +258,24 @@ impl Stay {
             CombatEvent::PlayerFired(shot) if shot.owner == you => Some(shot.clone()),
             _ => None,
         });
-        self.shots.extend(fired);
+        for shot in fired {
+            self.fired.note(&shot);
+            self.shots.push(shot);
+        }
     }
 
-    fn hear_event(&mut self, now: f64, event: CombatEvent) {
+    /// `news` is what has only just happened, unlike what a newcomer is told.
+    fn hear_event(&mut self, now: f64, event: CombatEvent, news: bool) {
         self.timeline.apply(&event);
         match event {
-            CombatEvent::PlayerFired(shot) if shot.owner != self.you() => self.shots.push(shot),
+            CombatEvent::PlayerFired(shot) if shot.owner != self.you() => {
+                // The shot is as old as its way here was long. Counted from its own tick, the
+                // pose would be over before the next shot of a held button is heard.
+                let heard = if news { self.clock.tick() as Tick } else { 0 };
+                self.fired
+                    .note_at(shot.owner, shot.tick.max(heard), shot.angle);
+                self.shots.push(shot);
+            }
             CombatEvent::EnemyHit {
                 enemy, by, damage, ..
             } if by == self.you() => {
@@ -306,19 +326,22 @@ impl Stay {
                 aim: Angle::from_radians(intent.aim),
                 buttons: intent.buttons,
             };
-            let cups = self.prediction.state.heals;
+            let (alive, cups) = (self.prediction.state.hp > 0.0, self.prediction.state.heals);
             let step = self
                 .prediction
                 .play(input, &self.timeline, map, &bundle.content);
+            news.hurt |= alive && !step.hits.is_empty();
             news.teas += usize::from(cups.saturating_sub(self.prediction.state.heals));
             for hit in step.hits {
                 self.numbers.add(now, None, hit.damage);
                 news.hits.push((tick, hit));
             }
             news.shots.extend_from_slice(&step.shots);
+            step.shots.iter().for_each(|shot| self.fired.note(shot));
             self.shots.extend(step.shots);
             inputs.push(input);
         }
+        self.fired.forget(tick);
         self.shots.retain(|shot| {
             let def = shot_def(&shot.item, &bundle.content);
             def.is_some_and(|def| tick <= shot.tick + secs(def.life))
@@ -348,6 +371,7 @@ impl Stay {
             mp: p.mp,
             max_mp: p.stats.mp as f32,
             heals: p.heals,
+            shooting: self.fired.aim(self.you(), tick),
         };
         view.phase = self.phase;
         view.lap = self.lap;
@@ -357,7 +381,7 @@ impl Stay {
         view.loot.clone_from(&self.loot);
         view.numbers.clear();
         view.numbers.extend(self.numbers.show(now, view.me.pos));
-        self.others.show(&mut view.others);
+        self.others.show(&self.fired, tick, &mut view.others);
         // The names of the last frame are written over, so that not every bullet asks for memory.
         let mut old = std::mem::take(&mut view.bullets).into_iter();
         view.bullets.reserve(old.len());

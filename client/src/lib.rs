@@ -7,6 +7,7 @@ mod clock;
 #[cfg(feature = "dev")]
 mod dev;
 mod driver;
+mod fired;
 mod numbers;
 mod others;
 mod ping;
@@ -15,6 +16,7 @@ mod socket;
 mod stay;
 mod view;
 
+use std::mem;
 use std::sync::Arc;
 
 use glam::Vec2;
@@ -103,6 +105,8 @@ pub struct Client {
     pings: Pings,
     stay: Option<Stay>,
     news: News,
+    /// The next frame will tell that the character is dead.
+    died: bool,
     /// When the player has asked for a character or for the list of them. `None` once the server has
     /// answered, however late.
     asked_at: Option<f64>,
@@ -124,6 +128,7 @@ impl Client {
             pings: Pings::default(),
             stay: None,
             news: News::default(),
+            died: false,
             asked_at: None,
             notice_until: 0.0,
             view: ViewState::default(),
@@ -294,6 +299,7 @@ impl Client {
                 self.stay = None;
                 self.view.notice = None;
                 self.turn_to(Screen::Dead(report));
+                self.died = true;
             }
             ServerMsg::Pong(number) => self.pings.hear(now, number),
         }
@@ -312,6 +318,7 @@ impl Client {
     /// to be sent.
     pub fn frame(&mut self, now: f64, intent: &Intent) -> Vec<ClientMsg> {
         self.news.clear();
+        self.news.died = mem::take(&mut self.died);
         let mut messages = Vec::new();
         if self.link == Link::Open {
             messages.extend(self.pings.due(now).map(ClientMsg::Ping));
@@ -426,6 +433,17 @@ impl Client {
     /// predicted here once, before the server has said anything about it.
     pub fn hits(&self) -> &[(Tick, Hit)] {
         &self.news.hits
+    }
+
+    /// Whether something has hit the player in the last frame that was still alive then, as far as the
+    /// client knows. What hits the dead is in `hits` all the same.
+    pub fn hurt(&self) -> bool {
+        self.news.hurt
+    }
+
+    /// Whether the server has told since the frame before the last one that the character is dead.
+    pub fn died(&self) -> bool {
+        self.news.died
     }
 
     /// What the player has fired in the last frame, every bullet of it. It is not told again when the
