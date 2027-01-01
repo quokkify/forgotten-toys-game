@@ -28,7 +28,7 @@ use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep, sleep_until, timeout};
 
 use crate::store::{CreateError, DeathRecord, ProfileId, SaveError, Store};
-use crate::world_thread::{Command, Link, WorldEvent};
+use crate::world_thread::{Closed, Command, Link, WorldEvent};
 use crate::{Claim, LiveContent, Shared, StopReason, Visit};
 
 /// Messages that may wait for a client: about eight seconds of snapshots.
@@ -269,9 +269,11 @@ struct Stay<'a> {
     events: UnboundedReceiver<WorldEvent>,
     /// Whether going through the portal is the last thing the client has asked for.
     wants_portal: bool,
-    /// Set once the character has left `world`: who it is now and where the world has sent it. It
-    /// goes there when it is on disk.
+    /// Set once the character has left `world`, or has not been let in: who it is now and where the
+    /// world has sent it. It goes there when it is on disk.
     leaving: Option<(Character, WorldKind)>,
+    /// What the player is to read there.
+    notice: Option<Notice>,
 }
 
 impl<'a> Session<'a> {
@@ -397,11 +399,11 @@ impl<'a> Session<'a> {
             #[cfg(feature = "dev")]
             ClientMsg::Dev { command, .. } => self.develop(command).await?,
             ClientMsg::EnterPortal => {
-                let rug_locked = self.is_locked_out().await?;
+                let closed = self.closed_doors().await?;
                 if let Some(stay) = &mut self.stay {
                     stay.wants_portal = true;
                 }
-                self.tell_world(|id| Command::EnterPortal(id, rug_locked))?;
+                self.tell_world(|id| Command::EnterPortal(id, closed))?;
             }
             ClientMsg::Escape => self.flee("escape").await?,
             ClientMsg::Hidden => {
@@ -501,7 +503,9 @@ impl<'a> Session<'a> {
             return Ok(());
         };
         match self.ask_store(move |store| store.load(profile, id)).await {
-            Ok(Some(character)) => self.enter(WorldKind::Town, character, claim),
+            Ok(Some(character)) => {
+                self.enter(WorldKind::Town, character, claim);
+            }
             Ok(None) => self.refuse(Refusal::NoSuchCharacter),
             Err(error) => {
                 tracing::error!("cannot load a character: {error:#}");
@@ -548,7 +552,8 @@ impl<'a> Session<'a> {
         timeout(HANDOVER_LIMIT, claimed).await.ok().flatten()
     }
 
-    fn enter(&mut self, world: WorldKind, character: Character, claim: Claim<'a>) {
+    /// Returns what stands for the character there.
+    fn enter(&mut self, world: WorldKind, character: Character, claim: Claim<'a>) -> EntityId {
         // A new one every time: a world may still remember the shots of an earlier stay.
         let id = self.server.new_entity();
         let (sender, events) = mpsc::unbounded_channel();
@@ -572,21 +577,30 @@ impl<'a> Session<'a> {
             events,
             wants_portal: false,
             leaving: None,
+            notice: None,
         });
+        id
     }
 
-    /// Whether the arena would send the character back. It is asked before the character leaves the
-    /// town, which then keeps its place there if its door is the one to the rug. The answer holds: only someone who leaves the arena
-    /// can be locked out of it.
-    async fn is_locked_out(&self) -> Result<bool, End> {
+    /// Which doors of the town are closed to the character. The worlds behind them are asked before it
+    /// leaves the town, so that whoever is refused never does. That the arena lets someone in stays
+    /// true: only those who leave it can be locked out. In the attic, someone else may take the last
+    /// place meanwhile, and then `WorldEvent::Full` tells of it.
+    async fn closed_doors(&self) -> Result<Closed, End> {
         let in_town = |stay: &&Stay| stay.world == WorldKind::Town;
         let Some(stay) = self.stay.as_ref().filter(in_town) else {
-            return Ok(false);
+            return Ok(Closed::default());
         };
         let (answer, refused) = oneshot::channel();
         let question = Command::Refuses(stay.claim.character, answer);
         self.server.world(WorldKind::Arena).send(question);
-        refused.await.map_err(|_| End::WorldGone)
+        let (answer, full) = oneshot::channel();
+        let question = Command::IsFull(answer);
+        self.server.world(WorldKind::Attic).send(question);
+        Ok(Closed {
+            rug: refused.await.map_err(|_| End::WorldGone)?,
+            attic: full.await.map_err(|_| End::WorldGone)?,
+        })
     }
 
     /// Takes a character that has left its world to the next one, if it is on disk.
@@ -599,27 +613,30 @@ impl<'a> Session<'a> {
             world,
             wants_portal,
             leaving: Some((character, to)),
+            notice,
             ..
         }) = self.stay.take_if(|stay| stay.leaving.is_some())
         else {
             return;
         };
-        if world == WorldKind::Arena {
-            log_move_to_town(character.id, "link");
+        if world != WorldKind::Town {
+            let reason = match (notice, wants_portal) {
+                (Some(_), _) => "full",
+                (None, true) => "portal",
+                (None, false) => "link",
+            };
+            log_move_to_town(character.id, reason);
         }
         let to = if wants_portal { to } else { WorldKind::Town };
-        // There is no attic world yet: whoever takes that door comes back to town.
-        let nowhere = to == WorldKind::Attic;
-        let to = if nowhere { WorldKind::Town } else { to };
-        self.enter(to, character, claim);
-        if nowhere {
+        let id = self.enter(to, character, claim);
+        if let Some(notice) = notice {
             // Through the world, so that it comes after the character has got there.
-            let _ = self.tell_world(|id| Command::Tell(id, Notice::NoPortal));
+            self.server.world(to).send(Command::Tell(id, notice));
         }
     }
 
-    /// Out of the arena; whoever is in town already stays there, even if the portal has let them
-    /// through in the meantime.
+    /// Out of the arena or the attic; whoever is in town already stays there, even if the portal has
+    /// let them through in the meantime.
     async fn flee(&mut self, reason: &str) -> Result<(), End> {
         if let Some(stay) = &mut self.stay
             && stay.world == WorldKind::Town
@@ -669,6 +686,13 @@ impl<'a> Session<'a> {
                 self.saves.push(character.clone(), None, None);
                 if let Some(stay) = &mut self.stay {
                     stay.leaving = Some((character, to));
+                }
+            }
+            Some(WorldEvent::Full { character }) => {
+                // There is nothing to save: it was on disk before it came.
+                if let Some(stay) = &mut self.stay {
+                    stay.leaving = Some((character, WorldKind::Town));
+                    stay.notice = Some(Notice::AtticFull);
                 }
             }
             Some(WorldEvent::Died { death, killer }) => self.bury(death, killer).await?,

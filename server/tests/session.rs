@@ -1586,6 +1586,53 @@ async fn portal_and_escape_move_between_worlds() {
 }
 
 #[tokio::test]
+async fn the_attic_has_a_door_in_town_and_doors_home() {
+    // Comes in at the door to the attic, and there at a door home: each turn is a single press.
+    let content = content_with(&[
+        ("maps/town.tmx", r#"x="588" y="606""#, r#"x="486" y="294""#),
+        (
+            "maps/attic.tmx",
+            r#"name="entrance" x="192""#,
+            r#"name="entrance" x="156""#,
+        ),
+        (
+            "maps/attic.tmx",
+            r#"name="entrance" x="768""#,
+            r#"name="entrance" x="804""#,
+        ),
+        ("rules.ron", "players: 50", "players: 1"),
+    ]);
+    let (data, server) = launch(content.path()).await;
+    let (mut client, id) = Client::newcomer(server.addr, "owner").await;
+    let town = client.snapshot().await.me.pos;
+    // On disk it has no number of its own before the first save.
+    let mut character = living(&data).remove(0);
+    character.id = id;
+    for way in [ClientMsg::EnterPortal, ClientMsg::Escape] {
+        client.send(&ClientMsg::EnterPortal).await;
+        let attic = client.entered().await;
+        assert_eq!(
+            (attic.world, attic.map.as_str()),
+            (WorldKind::Attic, "attic")
+        );
+        assert_eq!(attic.character, character);
+        client.play(None, 0, |s| !s.frozen).await;
+
+        // There is no room for anyone else meanwhile.
+        let (mut other, _) = Client::newcomer(server.addr, "other").await;
+        other.send(&ClientMsg::EnterPortal).await;
+        assert_eq!(other.notice().await, Notice::AtticFull);
+        other.close().await;
+
+        client.send(&way).await;
+        let home = client.entered().await;
+        assert_eq!((home.world, home.state.pos), (WorldKind::Town, town));
+    }
+    assert_eq!(living(&data)[0], character);
+    stop(server).await;
+}
+
+#[tokio::test]
 async fn the_last_word_about_the_portal_counts() {
     use ClientMsg::{EnterPortal, Escape, Hidden, ToMenu};
     let content = content_at_the_portal(&[]);

@@ -169,7 +169,7 @@ fn place(ui: &mut Ui, shown: &Shown) {
                 way(ui, shown, Command::Portal, onward);
             } else {
                 let key = name_of(shown, Command::Portal);
-                let hint = format!("Чтобы выйти на ковёр, подойдите к порталу и нажмите {key}");
+                let hint = format!("Чтобы войти в дверцу, подойдите к ней и нажмите {key}");
                 ui.colored_label(DIM, hint);
             }
         }
@@ -272,7 +272,7 @@ fn keys(ui: &mut Ui, shown: &Shown) {
         (&[Shoot, AutoFire], "стрелять, авто"),
         (&[Ability], "залп"),
         (&[Heal], "лечиться"),
-        (&[Portal], "на ковёр"),
+        (&[Portal], "в дверцу"),
         (&[Escape], "домой"),
         (&[Menu], "к персонажам"),
         (&[TurnLeft, TurnRight], "поворот вида"),
@@ -282,7 +282,7 @@ fn keys(ui: &mut Ui, shown: &Shown) {
         (&[Hints], "подсказки"),
     ];
     for (commands, what) in rows {
-        // On the rug, there is no more room above the middle.
+        // Out of the town, there is no more room above the middle.
         if matches!(commands, [Menu | Hints | Sight]) && shown.view.world != WorldKind::Town {
             continue;
         }

@@ -34,4 +34,7 @@
         pots_per_lap: 1,
         loot_share: 0.05,
     ),
+    attic: (
+        players: 50,
+    ),
 )

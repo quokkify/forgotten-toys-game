@@ -25,6 +25,9 @@ const MAX_BULLET_LIFE: Tick = EVENTS_KEPT - PLAN_AHEAD - FREEZE_AFTER;
 /// of it.
 const MAX_TELEGRAPH: Tick = EVENTS_KEPT - PLAN_AHEAD;
 
+/// How far from an entrance of the attic the middle of a door home may be, in tiles.
+const DOOR_NEAR: f32 = 3.0;
+
 const GEAR_SLOTS: [Slot; 4] = [Slot::Weapon, Slot::Ability, Slot::Armor, Slot::Ring];
 
 /// `see_through` are the sprites that do not hide all of what is behind them.
@@ -173,6 +176,12 @@ impl Check<'_> {
                 format!("unknown enemy {:?}", id.0),
             );
         }
+        self.require(
+            self.bundle.content.rules.attic.players > 0,
+            FILE,
+            "attic.players",
+            "must be at least 1, or nobody gets in",
+        );
     }
 
     fn classes(&mut self) {
@@ -524,6 +533,7 @@ impl Check<'_> {
                 "town" if !(leads_to(WorldKind::Arena) && leads_to(WorldKind::Attic)) => {
                     Some("portal")
                 }
+                "attic" if map.entrances.is_empty() => Some("entrance"),
                 _ => None,
             };
             if let Some(field) = missing {
@@ -543,6 +553,22 @@ impl Check<'_> {
                 "spawn",
                 "is inside a wall or outside the map",
             );
+            for (i, entrance) in map.entrances.iter().enumerate() {
+                let field = format!("entrances[{i}]");
+                self.require(
+                    !map.blocked(*entrance, radius),
+                    &file,
+                    field.clone(),
+                    "is inside a wall or outside the map",
+                );
+                let mut home = map.portals.iter().filter(|p| p.to == WorldKind::Town);
+                self.require(
+                    home.any(|door| door.centre.distance(*entrance) <= DOOR_NEAR),
+                    &file,
+                    field,
+                    format!("has no door to the town within {DOOR_NEAR} tiles"),
+                );
+            }
             let floors: BTreeSet<_> = map.names.iter().filter(|s| !s.is_empty()).collect();
             for sprite in floors {
                 self.sprite(&file, "floor", sprite);

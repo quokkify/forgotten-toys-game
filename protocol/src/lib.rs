@@ -20,7 +20,7 @@ use sim::{EntityId, Tick};
 
 pub use parts::{ContentPart, ContentParts, MAX_CONTENT, MAX_PART, PartError};
 
-pub const PROTOCOL_VERSION: u32 = 15;
+pub const PROTOCOL_VERSION: u32 = 16;
 /// The most frames that one `ClientMsg::Inputs` may carry: about a second of them.
 pub const MAX_FRAMES: usize = 64;
 /// The most living characters a profile may have.
@@ -282,6 +282,7 @@ impl Refusal {
 pub enum Notice {
     PortalTooFar,
     NoPortal,
+    AtticFull,
     SaveFailed,
     Inv(InvReject),
     /// More actions with things than anyone clicks. Those that are too many do nothing.
@@ -295,6 +296,7 @@ impl Notice {
         match self {
             Self::PortalTooFar => "Подойдите ближе к порталу",
             Self::NoPortal => "Здесь нет портала",
+            Self::AtticFull => "На чердаке нет места",
             Self::SaveFailed => {
                 "Не удалось сохранить персонажа, сервер остановлен. \
                  Последние изменения могли пропасть"
@@ -485,8 +487,8 @@ mod tests {
     use sim::arena::ArenaPhase;
     use sim::bullets::Emission;
     use sim::defs::{
-        ArenaRules, Content, EnemyDefId, ItemDefId, MAX_PAGES, MAX_STRIPS, PatternId, PlayerRules,
-        Rules, STRIP, Slot, Sprite, Stats,
+        ArenaRules, AtticRules, Content, EnemyDefId, ItemDefId, MAX_PAGES, MAX_STRIPS, PatternId,
+        PlayerRules, Rules, STRIP, Slot, Sprite, Stats,
     };
     use sim::loot::BagId;
     use sim::math::Angle;
@@ -638,6 +640,7 @@ mod tests {
             solid: vec![false; solid],
             circle: Some((vec2(1.0, 1.0), 1.0)),
             spawn: vec2(1.0, 1.0),
+            entrances: Vec::new(),
             portals: Vec::new(),
             decals: Vec::new(),
             props: Vec::new(),
@@ -680,6 +683,7 @@ mod tests {
                     pots_per_lap: 1,
                     loot_share: 0.05,
                 },
+                attic: AtticRules { players: 50 },
             },
             classes: BTreeMap::new(),
             items: BTreeMap::new(),
@@ -854,14 +858,14 @@ mod tests {
         assert_eq!((encode(&ClientMsg::Ping(0))[0], bytes[0]), (9, 10));
         let last = |notice: Notice| encode(&notice)[0];
         let dev = Notice::Dev(DevReject::BagFull);
-        assert_eq!((last(Notice::TooFast), last(dev)), (4, 5));
+        assert_eq!((last(Notice::TooFast), last(dev)), (5, 6));
         let last = |refusal: Refusal| encode(&refusal)[0];
         assert_eq!((last(Refusal::Malformed), last(Refusal::NoDev)), (5, 6));
 
         // Nobody knows the next number. Of one with something in it, the rest would be missing.
         let unknown = DecodeError::from(postcard::Error::SerdeDeCustom);
         assert_eq!(decode::<ClientMsg>(&[11]).unwrap_err(), unknown);
-        assert_eq!(decode::<Notice>(&[6]).unwrap_err(), unknown);
+        assert_eq!(decode::<Notice>(&[7]).unwrap_err(), unknown);
         assert_eq!(decode::<Refusal>(&[7]).unwrap_err(), unknown);
     }
 

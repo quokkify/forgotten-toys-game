@@ -727,6 +727,79 @@ fn an_arena_needs_its_circle_and_a_town_its_portals() {
     assert_eq!((cellar.circle, &cellar.portals[..]), (None, &[][..]));
 }
 
+/// Without one of them, nobody could start the server.
+#[test]
+fn every_world_has_its_map() {
+    for name in ["arena", "attic", "town"] {
+        let dir = data_copy();
+        fs::remove_file(dir.path().join(format!("maps/{name}.tmx"))).unwrap();
+        let errors = load(dir.path()).map(drop).unwrap_err();
+        let missing = errors.iter().filter(|e| e.file == "maps");
+        let missing: Vec<_> = missing.map(|e| e.field.as_str()).collect();
+        assert_eq!(missing, [name]);
+    }
+}
+
+/// Whoever comes in must be able to walk, and must see the way home.
+#[test]
+fn an_attic_needs_ways_in_with_a_door_home_near_each() {
+    let maps = load(data_copy().path()).unwrap().maps;
+    let ways_in = |name: &str| maps[name].entrances.len();
+    assert!(ways_in("attic") >= 2);
+    assert_eq!((ways_in("town"), ways_in("arena")), (0, 0));
+
+    // An attic with a single way in, to change one thing at a time.
+    let attic = "maps/attic.tmx";
+    let dir = data_copy();
+    let text = fs::read_to_string(dir.path().join(attic)).unwrap();
+    let (before, rest) = text.split_once(r#" <objectgroup id="3""#).unwrap();
+    assert!(rest.contains("</objectgroup>"));
+    let errors = |entrance: &str, door: &str, to: &str| {
+        let objects = format!(
+            r#"{before} <objectgroup id="3" name="objects">
+  <object id="1" name="spawn" x="480" y="480"><point/></object>
+  {entrance}
+  <object id="3" name="portal" {door} width="48" height="48">
+   <properties><property name="to" value="{to}"/></properties><ellipse/>
+  </object>
+ </objectgroup>
+</map>
+"#
+        );
+        fs::write(dir.path().join(attic), objects).unwrap();
+        let errors = load(dir.path()).map(drop).err().unwrap_or_default();
+        let errors = errors.into_iter().map(|e| (e.file, e.field, e.reason));
+        Vec::from_iter(errors)
+    };
+    let way_in =
+        |x: &str| format!(r#"<object id="2" name="entrance" x="{x}" y="480"><point/></object>"#);
+    // The middle of the door is 3 tiles away, and then a little more.
+    let (near, far) = (r#"x="528" y="456""#, r#"x="529" y="456""#);
+    assert_eq!(errors(&way_in("480"), near, "town"), []);
+
+    let error =
+        |field: &str, reason: &str| [(attic.to_owned(), field.to_owned(), reason.to_owned())];
+    let no_door = error("entrances[0]", "has no door to the town within 3 tiles");
+    assert_eq!(errors(&way_in("480"), far, "town"), no_door);
+    assert_eq!(errors(&way_in("480"), near, "arena"), no_door);
+    let missing = error("entrance", "is missing, and the attic needs it");
+    assert_eq!(errors("", near, "town"), missing);
+
+    // In the wall on the left, a hair too near to it, and nowhere.
+    let outside = error("entrances[0]", "is inside a wall or outside the map");
+    for x in ["12", "31", "-480", "nan"] {
+        let errors = errors(&way_in(x), near, "town");
+        assert!(errors.contains(&outside[0]), "{x}: {errors:?}");
+    }
+}
+
+/// Nobody would ever get in.
+#[test]
+fn an_attic_has_room_for_someone() {
+    let (from, to) = ("players: 50", "players: 0");
+    assert_rejects("rules.ron", from, to, "attic.players");
+}
+
 #[test]
 fn a_portal_says_where_it_leads_and_may_say_how_it_looks() {
     let town = &load(data_copy().path()).unwrap().maps["town"];

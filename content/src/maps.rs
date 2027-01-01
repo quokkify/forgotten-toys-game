@@ -12,7 +12,7 @@ use crate::ContentError;
 
 /// The side of a tile, in points.
 pub const TILE: u32 = 24;
-const REQUIRED: [&str; 2] = ["arena", "town"];
+const REQUIRED: [&str; 3] = ["arena", "attic", "town"];
 
 /// Every `<name>.tmx` in `dir` becomes the map `<name>`.
 pub fn load(dir: &Path, errors: &mut Vec<ContentError>) -> BTreeMap<String, Map> {
@@ -104,6 +104,7 @@ fn load_map(path: &Path) -> Result<Map, (String, String)> {
     };
 
     let mut spawn = None;
+    let mut entrances = Vec::new();
     let mut portals = Vec::new();
     let mut decals = Vec::new();
     let mut props = Vec::new();
@@ -119,6 +120,7 @@ fn load_map(path: &Path) -> Result<Map, (String, String)> {
                     return Err(fail("spawn", "is there twice"));
                 }
             }
+            ("entrance", ObjectShape::Point(..)) => entrances.push(corner),
             ("portal", &ObjectShape::Ellipse { width, height }) => {
                 let half: Vec2 = vec2(width, height) / TILE as f32 / 2.0;
                 let to = match object.properties.get("to") {
@@ -161,6 +163,7 @@ fn load_map(path: &Path) -> Result<Map, (String, String)> {
         solid,
         circle,
         spawn: spawn.ok_or_else(|| fail("spawn", "object is missing"))?,
+        entrances,
         portals,
         decals,
         props,

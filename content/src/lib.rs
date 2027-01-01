@@ -195,6 +195,7 @@ fn sprites_of(content: &Content) -> Vec<String> {
         rules: Rules {
             player: _,
             arena: _,
+            attic: _,
         },
         classes,
         items,

@@ -21,7 +21,7 @@ use sim::loot::BagId;
 use sim::player::InputFrame;
 #[cfg(feature = "dev")]
 use sim::world::DevCommand;
-use sim::world::{Death, World, WorldKind};
+use sim::world::{Death, JoinError, World, WorldKind};
 use sim::{EntityId, TICK_RATE, Tick};
 use tokio::sync::OwnedSemaphorePermit;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -49,12 +49,13 @@ pub(crate) enum Command {
         link: Link,
     },
     Leave(EntityId),
-    /// The flag says that the arena would send the character back, which closes the door to it.
-    EnterPortal(EntityId, bool),
+    EnterPortal(EntityId, Closed),
     /// Something that the player is to read in the world that it has joined.
     Tell(EntityId, Notice),
     /// Asks whether the character would be refused, because it has left others in the arena.
     Refuses(CharacterId, oneshot::Sender<bool>),
+    /// Asks whether the attic has no room for one more.
+    IsFull(oneshot::Sender<bool>),
     Inputs(EntityId, Vec<InputFrame>),
     /// The place is one of the few that a player has for this. It is free again when what comes of
     /// the action is on disk.
@@ -81,6 +82,15 @@ pub(crate) enum Command {
     Protect(EntityId),
 }
 
+/// The doors that the town does not open to a character, as the worlds behind them have said.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Closed {
+    /// The arena would send the character back.
+    pub rug: bool,
+    /// There is no room in the attic.
+    pub attic: bool,
+}
+
 /// The way from a world back to the connection of a player. It is dropped with the player, so
 /// a closed `events` without a last word means that the world is gone.
 pub(crate) struct Link {
@@ -90,7 +100,8 @@ pub(crate) struct Link {
     pub events: UnboundedSender<WorldEvent>,
 }
 
-/// A stay in a world ends with exactly one `Left` or `Died`, and nothing follows it.
+/// A stay in a world ends with exactly one `Left` or `Died`, and nothing follows it. Instead of a stay,
+/// there may be a single `Full`.
 pub(crate) enum WorldEvent {
     /// The character needs saving.
     Changed {
@@ -103,6 +114,8 @@ pub(crate) enum WorldEvent {
     },
     /// `to` is where the world sends the character, if the connection has no other plans for it.
     Left { character: Character, to: WorldKind },
+    /// There is no room. The character is as it came, and has not been in this world.
+    Full { character: Character },
     Died {
         death: Death,
         /// The name of the killer. By the time of the report, new content may have lost it.
@@ -289,7 +302,7 @@ impl Host {
                 link,
             } => self.join(id, *character, link),
             Command::Leave(id) => self.let_go(id, WorldKind::Town),
-            Command::EnterPortal(id, rug_locked) => self.enter_portal(id, rug_locked),
+            Command::EnterPortal(id, closed) => self.enter_portal(id, closed),
             Command::Tell(id, notice) => {
                 if let Some(guest) = self.guests.get(&id) {
                     guest.link.client.send(&ServerMsg::Notice(notice));
@@ -297,6 +310,9 @@ impl Host {
             }
             Command::Refuses(character, answer) => {
                 let _ = answer.send(self.world.refuses(character));
+            }
+            Command::IsFull(answer) => {
+                let _ = answer.send(self.world.is_full());
             }
             Command::Inputs(id, inputs) => self.take_inputs(id, inputs),
             Command::Inv(id, action, place) => self.handle(id, action, place),
@@ -330,10 +346,16 @@ impl Host {
     }
 
     fn join(&mut self, id: EntityId, character: Character, link: Link) {
-        let saved_as = character.id;
-        if let Err(error) = self.world.join(id, character) {
-            tracing::error!(character = saved_as, ?error, "cannot join");
-            return;
+        match self.world.join(id, character.clone()) {
+            Ok(()) => {}
+            Err(JoinError::Full) => {
+                let _ = link.events.send(WorldEvent::Full { character });
+                return;
+            }
+            Err(error) => {
+                tracing::error!(character = character.id, ?error, "cannot join");
+                return;
+            }
         }
         let map = LiveContent::map_name(self.kind);
         let Some((feed, enter)) = Feed::start(&self.world, id, map) else {
@@ -357,19 +379,19 @@ impl Host {
         }
     }
 
-    fn enter_portal(&mut self, id: EntityId, rug_locked: bool) {
+    fn enter_portal(&mut self, id: EntityId, closed: Closed) {
         let (Some(guest), Some(player)) = (self.guests.get(&id), self.world.player(id)) else {
             return;
         };
         let map = self.content.map(self.kind);
         if let Some(portal) = map.portal_at(player.pos, PORTAL_REACH) {
             let to = portal.to;
-            if rug_locked && to == WorldKind::Arena {
-                let refusal = ServerMsg::Refused(Refusal::ArenaLocked);
-                guest.link.client.send(&refusal);
-            } else {
-                self.let_go(id, to);
-            }
+            let refusal = match to {
+                WorldKind::Arena if closed.rug => ServerMsg::Refused(Refusal::ArenaLocked),
+                WorldKind::Attic if closed.attic => ServerMsg::Notice(Notice::AtticFull),
+                _ => return self.let_go(id, to),
+            };
+            guest.link.client.send(&refusal);
             return;
         }
         let notice = match map.portals.is_empty() {
@@ -665,7 +687,7 @@ mod tests {
             let content = Arc::new(content);
             let mut host = Host::new(WorldKind::Town, &content);
             let (mut messages, mut events) = join(&mut host, &content, ME);
-            host.obey(Command::EnterPortal(ME, false));
+            host.obey(Command::EnterPortal(ME, Closed::default()));
             let left = events.try_recv().ok().map(|event| match event {
                 WorldEvent::Left { to, .. } => to,
                 _ => panic!("only going is expected"),
@@ -678,13 +700,12 @@ mod tests {
     }
 
     #[test]
-    fn a_lock_on_the_rug_closes_no_other_door() {
-        for (to, locked, goes) in [
-            (WorldKind::Arena, true, false),
-            (WorldKind::Arena, false, true),
-            (WorldKind::Attic, true, true),
-            (WorldKind::Attic, false, true),
-        ] {
+    fn a_closed_door_closes_no_other() {
+        let (rug, attic) = (WorldKind::Arena, WorldKind::Attic);
+        for (to, closed) in [rug, attic].into_iter().flat_map(|to| {
+            let doors = [(false, false), (true, false), (false, true), (true, true)];
+            doors.map(|(rug, attic)| (to, Closed { rug, attic }))
+        }) {
             let mut content = LiveContent::load(FIXED.as_ref()).unwrap();
             let mut town = Map::clone(&content.town);
             town.portals = vec![Portal {
@@ -698,22 +719,56 @@ mod tests {
             let mut host = Host::new(WorldKind::Town, &content);
             let (mut messages, mut events) = join(&mut host, &content, ME);
             next(&mut messages);
-            host.obey(Command::EnterPortal(ME, locked));
+            host.obey(Command::EnterPortal(ME, closed));
             let left = events.try_recv().ok().map(|event| match event {
                 WorldEvent::Left { to, .. } => to,
                 _ => panic!("only going is expected"),
             });
-            assert_eq!(left, goes.then_some(to), "{to:?}, locked: {locked}");
-            let answers = std::iter::from_fn(|| next(&mut messages));
-            let refusals: Vec<_> = answers
-                .filter_map(|message| match message {
-                    ServerMsg::Refused(refusal) => Some(refusal),
-                    _ => None,
-                })
-                .collect();
-            let closed = (!goes).then_some(Refusal::ArenaLocked);
-            assert_eq!(refusals, Vec::from_iter(closed), "{to:?}, locked: {locked}");
+            let refusal = match to {
+                WorldKind::Arena if closed.rug => Some(ServerMsg::Refused(Refusal::ArenaLocked)),
+                WorldKind::Attic if closed.attic => Some(ServerMsg::Notice(Notice::AtticFull)),
+                _ => None,
+            };
+            let goes = refusal.is_none().then_some(to);
+            assert_eq!(left, goes, "{to:?}, {closed:?}");
+            assert_eq!(host.world.player(ME).is_some(), goes.is_none());
+            let answers = Vec::from_iter(std::iter::from_fn(|| next(&mut messages)));
+            assert_eq!(answers, Vec::from_iter(refusal), "{to:?}, {closed:?}");
         }
+    }
+
+    #[test]
+    fn one_too_many_in_the_attic_gets_the_character_back() {
+        let mut content = LiveContent::load(FIXED.as_ref()).unwrap();
+        Arc::make_mut(&mut content.rules).rules.attic.players = 1;
+        let content = Arc::new(content);
+        let mut host = Host::new(WorldKind::Attic, &content);
+        let is_full = |host: &mut Host| {
+            let (answer, mut full) = oneshot::channel();
+            host.obey(Command::IsFull(answer));
+            full.try_recv().unwrap()
+        };
+        assert!(!is_full(&mut host));
+        let (_mine, mut my_events) = join(&mut host, &content, ME);
+        assert!(is_full(&mut host));
+
+        let (mut theirs, mut their_events) = join(&mut host, &content, OTHER);
+        let Ok(WorldEvent::Full { character }) = their_events.try_recv() else {
+            panic!("nobody gives the character back");
+        };
+        assert_eq!(character.id, CharacterId::from(OTHER.0));
+        assert!(their_events.is_closed() && their_events.try_recv().is_err());
+        assert!(next(&mut theirs).is_none(), "it has not been there");
+        // Like someone who wants home before the answer has come.
+        host.obey(Command::Leave(OTHER));
+        host.step();
+        assert_eq!(host.world.players().count(), 1);
+        assert!(my_events.try_recv().is_err());
+
+        host.obey(Command::Leave(ME));
+        assert!(!is_full(&mut host));
+        let (mut theirs, _their_events) = join(&mut host, &content, OTHER);
+        assert!(matches!(next(&mut theirs), Some(ServerMsg::Enter { .. })));
     }
 
     #[test]
@@ -854,7 +909,7 @@ mod tests {
         let (_messages, mut events) = join(&mut host, &content, ME);
         host.obey(Command::Leave(ME));
         host.obey(Command::Leave(ME));
-        host.obey(Command::EnterPortal(ME, false));
+        host.obey(Command::EnterPortal(ME, Closed::default()));
         assert!(matches!(events.try_recv(), Ok(WorldEvent::Left { .. })));
         assert!(events.is_closed() && events.try_recv().is_err());
         assert!(host.world.player(ME).is_none());

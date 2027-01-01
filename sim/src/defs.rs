@@ -191,6 +191,7 @@ pub struct ShotDef {
 pub struct Rules {
     pub player: PlayerRules,
     pub arena: ArenaRules,
+    pub attic: AtticRules,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -238,6 +239,13 @@ pub struct ArenaRules {
     /// So many more potions fall with every lap, whatever the dice say.
     pub pots_per_lap: u32,
     pub loot_share: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AtticRules {
+    /// The most that may be there at once.
+    pub players: u16,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

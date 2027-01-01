@@ -132,12 +132,18 @@ fn a_place_looks_as_if_all_pages_were_there() {
     let (bundle, everything) = (bundle(), everything());
     for (name, map) in &bundle.maps {
         let view = staged(map);
+        // A map whose sprites are all on others too has no page of its own.
+        let has_own = bundle
+            .pages
+            .iter()
+            .any(|page| page.map.as_ref() == Some(name));
         for degrees in [0.0, 37.0] {
             let scene = build_scene(&view, map, bundle, &camera(map.spawn, degrees), HALF);
             let draw = |bundle, map| draw_offscreen(uvec2(1280, 720), &scene, bundle, map).unwrap();
             let expected = draw(&everything, None);
             assert!(draw(bundle, Some(name)) == expected, "{name}");
-            assert!(draw(bundle, None) != expected, "nothing is only in {name}");
+            let is_missed = draw(bundle, None) != expected;
+            assert_eq!(is_missed, has_own, "what is only in {name}");
         }
     }
 }

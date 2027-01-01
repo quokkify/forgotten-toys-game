@@ -257,6 +257,25 @@ fn one_second_of_silence_sends_to_town() {
 }
 
 #[test]
+fn a_silent_player_is_sent_home_from_the_attic_too() {
+    let mut w = joined(WorldKind::Attic, testkit::soldier());
+    play(&mut w, 2);
+    assert!(silence(&mut w, 59).iter().all(Vec::is_empty));
+    assert_eq!(w.step().to_town, [ME]);
+    assert_eq!(w.leave(ME), Some(testkit::soldier()));
+    assert_eq!(w.step().to_town, []);
+
+    // Neither may a link that fails again and again keep anyone there.
+    let mut w = joined(WorldKind::Attic, testkit::soldier());
+    play(&mut w, 2);
+    for _ in 0..4 {
+        assert!(silence(&mut w, 24).iter().all(Vec::is_empty));
+        play(&mut w, 35);
+    }
+    assert!(silence(&mut w, 31).concat().contains(&ME));
+}
+
+#[test]
 fn a_player_due_in_town_is_out_of_reach_until_taken_there() {
     let mut w = arena_with(frail());
     silence(&mut w, 40);
@@ -2351,4 +2370,87 @@ fn things_are_neither_lost_nor_doubled_between_players() {
         taken > 1000 && merged > 1000 && unseen > 1000,
         "{taken} taken, {merged} merged, {unseen} unseen"
     );
+}
+
+// --- The attic -----------------------------------------------------------------------------------
+
+/// Nobody is there yet, and there is room for so many `players`.
+fn attic(players: u16, seed: u64) -> World {
+    let mut content = testkit::content();
+    content.rules.attic.players = players;
+    let map = testkit::attic();
+    World::new(WorldKind::Attic, map.into(), content.into(), seed)
+}
+
+/// Where a newcomer appears.
+fn come_in(w: &mut World, id: EntityId) -> Vec2 {
+    w.join(id, testkit::soldier()).unwrap();
+    w.player(id).unwrap().pos
+}
+
+#[test]
+fn a_newcomer_comes_in_where_fewest_are() {
+    let [a, b] = testkit::attic().entrances[..] else {
+        panic!("two ways in expected");
+    };
+    // Whichever of the two it is.
+    for (many, few) in [(a, b), (b, a)] {
+        let mut w = attic(50, 7);
+        for (id, to) in [(ME, many), (OTHER, many.lerp(few, 0.49))] {
+            come_in(&mut w, id);
+            go(&mut w, id, to);
+        }
+        assert_eq!(come_in(&mut w, EntityId(3)), few);
+        // There is still one less.
+        assert_eq!(come_in(&mut w, EntityId(4)), few);
+    }
+}
+
+#[test]
+fn with_as_many_at_every_entrance_the_seed_decides() {
+    let first = |seed| come_in(&mut attic(50, seed), ME);
+    let chosen: Vec<_> = (0..20).map(first).collect();
+    for entrance in testkit::attic().entrances {
+        assert!(chosen.contains(&entrance), "nobody comes in at {entrance}");
+    }
+    assert_eq!((0..20).map(first).collect::<Vec<_>>(), chosen);
+}
+
+#[test]
+fn the_attic_takes_no_more_than_its_rules_say() {
+    let mut w = attic(2, 7);
+    come_in(&mut w, ME);
+    assert!(!w.is_full());
+    come_in(&mut w, OTHER);
+    assert!(w.is_full());
+    let third = EntityId(3);
+    assert_eq!(w.join(third, testkit::soldier()), Err(JoinError::Full));
+    assert!(w.player(third).is_none());
+    w.leave(ME).unwrap();
+    assert!(!w.is_full());
+    assert_eq!(w.join(third, testkit::soldier()), Ok(()));
+
+    // Nowhere else does it matter.
+    for kind in [WorldKind::Town, WorldKind::Arena] {
+        let mut w = World::new(kind, w.map().clone(), w.content().clone(), 7);
+        for id in [ME, OTHER, third] {
+            assert!(!w.is_full());
+            w.join(id, testkit::soldier()).unwrap();
+        }
+    }
+}
+
+#[test]
+fn whoever_left_the_attic_may_come_back_at_once() {
+    let mut w = attic(50, 7);
+    let other = Character {
+        id: 2,
+        ..testkit::soldier()
+    };
+    w.join(OTHER, other).unwrap();
+    come_in(&mut w, ME);
+    play(&mut w, 2);
+    let left = w.leave(ME).unwrap();
+    assert!(!w.refuses(left.id));
+    assert_eq!(w.join(EntityId(3), left), Ok(()));
 }

@@ -4,7 +4,7 @@
 use egui::{Align2, Button, ComboBox, LayerId, Order, Rect, Response, RichText, Ui};
 use render::Viewport;
 use sim::defs::{Content, EnemyDefId, ItemDefId};
-use sim::world::{DevCommand, Switches};
+use sim::world::{DevCommand, Switches, WorldKind};
 use winit::keyboard::KeyCode;
 
 use super::widgets::{divider, height_of, panel_at};
@@ -148,8 +148,8 @@ fn thing(ui: &mut Ui, content: &Content, panel: &mut Panel) -> Option<DevCommand
 fn way(ui: &mut Ui, shown: &Shown, panel: &mut Panel) -> Option<DevCommand> {
     divider(ui);
     ui.label("Перенестись");
-    // The first door of the map: in town, the one to the rug.
-    let portal = shown.map.and_then(|map| map.portals.first());
+    let doors = shown.map.map_or(&[][..], |map| &map.portals);
+    let portal = doors.iter().find(|door| door.to == WorldKind::Arena);
     let goes = ui.horizontal(|ui| {
         let by_click = Button::new("По щелчку").selected(panel.placing);
         if clicked(ui.add(by_click)) {

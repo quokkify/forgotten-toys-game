@@ -108,7 +108,7 @@ const COMMANDS: [&[(Command, &str)]; 2] = [
         (Command::TakeAll, "Взять всё"),
     ],
     &[
-        (Command::Portal, "На ковёр"),
+        (Command::Portal, "Войти в дверцу"),
         (Command::Escape, "Домой"),
         (Command::TurnLeft, "Повернуть вид влево"),
         (Command::TurnRight, "Повернуть вид вправо"),

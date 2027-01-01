@@ -60,7 +60,7 @@ fn world(kind: WorldKind, content: Content) -> World {
     let map = match kind {
         WorldKind::Town => &BUNDLE.maps["town"],
         WorldKind::Arena => &BUNDLE.maps["arena"],
-        WorldKind::Attic => panic!("there is no attic world yet"),
+        WorldKind::Attic => &BUNDLE.maps["attic"],
     };
     World::new(kind, map.clone().into(), content.into(), 7)
 }

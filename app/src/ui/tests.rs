@@ -500,16 +500,15 @@ fn panels_stay_out_of_the_fight() {
         uvec2(1000, 1400),
     ] {
         // With the list of the keys, with a thing under the mouse, and with the report.
-        for (kind, pointed, report) in
-            [WorldKind::Town, WorldKind::Arena]
-                .into_iter()
-                .flat_map(|kind| {
-                    [
-                        (kind, false, false),
-                        (kind, true, false),
-                        (kind, false, true),
-                    ]
-                })
+        for (kind, pointed, report) in [WorldKind::Town, WorldKind::Arena, WorldKind::Attic]
+            .into_iter()
+            .flat_map(|kind| {
+                [
+                    (kind, false, false),
+                    (kind, true, false),
+                    (kind, false, true),
+                ]
+            })
         {
             let mut stage = full(kind);
             stage.window = window;
@@ -639,7 +638,7 @@ fn a_long_key_leaves_the_tea_in_sight() {
 #[test]
 fn the_left_column_tells_of_the_character_and_the_place() {
     let town = Stage::new(world(WorldKind::Town, vec2(20.0, 15.0))).settled();
-    let hint = "Чтобы выйти на ковёр, подойдите к порталу и нажмите X";
+    let hint = "Чтобы войти в дверцу, подойдите к ней и нажмите X";
     assert_says(
         &town,
         &[
@@ -663,6 +662,21 @@ fn the_left_column_tells_of_the_character_and_the_place() {
     let arena = Stage::new(world(WorldKind::Arena, vec2(20.0, 20.0))).settled();
     assert_says(&arena, &["Ковёр", "вернуться домой"]);
     arena.find("R");
+    // Of a boss and its round there is nothing to tell.
+    let attic = Stage::new(world(WorldKind::Attic, vec2(20.0, 20.0))).settled();
+    assert_says(&attic, &["Чердак", "вернуться домой"]);
+    attic.find("R");
+    for other in ["Ковёр", "Круг", "Босс"] {
+        assert!(!attic.text().contains(other), "{other}");
+    }
+}
+
+/// Regression guard: where there are several doors, the key was said to lead to the rug.
+#[test]
+fn the_key_of_the_doors_is_told_for_all_of_them() {
+    let keys = right(&Stage::new(world(WorldKind::Town, vec2(20.0, 15.0))));
+    let row = keys.iter().position(|text| text == "в дверцу");
+    assert_eq!(row.map(|row| keys[row - 1].as_str()), Some("X"), "{keys:?}");
 }
 
 /// How the arena looks in every phase, with the texts that belong to it.
@@ -1255,7 +1269,7 @@ fn every_text_names_the_keys_that_are_chosen() {
     let mut town = Stage::new(world(WorldKind::Town, vec2(20.0, 15.0)));
     let right_button = Binding::Mouse(MouseKey::Right);
     town.settings.bind(Command::Portal, right_button);
-    assert_says(&town.settled(), &["подойдите к порталу и нажмите ПКМ"]);
+    assert_says(&town.settled(), &["подойдите к ней и нажмите ПКМ"]);
 }
 
 #[test]
@@ -1362,7 +1376,7 @@ fn the_left_button_works_the_settings_and_can_be_chosen() {
             assert_eq!(stage.change("Вид"), Some(Change::Page(Page::View)));
             assert_eq!(stage.change("Звук"), Some(Change::Page(Page::Sound)));
             let portal = Change::Choose(Command::Portal);
-            assert_eq!(stage.change("На ковёр"), Some(portal));
+            assert_eq!(stage.change("Войти в дверцу"), Some(portal));
         }
         // On the row that waits, it is the button itself.
         let left = Change::Bind(Command::Heal, Binding::Mouse(MouseKey::Left));

@@ -292,7 +292,7 @@ fn press_is_visible_in_the_same_frame() {
 
 #[test]
 fn the_map_is_that_of_the_world_the_player_is_in() {
-    for kind in [WorldKind::Town, WorldKind::Arena] {
+    for kind in [WorldKind::Town, WorldKind::Arena, WorldKind::Attic] {
         let mut game = Game::start(kind);
         assert_eq!(game.client.map(), Some(&game.bundle.maps[map_of(kind)]));
         assert_eq!(game.client.map_name(), Some(map_of(kind)));

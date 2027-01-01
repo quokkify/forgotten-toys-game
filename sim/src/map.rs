@@ -16,6 +16,8 @@ pub struct Map {
     pub solid: Vec<bool>,
     pub circle: Option<(Vec2, f32)>,
     pub spawn: Vec2,
+    /// Where newcomers appear instead of at `spawn`, each at one of them. Empty on a small map.
+    pub entrances: Vec<Vec2>,
     /// The doors to other worlds.
     pub portals: Vec<Portal>,
     /// Pictures that lie on the floor.
@@ -58,6 +60,7 @@ impl Map {
             solid: vec![false; floor.len()],
             circle: None,
             spawn: size.as_vec2() / 2.0,
+            entrances: Vec::new(),
             portals: Vec::new(),
             decals: Vec::new(),
             props: Vec::new(),
