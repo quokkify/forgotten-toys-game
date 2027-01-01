@@ -664,6 +664,7 @@ fn phases() -> Vec<(ViewState, Vec<&'static str>)> {
         hp,
         boss: true,
         warning: None,
+        reaches: false,
     };
     let countdown = |round| ArenaPhase::Countdown {
         round,

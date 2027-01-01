@@ -188,6 +188,7 @@ pub fn mouse(pos: Vec2) -> EnemyView {
         hp: 0.25,
         boss: true,
         warning: None,
+        reaches: true,
     }
 }
 

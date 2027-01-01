@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use glam::Vec2;
 
 use crate::bullets::Emission;
-use crate::defs::EnemyDefId;
+use crate::defs::{EnemyDefId, PatternId};
 use crate::world::{CombatEvent, EVENTS_KEPT};
 use crate::{EntityId, Tick};
 
@@ -34,8 +34,9 @@ struct Track {
     legs: Vec<Leg>,
     /// The same goes for these.
     states: Vec<State>,
-    /// The first and the last tick of every warning that is not over.
-    warnings: Vec<(Tick, Tick)>,
+    /// Those that are not over. The same goes for these, too: with its next attack, an enemy has given
+    /// up what was left of the one before.
+    warnings: Vec<Warning>,
     died: Option<Tick>,
 }
 
@@ -54,6 +55,15 @@ struct State {
     pose: String,
 }
 
+/// That an attack is on its way.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Warning {
+    pub from_tick: Tick,
+    /// When the last shot comes.
+    pub to_tick: Tick,
+    pub pattern: PatternId,
+}
+
 /// An enemy on some tick.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Sighting<'a> {
@@ -65,8 +75,7 @@ pub struct Sighting<'a> {
     /// After all hits that the timeline has been told of, whatever the tick.
     pub hp: u32,
     pub max_hp: u32,
-    /// While it warns of an attack: from 0 to 1, when the last shot comes.
-    pub warning: Option<f32>,
+    pub warning: Option<&'a Warning>,
 }
 
 impl Timeline {
@@ -145,10 +154,15 @@ impl Timeline {
                 enemy,
                 from_tick,
                 to_tick,
+                ref pattern,
                 ..
             } => {
                 if let Some(track) = self.enemies.get_mut(&enemy) {
-                    track.warnings.push((from_tick, to_tick));
+                    track.warnings.push(Warning {
+                        from_tick,
+                        to_tick,
+                        pattern: pattern.clone(),
+                    });
                 }
                 from_tick
             }
@@ -271,12 +285,10 @@ impl Track {
         states.rfind(|state| f64::from(state.since) <= tick)
     }
 
-    /// How much of the warning that is given on `tick` is over.
-    fn warning(&self, tick: f64) -> Option<f32> {
-        self.warnings.iter().find_map(|&(from, to)| {
-            let (from, to) = (f64::from(from), f64::from(to));
-            (from <= tick && tick < to).then_some(((tick - from) / (to - from)) as f32)
-        })
+    fn warning(&self, tick: f64) -> Option<&Warning> {
+        let mut warnings = self.warnings.iter();
+        let last = warnings.rfind(|warning| f64::from(warning.from_tick) <= tick);
+        last.filter(|warning| tick < f64::from(warning.to_tick))
     }
 
     /// What was replaced by then.
@@ -285,7 +297,7 @@ impl Track {
         self.legs.drain(..leg.unwrap_or(0));
         let state = self.states.iter().rposition(|state| state.since <= tick);
         self.states.drain(..state.unwrap_or(0));
-        self.warnings.retain(|(_, to_tick)| *to_tick > tick);
+        self.warnings.retain(|warning| warning.to_tick > tick);
     }
 }
 
@@ -433,15 +445,42 @@ mod tests {
             (99.9, None),
             (100.0, Some(("", None))),
             (109.9, Some(("", None))),
-            (110.0, Some(("", Some(0.0)))),
-            (125.0, Some(("", Some(0.75)))),
+            (110.0, Some(("", Some(110)))),
+            (129.9, Some(("", Some(110)))),
             (130.0, Some(("still", None))),
             (139.9, Some(("still", None))),
-            (142.0, Some(("", Some(0.5)))),
+            (142.0, Some(("", Some(140)))),
             (144.0, Some(("", None))),
         ] {
-            let seen = t.enemies(tick).map(|seen| (seen.pose, seen.warning));
+            let warned = |seen: &Sighting| seen.warning.map(|warning| warning.from_tick);
+            let seen = t.enemies(tick).map(|seen| (seen.pose, warned(&seen)));
             assert_eq!(seen.collect::<Vec<_>>(), Vec::from_iter(expected), "{tick}");
+        }
+    }
+
+    /// Regression guard: with nobody left to shoot at, an enemy gives up the rest of a salvo. The
+    /// warning of it went on and hid that of the next attack.
+    #[test]
+    fn the_warning_of_the_next_attack_replaces_that_of_a_salvo_cut_short() {
+        let warn = |from_tick, to_tick| CombatEvent::Telegraph {
+            enemy: MOUSE,
+            from_tick,
+            to_tick,
+            pattern: PatternId("dot".to_owned()),
+            angle: Angle(0),
+        };
+        let t = told(&[spawn(100, Vec2::ZERO), warn(110, 350), warn(200, 230)]);
+        for (tick, expected) in [
+            (199.9, Some(110)),
+            (200.0, Some(200)),
+            (229.9, Some(200)),
+            // Nothing more will come of the first one.
+            (230.0, None),
+            (300.0, None),
+        ] {
+            let seen = t.enemies(tick).next().unwrap();
+            let since = seen.warning.map(|warning| warning.from_tick);
+            assert_eq!(since, expected, "{tick}");
         }
     }
 

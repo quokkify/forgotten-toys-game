@@ -87,6 +87,8 @@ pub fn build_scene<'a>(
         half,
         columns,
         down: Vec2::from_angle(cam.angle).perp(),
+        arrow: None,
+        warnings: Vec::new(),
     };
     let me = &v.me;
     scene.map(map);
@@ -134,6 +136,11 @@ struct Scene<'a> {
     columns: [f32; 2],
     /// The way down the screen in the world.
     down: Vec2,
+    /// The middle and the size of the arrow, if there is one. It is known in time: the boss comes before
+    /// those it has summoned.
+    arrow: Option<(Vec2, Vec2)>,
+    /// Where the signs of all warnings so far stand.
+    warnings: Vec<Vec2>,
 }
 
 impl<'a> Scene<'a> {

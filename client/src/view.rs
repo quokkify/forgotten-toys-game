@@ -74,8 +74,10 @@ pub struct EnemyView {
     pub hp: f32,
     /// Whether it is the one that this round is about.
     pub boss: bool,
-    /// While it warns of an attack: from 0 to 1, when the last shot comes.
+    /// While it warns of an attack: from 0 to 1, when the first shot comes, and 1 up to the last.
     pub warning: Option<f32>,
+    /// Whether the shots of that attack come as far as the player.
+    pub reaches: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

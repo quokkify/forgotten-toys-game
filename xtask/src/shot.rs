@@ -145,6 +145,7 @@ fn staged(center: Vec2, bundle: &Bundle) -> anyhow::Result<ViewState> {
             hp: 0.6,
             boss: true,
             warning: Some(0.7),
+            reaches: true,
         }],
         bullets,
         numbers: vec![

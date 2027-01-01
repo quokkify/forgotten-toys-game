@@ -455,6 +455,7 @@ mod tests {
             hp: 1.0,
             boss: true,
             warning: None,
+            reaches: false,
         }
     }
 
