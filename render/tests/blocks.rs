@@ -242,7 +242,28 @@ fn blocks_elsewhere_add_nothing_to_the_scene() {
         let scene_of_large = scene(&large, &moved, &camera(moved.me.pos, degrees));
         assert!(scene_of_small.iter().any(|item| item.sprite == "trunk.top"));
         assert_eq!(scene_of_small.len(), scene_of_large.len(), "at {degrees}");
+        // The same shapes at the same places of the screen, in the same order.
+        for (small, large) in scene_of_small.iter().zip(&scene_of_large) {
+            let same = (small.sprite, small.layer, small.tint)
+                == (large.sprite, large.layer, large.tint)
+                && same_shape(&small.shape, &large.shape);
+            assert!(same, "at {degrees}: {small:?} instead of {large:?}");
+        }
     }
+}
+
+/// Whether two shapes are of one kind with every point of one where it is in the other. So far from
+/// the corner of a map a number is less exact, and a Level begins at a whole pixel.
+fn same_shape(one: &Shape, other: &Shape) -> bool {
+    let points = |shape: &Shape| match *shape {
+        Shape::Upright(at) => (0, vec![at]),
+        Shape::Mirrored(at) => (1, vec![at]),
+        Shape::Level { at, from, to } => (2, vec![at, from, to]),
+        Shape::Quad(corners) => (3, corners.to_vec()),
+        Shape::Part { corners, from, to } => (4, [&corners[..], &[from, to]].concat()),
+    };
+    let ((kind, one), (other_kind, other)) = (points(one), points(other));
+    kind == other_kind && one.iter().zip(&other).all(|(a, b)| a.abs_diff_eq(*b, 1e-2))
 }
 
 // --- What covers what ----------------------------------------------------------------------------
