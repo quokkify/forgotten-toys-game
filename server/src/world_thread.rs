@@ -10,7 +10,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use protocol::bench::ServerReport;
-use protocol::{Feed, Notice, ServerMsg};
+use protocol::{Feed, Notice, Refusal, ServerMsg};
 #[cfg(feature = "test-hooks")]
 use sim::bullets::Emission;
 use sim::character::{Character, CharacterId};
@@ -49,7 +49,8 @@ pub(crate) enum Command {
         link: Link,
     },
     Leave(EntityId),
-    EnterPortal(EntityId),
+    /// The flag says that the arena would send the character back, which closes the door to it.
+    EnterPortal(EntityId, bool),
     /// Something that the player is to read in the world that it has joined.
     Tell(EntityId, Notice),
     /// Asks whether the character would be refused, because it has left others in the arena.
@@ -288,7 +289,7 @@ impl Host {
                 link,
             } => self.join(id, *character, link),
             Command::Leave(id) => self.let_go(id, WorldKind::Town),
-            Command::EnterPortal(id) => self.enter_portal(id),
+            Command::EnterPortal(id, rug_locked) => self.enter_portal(id, rug_locked),
             Command::Tell(id, notice) => {
                 if let Some(guest) = self.guests.get(&id) {
                     guest.link.client.send(&ServerMsg::Notice(notice));
@@ -356,14 +357,19 @@ impl Host {
         }
     }
 
-    fn enter_portal(&mut self, id: EntityId) {
+    fn enter_portal(&mut self, id: EntityId, rug_locked: bool) {
         let (Some(guest), Some(player)) = (self.guests.get(&id), self.world.player(id)) else {
             return;
         };
         let map = self.content.map(self.kind);
         if let Some(portal) = map.portal_at(player.pos, PORTAL_REACH) {
             let to = portal.to;
-            self.let_go(id, to);
+            if rug_locked && to == WorldKind::Arena {
+                let refusal = ServerMsg::Refused(Refusal::ArenaLocked);
+                guest.link.client.send(&refusal);
+            } else {
+                self.let_go(id, to);
+            }
             return;
         }
         let notice = match map.portals.is_empty() {
@@ -659,7 +665,7 @@ mod tests {
             let content = Arc::new(content);
             let mut host = Host::new(WorldKind::Town, &content);
             let (mut messages, mut events) = join(&mut host, &content, ME);
-            host.obey(Command::EnterPortal(ME));
+            host.obey(Command::EnterPortal(ME, false));
             let left = events.try_recv().ok().map(|event| match event {
                 WorldEvent::Left { to, .. } => to,
                 _ => panic!("only going is expected"),
@@ -668,6 +674,45 @@ mod tests {
             let told = news(&mut messages).1;
             let too_far = to.is_none().then_some(Notice::PortalTooFar);
             assert_eq!(told, Vec::from_iter(too_far));
+        }
+    }
+
+    #[test]
+    fn a_lock_on_the_rug_closes_no_other_door() {
+        for (to, locked, goes) in [
+            (WorldKind::Arena, true, false),
+            (WorldKind::Arena, false, true),
+            (WorldKind::Attic, true, true),
+            (WorldKind::Attic, false, true),
+        ] {
+            let mut content = LiveContent::load(FIXED.as_ref()).unwrap();
+            let mut town = Map::clone(&content.town);
+            town.portals = vec![Portal {
+                centre: town.spawn,
+                radius: 1.0,
+                to,
+                sprite: "portal".to_owned(),
+            }];
+            content.town = Arc::new(town);
+            let content = Arc::new(content);
+            let mut host = Host::new(WorldKind::Town, &content);
+            let (mut messages, mut events) = join(&mut host, &content, ME);
+            next(&mut messages);
+            host.obey(Command::EnterPortal(ME, locked));
+            let left = events.try_recv().ok().map(|event| match event {
+                WorldEvent::Left { to, .. } => to,
+                _ => panic!("only going is expected"),
+            });
+            assert_eq!(left, goes.then_some(to), "{to:?}, locked: {locked}");
+            let answers = std::iter::from_fn(|| next(&mut messages));
+            let refusals: Vec<_> = answers
+                .filter_map(|message| match message {
+                    ServerMsg::Refused(refusal) => Some(refusal),
+                    _ => None,
+                })
+                .collect();
+            let closed = (!goes).then_some(Refusal::ArenaLocked);
+            assert_eq!(refusals, Vec::from_iter(closed), "{to:?}, locked: {locked}");
         }
     }
 
@@ -809,7 +854,7 @@ mod tests {
         let (_messages, mut events) = join(&mut host, &content, ME);
         host.obey(Command::Leave(ME));
         host.obey(Command::Leave(ME));
-        host.obey(Command::EnterPortal(ME));
+        host.obey(Command::EnterPortal(ME, false));
         assert!(matches!(events.try_recv(), Ok(WorldEvent::Left { .. })));
         assert!(events.is_closed() && events.try_recv().is_err());
         assert!(host.world.player(ME).is_none());

@@ -370,6 +370,22 @@ async fn whoever_takes_the_door_to_the_attic_stays_in_town() {
     assert!(arena.try_recv().is_err());
 }
 
+/// Which door it is, only the town knows.
+#[tokio::test]
+async fn the_town_is_asked_to_open_a_door_even_to_whoever_is_locked_out() {
+    let (_data, visit, [mut town, mut arena]) = visit_still_worlds();
+    let (mut session, _character, _events) = in_town(&visit.server, &mut town).await;
+    let rug = async {
+        let Some((Command::Refuses(_, answer), _)) = arena.recv().await else {
+            panic!("the arena has to be asked");
+        };
+        answer.send(true).unwrap();
+    };
+    let (obeyed, ()) = tokio::join!(session.obey(ClientMsg::EnterPortal), rug);
+    obeyed.unwrap();
+    assert!(matches!(town.try_recv(), Ok((Command::EnterPortal(..), _))));
+}
+
 #[tokio::test]
 async fn whoever_goes_leaves_nothing_unsettled() {
     for end in [End::Closed, End::ServerStops] {

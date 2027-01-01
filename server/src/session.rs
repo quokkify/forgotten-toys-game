@@ -397,14 +397,11 @@ impl<'a> Session<'a> {
             #[cfg(feature = "dev")]
             ClientMsg::Dev { command, .. } => self.develop(command).await?,
             ClientMsg::EnterPortal => {
-                if self.is_locked_out().await? {
-                    self.refuse(Refusal::ArenaLocked);
-                    return Ok(());
-                }
+                let rug_locked = self.is_locked_out().await?;
                 if let Some(stay) = &mut self.stay {
                     stay.wants_portal = true;
                 }
-                self.tell_world(Command::EnterPortal)?;
+                self.tell_world(|id| Command::EnterPortal(id, rug_locked))?;
             }
             ClientMsg::Escape => self.flee("escape").await?,
             ClientMsg::Hidden => {
@@ -579,7 +576,7 @@ impl<'a> Session<'a> {
     }
 
     /// Whether the arena would send the character back. It is asked before the character leaves the
-    /// town, which then keeps its place there. The answer holds: only someone who leaves the arena
+    /// town, which then keeps its place there if its door is the one to the rug. The answer holds: only someone who leaves the arena
     /// can be locked out of it.
     async fn is_locked_out(&self) -> Result<bool, End> {
         let in_town = |stay: &&Stay| stay.world == WorldKind::Town;
