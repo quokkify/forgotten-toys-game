@@ -1186,7 +1186,7 @@ fn empty_floor_needs_a_backdrop() {
     assert_eq!(map.backdrop.as_deref(), Some("floor_tile"));
     let row = [0, 1, 2].map(|x| map.name(uvec2(x, 0)));
     assert_eq!(row, ["floor_wood", "", "floor_wood"]);
-    assert!(!map.solid[1]);
+    assert!(!map.is_solid(ivec2(1, 0)));
 
     let [from, to] = ["floor_tile", "no_such_floor"].map(backdrop);
     replace(dir.path(), arena, &from, &to);

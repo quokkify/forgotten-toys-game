@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use content::load;
-use glam::{IVec2, Vec2, ivec2, uvec2, vec2};
+use glam::{IVec2, UVec2, Vec2, ivec2, uvec2, vec2};
 use sim::defs::Bundle;
 use sim::map::{Map, Picture};
 
@@ -89,8 +89,8 @@ fn every_room_of_the_town_can_be_reached() {
         );
     }
     // Nothing is walled up.
-    for tile in (0..map.size.element_product()).filter(|i| !map.solid[*i as usize]) {
-        let middle = uvec2(tile % map.size.x, tile / map.size.x).as_vec2() + 0.5;
+    for tile in tiles(map).filter(|tile| !map.is_solid(tile.as_ivec2())) {
+        let middle = tile.as_vec2() + 0.5;
         assert!(
             ways_of_a_player.contains_key(&node(middle).to_array()),
             "no way to {middle}"
@@ -123,11 +123,20 @@ fn the_way_to_the_right_of_the_mat_is_free() {
     }
 }
 
+/// Row by row.
+fn tiles(map: &Map) -> impl Iterator<Item = UVec2> {
+    let UVec2 {
+        x: width,
+        y: height,
+    } = map.size;
+    (0..height).flat_map(move |y| (0..width).map(move |x| uvec2(x, y)))
+}
+
 /// How far `place` is from the nearest wall, in tiles.
 fn to_walls(map: &Map, place: Vec2) -> f32 {
-    let walls = (0..map.size.element_product()).filter(|i| map.solid[*i as usize]);
-    let far = walls.map(|i| {
-        let corner = uvec2(i % map.size.x, i / map.size.x).as_vec2();
+    let walls = tiles(map).filter(|tile| map.is_solid(tile.as_ivec2()));
+    let far = walls.map(|tile| {
+        let corner = tile.as_vec2();
         place.distance(place.clamp(corner, corner + 1.0))
     });
     far.fold(f32::INFINITY, f32::min)
