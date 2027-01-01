@@ -26,7 +26,7 @@ static BUNDLE: LazyLock<Bundle> = LazyLock::new(|| {
 const SEEN_FOR: f32 = 0.6;
 /// The same for one that comes from behind while the player runs back, if the sight is `Ahead`.
 const SEEN_FOR_IN_FLIGHT: f32 = 0.35;
-/// Whoever has not won by then never will, in seconds.
+/// A fight that is not over by then counts as not won, in seconds.
 const LONGEST_FIGHT: f32 = 240.0;
 
 /// All that an enemy fires.
@@ -385,11 +385,13 @@ fn later_bosses_are_beatable_with_better_gear() {
     }
 }
 
-/// Whoever comes to the last round with nothing gained on the way has made a mistake.
+/// Whoever comes to the last round with nothing gained on the way has made a mistake. Only
+/// deaths count, not a fight that has gone on for too long.
 #[test]
 fn starter_struggles_with_the_king() {
-    let (won, _) = outcome(&fights(&against("plush_king")));
-    assert!(won <= 5, "{won} of 20 won");
+    let fights = fights(&against("plush_king"));
+    let died = fights.iter().filter(|f| f.killer.is_some()).count();
+    assert!(died >= 15, "died in {died} of 20 fights");
 }
 
 /// Shoots at the boss all the time, neither from so far that it is out of reach nor from so near that
@@ -417,21 +419,19 @@ impl Brain for Marksman {
     }
 }
 
-/// The first lap of a newcomer, from the first countdown to that of the next lap. Nothing hurts, and
-/// six of ten bullets hit.
-#[test]
-fn full_lap_takes_6_to_8_minutes() {
+/// How many minutes the first lap of a newcomer takes, from the first countdown to that of the next
+/// lap. Nothing hurts, and six of ten bullets hit.
+fn lap(seed: u64) -> f32 {
     /// In seconds.
     const TOO_LONG: f32 = 900.0;
     let content = &BUNDLE.content;
-    assert_eq!(content.rules.arena.rounds.len(), 3);
     let map = BUNDLE.maps["arena"].clone();
-    let world = World::new(WorldKind::Arena, map.into(), content.clone().into(), 7);
+    let world = World::new(WorldKind::Arena, map.into(), content.clone().into(), seed);
     let lag = FakeLag {
         rtt_ms: 0,
         jitter_ms: 0,
     };
-    let mut harness = Harness::new(world, lag, 7);
+    let mut harness = Harness::new(world, lag, seed);
     harness.world.protect(PLAYER);
     let mut brain = Marksman { aims: true };
     let (mut read, mut fired, mut hit) = (0, 0, 0);
@@ -457,14 +457,32 @@ fn full_lap_takes_6_to_8_minutes() {
     }
     let minutes = |ticks: Tick| ticks as f32 / (60 * TICK_RATE) as f32;
     let start = rounds[0].0;
-    for (tick, phase) in &rounds {
-        println!("{:.2} min: {phase:?}", minutes(tick - start));
-    }
     let lap = minutes(next_lap.expect("the lap has no end") - start);
+    let rounds = rounds.iter().map(|(tick, phase)| {
+        let since = minutes(tick - start);
+        format!("\n    {since:.2} min: {phase:?}")
+    });
+    let rounds: String = rounds.collect();
+    println!("seed {seed}: a lap takes {lap:.2} min, {hit} of {fired} bullets hit{rounds}");
     let share = f64::from(hit) / f64::from(fired);
-    println!("a lap takes {lap:.2} min, {hit} of {fired} bullets hit");
     assert!((0.58..=0.62).contains(&share), "{share} of the bullets hit");
-    assert!((6.0..=8.0).contains(&lap), "{lap} min");
+    lap
+}
+
+/// On average: a boss goes where it likes, and no two laps are the same.
+#[test]
+fn full_lap_takes_6_to_8_minutes() {
+    assert_eq!(BUNDLE.content.rules.arena.rounds.len(), 3);
+    let laps: Vec<f32> = thread::scope(|scope| {
+        let laps: Vec<_> = (1..=8).map(|seed| scope.spawn(move || lap(seed))).collect();
+        laps.into_iter().map(|lap| lap.join().unwrap()).collect()
+    });
+    let mean = laps.iter().sum::<f32>() / laps.len() as f32;
+    println!("a lap takes {mean:.2} min on average");
+    assert!(
+        (6.0..=8.0).contains(&mean),
+        "{mean} min on average: {laps:?}"
+    );
 }
 
 /// Regression guard: the time was counted only from when the boss was there, so this never ended.

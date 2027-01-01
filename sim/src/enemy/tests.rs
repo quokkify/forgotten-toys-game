@@ -518,7 +518,6 @@ fn bullets_of_a_dead_boss_are_harmless() {
         let mut fight = Fight::new(endless(SHOT, actions), 7);
         fight.w.join(OTHER, sturdy()).unwrap();
         let boss = fight.spawn("boss", fight.at(ME));
-        // From this tick on, a bullet lies where everyone stands.
         let both = |fight: &mut Fight| {
             fight.send(OTHER, fight.w.tick() + 1, stand);
             fight.play(1, stand);
@@ -526,6 +525,7 @@ fn bullets_of_a_dead_boss_are_harmless() {
         for _ in 0..=secs(0.5) {
             both(&mut fight);
         }
+        // From this tick on, a bullet lies where everyone stands.
         let bullet = fight.fired(boss)[0];
         while fight.w.tick() + 1 < bullet {
             both(&mut fight);
@@ -643,7 +643,8 @@ fn enemies_wait_while_there_is_nobody_to_shoot_at() {
 }
 
 /// Regression guard: the rest of a volley waited for the next target and came without a warning. Now
-/// every shot either ends a telegraph or follows the one before it without a pause.
+/// every shot is either the first that a telegraph has told of or follows the one before it without a
+/// pause.
 #[test]
 fn a_volley_is_never_taken_up_again() {
     let volley = Action::Attack {
@@ -674,7 +675,7 @@ fn a_volley_is_never_taken_up_again() {
     let warned = fight.telegraphs(boss);
     let fired = fight.fired(boss);
     for shot in &fired {
-        let first = warned.iter().any(|(ends, _)| ends == shot);
+        let first = warned.iter().any(|(tick, _)| tick == shot);
         let next = shot
             .checked_sub(secs(0.8))
             .is_some_and(|t| fired.contains(&t));
