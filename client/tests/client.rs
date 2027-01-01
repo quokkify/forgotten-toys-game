@@ -1783,12 +1783,19 @@ fn what_was_said_in_one_world_is_not_shown_in_the_next() {
     let notice = game.client.view().notice.as_deref();
     assert_eq!(notice, Some(Refusal::InUse.text()));
 
-    // The server says why it stops, and then the connection is gone.
-    let mut game = Game::start(WorldKind::Town);
-    game.tell(ServerMsg::Notice(Notice::SaveFailed));
-    game.client.on_close();
-    let notice = game.client.view().notice.as_deref();
-    assert_eq!(notice, Some(Notice::SaveFailed.text()));
+    // With the connection, all of it is over but for one thing: why the server has stopped.
+    for (said, stays) in [
+        (ServerMsg::Notice(Notice::SaveFailed), true),
+        (ServerMsg::Notice(Notice::PortalTooFar), false),
+        (ServerMsg::Refused(Refusal::ArenaLocked), false),
+    ] {
+        let mut game = Game::start(WorldKind::Town);
+        game.tell(said);
+        let before = game.client.view().notice.clone();
+        assert!(before.is_some());
+        game.client.on_close();
+        assert_eq!(game.client.view().notice, before.filter(|_| stays));
+    }
 }
 
 fn report() -> DeathReport {
@@ -2001,9 +2008,12 @@ fn from_the_report_of_a_death_there_is_a_way_on_without_a_connection() {
     pump(&mut driver, &mut now, 0.5);
     driver.send(ClientMsg::ToMenu);
     assert_eq!(asked_for_the_list(&line), 0);
-    assert_eq!(driver.client.view().screen, Screen::Connecting);
+    // At once, and not only after the next attempt.
+    assert_eq!(driver.client.view().screen, Screen::ServerDown);
+    let attempts = line.borrow().attempts;
     pump(&mut driver, &mut now, 2.0);
     assert_eq!(driver.client.view().screen, Screen::ServerDown);
+    assert_eq!(line.borrow().attempts, attempts + 2);
     line.borrow_mut().down = false;
     pump(&mut driver, &mut now, 1.0);
     line.borrow_mut().events.push(no_characters());
@@ -2110,28 +2120,33 @@ fn a_connection_that_is_given_up_begins_anew_when_the_player_is_back() {
 
 #[test]
 fn a_wrong_version_stops_reconnecting() {
+    let refused = || {
+        let refusal = message(ServerMsg::Refused(Refusal::Version { server: 99 }));
+        vec![refusal, SocketEvent::Closed]
+    };
     let (mut driver, line) = driver();
     let mut now = 0.0;
     pump(&mut driver, &mut now, 0.5);
-    let refusal = ServerMsg::Refused(Refusal::Version { server: 99 });
-    line.borrow_mut().events = vec![SocketEvent::Message(encode(&refusal)), SocketEvent::Closed];
+    line.borrow_mut().events = refused();
+    pump(&mut driver, &mut now, 10.0);
+    assert_eq!(driver.client.view().screen, Screen::WrongVersion);
+    assert_eq!(line.borrow().attempts, 1);
+    // A page that was hidden for long leaves. That mends nothing.
+    driver.leave();
     pump(&mut driver, &mut now, 10.0);
     assert_eq!(driver.client.view().screen, Screen::WrongVersion);
     assert_eq!(line.borrow().attempts, 1);
 
     // The report of a death comes first.
     let (mut driver, line, mut now) = dead();
-    let refused = || {
-        let refusal = message(ServerMsg::Refused(Refusal::Version { server: 99 }));
-        vec![refusal, SocketEvent::Closed]
-    };
     line.borrow_mut().events = refused();
-    pump(&mut driver, &mut now, 1.5);
+    pump(&mut driver, &mut now, 10.0);
     assert_eq!(driver.client.view().screen, Screen::Dead(report()));
+    assert_eq!(line.borrow().attempts, 1);
     driver.send(ClientMsg::ToMenu);
-    line.borrow_mut().events = refused();
-    pump(&mut driver, &mut now, 0.5);
+    pump(&mut driver, &mut now, 10.0);
     assert_eq!(driver.client.view().screen, Screen::WrongVersion);
+    assert_eq!(line.borrow().attempts, 1);
 }
 
 #[test]
@@ -2140,7 +2155,9 @@ fn a_message_that_makes_no_sense_ends_the_connection() {
     let mut now = 0.0;
     pump(&mut driver, &mut now, 0.5);
     line.borrow_mut().down = true;
-    line.borrow_mut().events = vec![SocketEvent::Message(vec![200, 1, 2])];
+    // What has come after it is not heard any more.
+    let nonsense = SocketEvent::Message(vec![200, 1, 2]);
+    line.borrow_mut().events = vec![nonsense, no_characters()];
     pump(&mut driver, &mut now, TICK);
     assert_eq!(driver.client.view().screen, Screen::ServerDown);
     let notice = |driver: &Driver| driver.client.view().notice.clone();

@@ -1,6 +1,6 @@
 use protocol::{ClientMsg, encode};
 
-use crate::{Client, Intent, Screen, Socket, SocketEvent};
+use crate::{Client, Intent, Socket, SocketEvent};
 
 /// Seconds from one attempt to connect to the next.
 const RETRY_EVERY: f64 = 1.0;
@@ -24,9 +24,8 @@ impl Driver {
     }
 
     pub fn pump(&mut self, now: f64, intent: &Intent) {
-        // Trying again would not make the versions match.
-        let given_up = self.client.view().screen == Screen::WrongVersion;
-        if self.socket.is_none() && !given_up && self.retry_at.is_none_or(|at| now >= at) {
+        let due = self.retry_at.is_none_or(|at| now >= at);
+        if self.socket.is_none() && !self.client.has_given_up() && due {
             self.retry_at = Some(now + RETRY_EVERY);
             self.socket = Some((self.connect)());
         }
