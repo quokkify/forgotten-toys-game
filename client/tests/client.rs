@@ -22,7 +22,7 @@ use sim::defs::{
 use sim::inventory::InvAction;
 use sim::loot::{BAG_REACH, Bag, BagId};
 use sim::math::{Angle, secs};
-use sim::player::{InputFrame, PlayerShot, PlayerState, SHOOT, shot_def, shot_pos};
+use sim::player::{HEAL, InputFrame, PlayerShot, PlayerState, SHOOT, shot_def, shot_pos};
 use sim::world::{CombatEvent, DevCommand, FREEZE_AFTER, Switches, World, WorldKind};
 use sim::{EntityId, Tick};
 
@@ -1630,6 +1630,156 @@ fn a_warning_of_an_unknown_attack_is_at_its_height_with_the_last_shot() {
     let passed = (game.client.view().tick - f64::from(from_tick)) as f32;
     let warning = game.client.view().enemies[0].warning.unwrap();
     assert!((warning - passed / 90.0).abs() < 1e-3, "{warning}");
+}
+
+#[test]
+fn a_cup_of_tea_is_told_once_when_it_is_drunk() {
+    let thirsty = Intent {
+        buttons: HEAL,
+        ..STILL
+    };
+    let mut game = Game::start(WorldKind::Arena);
+    for _ in 0..5 {
+        game.frame(TICK, &thirsty);
+        assert_eq!(game.client.teas(), 0, "nothing is to be healed");
+    }
+    game.frame(TICK, &STILL);
+    let mut hurt = game.snapshot();
+    hurt.tick = game.client.view().tick as Tick;
+    hurt.me.tick = hurt.tick;
+    hurt.me.hp = 10.0;
+    game.tell(ServerMsg::Snapshot(hurt.clone()));
+    let mut told = Vec::new();
+    for frame in 1..=45 {
+        game.frame(TICK, &thirsty);
+        told.extend(vec![frame; game.client.teas()]);
+        if frame == 5 {
+            // For the server, the first two inputs came too late. The client drinks the cup again on
+            // the third tick, but that has been told.
+            hurt.tick += 2;
+            hurt.me.tick += 2;
+            game.tell(ServerMsg::Snapshot(hurt.clone()));
+        }
+    }
+    // The next cup has to wait for half a second.
+    assert_eq!(told, [1, 33]);
+}
+
+/// The attack of `ENEMY` that lasts from `from_tick` for half a second and comes `lump_range` far.
+fn warning(from_tick: Tick) -> CombatEvent {
+    CombatEvent::Telegraph {
+        enemy: ENEMY,
+        from_tick,
+        to_tick: from_tick + 30,
+        pattern: PatternId("lump_ring".to_owned()),
+        angle: Angle(0),
+    }
+}
+
+impl Game {
+    fn lump_range(&self) -> f32 {
+        let content = &self.bundle.content;
+        let pattern = &content.patterns[&PatternId("lump_ring".to_owned())];
+        pattern.speed * pattern.life + pattern.radius + content.rules.player.radius
+    }
+
+    /// The numbers of the frames, out of the next 60, that tell of a warning.
+    fn warned_on(&mut self) -> Vec<usize> {
+        let mut told = Vec::new();
+        for frame in 1..=60 {
+            let inputs = self.frame(TICK, &STILL);
+            told.extend(vec![frame; self.client.warnings()]);
+            if !inputs.is_empty() {
+                self.play(&inputs);
+                self.update();
+            }
+        }
+        told
+    }
+}
+
+#[test]
+fn a_warning_is_told_once_when_it_begins() {
+    let mut game = Game::start(WorldKind::Arena);
+    let (now, me) = (game.client.view().tick as Tick, game.pos());
+    game.spawn(ENEMY, 1, me + vec2(1.0, 0.0));
+    // The server tells of it a little sooner.
+    game.announce(warning(now + 10));
+    assert_eq!(game.warned_on(), [10]);
+    // The next attack is another one.
+    let now = game.client.view().tick as Tick;
+    game.announce(warning(now + 5));
+    assert_eq!(game.warned_on(), [5]);
+}
+
+/// Of a salvo cut short, the warning is still under way.
+#[test]
+fn a_warning_that_replaces_another_is_told_too() {
+    let mut game = Game::start(WorldKind::Arena);
+    let (now, me) = (game.client.view().tick as Tick, game.pos());
+    game.spawn(ENEMY, 1, me + vec2(1.0, 0.0));
+    game.announce(warning(now + 5));
+    game.announce(warning(now + 15));
+    assert_eq!(game.warned_on(), [5, 15]);
+}
+
+/// Later than that, its sound would go on after the first shot.
+#[test]
+fn a_warning_that_comes_to_reach_the_player_is_told_in_its_first_half() {
+    for (after, expected) in [(None, None), (Some(10), Some(11)), (Some(20), None)] {
+        let mut game = Game::start(WorldKind::Arena);
+        let (now, me) = (game.client.view().tick as Tick, game.pos());
+        let far = me + vec2(game.lump_range() + 0.1, 0.0);
+        game.spawn(ENEMY, 1, far);
+        game.announce(warning(now + 1));
+        if let Some(after) = after {
+            game.announce(CombatEvent::Move {
+                enemy: ENEMY,
+                from_tick: now + 1 + after,
+                to_tick: now + 1 + after,
+                from: far,
+                to: me + vec2(1.0, 0.0),
+            });
+        }
+        assert_eq!(game.warned_on(), Vec::from_iter(expected), "{after:?}");
+    }
+}
+
+/// Or a newcomer would hear everything at once.
+#[test]
+fn of_the_warnings_before_the_player_came_only_those_to_come_are_told() {
+    // How long after the player has come they begin.
+    for (after, expected) in [(-5, 0), (20, 1)] {
+        let mut game = Game::start(WorldKind::Arena);
+        let (now, me) = (game.client.view().tick as Tick, game.me().clone());
+        let spawn = CombatEvent::Spawn {
+            enemy: ENEMY,
+            def: mouse(),
+            tick: 1,
+            pos: me.pos + vec2(1.0, 0.0),
+            hp: 100,
+            max_hp: 100,
+        };
+        game.tell(ServerMsg::Enter {
+            world: WorldKind::Arena,
+            map: map_of(WorldKind::Arena).to_owned(),
+            tick: game.world.tick(),
+            you: ME,
+            state: me,
+            character: starter(&game.bundle),
+            events: vec![spawn, warning(now.saturating_add_signed(after))],
+            seen_event: game.told,
+        });
+        let mut shown = 0;
+        let mut told = 0;
+        for _ in 0..30 {
+            game.frame(TICK, &STILL);
+            shown += usize::from(game.client.view().enemies[0].warning.is_some());
+            told += game.client.warnings();
+        }
+        assert!(shown > 5, "{after}: {shown}");
+        assert_eq!(told, expected, "{after}");
+    }
 }
 
 #[test]
