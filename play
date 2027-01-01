@@ -1,5 +1,6 @@
 #!/bin/sh
 # Builds the game, starts its server if there is none and opens the app or the page in Safari.
+# `./play bench` measures instead, with a server and saves of its own.
 set -eu
 
 usage() {
@@ -8,6 +9,7 @@ usage() {
 ./play dev [ключи приложения]    то же, и сервер сразу подхватывает правки в data/
 ./play web                       играть в Safari
 ./play stop                      остановить сервер
+./play bench [web|webgl2]        измерить скорость за две минуты: приложение или Safari
 PORT=7778 DATA_DIR=папка ./play  отдельный сервер со своими сохранениями и настройками
 USAGE
 }
@@ -98,8 +100,123 @@ start_server() {
     done
 }
 
+# A measurement would disturb a game, and a game the measurement.
+check_nobody_plays() {
+    # shellcheck disable=SC2009 # pgrep looks at the arguments too, or at no folder.
+    if ps -axww -o comm= | grep -Eq '(^|/)target/release/app$' ||
+        /usr/sbin/lsof -nP -t -iTCP@127.0.0.1:"$PORT" -sTCP:ESTABLISHED >/dev/null 2>&1; then
+        fail "Сейчас кто-то играет. Закройте игру и повторите: замер и игра мешали бы друг другу."
+    fi
+}
+
+# The processes that a measurement has started.
+STARTED=
+stop_started() {
+    trap - EXIT INT TERM
+    for pid in $STARTED; do
+        kill "$pid" 2>/dev/null || true
+    done
+    for pid in $STARTED; do
+        wait "$pid" 2>/dev/null || true
+    done
+}
+
+# The processes of Safari that work the most: that of the page, and the one that draws for all pages.
+safari_processes() {
+    for name in WebContent GPU; do
+        # shellcheck disable=SC2009 # pgrep does not tell how much they work.
+        ps -axww -o pid=,%cpu=,comm= | grep "com\.apple\.WebKit\.$name\$" | sort -k 2 -n -r |
+            awk 'NR == 1 { print $1 }'
+    done
+}
+
+# Writes down the time and how many megabytes these processes have together.
+note_memory() {
+    for pid in "$@"; do
+        shift
+        set -- "$@" -pid "$pid"
+    done
+    [ $# -gt 0 ] || return 0
+    top -l 1 "$@" -stats mem | awk -v time="$(date +%s)" '
+        listed { sum += $1 * (/K/ ? 1 / 1024 : /G/ ? 1024 : /M/ ? 1 : 0) }
+        $1 == "MEM" { listed = 1 }
+        END { if (sum > 0) print time, sum }
+    ' >>"$run/memory"
+}
+
+# Plays for BENCH_TIME seconds in the scene that only a server with --bench has, and prints what came
+# of it beside the goals. $1 is `app`, `safari` or `safari-webgl2`.
+bench() {
+    trap stop_started EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    # With the saves, the settings and the logs of this one measurement.
+    run=$(mktemp -d "$PWD/target/bench/$1.XXXXXX")
+    : >"$run/memory"
+    report="$run/saves/bench-report.json"
+    RUST_LOG=info "$SERVER" --port 0 --bench --data-dir "$run/saves" --web "$BENCH_PAGE" --exit-when-idle 60 \
+        2>"$run/server.log" &
+    server=$!
+    STARTED=$server
+    until address=$(grep -o 'addr=[0-9.:]*' "$run/server.log"); do
+        kill -0 "$server" 2>/dev/null || {
+            cat "$run/server.log" >&2
+            fail "Сервер для замера не запустился, его журнал выше."
+        }
+        sleep 0.1
+    done
+    address=${address#addr=}
+    # They end by themselves if nobody is left to stop them.
+    target/release/bot --url "ws://$address/ws" --count 8 --arena --secs "$((BENCH_LIMIT + 60))" \
+        >"$run/bots.log" &
+    STARTED="$STARTED $!"
+
+    echo "Идёт замер, это около двух минут. Не закрывайте игру и не трогайте мышь и клавиши."
+    begin=$(date +%s)
+    app=
+    case "$1" in
+        app)
+            target/release/app --url "ws://$address/ws" --settings-dir "$run" \
+                --bench "$BENCH_TIME" >"$run/client.json" &
+            app=$!
+            STARTED="$STARTED $app"
+            ;;
+        safari) open -a Safari "http://$address/?bench=$BENCH_TIME" ;;
+        safari-webgl2) open -a Safari "http://$address/?bench=$BENCH_TIME&backend=webgl2" ;;
+    esac
+    while [ ! -f "$report" ]; do
+        passed=$(($(date +%s) - begin))
+        [ "$passed" -lt "$BENCH_LIMIT" ] ||
+            fail "Замер так и не закончился. Игра должна быть видна на экране всё время."
+        if [ -z "$app" ]; then
+            # shellcheck disable=SC2046 # One argument for every process.
+            note_memory $(safari_processes)
+        elif kill -0 "$app" 2>/dev/null; then
+            note_memory "$app"
+        else
+            wait "$app" || fail "Игра закрылась с ошибкой, она выше."
+            [ -s "$run/client.json" ] || fail "Игру закрыли раньше, чем закончился замер."
+            curl --silent --fail --noproxy '*' --data-binary @"$run/client.json" \
+                "http://$address/bench-report" || fail "Сервер не принял отчёт о замере."
+        fi
+        # While the pictures are loaded, the memory changes fast. After that, looking costs more
+        # than it tells.
+        [ "$passed" -lt 10 ] || sleep 5
+    done
+    commit=$(git describe --always --dirty 2>/dev/null) || commit=unknown
+    target/release/xtask bench "$1" "$report" "$run/memory" "$commit" "bench/$1.json"
+    echo "Всё это записано в bench/$1.json."
+    [ -n "$app" ] || echo "Вкладку Safari можно закрыть."
+}
+
 DEV=
 WEB=
+BENCH=
+BENCH_TIME=60
+# When to give up, in seconds.
+BENCH_LIMIT=240
+# Not `app/dist`: a server that is running hands that one out.
+BENCH_PAGE="$PWD/target/bench/page"
 IDLE=60
 case "${1:-}" in
     stop)
@@ -120,6 +237,19 @@ case "${1:-}" in
         # A page may be hidden or closed for a while, and then it wants to find the server again.
         IDLE=3600
         ;;
+    bench)
+        case "${2:-}" in
+            "") BENCH=app ;;
+            web) BENCH=safari ;;
+            webgl2) BENCH=safari-webgl2 ;;
+            *)
+                usage >&2
+                exit 1
+                ;;
+        esac
+        [ "$BENCH" = app ] || WEB=1
+        check_nobody_plays
+        ;;
     help | -h | --help)
         usage
         exit
@@ -135,10 +265,20 @@ fi
 # Always by itself: built together with the app or the bot, it would get other features of the
 # libraries they share. That is another program, and a running server would be stopped for it.
 cargo build --locked --release -p server
+if [ -n "$BENCH" ]; then
+    cargo build --locked --release -p bot -p xtask
+    mkdir -p target/bench
+fi
 if [ -n "$WEB" ]; then
-    (cd app && trunk build --release)
+    (cd app && trunk build --release ${BENCH:+--dist "$BENCH_PAGE"})
 else
     cargo build --locked --release -p app
+fi
+if [ -n "$BENCH" ]; then
+    # The build may have taken minutes.
+    check_nobody_plays
+    bench "$BENCH"
+    exit
 fi
 mkdir -p target/play
 
