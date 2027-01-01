@@ -1064,7 +1064,7 @@ async fn edited_content_reaches_everyone_at_once() // оба клиента чи
 
 **Files:** Create: `bot/tests/e2e.rs`
 
-- [ ] **Step 0:** `test: tighten the checks of cheats and crashes`, замечания проверки 16a:
+- [x] **Step 0:** `test: tighten the checks of cheats and crashes`, замечания проверки 16a:
   - `crash.rs` требует, чтобы хоть один игрок узнал о своей гибели, а «поднять» и «переодеть» были запрошены каждое: сейчас эти раунды могут опустеть незаметно.
   - Запас `NOTICE` в `bot/tests/common/mod.rs` рассчитан на медленную машину. У цикла с `yield_now` в тестах `server/src/session.rs` есть предел ожидания.
   - `server/tests/session.rs` сверяет uid вещей в каждом записанном состоянии, а не только их число.

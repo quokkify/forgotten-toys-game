@@ -22,6 +22,9 @@ pub enum Screen {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ViewState {
     pub screen: Screen,
+    /// Whether the server has still to answer what the player has asked for. Until then, nothing
+    /// more can be asked for.
+    pub waiting: bool,
     /// This and everything up to `numbers` means something only on `Screen::World`.
     pub world: WorldKind,
     /// The moment that is shown, between two ticks most of the time.
@@ -129,6 +132,7 @@ impl Default for ViewState {
     fn default() -> Self {
         Self {
             screen: Screen::Connecting,
+            waiting: false,
             world: WorldKind::Town,
             tick: 0.0,
             phase: ArenaPhase::Empty,

@@ -17,8 +17,8 @@ use std::sync::Arc;
 
 use glam::Vec2;
 use protocol::{
-    ClientMsg, ContentParts, DecodeError, MAX_SERVER_MESSAGE, PROTOCOL_VERSION, Refusal, ServerMsg,
-    decode,
+    ClientMsg, ContentParts, DecodeError, MAX_SERVER_MESSAGE, Notice, PROTOCOL_VERSION, Refusal,
+    ServerMsg, decode,
 };
 use sim::character::{Character, CharacterSummary};
 use sim::defs::Bundle;
@@ -38,6 +38,8 @@ use stay::{Entry, Stay};
 
 /// How many seconds a notice is shown.
 const NOTICE_TIME: f64 = 5.0;
+/// For how many seconds the player can do nothing but wait for an answer.
+const LONGEST_WAIT: f64 = 5.0;
 /// The average way there and back, in seconds, from which on the link is bad.
 const BAD_TRIP: f64 = 0.15;
 
@@ -58,10 +60,32 @@ impl Intent {
     };
 }
 
+/// How the connection stands.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Link {
+    /// There has been none yet, or this side has ended it.
+    Awaited,
+    Open,
+    /// The server has ended it, or cannot be reached.
+    Lost,
+    /// The server is of another version. Trying again would not make them match.
+    WrongVersion,
+}
+
+impl Link {
+    /// What the player sees until there are characters to choose from.
+    fn screen(self) -> Screen {
+        match self {
+            Self::Awaited | Self::Open => Screen::Connecting,
+            Self::Lost => Screen::ServerDown,
+            Self::WrongVersion => Screen::WrongVersion,
+        }
+    }
+}
+
 pub struct Client {
     profile: String,
-    /// Whether there is a connection.
-    open: bool,
+    link: Link,
     /// The last content that is complete, perhaps from an earlier connection.
     bundle: Option<Arc<Bundle>>,
     /// Of newer content.
@@ -73,8 +97,9 @@ pub struct Client {
     pings: Pings,
     stay: Option<Stay>,
     hits: Vec<(Tick, Hit)>,
-    /// Whether the list of characters is on its way because the player has asked for it.
-    asked: bool,
+    /// When the player has asked for a character or for the list of them. `None` once the server has
+    /// answered, however late.
+    asked_at: Option<f64>,
     notice_until: f64,
     view: ViewState,
 }
@@ -83,7 +108,7 @@ impl Client {
     pub fn new(profile: String) -> Self {
         Self {
             profile,
-            open: false,
+            link: Link::Awaited,
             bundle: None,
             parts: ContentParts::default(),
             up_to_date: false,
@@ -91,7 +116,7 @@ impl Client {
             pings: Pings::default(),
             stay: None,
             hits: Vec::new(),
-            asked: false,
+            asked_at: None,
             notice_until: 0.0,
             view: ViewState::default(),
         }
@@ -99,12 +124,12 @@ impl Client {
 
     /// A connection is there. Returns what has to be sent first.
     pub fn on_open(&mut self) -> Vec<ClientMsg> {
-        self.open = true;
+        self.link = Link::Open;
         self.parts = ContentParts::default();
         self.up_to_date = false;
         self.early_list = None;
         self.pings = Pings::default();
-        self.turn_to(Screen::Connecting);
+        self.turn_to(self.link.screen());
         vec![ClientMsg::Hello {
             version: PROTOCOL_VERSION,
             profile: self.profile.clone(),
@@ -112,41 +137,63 @@ impl Client {
     }
 
     pub fn on_close(&mut self) {
-        self.open = false;
-        self.stay = None;
-        if self.view.screen != Screen::WrongVersion {
-            self.turn_to(Screen::ServerDown);
-        }
+        self.end(Link::Lost);
     }
 
     /// The connection has ended because this side wanted it to.
     fn on_leave(&mut self) {
-        self.open = false;
-        self.stay = None;
-        self.turn_to(Screen::Connecting);
+        self.end(Link::Awaited);
     }
 
-    /// The player wants `message` sent. `false` if it must not be: there is no connection, or it is
-    /// a second click before the answer to the first one.
-    pub fn on_ask(&mut self, message: &ClientMsg) -> bool {
-        if !self.open {
+    fn end(&mut self, link: Link) {
+        // An attempt to connect that fails ends nothing: the player goes on reading why the last
+        // connection is over.
+        if self.link == Link::Open {
+            // Everything else was about what is over now.
+            let lasts = Notice::SaveFailed.text();
+            self.view.notice.take_if(|notice| notice != lasts);
+        }
+        if !self.has_given_up() {
+            self.link = link;
+        }
+        self.stay = None;
+        self.turn_to(self.link.screen());
+    }
+
+    /// Whether there is no use in trying again.
+    fn has_given_up(&self) -> bool {
+        self.link == Link::WrongVersion
+    }
+
+    /// The player wants `message` sent. `false` if it must not be: there is no connection, or the
+    /// answer to the last request is still on its way.
+    pub fn on_ask(&mut self, now: f64, message: &ClientMsg) -> bool {
+        if self.link != Link::Open {
             if *message == ClientMsg::ToMenu {
-                self.view.screen = Screen::Connecting;
+                self.view.screen = self.link.screen();
             }
             return false;
         }
         match message {
-            ClientMsg::Create { .. } | ClientMsg::ToMenu => {
-                !std::mem::replace(&mut self.asked, true)
+            ClientMsg::Create { .. } | ClientMsg::Play { .. } | ClientMsg::ToMenu => {
+                let goes = !self.is_waiting(now);
+                if goes {
+                    self.asked_at = Some(now);
+                }
+                goes
             }
             _ => true,
         }
     }
 
+    fn is_waiting(&self, now: f64) -> bool {
+        self.asked_at.is_some_and(|at| now - at < LONGEST_WAIT)
+    }
+
     /// Shows what the server or the connection has brought. Only the player can put away the report
     /// of a death.
     fn turn_to(&mut self, screen: Screen) {
-        let asked = std::mem::take(&mut self.asked);
+        let asked = self.asked_at.take().is_some();
         if asked || !matches!(self.view.screen, Screen::Dead(_)) {
             self.view.screen = screen;
         }
@@ -174,9 +221,9 @@ impl Client {
                     self.learn(bundle);
                 }
             }
-            ServerMsg::Refused(Refusal::Version { .. }) => self.turn_to(Screen::WrongVersion),
+            ServerMsg::Refused(Refusal::Version { .. }) => self.end(Link::WrongVersion),
             ServerMsg::Refused(refusal) => {
-                self.asked = false;
+                self.asked_at = None;
                 self.notify(now, refusal.text());
             }
             ServerMsg::Notice(notice) => self.notify(now, notice.text()),
@@ -243,7 +290,7 @@ impl Client {
     pub fn frame(&mut self, now: f64, intent: &Intent) -> Vec<ClientMsg> {
         self.hits.clear();
         let mut messages = Vec::new();
-        if self.open {
+        if self.link == Link::Open {
             messages.extend(self.pings.due(now).map(ClientMsg::Ping));
         }
         if let (Some(stay), Some(bundle)) = (&mut self.stay, &self.bundle) {
@@ -265,6 +312,7 @@ impl Client {
         if let (Some(stay), Some(bundle)) = (&self.stay, &self.bundle) {
             stay.show(now, intent, bundle, &mut self.view);
         }
+        self.view.waiting = self.is_waiting(now);
         let trip = self.pings.average();
         let silent = self.stay.as_ref().is_some_and(|stay| stay.is_silent(now));
         self.view.rtt_ms = (trip * 1000.0) as f32;

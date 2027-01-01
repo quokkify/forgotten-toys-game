@@ -1783,12 +1783,19 @@ fn what_was_said_in_one_world_is_not_shown_in_the_next() {
     let notice = game.client.view().notice.as_deref();
     assert_eq!(notice, Some(Refusal::InUse.text()));
 
-    // The server says why it stops, and then the connection is gone.
-    let mut game = Game::start(WorldKind::Town);
-    game.tell(ServerMsg::Notice(Notice::SaveFailed));
-    game.client.on_close();
-    let notice = game.client.view().notice.as_deref();
-    assert_eq!(notice, Some(Notice::SaveFailed.text()));
+    // With the connection, all of it is over but for one thing: why the server has stopped.
+    for (said, stays) in [
+        (ServerMsg::Notice(Notice::SaveFailed), true),
+        (ServerMsg::Notice(Notice::PortalTooFar), false),
+        (ServerMsg::Refused(Refusal::ArenaLocked), false),
+    ] {
+        let mut game = Game::start(WorldKind::Town);
+        game.tell(said);
+        let before = game.client.view().notice.clone();
+        assert!(before.is_some());
+        game.client.on_close();
+        assert_eq!(game.client.view().notice, before.filter(|_| stays));
+    }
 }
 
 fn report() -> DeathReport {
@@ -1811,7 +1818,7 @@ fn the_report_of_a_death_stays_until_the_player_goes_on() {
     game.tell(list());
     assert_eq!(game.frame(TICK, &WALK), []);
     assert_eq!(game.client.view().screen, Screen::Dead(report));
-    assert!(game.client.on_ask(&ClientMsg::ToMenu));
+    assert!(game.client.on_ask(game.now, &ClientMsg::ToMenu));
     game.tell(list());
     assert_eq!(game.client.view().screen, Screen::Characters(Vec::new()));
 }
@@ -2001,9 +2008,12 @@ fn from_the_report_of_a_death_there_is_a_way_on_without_a_connection() {
     pump(&mut driver, &mut now, 0.5);
     driver.send(ClientMsg::ToMenu);
     assert_eq!(asked_for_the_list(&line), 0);
-    assert_eq!(driver.client.view().screen, Screen::Connecting);
+    // At once, and not only after the next attempt.
+    assert_eq!(driver.client.view().screen, Screen::ServerDown);
+    let attempts = line.borrow().attempts;
     pump(&mut driver, &mut now, 2.0);
     assert_eq!(driver.client.view().screen, Screen::ServerDown);
+    assert_eq!(line.borrow().attempts, attempts + 2);
     line.borrow_mut().down = false;
     pump(&mut driver, &mut now, 1.0);
     line.borrow_mut().events.push(no_characters());
@@ -2023,46 +2033,80 @@ fn from_the_report_of_a_death_there_is_a_way_on_without_a_connection() {
 
 /// Nobody can be deleted, so a second click must not make a second character.
 #[test]
-fn a_click_before_the_answer_to_the_last_one_asks_for_nothing() {
+fn nothing_more_is_asked_for_before_the_answer() {
     let create = || ClientMsg::Create {
         class: ClassId("soldier".to_owned()),
     };
-    let created = |line: &RefCell<Line>| {
-        let sent = &line.borrow().sent;
-        sent.iter().filter(|m| **m == create()).count()
-    };
+    let play = || ClientMsg::Play { id: 1 };
     let (mut driver, line) = driver();
     let mut now = 0.0;
     pump(&mut driver, &mut now, 0.5);
     line.borrow_mut().events.push(no_characters());
     pump(&mut driver, &mut now, 0.5);
-    let refusal = message(ServerMsg::Refused(Refusal::Limit));
-    for (count, answer) in (1..).zip([no_characters(), refusal, SocketEvent::Closed]) {
-        for _ in 0..3 {
-            driver.send(create());
-            pump(&mut driver, &mut now, 0.5);
+    let asked = |line: &RefCell<Line>| {
+        let sent = std::mem::take(&mut line.borrow_mut().sent);
+        let mut asked = sent.into_iter();
+        asked.find(|m| !matches!(m, ClientMsg::Ping(_) | ClientMsg::Hello { .. }))
+    };
+    assert_eq!(asked(&line), None);
+
+    let refusal = |refusal| Some(message(ServerMsg::Refused(refusal)));
+    for (request, answer) in [
+        (create(), Some(no_characters())),
+        (create(), refusal(Refusal::Limit)),
+        (play(), refusal(Refusal::InUse)),
+        (create(), Some(SocketEvent::Closed)),
+        // There is none at all.
+        (play(), None),
+        (create(), None),
+    ] {
+        assert!(!driver.client.view().waiting);
+        driver.send(request.clone());
+        assert_eq!(asked(&line), Some(request));
+        // These want no answer.
+        for other in [ClientMsg::Hidden, ClientMsg::Escape] {
+            driver.send(other.clone());
+            assert_eq!(asked(&line), Some(other));
         }
-        assert_eq!(created(&line), count);
-        // Anything else can still be asked for.
-        driver.send(ClientMsg::Play { id: 1 });
-        assert_eq!(line.borrow().sent.last(), Some(&ClientMsg::Play { id: 1 }));
-        line.borrow_mut().events.push(answer);
-        pump(&mut driver, &mut now, 1.5);
+        for _ in 0..3 {
+            pump(&mut driver, &mut now, 0.5);
+            assert!(driver.client.view().waiting);
+            driver.send(create());
+            driver.send(play());
+        }
+        assert_eq!(asked(&line), None);
+        let wait = if answer.is_some() { 1.5 } else { 4.0 };
+        line.borrow_mut().events.extend(answer);
+        pump(&mut driver, &mut now, wait);
+        asked(&line);
     }
-    driver.send(create());
-    assert_eq!(created(&line), 4);
 
     // The server answers nothing to someone who is in a world by then.
+    driver.send(create());
     let bundle = bundle();
     let enter = enter(&bundle);
     let content = parts(&bundle).into_iter().map(message);
     line.borrow_mut().events = content.chain([enter]).collect();
     pump(&mut driver, &mut now, 0.1);
     assert_eq!(driver.client.view().screen, Screen::World);
+    assert!(!driver.client.view().waiting);
     for _ in 0..2 {
         driver.send(ClientMsg::ToMenu);
     }
     assert_eq!(asked_for_the_list(&line), 1);
+}
+
+/// The player has asked for the list, so it may take the place of the report whenever it comes.
+#[test]
+fn a_late_answer_still_counts() {
+    let (mut driver, line, mut now) = dead();
+    driver.send(ClientMsg::ToMenu);
+    pump(&mut driver, &mut now, 10.0);
+    assert_eq!(driver.client.view().screen, Screen::Dead(report()));
+    line.borrow_mut().events.push(no_characters());
+    pump(&mut driver, &mut now, 0.5);
+    let list = Screen::Characters(Vec::new());
+    assert_eq!(driver.client.view().screen, list);
 }
 
 /// Into the town.
@@ -2110,28 +2154,33 @@ fn a_connection_that_is_given_up_begins_anew_when_the_player_is_back() {
 
 #[test]
 fn a_wrong_version_stops_reconnecting() {
+    let refused = || {
+        let refusal = message(ServerMsg::Refused(Refusal::Version { server: 99 }));
+        vec![refusal, SocketEvent::Closed]
+    };
     let (mut driver, line) = driver();
     let mut now = 0.0;
     pump(&mut driver, &mut now, 0.5);
-    let refusal = ServerMsg::Refused(Refusal::Version { server: 99 });
-    line.borrow_mut().events = vec![SocketEvent::Message(encode(&refusal)), SocketEvent::Closed];
+    line.borrow_mut().events = refused();
+    pump(&mut driver, &mut now, 10.0);
+    assert_eq!(driver.client.view().screen, Screen::WrongVersion);
+    assert_eq!(line.borrow().attempts, 1);
+    // A page that was hidden for long leaves. That mends nothing.
+    driver.leave();
     pump(&mut driver, &mut now, 10.0);
     assert_eq!(driver.client.view().screen, Screen::WrongVersion);
     assert_eq!(line.borrow().attempts, 1);
 
     // The report of a death comes first.
     let (mut driver, line, mut now) = dead();
-    let refused = || {
-        let refusal = message(ServerMsg::Refused(Refusal::Version { server: 99 }));
-        vec![refusal, SocketEvent::Closed]
-    };
     line.borrow_mut().events = refused();
-    pump(&mut driver, &mut now, 1.5);
+    pump(&mut driver, &mut now, 10.0);
     assert_eq!(driver.client.view().screen, Screen::Dead(report()));
+    assert_eq!(line.borrow().attempts, 1);
     driver.send(ClientMsg::ToMenu);
-    line.borrow_mut().events = refused();
-    pump(&mut driver, &mut now, 0.5);
+    pump(&mut driver, &mut now, 10.0);
     assert_eq!(driver.client.view().screen, Screen::WrongVersion);
+    assert_eq!(line.borrow().attempts, 1);
 }
 
 #[test]
@@ -2140,13 +2189,17 @@ fn a_message_that_makes_no_sense_ends_the_connection() {
     let mut now = 0.0;
     pump(&mut driver, &mut now, 0.5);
     line.borrow_mut().down = true;
-    line.borrow_mut().events = vec![SocketEvent::Message(vec![200, 1, 2])];
+    // What has come after it is not heard any more.
+    let nonsense = SocketEvent::Message(vec![200, 1, 2]);
+    line.borrow_mut().events = vec![nonsense, no_characters()];
     pump(&mut driver, &mut now, TICK);
     assert_eq!(driver.client.view().screen, Screen::ServerDown);
     let notice = |driver: &Driver| driver.client.view().notice.clone();
     let unclear = notice(&driver).expect("the player is not told why");
-    pump(&mut driver, &mut now, 1.0);
-    assert_eq!(line.borrow().attempts, 2);
+    // Attempts that fail say nothing new.
+    pump(&mut driver, &mut now, 4.5);
+    assert_eq!(line.borrow().attempts, 5);
+    assert_eq!(notice(&driver), Some(unclear.clone()));
 
     // Nor is there a way on when a part of the content is missing.
     line.borrow_mut().down = false;

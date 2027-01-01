@@ -213,17 +213,20 @@ fn buttons(ui: &mut Ui, shown: &Shown) -> (Option<ClientMsg>, Option<Change>) {
     if shown.view.world != WorldKind::Town {
         return (None, None);
     }
-    let mut clicked = |text| {
+    let mut clicked = |text, enabled| {
         ui.add_space(1.0);
         let button = |ui: &mut Ui| button(ui, text);
-        let button = |ui: &mut Ui| ui.add_enabled_ui(shown.open.is_none(), button).inner;
+        let button = |ui: &mut Ui| ui.add_enabled_ui(enabled, button).inner;
         let button = ui.vertical_centered(button).inner;
         // Or the key of the volley would press it.
         button.surrender_focus();
         button.clicked()
     };
-    let request = clicked("К персонажам").then_some(ClientMsg::ToMenu);
-    let change = clicked("Настройки").then_some(Change::Open);
+    let closed = shown.open.is_none();
+    let request = clicked("К персонажам", closed && !shown.view.waiting);
+    let change = clicked("Настройки", closed);
+    let request = request.then_some(ClientMsg::ToMenu);
+    let change = change.then_some(Change::Open);
     (request, change)
 }
 

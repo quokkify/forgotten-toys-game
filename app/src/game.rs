@@ -42,8 +42,13 @@ pub struct Game {
     now: f64,
     /// The time of the last frame that took the taps.
     taken_at: f64,
+    /// Whether nothing of the window can be seen.
+    hidden: bool,
     /// Since when nobody has seen the page.
     unseen_since: Option<f64>,
+    /// Whether the last picture is from before the page or the window was hidden. Whatever is
+    /// pressed until the next one is for something that may be long gone.
+    stale: bool,
     debug: bool,
     /// Shown with the debug numbers.
     report: Option<String>,
@@ -76,7 +81,9 @@ impl Game {
             hands: Hands::default(),
             now: 0.0,
             taken_at: 0.0,
+            hidden: false,
             unseen_since: None,
+            stale: false,
             debug: false,
             report: None,
             frames: FrameTimes::default(),
@@ -133,6 +140,9 @@ impl Game {
     }
 
     fn press(&mut self, binding: Binding, down: bool) {
+        if down && self.stale {
+            return;
+        }
         if let Some(open) = self.open {
             if down {
                 self.press_in_settings(open, binding);
@@ -236,6 +246,18 @@ impl Game {
 
     /// The window cannot be seen any more. `frame` still has to be called to keep the connection.
     pub fn hide(&mut self) {
+        if !std::mem::replace(&mut self.hidden, true) {
+            self.lose_sight();
+        }
+    }
+
+    /// The window can be seen again.
+    pub fn show(&mut self) {
+        self.hidden = false;
+    }
+
+    fn lose_sight(&mut self) {
+        self.stale = true;
         self.focus(false);
         self.driver.send(ClientMsg::Hidden);
     }
@@ -245,7 +267,7 @@ impl Game {
     pub fn hide_page(&mut self, now: f64) {
         if self.unseen_since.is_none() {
             self.unseen_since = Some(now);
-            self.hide();
+            self.lose_sight();
             self.go_on(now);
         }
     }
@@ -267,13 +289,15 @@ impl Game {
         }
     }
 
-    /// Goes on to `now`, in seconds, for a picture. Nobody asks a hidden page for one, so from now
-    /// on it can be seen.
-    pub fn frame(&mut self, now: f64) {
+    /// Goes on to `now`, in seconds, and tells whether there is anybody to draw a picture for. A window
+    /// also goes on like this while it is hidden, and a picture that it has asked for before may come
+    /// then. A browser keeps back those of a hidden page: if one comes, the page can be seen again.
+    pub fn frame(&mut self, now: f64) -> bool {
         // It may have slept all the time.
         self.frame_unseen(now);
         self.unseen_since = None;
         self.go_on(now);
+        !self.hidden
     }
 
     fn go_on(&mut self, now: f64) {
@@ -367,6 +391,11 @@ impl Game {
     pub fn ui(&mut self, ui: &mut egui::Ui, viewport: Viewport) {
         let answer = ui::show(ui, ui::field(viewport), &self.shown());
         self.columns = answer.columns;
+        if std::mem::take(&mut self.stale) {
+            // Or a button of the mouse that is down by now would click as soon as it is let go.
+            ui.input_mut(|input| input.pointer = egui::PointerState::default());
+            return;
+        }
         if let Some(request) = answer.request {
             self.driver.send(request);
         }
@@ -1292,6 +1321,119 @@ pub(crate) mod tests {
         assert_eq!((last.mv, last.buttons), (None, 0));
     }
 
+    /// What is pressed then is for what was there before, which may be long gone.
+    #[test]
+    fn nobody_plays_before_there_is_a_picture_again() {
+        let hide_page: fn(&mut Game) = |game| game.hide_page(1.0);
+        let hide_window: fn(&mut Game) = |game| {
+            game.hide();
+            game.show();
+        };
+        for hide in [hide_page, hide_window] {
+            let (mut game, line) = in_town();
+            let page = Page::new();
+            page.draw(&mut game, Vec::new());
+            hide(&mut game);
+            line.borrow_mut().sent.clear();
+            let press_all = |game: &mut Game| {
+                for key in [KeyCode::KeyX, KeyCode::KeyR, KeyCode::Escape, KeyCode::F3] {
+                    press(game, key);
+                }
+                game.key(KeyCode::KeyW, true);
+                game.mouse_button(MouseButton::Left, true, false);
+            };
+            press_all(&mut game);
+            assert_eq!(line.borrow().sent, []);
+            assert!(!game.debug);
+            game.frame(1.1);
+            let sent = std::mem::take(&mut line.borrow_mut().sent);
+            let frames = sent.iter().find_map(|message| match message {
+                ClientMsg::Inputs { frames, .. } => Some(frames),
+                _ => None,
+            });
+            assert!(!frames.expect("no inputs").iter().any(does_something));
+
+            page.draw(&mut game, Vec::new());
+            press_all(&mut game);
+            let asked = [ClientMsg::EnterPortal, ClientMsg::Escape, ClientMsg::ToMenu];
+            assert_eq!(line.borrow().sent, asked);
+            assert!(game.debug);
+        }
+    }
+
+    /// Regression guard: a window asks for its pictures ahead of time. The one that was asked for just
+    /// before it was hidden passed for the first one after that.
+    #[test]
+    fn a_hidden_window_gets_no_picture() {
+        let (mut game, line) = in_town();
+        let page = Page::new();
+        let picture = |game: &mut Game, now| {
+            if game.frame(now) {
+                page.draw(game, Vec::new());
+            }
+        };
+        let asked = |game: &mut Game| {
+            line.borrow_mut().sent.clear();
+            press(game, KeyCode::Escape);
+            line.borrow().sent.clone()
+        };
+        picture(&mut game, 1.0);
+        game.hide();
+        for now in [1.01, 1.05, 1.1] {
+            picture(&mut game, now);
+        }
+        assert_eq!(asked(&mut game), []);
+        game.show();
+        assert_eq!(asked(&mut game), []);
+        picture(&mut game, 1.15);
+        assert_eq!(asked(&mut game), [ClientMsg::ToMenu]);
+    }
+
+    /// Nor later, when it is let go.
+    #[test]
+    fn no_button_is_pressed_before_there_is_a_picture_again() {
+        let page = Page::new();
+        let play = page.place_of(&mut at_the_list().0, "Играть");
+        let enter = |pressed| Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        let click = |pressed| Event::PointerButton {
+            pos: play,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        // What happens before the page is hidden, up to the first picture after that, and then.
+        let cases = [
+            [vec![], vec![enter(true), enter(false)], vec![]],
+            // The system repeats a key that is held.
+            [vec![], vec![enter(true)], vec![enter(true), enter(false)]],
+            [vec![], vec![click(true), click(false)], vec![]],
+            [vec![], vec![click(true)], vec![click(false)]],
+            [vec![click(true)], vec![], vec![click(false)]],
+        ];
+        for (number, [before, first, then]) in cases.into_iter().enumerate() {
+            let (mut game, line) = at_the_list();
+            let page = Page::new();
+            for _ in 0..3 {
+                page.draw(&mut game, Vec::new());
+            }
+            page.draw(&mut game, before);
+            game.hide_page(1.0);
+            game.frame(1.1);
+            line.borrow_mut().sent.clear();
+            page.draw(&mut game, first);
+            page.draw(&mut game, then);
+            assert_eq!(line.borrow().sent, [], "{number}");
+            page.click_at(&mut game, play, MouseButton::Left);
+            assert_eq!(line.borrow().sent, [ClientMsg::Play { id: 1 }], "{number}");
+        }
+    }
+
     // --- Things ------------------------------------------------------------------------------------
 
     fn item(uid: u64, def: &str) -> Option<Item> {
@@ -1594,14 +1736,19 @@ pub(crate) mod tests {
             self.mouse(game, pos, button, false);
         }
 
-        fn click(&self, game: &mut Game, text: &str) {
+        fn place_of(&self, game: &mut Game, text: &str) -> Pos2 {
             self.draw(game, Vec::new());
             let texts = self.draw(game, Vec::new());
             let found = texts.iter().find(|(found, _)| found == text);
             let Some((_, place)) = found else {
                 panic!("no {text:?} in {texts:?}");
             };
-            self.click_at(game, place.center(), MouseButton::Left);
+            place.center()
+        }
+
+        fn click(&self, game: &mut Game, text: &str) {
+            let pos = self.place_of(game, text);
+            self.click_at(game, pos, MouseButton::Left);
         }
     }
 

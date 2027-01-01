@@ -24,7 +24,8 @@ pub(super) fn show(ui: &Ui, field: Rect, report: &DeathReport, shown: &Shown) ->
                 ui.add_space(6.0);
                 gear(ui, report, shown);
                 ui.add_space(6.0);
-                button(ui, "К персонажам").clicked()
+                let back = |ui: &mut Ui| button(ui, "К персонажам");
+                ui.add_enabled_ui(!shown.view.waiting, back).inner.clicked()
             })
         },
     );

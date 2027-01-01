@@ -1694,6 +1694,61 @@ fn quick_clicks_make_one_character() {
 }
 
 #[test]
+fn while_the_server_has_to_answer_no_button_looks_like_one() {
+    let mut stage = characters(vec![soldier(1, 0), soldier(2, 0)]);
+    let buttons = |painted: &Painted| -> Vec<String> {
+        let quads = painted.quads.iter().map(|quad| &quad.texture);
+        let mut names: Vec<_> = quads.filter(|name| name.starts_with("button")).collect();
+        // Each is drawn in pieces.
+        names.dedup();
+        names.into_iter().cloned().collect()
+    };
+    stage.settled();
+    // On to the second character.
+    stage.pass(vec![key(Key::Tab, true)]);
+    let before = stage.settled();
+    stage.view.waiting = true;
+    let waiting = stage.settled();
+    assert_eq!(buttons(&waiting), ["button.disabled", "button"]);
+    assert_eq!(waiting.texts, before.texts, "something moves");
+    for text in ["Играть", "Новый Солдатик"] {
+        assert_eq!(stage.click(text), None);
+    }
+    stage.pass(vec![Event::PointerGone]);
+    assert_eq!(stage.enter(), None);
+
+    // If the server refuses, all is as it was.
+    stage.view.waiting = false;
+    assert_eq!(stage.settled().looks(), before.looks());
+    assert_eq!(stage.enter(), Some(ClientMsg::Play { id: 2 }));
+
+    // The settings are there all the time, for the mouse as for the keys.
+    stage.view.waiting = true;
+    assert_eq!(stage.change("Настройки"), Some(Change::Open));
+    stage.pass(vec![Event::PointerGone]);
+    stage.pass(vec![key(Key::Tab, true)]);
+    stage.pass(vec![key(Key::Tab, false)]);
+    stage.settled();
+    let entered = stage.pass(vec![key(Key::Enter, true)]);
+    assert_eq!(entered.change, Some(Change::Open));
+}
+
+#[test]
+fn nobody_asks_for_the_list_twice() {
+    for mut stage in [full(WorldKind::Town), dead()] {
+        let before = stage.settled();
+        stage.view.waiting = true;
+        let waiting = stage.settled();
+        assert!(waiting.looks().contains(&"button.disabled"));
+        assert_eq!(waiting.texts, before.texts, "something moves");
+        assert_eq!(stage.click("К персонажам"), None);
+        stage.view.waiting = false;
+        stage.wait();
+        assert_eq!(stage.click("К персонажам"), Some(ClientMsg::ToMenu));
+    }
+}
+
+#[test]
 fn trouble_with_the_settings_is_shown_before_the_game() {
     let mut stage = characters(vec![soldier(1, 0)]);
     stage.trouble = Some("Файл настроек сломан.".to_owned());
@@ -1745,8 +1800,7 @@ fn trouble_with_the_server_is_explained() {
     );
 }
 
-#[test]
-fn the_dead_are_told_what_has_happened() {
+fn dead() -> Stage {
     let item = |def: &str| {
         Some(Item {
             uid: 1,
@@ -1758,10 +1812,15 @@ fn the_dead_are_told_what_has_happened() {
         rounds: 2,
         gear: [item("musket_t1"), None, None, item("lost_long_ago")],
     };
-    let stage = Stage::new(ViewState {
+    Stage::new(ViewState {
         screen: Screen::Dead(report),
         ..ViewState::default()
-    });
+    })
+}
+
+#[test]
+fn the_dead_are_told_what_has_happened() {
+    let stage = dead();
     let weapon = stage.bundle.content.items[&ItemDefId("musket_t1".to_owned())]
         .name
         .clone();
