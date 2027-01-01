@@ -1,10 +1,16 @@
 //! What tests may change about the game. A server that people play on is built without any of it.
 
+use std::fs;
+use std::path::Path;
 use std::time::Duration;
 
+use anyhow::{Context, ensure};
 use sim::defs::Bundle;
 
-use crate::PONG_LIMIT;
+use crate::{PONG_LIMIT, ServerConfig};
+
+/// The content that the game comes with.
+const SHIPPED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../data");
 
 #[derive(Debug, Clone)]
 pub struct TestHooks {
@@ -41,4 +47,66 @@ impl TestHooks {
         arena.loot_pause *= self.pause_mul;
         bundle
     }
+}
+
+impl ServerConfig {
+    /// On any port that is free, and otherwise the way it is for players.
+    pub fn for_test(data_dir: &Path, content_dir: &Path) -> Self {
+        Self {
+            bind: ([127, 0, 0, 1], 0).into(),
+            data_dir: data_dir.to_owned(),
+            content_dir: content_dir.to_owned(),
+            web_dir: None,
+            exit_when_idle: None,
+            dev: false,
+            bench: false,
+            test: TestHooks::default(),
+        }
+    }
+}
+
+/// Puts a copy of the shipped content into `dir` and replaces some texts: each edit is a file, what
+/// it says and what it is to say.
+pub fn copy_content(dir: &Path, edits: &[(&str, &str, &str)]) -> anyhow::Result<()> {
+    copy(Path::new(SHIPPED), dir)?;
+    for (file, from, to) in edits {
+        edit_content(dir, file, from, to)?;
+    }
+    Ok(())
+}
+
+fn copy(from: &Path, to: &Path) -> anyhow::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
+/// Replaces the first `from` in `file`, which has to be there.
+pub fn edit_content(dir: &Path, file: &str, from: &str, to: &str) -> anyhow::Result<()> {
+    let path = dir.join(file);
+    let text = fs::read_to_string(&path).with_context(|| format!("cannot read {file}"))?;
+    ensure!(text.contains(from), "{file} has no {from:?}");
+    Ok(fs::write(path, text.replacen(from, to, 1))?)
+}
+
+/// Removes the detailed pictures, which take long to pack and to send, except for those of `kept`.
+/// The small ones take their place.
+pub fn drop_pictures(dir: &Path, kept: &[&str]) -> anyhow::Result<()> {
+    for entry in fs::read_dir(dir.join("sprites"))? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.contains('@') && !kept.contains(&&*name) {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
 }

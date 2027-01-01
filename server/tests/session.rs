@@ -14,7 +14,9 @@ use protocol::{
     Refusal, ServerMsg, Snapshot, decode, encode,
 };
 use rusqlite::Connection;
-use server::{RunningServer, ServerConfig, StopReason, TestHooks};
+use server::{
+    RunningServer, ServerConfig, StopReason, TestHooks, copy_content, drop_pictures, edit_content,
+};
 use sim::arena::ArenaPhase;
 use sim::bullets::Emission;
 use sim::character::{Character, CharacterId, CharacterSummary};
@@ -62,26 +64,15 @@ async fn within<T>(limit: Duration, what: &str, wait: impl Future<Output = T>) -
 
 // --- Servers -------------------------------------------------------------------------------------
 
-fn config(data_dir: &Path, content_dir: &Path) -> ServerConfig {
-    ServerConfig {
-        bind: "127.0.0.1:0".parse().unwrap(),
-        data_dir: data_dir.to_owned(),
-        content_dir: content_dir.to_owned(),
-        web_dir: None,
-        exit_when_idle: None,
-        dev: false,
-        bench: false,
-        test: TestHooks::default(),
-    }
-}
-
 async fn start(cfg: ServerConfig) -> anyhow::Result<RunningServer> {
     within(START, "the server to start", server::start(cfg)).await
 }
 
 async fn launch(content_dir: &Path) -> (TempDir, RunningServer) {
     let data = TempDir::new().unwrap();
-    let server = start(config(data.path(), content_dir)).await.unwrap();
+    let server = start(ServerConfig::for_test(data.path(), content_dir))
+        .await
+        .unwrap();
     (data, server)
 }
 
@@ -126,45 +117,11 @@ async fn launch_program(data: &TempDir, level: &str) -> Program {
     Program { process, addr, log }
 }
 
-/// Removes the detailed pictures except for those of `kept`. The small ones take their place.
-fn drop_pictures(dir: &Path, kept: &[&str]) {
-    for entry in fs::read_dir(dir.join("sprites")).unwrap() {
-        let path = entry.unwrap().path();
-        let name = path.file_name().unwrap().to_str().unwrap();
-        if name.contains('@') && !kept.contains(&name) {
-            fs::remove_file(&path).unwrap();
-        }
-    }
-}
-
 /// A copy of the shipped content with some texts replaced.
 fn content_with(edits: &[(&str, &str, &str)]) -> TempDir {
     let dir = TempDir::new().unwrap();
-    copy(Path::new(DATA), dir.path());
-    for (file, from, to) in edits {
-        replace(dir.path(), file, from, to);
-    }
+    copy_content(dir.path(), edits).unwrap();
     dir
-}
-
-fn copy(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), target).unwrap();
-        }
-    }
-}
-
-fn replace(dir: &Path, file: &str, from: &str, to: &str) {
-    let path = dir.join(file);
-    let text = fs::read_to_string(&path).unwrap();
-    assert!(text.contains(from), "{file} has no {from:?}");
-    fs::write(path, text.replacen(from, to, 1)).unwrap();
 }
 
 /// Moves the spawn of the town to `y` pixels, right under the portal; within 306 it is in reach.
@@ -990,7 +947,7 @@ async fn slow_reader_is_dropped_and_saved() {
 async fn a_slow_link_still_gets_in() {
     const RATE: u32 = 1_000_000 / 8;
     let content = content_with(&[]);
-    drop_pictures(content.path(), &["rug@4x.png"]);
+    drop_pictures(content.path(), &["rug@4x.png"]).unwrap();
     let data = TempDir::new().unwrap();
     // Less than the content takes, or the test would show nothing.
     let pong_limit = Duration::from_secs(10);
@@ -999,7 +956,7 @@ async fn a_slow_link_still_gets_in() {
             pong_limit,
             ..TestHooks::default()
         },
-        ..config(data.path(), content.path())
+        ..ServerConfig::for_test(data.path(), content.path())
     })
     .await
     .unwrap();
@@ -1175,7 +1132,7 @@ async fn dying_shows_the_screen_after_the_write() {
 #[tokio::test]
 async fn test_hooks_do_what_they_say() {
     let content = content_at_the_portal(&[DEADLY]);
-    drop_pictures(content.path(), &[]);
+    drop_pictures(content.path(), &[]).unwrap();
     let data = TempDir::new().unwrap();
     let server = start(ServerConfig {
         test: TestHooks {
@@ -1184,7 +1141,7 @@ async fn test_hooks_do_what_they_say() {
             pause_mul: 0.25,
             ..TestHooks::default()
         },
-        ..config(data.path(), content.path())
+        ..ServerConfig::for_test(data.path(), content.path())
     })
     .await
     .unwrap();
@@ -1243,7 +1200,7 @@ async fn second_server_leaves_the_data_alone() {
 
     let second = ServerConfig {
         bind: server.addr,
-        ..config(&data_dir, Path::new(DATA))
+        ..ServerConfig::for_test(&data_dir, Path::new(DATA))
     };
     let error = start(second).await.err().expect("the port is taken");
     let port = server.addr.port().to_string();
@@ -1272,7 +1229,7 @@ async fn second_server_leaves_the_data_alone() {
 async fn a_folder_has_one_server_at_a_time() {
     let data = TempDir::new().unwrap();
     let folder = data.path().to_str().unwrap();
-    let here = || config(data.path(), Path::new(DATA));
+    let here = || ServerConfig::for_test(data.path(), Path::new(DATA));
     let mut first = launch_program(&data, "info").await;
     let error = start(here()).await.err().expect("the folder is in use");
     assert!(error.to_string().contains(folder), "{error:#}");
@@ -1560,7 +1517,9 @@ async fn cleared_rounds_survive_a_restart() {
         .await;
     stop(server).await;
 
-    let server = start(config(data.path(), content.path())).await.unwrap();
+    let server = start(ServerConfig::for_test(data.path(), content.path()))
+        .await
+        .unwrap();
     let (mut client, characters) = Client::hello(server.addr, "owner").await;
     assert_eq!(characters[0].rounds_cleared, 1);
     assert_eq!(client.play_as(id).await.character.rounds_cleared, 1);
@@ -1857,7 +1816,9 @@ async fn shutdown_saves_everyone_and_frees_the_port() {
     client.assert_closed().await;
     assert!(dial(addr).await.is_err());
 
-    let server = start(config(data.path(), Path::new(DATA))).await.unwrap();
+    let server = start(ServerConfig::for_test(data.path(), Path::new(DATA)))
+        .await
+        .unwrap();
     let (_, characters) = Client::hello(server.addr, "owner").await;
     assert_eq!(characters.len(), 1);
     stop(server).await;
@@ -1869,7 +1830,7 @@ async fn idle_server_stops_by_itself() {
     let idle = Duration::from_millis(500);
     let mut server = start(ServerConfig {
         exit_when_idle: Some(idle),
-        ..config(data.path(), Path::new(DATA))
+        ..ServerConfig::for_test(data.path(), Path::new(DATA))
     })
     .await
     .unwrap();
@@ -1888,11 +1849,11 @@ async fn idle_server_stops_by_itself() {
 async fn edited_content_reaches_everyone_at_once() {
     let content = content_with(&[]);
     // Without them, a reload takes no time.
-    drop_pictures(content.path(), &[]);
+    drop_pictures(content.path(), &[]).unwrap();
     let data = TempDir::new().unwrap();
     let server = start(ServerConfig {
         dev: true,
-        ..config(data.path(), content.path())
+        ..ServerConfig::for_test(data.path(), content.path())
     })
     .await
     .unwrap();
@@ -1909,25 +1870,21 @@ async fn edited_content_reaches_everyone_at_once() {
     };
 
     // The broken file is skipped, so the first new content is that of the second edit.
-    replace(
-        content.path(),
-        "items.ron",
-        "Игрушечный мушкет",
-        "Мушкет\", x: \"",
-    );
+    let edit = |from, to| edit_content(content.path(), "items.ron", from, to).unwrap();
+    edit("Игрушечный мушкет", "Мушкет\", x: \"");
     let while_broken = Duration::from_millis(600);
     let (nobody, nothing) = tokio::join!(
         timeout(while_broken, player.content()),
         timeout(while_broken, idler.recv())
     );
     assert!(nobody.is_err() && nothing.is_err(), "{nothing:?}");
-    replace(content.path(), "items.ron", "Мушкет\", x: \"", "Ружьё");
+    edit("Мушкет\", x: \"", "Ружьё");
     let (theirs, others) = tokio::join!(player.content(), idler.content());
     assert_eq!([musket(&theirs), musket(&others)], ["Ружьё", "Ружьё"]);
 
     // Told once, and before anything that follows from it.
     let told = player.begun;
-    replace(content.path(), "items.ron", "stats: ()", "stats: (hp: 50)");
+    edit("stats: ()", "stats: (hp: 50)");
     let plays = async {
         player
             .find("a snapshot by the new rules", |m| match m {
@@ -1961,7 +1918,7 @@ async fn serves_web_build_with_correct_types() {
     let data = TempDir::new().unwrap();
     let server = start(ServerConfig {
         web_dir: Some(web),
-        ..config(data.path(), Path::new(DATA))
+        ..ServerConfig::for_test(data.path(), Path::new(DATA))
     })
     .await
     .unwrap();
@@ -2015,7 +1972,7 @@ async fn web_build_is_served_next_to_the_socket() {
     let data = TempDir::new().unwrap();
     let server = start(ServerConfig {
         web_dir: Some(PathBuf::from(web.path())),
-        ..config(data.path(), Path::new(DATA))
+        ..ServerConfig::for_test(data.path(), Path::new(DATA))
     })
     .await
     .unwrap();

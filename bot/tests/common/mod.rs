@@ -4,7 +4,6 @@
 #![allow(dead_code)]
 
 use std::collections::VecDeque;
-use std::fs;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -12,7 +11,7 @@ use std::time::{Duration, Instant};
 use client::{Socket, SocketEvent, connect};
 use glam::Vec2;
 use protocol::{ClientMsg, ContentParts, PROTOCOL_VERSION, ServerMsg, Snapshot, decode, encode};
-use server::{ServerConfig, TestHooks};
+use server::{ServerConfig, TestHooks, copy_content, drop_pictures};
 use sim::bullets::Emission;
 use sim::character::{Character, CharacterId, CharacterSummary};
 use sim::defs::{Bundle, ClassId, EnemyDefId, PatternId};
@@ -50,41 +49,16 @@ pub const CLOSE_AND_DEADLY: [(&str, &str, &str); 6] = [
 /// Puts a copy of the shipped content into `dir/content`, with some texts replaced and without the
 /// detailed pictures, which take long to pack and to send.
 pub fn write_content(dir: &Path, edits: &[(&str, &str, &str)]) {
-    let from = concat!(env!("CARGO_MANIFEST_DIR"), "/../data");
     let content = dir.join("content");
-    copy(from.as_ref(), &content);
-    for (file, from, to) in edits {
-        let path = content.join(file);
-        let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains(from), "{file} has no {from:?}");
-        fs::write(path, text.replacen(from, to, 1)).unwrap();
-    }
-}
-
-fn copy(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let name = entry.file_name();
-        if entry.file_type().unwrap().is_dir() {
-            copy(&entry.path(), &to.join(name));
-        } else if !name.to_str().unwrap().contains('@') {
-            fs::copy(entry.path(), to.join(name)).unwrap();
-        }
-    }
+    copy_content(&content, edits).unwrap();
+    drop_pictures(&content, &[]).unwrap();
 }
 
 /// With the content of `write_content` and the characters in `dir/data`.
 pub fn config(dir: &Path, test: TestHooks) -> ServerConfig {
     ServerConfig {
-        bind: "127.0.0.1:0".parse().unwrap(),
-        data_dir: dir.join("data"),
-        content_dir: dir.join("content"),
-        web_dir: None,
-        exit_when_idle: None,
-        dev: false,
-        bench: false,
         test,
+        ..ServerConfig::for_test(&dir.join("data"), &dir.join("content"))
     }
 }
 
