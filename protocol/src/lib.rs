@@ -7,7 +7,7 @@ use glam::Vec2;
 use serde::de::{DeserializeOwned, Error as _};
 use serde::{Deserialize, Deserializer, Serialize};
 use sim::character::{Character, CharacterId, CharacterSummary, Item};
-use sim::defs::{Bundle, ClassId, MAX_PAGE_PIXELS, MAX_PAGE_SIDE, MAX_PAGES, Page};
+use sim::defs::{Bundle, ClassId, MAX_PAGE_PIXELS, MAX_PAGE_SIDE, Page, at_most};
 use sim::inventory::{InvAction, InvReject};
 use sim::loot::LootBag;
 use sim::map::Map;
@@ -42,7 +42,7 @@ pub enum ClientMsg {
     Inputs {
         /// From the last `Enter`. What is meant for any other stay is ignored.
         you: EntityId,
-        #[serde(deserialize_with = "few_frames")]
+        #[serde(deserialize_with = "at_most::<MAX_FRAMES, _, _>")]
         frames: Vec<InputFrame>,
     },
     /// What the player does with its things.
@@ -326,24 +326,12 @@ pub fn is_profile_name(name: &str) -> bool {
             .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
 }
 
-fn few_frames<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<InputFrame>, D::Error> {
-    let frames = Vec::deserialize(d)?;
-    if frames.len() <= MAX_FRAMES {
-        Ok(frames)
-    } else {
-        Err(D::Error::custom("too many frames"))
-    }
-}
-
 /// Part of decoding, so that no client can forget it: `sim` indexes maps without checking, and the
 /// renderer looks for every sprite on its page.
 fn sound_bundle<'de, D: Deserializer<'de>>(d: D) -> Result<Box<Bundle>, D::Error> {
     let bundle = Box::<Bundle>::deserialize(d)?;
     if !bundle.maps.values().all(has_all_tiles) {
         return Err(D::Error::custom("a map has the wrong number of tiles"));
-    }
-    if bundle.pages.len() > MAX_PAGES {
-        return Err(D::Error::custom("too many pages"));
     }
     let sizes: Option<Vec<_>> = bundle.pages.iter().map(page_size).collect();
     let sizes = sizes.ok_or_else(|| D::Error::custom("a page is not made of strips"))?;
@@ -443,13 +431,14 @@ fn has_all_tiles(map: &Map) -> bool {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::fmt::Debug;
 
     use glam::{UVec2, uvec2, vec2};
     use sim::arena::ArenaPhase;
     use sim::bullets::Emission;
     use sim::defs::{
-        ArenaRules, Content, EnemyDefId, ItemDefId, PatternId, PlayerRules, Rules, STRIP, Slot,
-        Sprite, Stats,
+        ArenaRules, Content, EnemyDefId, ItemDefId, MAX_PAGES, MAX_STRIPS, PatternId, PlayerRules,
+        Rules, STRIP, Slot, Sprite, Stats,
     };
     use sim::math::Angle;
 
@@ -840,6 +829,39 @@ mod tests {
         assert_eq!(decode(&encode(&most)), Ok(most));
         let more = decode::<ClientMsg>(&encode(&inputs(MAX_FRAMES + 1)));
         assert!(matches!(more, Err(DecodeError::Malformed(_))));
+    }
+
+    /// An item can take a single byte of a message, and many more in memory.
+    #[test]
+    fn a_list_is_not_read_beyond_the_most_that_it_may_have() {
+        fn check<T: DeserializeOwned + Debug>(message: impl Fn(usize) -> Vec<u8>, most: usize) {
+            // Its list says that it has 100 items, but the message ends after `there` of them.
+            let error = |there: usize| match decode::<T>(&message(100)[..message(there).len()]) {
+                Err(DecodeError::Malformed(error)) => error,
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(error(most), postcard::Error::DeserializeUnexpectedEnd);
+            assert_eq!(error(most + 1), postcard::Error::SerdeDeCustom);
+        }
+        let content = |pages| {
+            let ServerMsg::Content(mut bundle) = bundle(uvec2(2, 3), 6, 6) else {
+                unreachable!();
+            };
+            bundle.pages = pages;
+            // They come after the pages. What is left of them is a byte for each.
+            bundle.sprites.clear();
+            bundle.maps.clear();
+            let mut bytes = encode(&ServerMsg::Content(bundle));
+            bytes.truncate(bytes.len() - 2);
+            bytes
+        };
+        let page = |strips| Page {
+            map: None,
+            strips: vec![Vec::new(); strips],
+        };
+        check::<ServerMsg>(|pages| content(vec![page(0); pages]), MAX_PAGES);
+        check::<ServerMsg>(|strips| content(vec![page(strips)]), MAX_STRIPS);
+        check::<ClientMsg>(|frames| encode(&inputs(frames)), MAX_FRAMES);
     }
 
     #[test]

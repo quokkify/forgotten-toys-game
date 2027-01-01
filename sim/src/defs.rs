@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
+use std::fmt;
+use std::marker::PhantomData;
 
 use glam::{Vec2, vec2};
-use serde::{Deserialize, Serialize};
+use serde::de::{Error as _, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::map::Map;
 
@@ -14,6 +17,8 @@ pub const MAX_PAGE_PIXELS: u64 = 4 * (MAX_PAGE_SIDE as u64).pow(2);
 /// How many rows of a page are in one of its strips. They can be halved as often as the densest
 /// sprite needs it, so a strip can be made smaller without its neighbours.
 pub const STRIP: u32 = 256;
+/// The most strips that a page can have.
+pub const MAX_STRIPS: usize = MAX_PAGE_SIDE.div_ceil(STRIP) as usize;
 const _: () = {
     let [.., densest] = Sprite::DENSITIES;
     assert!(STRIP.is_multiple_of(densest as u32));
@@ -386,6 +391,7 @@ pub struct Page {
     /// The only map that needs it, a key of `Bundle::maps`. `None` is one that is always needed.
     pub map: Option<String>,
     /// WebP files from top to bottom, each as wide as the page.
+    #[serde(deserialize_with = "at_most::<MAX_STRIPS, _, _>")]
     pub strips: Vec<Vec<u8>>,
 }
 
@@ -405,7 +411,39 @@ impl Page {
 pub struct Bundle {
     pub content: Content,
     /// Within `MAX_PAGES`, `MAX_PAGE_SIDE` and `MAX_PAGE_PIXELS`.
+    #[serde(deserialize_with = "at_most::<MAX_PAGES, _, _>")]
     pub pages: Vec<Page>,
     pub sprites: BTreeMap<String, Sprite>,
     pub maps: BTreeMap<String, Map>,
+}
+
+/// Reads a list, but no further than to the first item over `MOST`: whoever sent it may have made it
+/// so long that it does not fit into memory. What it says of its length is not believed either.
+pub fn at_most<'de, const MOST: usize, T, D>(list: D) -> Result<Vec<T>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: Deserializer<'de>,
+{
+    struct AtMost<const MOST: usize, T>(PhantomData<T>);
+
+    impl<'de, const MOST: usize, T: Deserialize<'de>> Visitor<'de> for AtMost<MOST, T> {
+        type Value = Vec<T>;
+
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            write!(f, "a list of at most {MOST} items")
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut list: A) -> Result<Vec<T>, A::Error> {
+            let mut items = Vec::new();
+            while let Some(item) = list.next_element()? {
+                if items.len() == MOST {
+                    return Err(A::Error::invalid_length(MOST + 1, &self));
+                }
+                items.push(item);
+            }
+            Ok(items)
+        }
+    }
+
+    list.deserialize_seq(AtMost::<MOST, T>(PhantomData))
 }

@@ -25,6 +25,10 @@ use crate::fit::REST;
 const DENSITY: f32 = 8.0;
 /// In pixels.
 const BACKGROUND_SIZE: Vec2 = vec2(2560.0, 1440.0);
+/// Of an icon, in pixels. None of the game has more than 240×192.
+pub(super) const LARGEST_ICON: u32 = 512 * 512;
+/// Of all icons together: 32 MB. Those of the game take an eighth of it.
+pub(super) const ALL_ICONS: u32 = 32 * LARGEST_ICON;
 /// The sprite of what heals. It is not an item.
 pub(super) const TEA: &str = "heal";
 
@@ -99,7 +103,8 @@ impl Skin {
     }
 
     /// A sprite of the game, as large as it can be in `room`, which is in points. None if `bundle`
-    /// has no such item or figure. After a change of the bundle, call `forget_sprites`.
+    /// has no such item or figure, or if `cut` leaves it out. After a change of the bundle, call
+    /// `forget_sprites`.
     pub fn sprite(
         &self,
         ctx: &Context,
@@ -257,7 +262,8 @@ impl Shelf {
     }
 }
 
-/// All sprites that the interface may show. A page that is broken is reported by the renderer.
+/// All sprites that the interface may show, but none beyond `LARGEST_ICON` and `ALL_ICONS`. A page
+/// that is broken is reported by the renderer.
 pub(super) fn cut(bundle: &Bundle) -> HashMap<String, RgbaImage> {
     let content = &bundle.content;
     let items = content.items.values().map(|item| &*item.sprite);
@@ -265,15 +271,26 @@ pub(super) fn cut(bundle: &Bundle) -> HashMap<String, RgbaImage> {
     let names: BTreeSet<&str> = items.chain(classes).chain([TEA]).collect();
     // By the strips that they are on: each is unpacked once, and never two at a time.
     let mut strips: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    let (mut room, mut too_large) = (ALL_ICONS, 0);
     for name in names {
         let Some(sprite) = bundle.sprites.get(name) else {
             continue;
         };
-        let [_, y, _, height] = sprite.rect.map(u32::from);
+        let rect = sprite.rect.map(u32::from);
+        let [_, y, width, height] = rect;
+        let area = width * height;
+        if area > LARGEST_ICON.min(room) {
+            too_large += 1;
+            continue;
+        }
+        room -= area;
         for number in y / STRIP..(y + height).div_ceil(STRIP) {
             let sprites = strips.entry((sprite.page, number)).or_default();
-            sprites.push((name, sprite.rect.map(u32::from)));
+            sprites.push((name, rect));
         }
+    }
+    if too_large > 0 {
+        log::warn!("{too_large} icons are left out: there is no room for pictures that large");
     }
     let mut pictures = HashMap::new();
     let mut broken = BTreeSet::new();
