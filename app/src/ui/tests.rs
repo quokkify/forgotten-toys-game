@@ -1694,6 +1694,38 @@ fn quick_clicks_make_one_character() {
 }
 
 #[test]
+fn while_the_server_has_to_answer_no_button_looks_like_one() {
+    let mut stage = characters(vec![soldier(1, 0), soldier(2, 0)]);
+    let buttons = |painted: &Painted| -> Vec<String> {
+        let quads = painted.quads.iter().map(|quad| &quad.texture);
+        let mut names: Vec<_> = quads.filter(|name| name.starts_with("button")).collect();
+        // Each is drawn in pieces.
+        names.dedup();
+        names.into_iter().cloned().collect()
+    };
+    stage.settled();
+    // On to the second character.
+    stage.pass(vec![key(Key::Tab, true)]);
+    let before = stage.settled();
+    stage.view.waiting = true;
+    let waiting = stage.settled();
+    assert_eq!(buttons(&waiting), ["button.disabled", "button"]);
+    assert_eq!(waiting.texts, before.texts, "something moves");
+    for text in ["Играть", "Новый Солдатик"] {
+        assert_eq!(stage.click(text), None);
+    }
+    stage.pass(vec![Event::PointerGone]);
+    assert_eq!(stage.enter(), None);
+    assert_eq!(stage.change("Настройки"), Some(Change::Open));
+    stage.pass(vec![Event::PointerGone]);
+
+    // If the server refuses, all is as it was.
+    stage.view.waiting = false;
+    assert_eq!(stage.enter(), Some(ClientMsg::Play { id: 2 }));
+    assert_eq!(stage.settled().looks(), before.looks());
+}
+
+#[test]
 fn trouble_with_the_settings_is_shown_before_the_game() {
     let mut stage = characters(vec![soldier(1, 0)]);
     stage.trouble = Some("Файл настроек сломан.".to_owned());

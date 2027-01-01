@@ -1818,7 +1818,7 @@ fn the_report_of_a_death_stays_until_the_player_goes_on() {
     game.tell(list());
     assert_eq!(game.frame(TICK, &WALK), []);
     assert_eq!(game.client.view().screen, Screen::Dead(report));
-    assert!(game.client.on_ask(&ClientMsg::ToMenu));
+    assert!(game.client.on_ask(game.now, &ClientMsg::ToMenu));
     game.tell(list());
     assert_eq!(game.client.view().screen, Screen::Characters(Vec::new()));
 }
@@ -2033,46 +2033,75 @@ fn from_the_report_of_a_death_there_is_a_way_on_without_a_connection() {
 
 /// Nobody can be deleted, so a second click must not make a second character.
 #[test]
-fn a_click_before_the_answer_to_the_last_one_asks_for_nothing() {
+fn nothing_more_is_asked_for_before_the_answer() {
     let create = || ClientMsg::Create {
         class: ClassId("soldier".to_owned()),
     };
-    let created = |line: &RefCell<Line>| {
-        let sent = &line.borrow().sent;
-        sent.iter().filter(|m| **m == create()).count()
-    };
+    let play = || ClientMsg::Play { id: 1 };
     let (mut driver, line) = driver();
     let mut now = 0.0;
     pump(&mut driver, &mut now, 0.5);
     line.borrow_mut().events.push(no_characters());
     pump(&mut driver, &mut now, 0.5);
-    let refusal = message(ServerMsg::Refused(Refusal::Limit));
-    for (count, answer) in (1..).zip([no_characters(), refusal, SocketEvent::Closed]) {
+    let asked = |line: &RefCell<Line>| {
+        let sent = std::mem::take(&mut line.borrow_mut().sent);
+        let mut asked = sent.into_iter();
+        asked.find(|m| !matches!(m, ClientMsg::Ping(_) | ClientMsg::Hello { .. }))
+    };
+    assert_eq!(asked(&line), None);
+
+    let refusal = |refusal| Some(message(ServerMsg::Refused(refusal)));
+    for (request, answer) in [
+        (create(), Some(no_characters())),
+        (create(), refusal(Refusal::Limit)),
+        (play(), refusal(Refusal::InUse)),
+        (create(), Some(SocketEvent::Closed)),
+        // There is none at all.
+        (play(), None),
+        (create(), None),
+    ] {
+        assert!(!driver.client.view().waiting);
+        driver.send(request.clone());
+        assert_eq!(asked(&line), Some(request));
         for _ in 0..3 {
-            driver.send(create());
             pump(&mut driver, &mut now, 0.5);
+            assert!(driver.client.view().waiting);
+            driver.send(create());
+            driver.send(play());
         }
-        assert_eq!(created(&line), count);
-        // Anything else can still be asked for.
-        driver.send(ClientMsg::Play { id: 1 });
-        assert_eq!(line.borrow().sent.last(), Some(&ClientMsg::Play { id: 1 }));
-        line.borrow_mut().events.push(answer);
-        pump(&mut driver, &mut now, 1.5);
+        assert_eq!(asked(&line), None);
+        let wait = if answer.is_some() { 1.5 } else { 4.0 };
+        line.borrow_mut().events.extend(answer);
+        pump(&mut driver, &mut now, wait);
+        asked(&line);
     }
-    driver.send(create());
-    assert_eq!(created(&line), 4);
 
     // The server answers nothing to someone who is in a world by then.
+    driver.send(create());
     let bundle = bundle();
     let enter = enter(&bundle);
     let content = parts(&bundle).into_iter().map(message);
     line.borrow_mut().events = content.chain([enter]).collect();
     pump(&mut driver, &mut now, 0.1);
     assert_eq!(driver.client.view().screen, Screen::World);
+    assert!(!driver.client.view().waiting);
     for _ in 0..2 {
         driver.send(ClientMsg::ToMenu);
     }
     assert_eq!(asked_for_the_list(&line), 1);
+}
+
+/// The player has asked for the list, so it may take the place of the report whenever it comes.
+#[test]
+fn a_late_answer_still_counts() {
+    let (mut driver, line, mut now) = dead();
+    driver.send(ClientMsg::ToMenu);
+    pump(&mut driver, &mut now, 10.0);
+    assert_eq!(driver.client.view().screen, Screen::Dead(report()));
+    line.borrow_mut().events.push(no_characters());
+    pump(&mut driver, &mut now, 0.5);
+    let list = Screen::Characters(Vec::new());
+    assert_eq!(driver.client.view().screen, list);
 }
 
 /// Into the town.

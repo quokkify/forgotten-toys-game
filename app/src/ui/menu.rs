@@ -3,8 +3,7 @@
 use client::Screen;
 use egui::text::LayoutJob;
 use egui::{
-    Align, Align2, Event, FontId, Key, Layout, Rect, Response, TextFormat, TextStyle, Ui, pos2,
-    vec2,
+    Align, Align2, Event, FontId, Id, Key, Layout, Rect, TextFormat, TextStyle, Ui, pos2, vec2,
 };
 use protocol::{ClientMsg, MAX_CHARACTERS};
 use sim::character::CharacterSummary;
@@ -131,9 +130,12 @@ fn is_repeat(event: &Event) -> bool {
 fn characters(ui: &mut Ui, list: &[CharacterSummary], shown: &Shown) -> Answer {
     // Enter and Space press the button with the focus, and that is the first one until the player
     // picks another.
-    let nothing_focused = ui.memory(|memory| memory.focused().is_none());
-    let mut first = nothing_focused;
-    let mut focus = |button: Response| {
+    let focused = ui.memory(|memory| memory.focused());
+    let mut first = focused.is_none();
+    let waiting = shown.view.waiting;
+    let mut choice = |ui: &mut Ui, id: Id, text: &str| {
+        let button = |ui: &mut Ui| button_with_id(ui, id, text);
+        let button = ui.add_enabled_ui(!waiting, button).inner;
         if std::mem::take(&mut first) {
             button.request_focus();
         }
@@ -147,7 +149,7 @@ fn characters(ui: &mut Ui, list: &[CharacterSummary], shown: &Shown) -> Answer {
         card(ui, selected, |ui| {
             tell_of(ui, character, shown);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if focus(button_with_id(ui, id, "Играть")).clicked() {
+                if choice(ui, id, "Играть").clicked() {
                     request = Some(ClientMsg::Play { id: character.id });
                 }
             });
@@ -167,13 +169,17 @@ fn characters(ui: &mut Ui, list: &[CharacterSummary], shown: &Shown) -> Answer {
             // It is another button for every length of the list. So it does not keep the focus when
             // there is a new character, who gets it instead.
             let id = ui.make_persistent_id(("new", class, list.len()));
-            let new = focus(button_with_id(ui, id, &format!("Новый {}", def.name)));
+            let new = choice(ui, id, &format!("Новый {}", def.name));
             let quick = new.double_clicked() || new.triple_clicked();
             if new.clicked() && !quick && !held {
                 let class = class.clone();
                 request = Some(ClientMsg::Create { class });
             }
         }
+    }
+    if let Some(id) = focused.filter(|_| waiting) {
+        // egui takes it from a button that cannot be pressed.
+        ui.memory_mut(|memory| memory.request_focus(id));
     }
     ui.add_space(3.0);
     let settings = button(ui, "Настройки").clicked();

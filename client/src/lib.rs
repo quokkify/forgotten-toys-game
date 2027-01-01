@@ -38,6 +38,8 @@ use stay::{Entry, Stay};
 
 /// How many seconds a notice is shown.
 const NOTICE_TIME: f64 = 5.0;
+/// For how many seconds the player can do nothing but wait for an answer.
+const LONGEST_WAIT: f64 = 5.0;
 /// The average way there and back, in seconds, from which on the link is bad.
 const BAD_TRIP: f64 = 0.15;
 
@@ -95,8 +97,9 @@ pub struct Client {
     pings: Pings,
     stay: Option<Stay>,
     hits: Vec<(Tick, Hit)>,
-    /// Whether the list of characters is on its way because the player has asked for it.
-    asked: bool,
+    /// When the player has asked for a character or for the list of them. `None` once the server has
+    /// answered, however late.
+    asked_at: Option<f64>,
     notice_until: f64,
     view: ViewState,
 }
@@ -113,7 +116,7 @@ impl Client {
             pings: Pings::default(),
             stay: None,
             hits: Vec::new(),
-            asked: false,
+            asked_at: None,
             notice_until: 0.0,
             view: ViewState::default(),
         }
@@ -158,9 +161,9 @@ impl Client {
         self.link == Link::WrongVersion
     }
 
-    /// The player wants `message` sent. `false` if it must not be: there is no connection, or it is
-    /// a second click before the answer to the first one.
-    pub fn on_ask(&mut self, message: &ClientMsg) -> bool {
+    /// The player wants `message` sent. `false` if it must not be: there is no connection, or the
+    /// answer to the last request is still on its way.
+    pub fn on_ask(&mut self, now: f64, message: &ClientMsg) -> bool {
         if self.link != Link::Open {
             if *message == ClientMsg::ToMenu {
                 self.view.screen = self.link.screen();
@@ -168,17 +171,25 @@ impl Client {
             return false;
         }
         match message {
-            ClientMsg::Create { .. } | ClientMsg::ToMenu => {
-                !std::mem::replace(&mut self.asked, true)
+            ClientMsg::Create { .. } | ClientMsg::Play { .. } | ClientMsg::ToMenu => {
+                let goes = !self.is_waiting(now);
+                if goes {
+                    self.asked_at = Some(now);
+                }
+                goes
             }
             _ => true,
         }
     }
 
+    fn is_waiting(&self, now: f64) -> bool {
+        self.asked_at.is_some_and(|at| now - at < LONGEST_WAIT)
+    }
+
     /// Shows what the server or the connection has brought. Only the player can put away the report
     /// of a death.
     fn turn_to(&mut self, screen: Screen) {
-        let asked = std::mem::take(&mut self.asked);
+        let asked = self.asked_at.take().is_some();
         if asked || !matches!(self.view.screen, Screen::Dead(_)) {
             self.view.screen = screen;
         }
@@ -208,7 +219,7 @@ impl Client {
             }
             ServerMsg::Refused(Refusal::Version { .. }) => self.end(Link::WrongVersion),
             ServerMsg::Refused(refusal) => {
-                self.asked = false;
+                self.asked_at = None;
                 self.notify(now, refusal.text());
             }
             ServerMsg::Notice(notice) => self.notify(now, notice.text()),
@@ -297,6 +308,7 @@ impl Client {
         if let (Some(stay), Some(bundle)) = (&self.stay, &self.bundle) {
             stay.show(now, intent, bundle, &mut self.view);
         }
+        self.view.waiting = self.is_waiting(now);
         let trip = self.pings.average();
         let silent = self.stay.as_ref().is_some_and(|stay| stay.is_silent(now));
         self.view.rtt_ms = (trip * 1000.0) as f32;

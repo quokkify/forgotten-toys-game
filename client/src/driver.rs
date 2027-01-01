@@ -11,6 +11,8 @@ pub struct Driver {
     connect: Box<dyn FnMut() -> Box<dyn Socket>>,
     socket: Option<Box<dyn Socket>>,
     retry_at: Option<f64>,
+    /// The time of the last `pump`.
+    now: f64,
 }
 
 impl Driver {
@@ -20,10 +22,12 @@ impl Driver {
             connect,
             socket: None,
             retry_at: None,
+            now: 0.0,
         }
     }
 
     pub fn pump(&mut self, now: f64, intent: &Intent) {
+        self.now = now;
         let due = self.retry_at.is_none_or(|at| now >= at);
         if self.socket.is_none() && !self.client.has_given_up() && due {
             self.retry_at = Some(now + RETRY_EVERY);
@@ -54,7 +58,7 @@ impl Driver {
 
     /// What is sent without a connection is lost: it was meant for the one that is gone.
     pub fn send(&mut self, m: ClientMsg) {
-        let goes = self.client.on_ask(&m);
+        let goes = self.client.on_ask(self.now, &m);
         if let Some(socket) = self.socket.as_mut().filter(|_| goes) {
             socket.send(encode(&m));
         }
