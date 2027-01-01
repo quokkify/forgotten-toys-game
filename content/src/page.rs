@@ -148,7 +148,7 @@ fn pack(strip: &Strip) -> File {
     config.quality = match quality {
         Quality::Exact => EFFORT,
         Quality::Fine => 93.0,
-        Quality::Good => 90.0,
+        Quality::Good => 85.0,
     };
     if quality != Quality::Exact {
         pixels = Cow::Owned(with_hidden_colours(&pixels, width));

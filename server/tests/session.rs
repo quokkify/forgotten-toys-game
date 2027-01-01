@@ -1225,7 +1225,7 @@ async fn slow_reader_is_dropped_and_saved() {
 /// taken for gone and had to begin all over again, every time.
 #[tokio::test]
 async fn a_slow_link_still_gets_in() {
-    const RATE: u32 = 1_000_000 / 8;
+    const RATE: u32 = 750_000 / 8;
     let content = content_with(&[]);
     drop_pictures(content.path(), &["rug@4x.png"]).unwrap();
     let data = TempDir::new().unwrap();
@@ -2289,7 +2289,7 @@ async fn serves_web_build_with_correct_types() {
         ("index.html", "text/html"),
         ("app-1a2b_bg.wasm", "application/wasm"),
         ("app-1a2b.js", "text/javascript"),
-        ("bg_menu.jpg", "image/jpeg"),
+        ("bg_menu.webp", "image/webp"),
     ];
     for (name, _) in files {
         fs::write(web.join(name), format!("this is {name}")).unwrap();

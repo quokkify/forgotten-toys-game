@@ -198,7 +198,7 @@ impl App {
         if let Some(name) = canvas.skin().missing_background() {
             let outside = self.outside.clone();
             spawn_local(async move {
-                match page::fetch(&format!("{name}.jpg")).await {
+                match page::fetch(&format!("{name}.webp")).await {
                     Ok(file) => tell(&outside, News::Background(name, file)),
                     Err(error) => log::error!("no background {name}: {error:#}"),
                 }

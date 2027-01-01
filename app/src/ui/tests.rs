@@ -1,6 +1,7 @@
 mod things;
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::io::Cursor;
 use std::sync::LazyLock;
 
@@ -2157,9 +2158,25 @@ fn the_pieces_look_the_same_when_packed() {
         assert!(file.color().has_alpha(), "{name}");
         let file = file.into_rgba8();
         assert_eq!(packed.dimensions(), file.dimensions(), "{name}");
-        let mut pixels = packed.enumerate_pixels().zip(file.pixels());
-        let wrong = pixels.find(|((.., packed), file)| packed != file);
-        assert_eq!(wrong, None, "{name}");
+        let mut pixels = packed.pixels().zip(file.pixels());
+        if file.width() * file.height() < 512 * 512 {
+            assert!(pixels.all(|(packed, file)| packed == file), "{name}");
+            continue;
+        }
+        // The large ones are wood and cloth, which lose a little of their colours, but nowhere much.
+        let mut squares = HashMap::new();
+        for ((x, y, file), packed) in file.enumerate_pixels().zip(packed.pixels()) {
+            assert_eq!(packed[3], file[3], "{name} at {x}, {y}");
+            let alpha = f64::from(file[3]) / 255.0;
+            let lost = (0..3).map(|channel| f64::from(packed[channel].abs_diff(file[channel])));
+            let (sum, weight) = squares.entry((x / 32, y / 32)).or_insert((0.0, 0.0));
+            *sum += lost.sum::<f64>() / 3.0 * alpha;
+            *weight += alpha;
+        }
+        for (square, (sum, weight)) in squares {
+            let lost = sum / f64::max(weight, 40.0);
+            assert!(lost < 5.0, "{name} differs by {lost} in {square:?}");
+        }
     }
 }
 
@@ -2450,12 +2467,12 @@ fn a_background_that_is_still_on_its_way_is_left_out() {
     assert_eq!(shown(), 0);
     assert_eq!(skin.missing_background(), None);
 
-    let mut jpeg = std::io::Cursor::new(Vec::new());
+    let mut file = std::io::Cursor::new(Vec::new());
     let picture = image::RgbImage::from_pixel(2560, 1440, image::Rgb([90, 60, 30]));
     picture
-        .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+        .write_to(&mut file, image::ImageFormat::WebP)
         .unwrap();
-    skin.add_background("bg_new", jpeg.into_inner());
+    skin.add_background("bg_new", file.into_inner());
     assert_eq!(shown(), 1);
     assert!(background.shown().is_some());
 

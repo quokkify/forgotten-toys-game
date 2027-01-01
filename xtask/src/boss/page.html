@@ -1,0 +1,797 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Забытые игрушки: бои с боссами</title>
+<style>
+:root{color-scheme:dark;--bg:#17131d;--card:#231d2c;--line:#3a3146;--ink:#f1e8d8;--dim:#b3a7ae;--brass:#e8b83a;
+--move:#338ced;--attack:#e76624;--shield:#9887ef;--summon:#00a888;--wait:#6b6076;--look:#8d8296;--count:#d28e05;--hit:#f0565a;
+--side:min(clamp(380px,calc(100vh - 334px),900px),calc(100vw - 690px))}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;display:grid;grid-template-columns:214px minmax(0,1fr)}
+h1,h2{font-family:Georgia,"Times New Roman",serif;line-height:1.2;margin:0}
+h1{font-size:1.25rem}h2{font-size:1.6rem}
+h3{font-size:.95rem;font-weight:600;margin:0}
+p{margin:0}.dim{color:var(--dim)}code{font:.8rem ui-monospace,Menlo,monospace;color:var(--dim)}
+a{color:inherit;text-decoration:none}
+:focus-visible{outline:2px solid var(--brass);outline-offset:1px}
+nav{position:sticky;top:0;height:100vh;overflow:auto;padding:16px 12px;border-right:1px solid var(--line)}
+nav h3{color:var(--dim);font-weight:400;margin:16px 8px 4px}
+nav a{display:block;padding:4px 8px;border-radius:6px;overflow-wrap:anywhere}
+nav a small{display:block;color:var(--dim)}
+nav a:hover{background:var(--card)}
+nav a[aria-current]{background:var(--card);box-shadow:inset 3px 0 var(--brass)}
+nav>p{margin:8px 8px 0;font-size:.78rem}
+main{padding:14px 18px;min-width:0}
+.top{display:grid;grid-template-columns:var(--side) minmax(0,1fr);gap:18px}
+.top>section{height:var(--side);display:flex;flex-direction:column;min-width:0}
+#rug{width:var(--side);height:var(--side);border-radius:10px;display:block;background:#100d15}
+.facts span+span::before{content:" · "}
+.facts code{margin-left:.5em}
+#phases{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+#phases:empty{display:none}
+.phase{min-width:200px;padding:6px 9px;border-radius:8px;background:var(--card);border:1px solid transparent}
+.phase:hover{border-color:var(--line)}
+.phase[aria-current]{border-color:var(--brass)}
+.phase b{margin-right:.4em}.phase p,.phase span{font-size:.82rem}
+.strip{position:relative;height:18px;margin:6px 0}
+.strip i{position:absolute;top:5px;bottom:0;border-radius:2px;min-width:2px}
+.strip i.attack{z-index:1;min-width:3px}
+.strip i.shield{top:0;height:3px;bottom:auto}
+.key{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:.8rem;margin-top:6px}
+.key i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px}
+.move{background:var(--move)}.attack{background:var(--attack)}.wait{background:var(--wait)}.shield{background:var(--shield)}
+.warning{background:color-mix(in srgb,var(--attack) 40%,var(--card))}
+#sums{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0 10px}
+#sums div{border-top:1px solid var(--line);padding-top:6px}
+#sums b{display:block;font-size:1.45rem;line-height:1.2;font-weight:600}
+#sums button{font:inherit;font-size:.85rem;color:var(--dim);background:none;border:0;padding:0;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px;cursor:pointer}
+#sums button:hover{color:var(--ink)}#sums p{font-size:.85rem}
+.plan{position:relative;overflow:auto;min-height:0}
+/* Says that the list goes on. At its end there is only an empty place for it. */
+.plan::after{content:"";display:block;position:sticky;bottom:0;height:20px;background:linear-gradient(transparent,var(--bg))}
+table{border-collapse:collapse;width:100%}
+th{position:sticky;top:0;background:var(--bg);text-align:left;font-weight:400;color:var(--dim);font-size:.82rem;padding:2px 6px}
+td{padding:2px 6px;vertical-align:top}
+td img{height:20px;vertical-align:-4px;margin-left:4px}
+td:first-child{width:16px}td:first-child i{display:block;width:10px;height:10px;border-radius:2px;margin-top:5px}
+th:nth-child(n+3),td:nth-child(n+3){text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+tbody tr{cursor:pointer}tbody tr:hover{background:var(--card)}
+tbody tr.now{background:#3a2f1c}
+tbody tr.end{cursor:default;color:var(--dim);background:none}
+#failed{margin-top:14px;max-width:70ch}#failed code{display:block;margin-top:8px;overflow-wrap:anywhere}
+.failed :is(#rug,#phases,#key,#sums,#list,.bar,.film){display:none}
+i.look{background:var(--look)}i.summon{background:var(--summon)}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 20px;margin-top:12px}
+.bar button{font:inherit;min-width:104px;padding:5px 12px;border-radius:8px;border:1px solid var(--brass);background:none;color:var(--ink);cursor:pointer}
+.bar button:hover{background:var(--card)}
+.bar input{accent-color:var(--brass)}.bar label{cursor:pointer;white-space:nowrap}
+fieldset{border:0;margin:0;padding:0;display:flex;gap:10px;align-items:center}
+legend{float:left;color:var(--dim);padding:0;margin-right:2px}
+#clock{min-width:118px;font-variant-numeric:tabular-nums}
+.film{display:grid;grid-template-columns:172px minmax(0,1fr);margin-top:4px}
+#rows>div{display:flex;justify-content:space-between;gap:8px;padding-right:12px;font-size:.82rem;line-height:16px;white-space:nowrap;overflow:hidden}
+#rows small{display:block;color:var(--dim);font-size:.75rem}
+#rows b{font-size:1.2rem;line-height:1.2;font-variant-numeric:tabular-nums}
+.plot{position:relative;cursor:pointer;touch-action:none}
+/* The middle of the thumb, 16px wide, has to go from the first tick to the last one. */
+#time{position:relative;left:-8px;width:calc(100% + 16px);height:20px;margin:0;display:block;accent-color:var(--brass);cursor:pointer}
+#chart{display:block;width:100%;overflow:visible}
+#chart text{fill:var(--dim);font-size:11px}
+#chart .most{fill:var(--ink);stroke:var(--bg);stroke-width:4px;paint-order:stroke}
+#hand{position:absolute;top:18px;bottom:16px;width:1px;background:var(--ink);pointer-events:none}
+#tip{position:absolute;z-index:3;bottom:100%;max-width:300px;padding:6px 10px;border-radius:8px;background:#000c;border:1px solid var(--line);font-size:.85rem;pointer-events:none;width:max-content}
+@media(max-width:1080px){
+.top>section{height:auto}
+:root{--side:min(calc(100vw - 40px),80vh)}
+body{display:block}nav{position:static;height:auto;border:0}nav a{display:inline-block;vertical-align:top}
+/* The film stays right under the rug. */
+main{display:flex;flex-direction:column}.top{display:contents}.top>section{order:1;margin-top:18px}}
+</style></head>
+<body>
+<nav><h1>Бои с боссами</h1><p class="dim" id="about"></p>
+<p class="dim">Оранжевое кольцо, которое сжимается до выстрела, есть только на этой странице. Здесь первый заход, в следующих пули быстрее; помощников никто не убивает, а от прошлой фазы ничего не осталось.</p><div id="menu"></div></nav>
+<main>
+<div class="top">
+<canvas id="rug" role="img" aria-label="Бой, вид сверху"></canvas>
+<section>
+<h2 id="name"></h2><p class="facts dim" id="facts"></p>
+<p id="failed" hidden></p>
+<div id="phases"></div>
+<p class="key dim" id="key"><span><i class="move"></i>идёт</span><span><i class="warning"></i>предупреждает</span><span><i class="attack"></i>стреляет</span><span><i class="wait"></i>пауза</span><span><i class="shield"></i>неуязвим</span></p>
+<div id="sums"></div>
+<div class="plan" id="list"><table><thead><tr><th></th><th id="round"></th><th>начало, с</th><th>длится, с</th></tr></thead><tbody id="plan"></tbody></table></div>
+</section>
+</div>
+<div class="bar">
+<button id="play" title="Пробел"></button>
+<span id="clock"></span>
+<fieldset><legend>Скорость</legend>
+<label><input type="radio" name="speed" value="1" checked> 1</label>
+<label><input type="radio" name="speed" value="0.5"> ½</label>
+<label><input type="radio" name="speed" value="0.25"> ¼</label></fieldset>
+<fieldset><legend>Игрок</legend>
+<label><input type="radio" name="player" value="0" checked> стоит</label>
+<label><input type="radio" name="player" value="1"> ходит вокруг</label></fieldset>
+<fieldset><legend>Вид</legend>
+<label><input type="radio" name="view" value="rug" checked> весь ковёр</label>
+<label><input type="radio" name="view" value="player"> вблизи игрока</label></fieldset>
+<label><input type="checkbox" id="traces"> следы пуль за 3 с</label>
+</div>
+<div class="film">
+<div id="rows"></div>
+<div class="plot" id="plot"><input id="time" type="range" min="0" step="1" aria-label="Время"><svg id="chart"></svg><div id="hand"></div><div id="tip" hidden></div></div>
+</div>
+</main>
+<script type="application/json" id="data">{{data}}</script>
+<script>
+const byId = (id) => document.getElementById(id);
+const data = JSON.parse(byId('data').textContent);
+
+// --- What is written down ---
+
+const CODES = new Uint8Array(128);
+[...'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_']
+  .forEach((letter, i) => { CODES[letter.charCodeAt(0)] = i; });
+
+// The other half of `pack` in `boss.rs`.
+const unpack = (text) => {
+  const numbers = [];
+  let value = 0;
+  let shift = 0;
+  for (let i = 0; i < text.length; i++) {
+    const digit = CODES[text.charCodeAt(i)];
+    value |= (digit & 31) << shift;
+    shift += 5;
+    if (!(digit & 32)) {
+      numbers.push((value >>> 1) ^ -(value & 1));
+      value = 0;
+      shift = 0;
+    }
+  }
+  return numbers;
+};
+
+const counts = (text) => {
+  let count = 0;
+  return unpack(text).map((change) => { count += change; return count; });
+};
+
+// The places of each track, tick by tick, in tiles.
+const tracks = (text) => {
+  const numbers = unpack(text);
+  const list = [];
+  for (let i = 0; i < numbers.length;) {
+    const since = numbers[i++];
+    const length = numbers[i++];
+    const places = new Float32Array(2 * length);
+    let x = 0;
+    let y = 0;
+    for (let k = 0; k < length; k++) {
+      x += numbers[i++];
+      y += numbers[i++];
+      places[2 * k] = x / 100;
+      places[2 * k + 1] = y / 100;
+    }
+    list.push({ since, length, places });
+  }
+  return list;
+};
+
+// Only the fights that are looked at are unpacked, each once.
+const unpacked = new Map();
+const unpackFight = (raw) => {
+  if (!unpacked.has(raw)) {
+    const sizes = unpack(raw.sizes);
+    const bullets = tracks(raw.bullets);
+    bullets.forEach((bullet, i) => { bullet.radius = sizes[i] / 100; });
+    const paths = tracks(raw.paths);
+    unpacked.set(raw, {
+      ...raw,
+      bullets,
+      player: tracks(raw.player)[0],
+      figures: raw.figures.map((figure, i) => ({ ...figure, path: paths[i] })),
+      air: counts(raw.air),
+      near: counts(raw.near),
+    });
+  }
+  return unpacked.get(raw);
+};
+
+// --- Small things ---
+
+const create = (tag, name, ...children) => {
+  const element = document.createElement(tag);
+  if (name) element.className = name;
+  element.append(...children);
+  return element;
+};
+const number = (value, digits = 1) =>
+  value.toLocaleString('ru', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+const seconds = (ticks) => number(ticks / data.rate);
+// The last of the entries that has begun by `tick`. Each begins with its tick.
+const latest = (entries, tick) => entries.findLast((entry) => entry[0] <= tick);
+const firstVolley = ([, to, volleys]) => volleys[0] ?? to;
+
+const subjects = data.groups.flatMap((group) => group.subjects);
+// A pattern by itself has one volley instead of phases.
+const isVolley = (subject) => subject.phases[0]?.from === undefined;
+const link = (subject, phase) => `#${encodeURIComponent(subject.id)}/${phase + 1}`;
+
+const pictures = {};
+for (const [name, { url, size }] of Object.entries(data.pictures)) {
+  const image = new Image();
+  image.addEventListener('load', () => { shown = null; });
+  image.src = url;
+  pictures[name] = { image, size };
+}
+
+// --- The fight from above ---
+
+let subject = subjects[0];
+let phase = 0;
+let player = 0;
+let fight = null;
+let tick = 0;
+let speed = 1;
+let plays = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+// What was drawn last, or nothing if it has to be drawn again.
+let shown = null;
+
+const TRACE = 3 * data.rate;
+const FLASH = data.rate / 3;
+const canvas = byId('rug');
+const pen = canvas.getContext('2d');
+
+const place = (track, now) => {
+  const k = now - track.since;
+  return k >= 0 && k < track.length ? [track.places[2 * k], track.places[2 * k + 1]] : null;
+};
+
+const ring = (x, y, radius, color, width, dash = []) => {
+  pen.beginPath();
+  pen.arc(x, y, radius, 0, 2 * Math.PI);
+  pen.strokeStyle = color;
+  pen.lineWidth = width;
+  pen.setLineDash(dash);
+  pen.stroke();
+  pen.setLineDash([]);
+};
+
+// Stands a little below the place where it is, as in the game.
+const stand = (name, [x, y], radius) => {
+  const picture = pictures[name];
+  if (!picture?.image.naturalWidth) {
+    pen.beginPath();
+    pen.arc(x, y, radius, 0, 2 * Math.PI);
+    pen.fillStyle = '#b3a7ae';
+    pen.fill();
+    return y - radius;
+  }
+  const [width, height] = picture.size;
+  const top = y + 0.4 - height;
+  pen.drawImage(picture.image, x - width / 2, top, width, height);
+  return top;
+};
+
+const drawFigure = (figure, at, now, pixel) => {
+  const [, name, , invulnerable] = latest(figure.looks, now);
+  const [x, y] = at;
+  const radius = figure.radius;
+  if (invulnerable) {
+    pen.beginPath();
+    pen.arc(x, y, radius + 0.35, 0, 2 * Math.PI);
+    pen.fillStyle = '#9887ef55';
+    pen.fill();
+    ring(x, y, radius + 0.35, '#b9adf7', 3 * pixel);
+  } else {
+    ring(x, y, radius, '#f1e8d866', pixel);
+  }
+  const top = stand(name, at, radius);
+  const attack = latest(figure.attacks, now);
+  if (attack && now < attack[1]) {
+    const first = firstVolley(attack);
+    const left = Math.max(0, (first - now) / (first - attack[0]));
+    if (left > 0) ring(x, y, radius + 0.2 + 2 * left, '#ff8a4a', 2.5 * pixel);
+    const sign = pictures[data.warning];
+    if (sign?.image.naturalWidth) {
+      const size = Math.max(sign.size[0] * 0.8, 15 * pixel);
+      pen.drawImage(sign.image, x - size / 2, top - size, size, size);
+    }
+  }
+  if (invulnerable) {
+    pen.font = `600 ${13 * pixel}px system-ui, sans-serif`;
+    pen.textAlign = 'center';
+    pen.lineWidth = 4 * pixel;
+    pen.strokeStyle = '#17131d';
+    pen.fillStyle = '#d5ccff';
+    const below = y + radius + 0.45 + 13 * pixel;
+    pen.strokeText('неуязвим', x, below);
+    pen.fillText('неуязвим', x, below);
+  }
+};
+
+const draw = (now) => {
+  const side = canvas.clientWidth;
+  const dots = Math.round(side * devicePixelRatio);
+  if (canvas.width !== dots) {
+    canvas.width = dots;
+    canvas.height = dots;
+  }
+  const close = document.querySelector('input[name=view]:checked').value === 'player';
+  const me = place(fight.player, now);
+  const [middle, span] = close ? [me, 16] : [data.rug.middle, 2 * data.rug.radius + 1];
+  // From here on, everything is in tiles of the map.
+  const scale = dots / span;
+  const pixel = devicePixelRatio / scale;
+  pen.setTransform(1, 0, 0, 1, 0, 0);
+  pen.clearRect(0, 0, dots, dots);
+  pen.setTransform(scale, 0, 0, scale, dots / 2 - middle[0] * scale, dots / 2 - middle[1] * scale);
+
+  pen.beginPath();
+  pen.arc(...data.rug.middle, data.rug.radius, 0, 2 * Math.PI);
+  pen.fillStyle = '#263650';
+  pen.fill();
+  ring(...data.rug.middle, data.rug.radius, '#4a6190', 2 * pixel);
+  ring(...me, data.near, '#f1e8d855', pixel, [5 * pixel, 5 * pixel]);
+
+  if (byId('traces').checked) {
+    pen.beginPath();
+    for (const { since, length, places } of fight.bullets) {
+      const from = Math.max(0, now - TRACE - since);
+      const to = Math.min(length - 1, now - since);
+      if (from >= to) continue;
+      pen.moveTo(places[2 * from], places[2 * from + 1]);
+      for (let k = from + 10; k < to; k += 10) pen.lineTo(places[2 * k], places[2 * k + 1]);
+      pen.lineTo(places[2 * to], places[2 * to + 1]);
+    }
+    pen.strokeStyle = '#ffc21f66';
+    pen.lineWidth = pixel;
+    pen.stroke();
+  }
+
+  const there = fight.figures
+    .map((figure) => [place(figure.path, now), (at) => drawFigure(figure, at, now, pixel)])
+    .filter(([at]) => at);
+  there.push([me, (at) => stand(data.player.picture, at, data.player.radius)]);
+  there.sort(([a], [b]) => a[1] - b[1]);
+  for (const [at, show] of there) show(at);
+  ring(...me, data.player.radius, '#9be8ff', 1.5 * pixel);
+
+  const bullets = fight.bullets
+    .map((bullet) => [place(bullet, now), bullet.radius])
+    .filter(([at]) => at);
+  for (const [color, part] of [['#ffc21f', 1], ['#fffde0', 0.5]]) {
+    pen.beginPath();
+    for (const [[x, y], radius] of bullets) {
+      pen.moveTo(x + radius * part, y);
+      pen.arc(x, y, radius * part, 0, 2 * Math.PI);
+    }
+    pen.fillStyle = color;
+    pen.fill();
+  }
+
+  const hit = fight.hits.findLast((hit) => hit <= now);
+  if (hit !== undefined && now - hit < FLASH) {
+    const passed = (now - hit) / FLASH;
+    ring(...me, data.player.radius + 0.2 + passed, '#f0565a', 4 * pixel * (1 - passed) + pixel);
+  }
+};
+
+// --- What happens when ---
+
+const chart = byId('chart');
+const AXIS = 16;
+let layout = [];
+
+const shape = (tag, attributes, text) => {
+  const element = document.createElementNS(chart.namespaceURI, tag);
+  for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+  if (text !== undefined) element.textContent = text;
+  return element;
+};
+
+// A count over time. Both players have the same scale, so that they can be compared.
+const curve = (values, [most, moment], top) => ({ x, y, height }) => {
+  const up = (value) => y + height - 1 - (value / Math.max(1, top)) * (height - 9);
+  const points = values.map((value, now) => `${x(now).toFixed(1)},${up(value).toFixed(1)}`);
+  const end = x(fight.ticks);
+  chart.append(
+    shape('path', {
+      d: `M0,${y + height - 1}L${points.join('L')}L${end},${y + height - 1}Z`,
+      fill: 'var(--count)',
+      'fill-opacity': 0.16,
+    }),
+    shape('path', {
+      d: `M${points.join('L')}`, fill: 'none', stroke: 'var(--count)', 'stroke-width': 1.5,
+    }),
+    shape('line', { x1: 0, x2: end, y1: y + height - 0.5, y2: y + height - 0.5, stroke: 'var(--line)' }),
+  );
+  if (!most) return;
+  const left = x(moment) > end - 150;
+  chart.append(
+    shape('circle', {
+      cx: x(moment), cy: up(most), r: 4, fill: 'var(--count)', stroke: 'var(--bg)', 'stroke-width': 2,
+    }),
+    shape('text', {
+      class: 'most',
+      x: x(moment) + (left ? -9 : 9),
+      y: up(most) + 5,
+      'text-anchor': left ? 'end' : 'start',
+    }, `больше всего ${most}, на ${seconds(moment)} с`),
+  );
+};
+
+// Blocks are `[from, to, color, name, opacity]`. One that takes no time is still to be seen.
+const blocks = (list) => ({ x, y, height }) => {
+  for (const [from, to, color, name, opacity = 1] of list) {
+    const width = Math.max(from === to ? 3 : 1.5, x(to) - x(from) - 1);
+    chart.append(shape('rect', {
+      x: x(from), y: y + 2, width, height: height - 4, rx: 2, fill: color, 'fill-opacity': opacity,
+    }));
+    if (name && width > 12 + 7 * name.length) {
+      chart.append(shape('text', { x: x(from) + 5, y: y + height - 4.5, style: 'fill:#fff' }, name));
+    }
+  }
+};
+
+// The parts of an attack: the warning, and then volley after volley.
+const attackBlocks = (attack) => {
+  const [from, to, volleys] = attack;
+  const first = firstVolley(attack);
+  const parts = [[from, first, 'var(--attack)', '', 0.4]];
+  if (to > first) parts.push([first, to, 'var(--attack)', '', 0.4]);
+  return parts.concat(volleys.map((volley) => [volley, volley, 'var(--attack)']));
+};
+
+const roundStarts = (steps) => steps.filter(([action]) => action === 0).map(([, from]) => from);
+
+const rows = () => {
+  const { actions, fights } = subject.phases[phase];
+  const boss = fight.figures[0];
+  const top = (key) => Math.max(...fights.map((fight) => fight[key][0]));
+  const until = (list, i) => list[i + 1]?.[0] ?? fight.ticks;
+  // The last one may take longer than the recording.
+  const of = (kind) => fight.steps.filter(([action]) => actions[action].kind === kind)
+    .map(([action, from, to]) => [action, from, Math.min(to, fight.ticks)]);
+  const looks = boss.looks.map(([since, , pose, shield], i) => [since, until(boss.looks, i), pose, shield]);
+  const starts = roundStarts(fight.steps);
+  const all = [
+    { title: 'Пуль в воздухе', note: 'и тех, что за ковром', count: 'air', height: 48,
+      draw: curve(fight.air, fight.mostAir, top('mostAir')), full: true },
+    { title: 'Рядом с игроком', note: `не дальше ${data.near} клеток`, count: 'near', height: 48,
+      draw: curve(fight.near, fight.mostNear, top('mostNear')), full: true },
+    { title: 'Попадания', full: true,
+      draw: blocks(fight.hits.map((hit) => [hit, hit, 'var(--hit)'])) },
+    { title: 'Цикл действий', full: starts.length > 1, draw: blocks(starts.map((from, i) =>
+      [from, starts[i + 1] ?? fight.ticks, 'var(--line)', String(i + 1)])) },
+    { title: 'Движение', full: fight.moves.length,
+      draw: blocks(fight.moves.map(([from, to]) => [from, to, 'var(--move)'])) },
+    { title: 'Атака', full: boss.attacks.length, draw: blocks(boss.attacks.flatMap(attackBlocks)) },
+    { title: 'Пауза', full: of('wait').length,
+      draw: blocks(of('wait').map(([, from, to]) => [from, to, 'var(--wait)'])) },
+    { title: 'Неуязвим', full: looks.some(([, , , shield]) => shield),
+      draw: blocks(looks.filter(([, , , shield]) => shield)
+        .map(([from, to]) => [from, to, 'var(--shield)'])) },
+    { title: 'Вид', full: looks.some(([, , pose]) => pose),
+      draw: blocks(looks.filter(([, , pose]) => pose)
+        .map(([from, to, pose]) => [from, to, 'var(--look)', pose, 0.5])) },
+    { title: 'Зовёт на помощь', full: of('summon').length,
+      draw: blocks(of('summon').map(([, from]) => [from, from, 'var(--summon)'])) },
+  ];
+  // What else it does is only there to set the volley up.
+  const kept = isVolley(subject) ? ['air', 'near', 'Попадания', 'Атака'] : null;
+  return all.filter((row) => row.full && (!kept || kept.includes(row.count ?? row.title)));
+};
+
+const drawFilm = () => {
+  if (!fight) return;
+  const width = chart.clientWidth;
+  const x = (now) => (now / fight.ticks) * width;
+  layout = rows();
+  const labels = [create('div')];
+  labels[0].style.height = '20px';
+  chart.replaceChildren();
+  let y = 0;
+  for (const row of layout) {
+    const height = row.height ?? 16;
+    row.draw({ x, y, height });
+    const label = create('div', '', create('span', '', row.title));
+    label.style.height = `${height}px`;
+    if (row.count) {
+      label.firstChild.append(create('small', '', row.note));
+      row.now = create('b');
+      label.append(row.now);
+    }
+    labels.push(label);
+    y += height;
+  }
+  byId('rows').replaceChildren(...labels);
+  const whole = fight.ticks / data.rate;
+  const step = [0.5, 1, 2, 5, 10, 20, 60].find((step) => (step / whole) * width > 45) ?? 60;
+  for (let at = 0; at <= whole; at += step) {
+    const where = x(at * data.rate);
+    const anchor = at === 0 ? 'start' : where > width - 12 ? 'end' : 'middle';
+    chart.append(shape('text', { x: where, y: y + 13, 'text-anchor': anchor }, `${number(at, step < 1 ? 1 : 0)} с`));
+  }
+  chart.setAttribute('height', y + AXIS);
+};
+
+// --- Words and numbers ---
+
+const cycle = (rounds) => {
+  if (!rounds.length) return 'длиннее записи';
+  const [least, most] = [Math.min(...rounds), Math.max(...rounds)].map(seconds);
+  return least === most ? `${least} с` : `${least}–${most} с`;
+};
+
+// The first round of the phase as one line.
+const strip = ({ actions }, raw) => {
+  const line = create('div', 'strip');
+  const length = raw.rounds[0] ?? raw.ticks;
+  const block = (from, to, name) => {
+    const part = create('i', name);
+    part.style.left = `${(100 * from) / length}%`;
+    part.style.width = `calc(${(100 * (Math.min(to, length) - from)) / length}% - 1px)`;
+    line.append(part);
+  };
+  for (const [action, from, to] of raw.steps) {
+    if (from >= length) break;
+    const { kind } = actions[action];
+    if (kind === 'attack') {
+      const attack = raw.figures[0].attacks.find(([begun]) => begun === from);
+      block(from, firstVolley(attack), 'warning');
+      // One volley is over at once, but it is what all of this is about.
+      block(firstVolley(attack), to, 'attack');
+    } else if (to > from) {
+      block(from, to, kind);
+    }
+  }
+  const { looks } = raw.figures[0];
+  looks.forEach(([since, , , shield], i) => {
+    if (shield && since < length) block(since, looks[i + 1]?.[0] ?? length, 'shield');
+  });
+  return line;
+};
+
+const showPhases = () => {
+  const cards = subject.phases.map((one, i) => {
+    const raw = one.fights[player];
+    const [stands, walks] = one.fights.map((fight) => fight.hits.length);
+    const card = create('a', 'phase',
+      create('b', '', `Фаза ${i + 1}`),
+      create('span', 'dim', `${one.from === 100 ? 'со' : 'с'} ${one.from} % здоровья`),
+      strip(one, raw),
+      create('p', '', `цикл ${cycle(raw.rounds)}, до ${raw.upTo}`),
+      create('p', 'dim', `попаданий ${stands}, на ходу ${walks}`));
+    card.href = link(subject, i);
+    if (i === phase) card.setAttribute('aria-current', 'true');
+    // The time goes on from one phase to the next in one scale.
+    const length = raw.rounds.length ? raw.rounds[0] : raw.ticks;
+    card.style.flex = `${length} 1 0`;
+    return card;
+  });
+  byId('phases').replaceChildren(...(isVolley(subject) ? [] : cards));
+  byId('key').hidden = isVolley(subject);
+  byId('list').hidden = isVolley(subject);
+};
+
+const showSums = () => {
+  const jump = ([most, moment]) => {
+    const button = create('button', '', `на ${seconds(moment)} с`);
+    button.addEventListener('click', () => { pause(); tick = moment; });
+    return most ? button : '';
+  };
+  const sum = (title, value, more) => create('div', '', create('p', 'dim', title), create('b', '', value), more);
+  const raw = subject.phases[phase].fights[player];
+  const first = fight.hits[0];
+  byId('sums').replaceChildren(
+    sum('Больше всего в воздухе', raw.mostAir[0], jump(raw.mostAir)),
+    sum('Больше всего рядом', raw.mostNear[0], jump(raw.mostNear)),
+    sum('Попаданий', fight.hits.length, first === undefined
+      ? create('p', 'dim', `за ${seconds(fight.ticks)} с`)
+      : create('p', 'dim', `за ${seconds(fight.ticks)} с, первое на ${seconds(first)} с`)),
+  );
+};
+
+let roundShown = null;
+let stepShown = null;
+const showPlan = (now) => {
+  const { actions } = subject.phases[phase];
+  const current = Math.max(0, fight.steps.findLastIndex(([, from]) => from <= now));
+  const first = current - fight.steps[current][0];
+  const round = fight.steps.slice(first, first + actions.length);
+  if (roundShown !== first) {
+    roundShown = first;
+    const begun = round[0][1];
+    const starts = roundStarts(fight.steps);
+    byId('round').textContent = starts.length > 1
+      ? `Цикл ${starts.indexOf(begun) + 1} из ${starts.length}` : 'Что делает';
+    byId('plan').replaceChildren(...round.map(([action, from, to]) => {
+      const { kind, text, file, picture } = actions[action];
+      const what = create('td', '', text);
+      if (file) what.append(' ', create('code', '', file));
+      if (picture && data.pictures[picture]) {
+        const image = create('img');
+        image.src = data.pictures[picture].url;
+        image.alt = '';
+        what.append(image);
+      }
+      const row = create('tr', '', create('td', '', create('i', kind)), what,
+        create('td', '', seconds(from - begun)),
+        create('td', '', to > from ? seconds(to - from) : 'сразу'));
+      row.addEventListener('click', () => { pause(); tick = from; });
+      return row;
+    }));
+    if (round.length < actions.length || round.at(-1)[2] > fight.ticks) {
+      byId('plan').append(create('tr', 'end', create('td'), create('td', '', 'Здесь запись кончилась'),
+        create('td', '', seconds(fight.ticks - begun)), create('td')));
+    }
+  }
+  if (stepShown === current) return;
+  stepShown = current;
+  const list = byId('list');
+  [...byId('plan').children].forEach((row, i) => {
+    row.classList.toggle('now', first + i === current);
+    // No further down than it takes to see the row, above the shade at the end of the list. The last one
+    // takes the end of the recording with it.
+    const last = row.nextElementSibling?.className === 'end' ? row.nextElementSibling : row;
+    const end = last.offsetTop + last.offsetHeight + 20;
+    if (first + i === current) list.scrollTop = Math.max(0, end - list.clientHeight);
+  });
+};
+
+// --- All of it together ---
+
+const play = (on) => {
+  plays = on;
+  byId('play').textContent = on ? '❚❚ Пауза' : '▶ Играть';
+};
+const pause = () => play(false);
+
+const show = () => {
+  document.body.classList.toggle('failed', Boolean(subject.error));
+  byId('failed').hidden = !subject.error;
+  if (subject.error) {
+    fight = null;
+    byId('failed').replaceChildren('Этот бой записать не удалось, остальные на месте. '
+      + 'Чтобы починить, понадобится причина:', create('code', '', subject.error));
+    return;
+  }
+  fight = unpackFight(subject.phases[phase].fights[player]);
+  tick = Math.min(tick, fight.ticks);
+  byId('time').max = fight.ticks;
+  roundShown = null;
+  stepShown = null;
+  shown = null;
+  showPhases();
+  showSums();
+  drawFilm();
+};
+
+// The address says what is shown, so that a page that was made anew opens at the same place.
+const open = () => {
+  const [id, number] = location.hash.slice(1).split('/');
+  let name = id;
+  try {
+    name = decodeURIComponent(id);
+  } catch {
+    // Somebody has written the address by hand. Then it is none of the known ones.
+  }
+  const known = subjects.find((one) => one.id === name);
+  subject = known ?? subjects[0];
+  phase = known ? Math.max(1, Math.min(Math.floor(number) || 1, known.phases.length)) - 1 : 0;
+  tick = 0;
+  document.title = `${subject.name} – бои с боссами`;
+  byId('name').textContent = subject.name;
+  byId('facts').replaceChildren(
+    ...subject.facts.map((fact) => create('span', '', fact)), create('code', '', subject.file));
+  for (const entry of document.querySelectorAll('#menu a')) {
+    entry.toggleAttribute('aria-current', entry.dataset.id === subject.id);
+  }
+  show();
+};
+
+byId('menu').append(...data.groups.flatMap((group) => [
+  create('h3', '', group.title),
+  ...group.subjects.map((one) => {
+    const entry = create('a', '', one.name);
+    if (one.error) entry.append(create('small', '', 'не записан'));
+    else if (isVolley(one)) entry.append(create('small', '', one.file));
+    entry.href = link(one, 0);
+    entry.dataset.id = one.id;
+    return entry;
+  }),
+]));
+byId('about').textContent = `Бои записаны самой игрой, случай № ${data.seed}. Игрок не стреляет и не `
+  + `умирает, босс не теряет здоровья. «Ходит вокруг» – в ${data.walk} клетках от босса.`;
+
+byId('play').addEventListener('click', () => play(!plays));
+for (const input of document.querySelectorAll('input[name=speed]')) {
+  input.addEventListener('change', () => { speed = Number(input.value); });
+}
+for (const input of document.querySelectorAll('input[name=player]')) {
+  input.addEventListener('change', () => { player = Number(input.value); show(); });
+}
+for (const input of document.querySelectorAll('input[name=view],#traces')) {
+  input.addEventListener('change', () => { shown = null; });
+}
+byId('time').addEventListener('input', () => { pause(); tick = Number(byId('time').value); });
+
+const plot = byId('plot');
+const under = (event) => {
+  const { left, width } = plot.getBoundingClientRect();
+  return Math.round(Math.min(1, Math.max(0, (event.clientX - left) / width)) * fight.ticks);
+};
+const slides = (event) => event.target === byId('time');
+plot.addEventListener('pointerdown', (event) => {
+  if (slides(event)) return;
+  plot.setPointerCapture(event.pointerId);
+  pause();
+  tick = under(event);
+});
+plot.addEventListener('pointermove', (event) => {
+  if (slides(event)) return;
+  const now = under(event);
+  if (plot.hasPointerCapture(event.pointerId)) tick = now;
+  const [action] = fight.steps.findLast(([, from]) => from <= now);
+  const tip = byId('tip');
+  tip.replaceChildren(
+    create('b', '', `${seconds(now)} с`),
+    isVolley(subject) ? '' : create('p', '', subject.phases[phase].actions[action].text),
+    create('p', 'dim', `в воздухе ${fight.air[now]}, рядом ${fight.near[now]}`));
+  tip.hidden = false;
+  const half = tip.offsetWidth / 2;
+  const middle = (now / fight.ticks) * plot.clientWidth;
+  tip.style.left = `${Math.min(Math.max(middle, half), plot.clientWidth - half) - half}px`;
+});
+plot.addEventListener('pointerleave', () => { byId('tip').hidden = true; });
+
+document.addEventListener('keydown', (event) => {
+  const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+  // What the keyboard has chosen may have its own use for the key.
+  if (!fight || event.target.closest(step ? 'input' : 'button,input')) return;
+  if (event.key === ' ') {
+    play(!plays);
+  } else if (step) {
+    pause();
+    tick = Math.min(Math.max(0, Math.floor(tick) + step), fight.ticks);
+  } else {
+    return;
+  }
+  event.preventDefault();
+});
+// After a click of the mouse the keys go on with the fight, whatever was clicked.
+addEventListener('click', (event) => { if (event.detail) document.activeElement.blur(); });
+addEventListener('hashchange', open);
+new ResizeObserver(() => { drawFilm(); shown = null; }).observe(plot);
+new ResizeObserver(() => { shown = null; }).observe(canvas);
+
+let before = null;
+const frame = (now) => {
+  // A tab that was away for long goes on where it was.
+  const passed = Math.min(now - (before ?? now), 100) / 1000;
+  before = now;
+  requestAnimationFrame(frame);
+  if (!fight) return;
+  if (plays) {
+    tick += passed * data.rate * speed;
+    if (tick > fight.ticks) tick = 0;
+  }
+  const at = Math.floor(tick);
+  if (at !== shown) {
+    shown = at;
+    draw(at);
+    showPlan(at);
+    byId('time').value = at;
+    byId('clock').textContent = `${seconds(at)} из ${seconds(fight.ticks)} с`;
+    byId('hand').style.left = `${(100 * at) / fight.ticks}%`;
+    for (const row of layout) if (row.now) row.now.textContent = fight[row.count][at];
+  }
+};
+
+play(plays);
+open();
+requestAnimationFrame(frame);
+</script>
+</body></html>
