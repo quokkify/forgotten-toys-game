@@ -767,6 +767,7 @@ fn bars_follow_the_setting() {
             class: ClassId("soldier".to_owned()),
             pos: middle + vec2(-3.0, 0.0),
             hp: 0.5,
+            shooting: None,
         }],
         ..alone(middle)
     };

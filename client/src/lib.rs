@@ -7,6 +7,7 @@ mod clock;
 #[cfg(feature = "dev")]
 mod dev;
 mod driver;
+mod fired;
 mod numbers;
 mod others;
 mod ping;
@@ -36,7 +37,7 @@ pub use driver::Driver;
 pub use numbers::BLOW;
 pub use socket::{FakeLag, LagQueue, Socket, SocketEvent, connect};
 pub use view::{
-    BulletView, EnemyView, MeView, NumberView, OtherView, Screen, ViewState, nearest_bag,
+    BulletView, EnemyView, MeView, NumberView, OtherView, Screen, Side, ViewState, nearest_bag,
 };
 
 use ping::Pings;

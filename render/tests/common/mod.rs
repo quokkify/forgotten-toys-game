@@ -175,6 +175,7 @@ pub fn alone(pos: Vec2) -> ViewState {
             mp: 50.0,
             max_mp: 100.0,
             heals: 2,
+            shooting: None,
         },
         ..ViewState::default()
     }

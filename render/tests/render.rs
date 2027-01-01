@@ -25,6 +25,7 @@ fn other(id: u32, pos: Vec2) -> OtherView {
         class: ClassId("soldier".to_owned()),
         pos,
         hp: 0.5,
+        shooting: None,
     }
 }
 
