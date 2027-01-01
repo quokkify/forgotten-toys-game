@@ -35,7 +35,6 @@ directories = "6"
 pollster = "1.0"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-image = { workspace = true, features = ["jpeg"] }
 js-sys = "0.3"
 # For `digest`, which `?selftest` calls.
 sim = { path = "../sim", features = ["test-hooks"] }
@@ -62,5 +61,4 @@ web-time = "1.1"
 [dev-dependencies]
 bot = { path = "../bot" }
 content = { path = "../content" }
-image = { workspace = true, features = ["jpeg"] }
 tempfile = "3"

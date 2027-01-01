@@ -178,7 +178,7 @@ impl Skin {
         self.0.lock().missing.take()
     }
 
-    /// `file` is a PNG or JPEG file.
+    /// `file` is a PNG or WebP file.
     pub fn add_background(&self, name: &str, file: Vec<u8>) {
         self.0.lock().added.insert(name.to_owned(), Some(file));
     }

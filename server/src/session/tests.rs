@@ -103,7 +103,7 @@ fn heard(message: &Message, parts: &mut ContentParts) -> Option<ServerMsg> {
 /// With the real content and the real patience of the server.
 #[tokio::test(start_paused = true)]
 async fn a_client_with_a_slow_link_gets_the_content() {
-    for rate in [MBIT, MBIT / 5] {
+    for rate in [MBIT / 2, MBIT / 5] {
         let (_data, visit) = visit();
         let (near_end, mut far_end) = link(rate);
         let (sender, answers) = unbounded_channel();
