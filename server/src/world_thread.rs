@@ -18,6 +18,7 @@ use sim::character::{Character, CharacterId};
 use sim::defs::EnemyDefId;
 use sim::inventory::InvAction;
 use sim::loot::BagId;
+use sim::map::PORTAL_REACH;
 use sim::player::InputFrame;
 #[cfg(feature = "dev")]
 use sim::world::DevCommand;
@@ -32,8 +33,6 @@ use crate::session::Outgoing;
 use crate::{LiveContent, Stop, StopReason};
 
 const SNAPSHOT_EVERY: Tick = 2;
-/// How far outside the portal a player may stand to enter it.
-const PORTAL_REACH: f32 = 0.5;
 /// A world that is further behind than this skips the time instead of catching up.
 const MAX_LAG: Duration = Duration::from_millis(250);
 /// How often a world may say that it has skipped time. On a machine that is never fast enough, it

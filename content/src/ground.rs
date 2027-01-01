@@ -1,0 +1,204 @@
+//! Whether there is a way between the obstacles of a map, and one that is wide enough.
+
+use std::collections::VecDeque;
+use std::mem;
+
+use glam::{UVec2, Vec2, uvec2};
+use sim::map::Map;
+
+/// The free tiles that are in no square of 3×3 free tiles, row by row. Where they are, a passage is
+/// narrower than three tiles.
+pub fn narrow(map: &Map) -> Vec<UVec2> {
+    let roomy = roomy(map);
+    let is_narrow = |tile: &UVec2| {
+        let in_square = around(map.size, *tile).any(|middle| roomy[index(map.size, middle)]);
+        !map.solid[index(map.size, *tile)] && !in_square
+    };
+    tiles(map.size).filter(is_narrow).collect()
+}
+
+/// How many of the tiles with a free one on every side there is no way to from `from`. A step goes
+/// from one of them to the next, in any of eight directions.
+pub fn unreached(map: &Map, from: Vec2) -> usize {
+    Walk::new(map, from).missed().count()
+}
+
+/// Where one can walk to, always with a free tile on every side.
+pub(crate) struct Walk {
+    size: UVec2,
+    /// The tiles with a free one on every side, row by row.
+    roomy: Vec<bool>,
+    /// Those of them that there is a way to.
+    reached: Vec<bool>,
+}
+
+impl Walk {
+    pub fn new(map: &Map, from: Vec2) -> Self {
+        let roomy = roomy(map);
+        let mut reached = vec![false; roomy.len()];
+        // The first step may be one away from a wall.
+        let mut next = VecDeque::from_iter(tile_at(map.size, from));
+        while let Some(tile) = next.pop_front() {
+            for beside in around(map.size, tile) {
+                let i = index(map.size, beside);
+                if roomy[i] && !mem::replace(&mut reached[i], true) {
+                    next.push_back(beside);
+                }
+            }
+        }
+        Self {
+            size: map.size,
+            roomy,
+            reached,
+        }
+    }
+
+    /// The tiles that count, whether there is a way to them or not.
+    pub fn floor(&self) -> usize {
+        self.roomy.iter().filter(|roomy| **roomy).count()
+    }
+
+    /// Those of them that there is no way to, row by row.
+    pub fn missed(&self) -> impl Iterator<Item = UVec2> {
+        let missed = |tile: &UVec2| {
+            let i = index(self.size, *tile);
+            self.roomy[i] && !self.reached[i]
+        };
+        tiles(self.size).filter(missed)
+    }
+
+    /// Whether it leads to `place`, which may be beside a wall.
+    pub fn leads_to(&self, place: Vec2) -> bool {
+        let tile = tile_at(self.size, place);
+        tile.is_some_and(|tile| {
+            around(self.size, tile).any(|beside| self.reached[index(self.size, beside)])
+        })
+    }
+}
+
+/// Whether a tile and all around it are free, row by row. There is nothing beyond the edge.
+fn roomy(map: &Map) -> Vec<bool> {
+    let roomy = |tile: UVec2| {
+        let at_edge = tile.cmpeq(UVec2::ZERO).any() || tile.cmpeq(map.size - 1).any();
+        !at_edge && around(map.size, tile).all(|beside| !map.solid[index(map.size, beside)])
+    };
+    tiles(map.size).map(roomy).collect()
+}
+
+/// Row by row.
+fn tiles(size: UVec2) -> impl Iterator<Item = UVec2> {
+    (0..size.y).flat_map(move |y| (0..size.x).map(move |x| uvec2(x, y)))
+}
+
+/// A tile of the map and those beside it, up to eight.
+fn around(size: UVec2, tile: UVec2) -> impl Iterator<Item = UVec2> {
+    let (low, high) = (tile.saturating_sub(UVec2::ONE), (tile + 1).min(size - 1));
+    (low.y..=high.y).flat_map(move |y| (low.x..=high.x).map(move |x| uvec2(x, y)))
+}
+
+/// Where a tile of the map is in its lists.
+fn index(size: UVec2, tile: UVec2) -> usize {
+    (tile.y * size.x + tile.x) as usize
+}
+
+/// `None` outside the map, and for what is no place at all.
+fn tile_at(size: UVec2, place: Vec2) -> Option<UVec2> {
+    let inside = place.cmpge(Vec2::ZERO).all() && place.cmplt(size.as_vec2()).all();
+    inside.then(|| place.as_uvec2())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use glam::{uvec2, vec2};
+
+    use super::*;
+
+    /// A map with a wall wherever there is a `#`.
+    fn map(rows: &[&str]) -> Map {
+        let size = uvec2(rows[0].len() as u32, rows.len() as u32);
+        let mut map = Map::tiled(size, &vec!["floor"; size.element_product() as usize]);
+        map.solid = rows.concat().bytes().map(|tile| tile == b'#').collect();
+        map
+    }
+
+    /// Two rooms of 5×5 tiles, and between them a wall of 4 with a passage in these rows of it.
+    fn rooms(passage: std::ops::Range<u32>) -> Map {
+        let size = uvec2(16, 7);
+        let mut map = Map::tiled(size, &["floor"; 112]);
+        for (i, solid) in (0..).zip(&mut map.solid) {
+            let tile = uvec2(i % size.x, i / size.x);
+            let in_wall = (6..10).contains(&tile.x) && !passage.contains(&tile.y);
+            let at_edge = tile.cmpeq(UVec2::ZERO).any() || tile.cmpeq(size - 1).any();
+            *solid = in_wall || at_edge;
+        }
+        map
+    }
+
+    #[test]
+    fn a_passage_of_two_tiles_is_narrow_and_one_of_three_is_not() {
+        let passage = (2..4).flat_map(|y| (6..10).map(move |x| uvec2(x, y)));
+        let passage: Vec<_> = passage.collect();
+        assert_eq!(narrow(&rooms(2..4)), passage);
+        assert_eq!(narrow(&rooms(2..5)), []);
+        // Neither is there room at the edge of the map, whatever is beyond it.
+        assert_eq!(narrow(&map(&["..", ".."])).len(), 4);
+        assert_eq!(narrow(&map(&["..."; 3])), []);
+    }
+
+    #[test]
+    fn the_corner_of_a_room_is_not_narrow() {
+        assert_eq!(narrow(&rooms(0..0)), []);
+        // But a niche in its wall is.
+        let niche = map(&["#.####", "#....#", "#....#", "#....#", "######"]);
+        assert_eq!(narrow(&niche), [uvec2(1, 0)]);
+    }
+
+    #[test]
+    fn a_room_without_a_way_to_it_is_not_reached() {
+        let (left, right) = (vec2(1.5, 1.5), vec2(14.5, 5.5));
+        // All but the outer tiles of the other room.
+        for from in [left, right] {
+            assert_eq!(unreached(&rooms(0..0), from), 9);
+            assert_eq!(unreached(&rooms(2..5), from), 0);
+            // There is a way for a body, but not with a free tile on each side of it.
+            assert_eq!(unreached(&rooms(2..4), from), 9);
+        }
+        // From where nobody can stand, there is no way at all.
+        for nowhere in [vec2(8.0, 3.0), vec2(-1.0, 3.0), vec2(3.0, 7.0), Vec2::NAN] {
+            assert_eq!(unreached(&rooms(0..0), nowhere), 18, "{nowhere}");
+        }
+    }
+
+    #[test]
+    fn a_way_may_turn_and_go_askew() {
+        let bend = map(&[
+            "#########",
+            "#...#####",
+            "#....####",
+            "#.....###",
+            "##.....##",
+            "###.....#",
+            "##......#",
+            "##......#",
+            "##...####",
+            "##...####",
+            "#########",
+        ]);
+        assert_eq!(unreached(&bend, vec2(1.5, 1.5)), 0);
+        assert_eq!(unreached(&bend, vec2(2.5, 9.5)), 0);
+    }
+
+    /// The content is loaded again with every change, and by many tests.
+    #[test]
+    fn the_largest_map_takes_no_time() {
+        let size = UVec2::splat(512);
+        let map = Map::tiled(size, &vec!["floor"; size.element_product() as usize]);
+        let start = Instant::now();
+        assert_eq!(narrow(&map), []);
+        assert_eq!(unreached(&map, map.spawn), 0);
+        let time = start.elapsed();
+        assert!(time < Duration::from_secs(2), "{time:?}");
+    }
+}

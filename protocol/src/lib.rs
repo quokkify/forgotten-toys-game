@@ -484,11 +484,13 @@ fn has_all_tiles(map: &Map) -> bool {
         && has_sound_blocks(map)
 }
 
-/// Whether the renderer finds those in view.
+/// Whether the renderer finds those in view. What is no number has its place in the order, but a
+/// search for the rows in view goes wrong there.
 fn has_sorted_pictures(map: &Map) -> bool {
-    [&map.decals, &map.props]
-        .into_iter()
-        .all(|pictures| Picture::are_sorted(pictures))
+    [&map.decals, &map.props].into_iter().all(|pictures| {
+        let all_somewhere = pictures.iter().all(|picture| picture.pos.is_finite());
+        all_somewhere && Picture::are_sorted(pictures)
+    })
 }
 
 /// Whether every block is as `sim` says it is, and every tile with the number of a block is under
@@ -1212,11 +1214,15 @@ mod tests {
             for (j, change) in sound.into_iter().enumerate() {
                 assert!(takes(change), "list {i}, change {j}");
             }
-            let unsound: [fn(&mut Vec<Picture>); 4] = [
+            let unsound: [fn(&mut Vec<Picture>); 7] = [
                 |pictures| pictures.swap(0, 1),
                 |pictures| pictures.swap(1, 2),
                 |pictures| pictures.reverse(),
                 |pictures| pictures[3].pos.y = -1.0,
+                // In their order, but at no place.
+                |pictures| pictures[0].pos.y = -f32::NAN,
+                |pictures| pictures[3].pos.y = f32::INFINITY,
+                |pictures| pictures[3].pos.x = f32::NAN,
             ];
             for (j, change) in unsound.into_iter().enumerate() {
                 assert!(!takes(change), "list {i}, change {j}");

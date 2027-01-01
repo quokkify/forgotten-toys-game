@@ -10,6 +10,8 @@ use crate::world::WorldKind;
 pub const BLOCK: u16 = u16::MAX;
 /// The most tiles that a block has each way.
 pub const MAX_BLOCK_SIDE: u32 = 8;
+/// How far outside a door a player may stand to take it, in tiles.
+pub const PORTAL_REACH: f32 = 0.5;
 /// The longest side of a picture that lies or stands on a map, in tiles. Whoever looks for those in
 /// view goes so much further than the edge of the screen. See `Map::max_lying`.
 pub const MAX_LYING: f32 = 12.0;
@@ -513,7 +515,7 @@ mod tests {
             pictures.swap(a, b);
             assert!(!Picture::are_sorted(&pictures), "{a} and {b}");
         }
-        // Whatever a file says, the list is one that a client takes.
+        // Whatever a file says, there is an order.
         let odd = [f32::NAN, 0.0, -0.0, f32::INFINITY, -f32::NAN, -1.0];
         let odd = odd.iter().flat_map(|y| odd.map(|x| (vec2(x, *y), "odd")));
         assert!(Picture::are_sorted(&Picture::sorted(odd)));

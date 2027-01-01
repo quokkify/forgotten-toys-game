@@ -97,7 +97,7 @@ fn detail_keeps_the_size_on_screen() {
             (name, density, quarters(width, height, scale))
         }))
     });
-    assert_eq!((plain.pages.len(), detailed.pages.len()), (3, 5));
+    assert_eq!((plain.pages.len(), detailed.pages.len()), (4, 6));
 
     let mut map = map(uvec2(60, 60), "tile", &[]);
     map.decals = Picture::sorted([(vec2(39.0, 30.2), "cloth")]);
