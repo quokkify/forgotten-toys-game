@@ -84,6 +84,8 @@ pub(crate) struct News {
     pub dealt: usize,
     pub warnings: usize,
     pub teas: usize,
+    pub hurt: bool,
+    pub died: bool,
 }
 
 impl News {
@@ -93,6 +95,8 @@ impl News {
         self.dealt = 0;
         self.warnings = 0;
         self.teas = 0;
+        self.hurt = false;
+        self.died = false;
     }
 }
 
@@ -322,10 +326,11 @@ impl Stay {
                 aim: Angle::from_radians(intent.aim),
                 buttons: intent.buttons,
             };
-            let cups = self.prediction.state.heals;
+            let (alive, cups) = (self.prediction.state.hp > 0.0, self.prediction.state.heals);
             let step = self
                 .prediction
                 .play(input, &self.timeline, map, &bundle.content);
+            news.hurt |= alive && !step.hits.is_empty();
             news.teas += usize::from(cups.saturating_sub(self.prediction.state.heals));
             for hit in step.hits {
                 self.numbers.add(now, None, hit.damage);
