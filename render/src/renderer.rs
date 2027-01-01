@@ -10,6 +10,9 @@ use crate::background::{Background, BackgroundChange};
 use crate::gpu::{Painter, SAMPLES};
 use crate::scene::DrawItem;
 
+/// As wgpu counts it: how many of them may wait for the screen while it shows another.
+const TWO_IMAGES: u32 = 1;
+
 /// What egui wants to have drawn over the scene.
 pub struct UiFrame {
     pub primitives: Vec<egui::ClippedPrimitive>,
@@ -98,7 +101,7 @@ impl Renderer {
             .context("the graphics card cannot draw into the window")?;
         config.format = format;
         config.present_mode = wgpu::PresentMode::Fifo;
-        config.desired_maximum_frame_latency = 1;
+        config.desired_maximum_frame_latency = TWO_IMAGES;
 
         let painter = Painter::new(&adapter, format).await?;
         let lost = Arc::new(AtomicBool::new(false));
@@ -132,7 +135,21 @@ impl Renderer {
         self.place = None;
         let max = self.painter.device.limits().max_texture_dimension_2d;
         (self.config.width, self.config.height) = within(size, max).into();
+        self.config.desired_maximum_frame_latency = TWO_IMAGES;
         self.configure();
+    }
+
+    /// Adds a third image to the two that the game and the screen hand to each other, until the next
+    /// `resize`. With two, every second refresh is missed if the screen shows them as they are: it
+    /// keeps one until the next has taken its place, and that one has been waiting since the refresh
+    /// before. But if the system puts the window together with others, two are enough, and with three
+    /// the player would see everything a refresh later.
+    pub fn keep_spare(&mut self) {
+        if self.config.desired_maximum_frame_latency == TWO_IMAGES {
+            self.place = None;
+            self.config.desired_maximum_frame_latency = TWO_IMAGES + 1;
+            self.configure();
+        }
     }
 
     /// How many pixels are really drawn. The screen stretches them over a window that is larger
@@ -350,6 +367,22 @@ mod tests {
             renderer.resize(uvec2(640, 360));
             renderer.draw(&[], None).unwrap();
             assert_eq!(renderer.background.texture.size(), extent(uvec2(8, 6)));
+        }
+
+        /// Regression: on a whole screen, which keeps two of them, only every second frame was a new
+        /// one.
+        #[test]
+        fn there_is_a_third_image_only_when_it_is_asked_for() {
+            let layer = CAMetalLayer::new();
+            let mut renderer = holding_a_frame(&layer);
+            assert_eq!(layer.maximumDrawableCount(), 2);
+            renderer.keep_spare();
+            assert_eq!(layer.maximumDrawableCount(), 3);
+            assert!(renderer.wait(), "no frame after the change");
+            renderer.draw(&[], None).unwrap();
+            // The screen may take a window of another size in another way.
+            renderer.resize(uvec2(320, 180));
+            assert_eq!(layer.maximumDrawableCount(), 2);
         }
 
         fn drop_quietly(renderer: Renderer) {

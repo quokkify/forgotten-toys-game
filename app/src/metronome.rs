@@ -27,6 +27,30 @@ impl Metronome {
     }
 }
 
+/// Notices that only every second frame of the screen is a new one.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+pub(crate) struct Limp {
+    last: f64,
+    /// In a row, each of which took two periods.
+    frames: u32,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Limp {
+    /// Longer than a window takes to fill the screen, which is uneven.
+    const ENOUGH: u32 = 60;
+
+    /// The loop has got to a frame at `now`. Returns whether it has been limping for a while. All in
+    /// seconds.
+    pub fn beat(&mut self, now: f64, period: f64) -> bool {
+        let periods = ((now - self.last) / period).round();
+        self.last = now;
+        self.frames = if periods == 2.0 { self.frames + 1 } else { 0 };
+        self.frames >= Self::ENOUGH
+    }
+}
+
 /// Finds out how long the screen shows a frame from how the frames come. A browser does not tell.
 #[cfg(any(test, target_arch = "wasm32"))]
 #[derive(Default)]
@@ -105,6 +129,32 @@ mod tests {
             assert!(time > last, "{time} after {last}");
             last = time;
         }
+    }
+
+    /// Goes on with `frames` that come after so many periods each. Returns whether the last one limps.
+    fn walk(limp: &mut Limp, now: &mut f64, frames: u32, periods: f64) -> bool {
+        let mut limps = false;
+        for frame in 0..frames {
+            *now += periods * PERIOD;
+            let late = f64::from(frame % 3) * 0.0005;
+            limps = limp.beat(*now + late, PERIOD);
+        }
+        limps
+    }
+
+    #[test]
+    fn only_two_periods_for_every_frame_are_a_limp() {
+        let (mut limp, mut now) = (Limp::default(), 5.0);
+        assert!(!walk(&mut limp, &mut now, 600, 1.0), "every frame is shown");
+        assert!(!walk(&mut limp, &mut now, 59, 2.0), "it may pass");
+        assert!(walk(&mut limp, &mut now, 1, 2.0));
+        assert!(walk(&mut limp, &mut now, 60, 2.0), "it goes on");
+        assert!(!walk(&mut limp, &mut now, 1, 1.0), "it is over");
+        for periods in [1.0, 3.0, 20.0] {
+            assert!(!walk(&mut limp, &mut now, 59, 2.0));
+            assert!(!walk(&mut limp, &mut now, 1, periods), "{periods}");
+        }
+        assert!(!walk(&mut limp, &mut now, 600, 3.0), "the game is too slow");
     }
 
     #[test]

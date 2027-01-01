@@ -16,7 +16,7 @@ use winit::window::{Fullscreen, Window, WindowId};
 use crate::bench::Bench;
 use crate::canvas::Canvas;
 use crate::game::Game;
-use crate::metronome::{Metronome, USUAL_PERIOD};
+use crate::metronome::{Limp, Metronome, USUAL_PERIOD};
 use crate::settings::Settings;
 
 const TITLE: &str = "Забытые игрушки";
@@ -45,6 +45,7 @@ pub fn run(url: String, opts: AppOptions) -> anyhow::Result<()> {
         game: Game::new(opts.profile, settings, save, connect),
         start: Instant::now(),
         metronome: Metronome::default(),
+        limp: Limp::default(),
         period: USUAL_PERIOD,
         canvas: None,
         can_draw: true,
@@ -60,6 +61,7 @@ struct App {
     game: Game,
     start: Instant,
     metronome: Metronome,
+    limp: Limp,
     /// How long the screen shows a frame, in seconds.
     period: f64,
     canvas: Option<Canvas>,
@@ -107,6 +109,11 @@ impl App {
             && let Some(report) = canvas.count(bench, &self.game, [now, work, self.period])
         {
             println!("{}", serde_json::to_string(&report)?);
+        }
+        // Only the whole screen can be without other windows that the system would put together with
+        // this one.
+        if self.limp.beat(now, self.period) && canvas.window.fullscreen().is_some() {
+            canvas.renderer.keep_spare();
         }
         self.can_draw = canvas.renderer.wait();
         Ok(())
