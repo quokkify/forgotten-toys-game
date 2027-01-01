@@ -1627,6 +1627,7 @@ fn a_menu_is_in_its_place_at_once() {
     let report = DeathReport {
         killer: "Заводная мышь".to_owned(),
         rounds: 2,
+        level: 1,
         gear: Default::default(),
     };
     let mut stage = characters(vec![soldier(1, 0)]);
@@ -1870,6 +1871,7 @@ fn dead() -> Stage {
     let report = DeathReport {
         killer: "Заводная мышь".to_owned(),
         rounds: 2,
+        level: 1,
         gear: [item("musket_t1"), None, None, item("lost_long_ago")],
     };
     Stage::new(ViewState {
@@ -1909,6 +1911,7 @@ fn a_missing_sprite_is_not_a_panic() {
         screen: Screen::Dead(DeathReport {
             killer: "Заводная мышь".to_owned(),
             rounds: 2,
+            level: 1,
             gear,
         }),
         ..ViewState::default()
@@ -2084,6 +2087,7 @@ fn screens() -> Vec<Stage> {
         menu(Screen::Dead(DeathReport {
             killer: "Заводная мышь".to_owned(),
             rounds: 2,
+            level: 1,
             gear: [item("musket_t1"), item("volley_t1"), None, None],
         })),
         full(WorldKind::Town),

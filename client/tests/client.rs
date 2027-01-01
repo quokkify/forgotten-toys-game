@@ -2383,6 +2383,7 @@ fn report() -> DeathReport {
     DeathReport {
         killer: "Заводная мышь".to_owned(),
         rounds: 0,
+        level: 1,
         gear: Default::default(),
     }
 }

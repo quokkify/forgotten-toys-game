@@ -767,6 +767,7 @@ pub(crate) mod tests {
             ServerMsg::Died(protocol::DeathReport {
                 killer: "Заводная мышь".to_owned(),
                 rounds: 0,
+                level: 1,
                 gear: Default::default(),
             }),
         );
@@ -1103,6 +1104,7 @@ pub(crate) mod tests {
         let report = protocol::DeathReport {
             killer: "Заводная мышь".to_owned(),
             rounds: 0,
+            level: 1,
             gear: Default::default(),
         };
         say(&line, ServerMsg::Died(report.clone()));
@@ -1212,6 +1214,7 @@ pub(crate) mod tests {
             let report = protocol::DeathReport {
                 killer: "Заводная мышь".to_owned(),
                 rounds: 0,
+                level: 1,
                 gear: Default::default(),
             };
             say(&line, ServerMsg::Died(report));
@@ -2658,6 +2661,7 @@ pub(crate) mod tests {
         let report = protocol::DeathReport {
             killer: "Заводная мышь".to_owned(),
             rounds: 0,
+            level: 1,
             gear: Default::default(),
         };
         say(&line, ServerMsg::Died(report));

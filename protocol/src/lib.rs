@@ -20,7 +20,7 @@ use sim::{EntityId, Tick};
 
 pub use parts::{ContentPart, ContentParts, MAX_CONTENT, MAX_PART, PartError};
 
-pub const PROTOCOL_VERSION: u32 = 14;
+pub const PROTOCOL_VERSION: u32 = 15;
 /// The most frames that one `ClientMsg::Inputs` may carry: about a second of them.
 pub const MAX_FRAMES: usize = 64;
 /// The most living characters a profile may have.
@@ -245,6 +245,7 @@ pub struct DeathReport {
     /// As the player knows it.
     pub killer: String,
     pub rounds: u32,
+    pub level: u8,
     pub gear: [Option<Item>; 4],
 }
 
@@ -576,6 +577,11 @@ mod tests {
                 damage: 26,
                 tick: 69_998,
             },
+            CombatEvent::LevelUp {
+                who: EntityId(5),
+                level: 8,
+                tick: 70_018,
+            },
             CombatEvent::EnemyDied {
                 enemy,
                 tick: 69_999,
@@ -714,8 +720,8 @@ mod tests {
             bag: Default::default(),
             heals: 2,
             rounds_cleared: 1,
-            level: 1,
-            xp: 0,
+            level: 7,
+            xp: 180,
         }
     }
 
@@ -814,7 +820,15 @@ mod tests {
         };
         let loot = ServerMsg::Loot(vec![bag, common]);
         let notice = ServerMsg::Notice(Notice::Inv(InvReject::TooFar));
-        for message in [enter, snapshot, loot, notice, bundle(uvec2(2, 3), 6, 6)] {
+        let grown = ServerMsg::Character(character());
+        let died = ServerMsg::Died(DeathReport {
+            killer: "mouse".to_owned(),
+            rounds: 2,
+            level: 7,
+            gear: [musket(), None, None, None],
+        });
+        let content = bundle(uvec2(2, 3), 6, 6);
+        for message in [enter, snapshot, loot, notice, grown, died, content] {
             assert_eq!(decode(&encode(&message)), Ok(message));
         }
 

@@ -599,7 +599,11 @@ fn leaving_before_the_hit_keeps_the_character() {
 
 #[test]
 fn death_is_reported_once() {
-    let mut w = arena_with(frail());
+    let seasoned = Character {
+        level: 7,
+        ..frail()
+    };
+    let mut w = arena_with(seasoned.clone());
     let t = w.tick() + 1;
     let bullet = drop_bullet(&mut w, "dot", t);
     silence(&mut w, 3);
@@ -609,9 +613,10 @@ fn death_is_reported_once() {
     }
     let death = Death {
         id: ME,
-        character: frail(),
+        character: seasoned,
         killer: EnemyDefId("mouse".to_owned()),
         rounds: 3,
+        level: 7,
     };
     let hit = Hit {
         emission: bullet,

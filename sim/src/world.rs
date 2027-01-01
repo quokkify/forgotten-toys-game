@@ -79,6 +79,7 @@ pub struct Death {
     pub character: Character,
     pub killer: EnemyDefId,
     pub rounds: u32,
+    pub level: u8,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -420,6 +421,7 @@ impl World {
             character: seat.character.clone(),
             killer: self.shooters[&hit.emission].clone(),
             rounds: seat.character.rounds_cleared,
+            level: seat.character.level,
         });
         false
     }
