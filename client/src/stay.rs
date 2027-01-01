@@ -100,8 +100,8 @@ impl News {
     }
 }
 
-/// How near the first shot of an attack may be, as in `EnemyView::warning`, when the player is told that
-/// it reaches them.
+/// How near the first shot of an attack may be, as in `progress`, when the player is told that it
+/// reaches them.
 const LAST_CALL: f32 = 0.5;
 
 /// What `ServerMsg::Enter` tells.
@@ -376,8 +376,7 @@ impl Stay {
         view.phase = self.phase;
         view.lap = self.lap;
         view.enemies.clear();
-        view.enemies
-            .extend(self.enemies(tick, view.me.pos, content));
+        view.enemies.extend(self.enemies(tick));
         view.loot.clone_from(&self.loot);
         view.numbers.clear();
         view.numbers.extend(self.numbers.show(now, view.me.pos));
@@ -417,11 +416,11 @@ impl Stay {
         }
     }
 
-    /// As seen by a player who is at `me`.
-    fn enemies(&self, tick: f64, me: Vec2, content: &Content) -> impl Iterator<Item = EnemyView> {
+    fn enemies(&self, tick: f64) -> impl Iterator<Item = EnemyView> {
         let phase = self.phase;
         let enemies = self.timeline.enemies(tick).enumerate();
         enemies.map(move |(i, enemy)| EnemyView {
+            id: enemy.id,
             kind: enemy.def.clone(),
             pos: enemy.pos,
             pose: enemy.pose.to_owned(),
@@ -433,12 +432,7 @@ impl Stay {
                 ArenaPhase::Countdown { .. } => i == 0,
                 ArenaPhase::Empty | ArenaPhase::Loot { .. } => false,
             },
-            warning: enemy
-                .warning
-                .map(|warning| progress(warning, tick, enemy.def, content)),
-            reaches: enemy
-                .warning
-                .is_some_and(|warning| enemy.pos.distance(me) <= self.range(warning, content)),
+            warning: enemy.warning.is_some(),
         })
     }
 

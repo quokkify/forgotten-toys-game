@@ -141,13 +141,13 @@ fn staged(center: Vec2, bundle: &Bundle) -> anyhow::Result<ViewState> {
         },
         others: others.collect(),
         enemies: vec![EnemyView {
+            id: EntityId(900),
             kind: enemy.clone(),
             pos: boss,
             pose: String::new(),
             hp: 0.6,
             boss: true,
-            warning: Some(0.7),
-            reaches: true,
+            warning: false,
         }],
         bullets,
         numbers: vec![
