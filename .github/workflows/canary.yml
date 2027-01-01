@@ -1,0 +1,131 @@
+# Packs the game for a Mac after every merge, lets a bot play it and puts it on the page of the
+# release `canary`, which always has the newest build.
+name: Canary
+
+on:
+  push:
+    branches: [stage-1]
+    paths-ignore: ["docs/**", "**/*.md", "test-automation/**", "e2e"]
+  # Only tries whether the game can still be packed. Nothing gets to the page.
+  pull_request:
+    branches: [stage-1]
+    paths: ["mac/**", ".github/workflows/canary.yml", ".github/actions/install-cargo-about/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One build at a time, so an older one never gets to the page after a newer one. Of those that wait,
+# GitHub keeps the newest.
+concurrency:
+  group: canary-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+      - uses: ./.github/actions/install-cargo-about
+      - name: Pack the game
+        run: |
+          mkdir canary
+          build=$(git rev-parse --short=7 HEAD)
+          mac/pack "$build" canary/forgotten-toys-canary-mac.zip
+          echo "$build" >canary/build.txt
+      - name: Build the bot
+        run: cargo build --locked --release -p bot
+      - name: Let the bot play
+        run: mac/test canary/forgotten-toys-canary-mac.zip target/release/bot
+      # The bot has no window, so this is the only look at it. The server writes down that the app has
+      # left, which it does only for somebody who was connected.
+      - name: Open the window
+        run: |
+          ditto -xk canary/forgotten-toys-canary-mac.zip "$RUNNER_TEMP/window"
+          open "$RUNNER_TEMP/window/Forgotten Toys Canary.app"
+          sleep 20
+          open=yes
+          pkill -f 'Forgotten Toys Canary.app/Contents/MacOS/app' || open=no
+          sleep 3
+          cd "$HOME/Library/Application Support/forgotten-toys-canary"
+          tail -n 20 ./*.log
+          [ "$open" = yes ]
+          grep -q 'disconnected reason=Closed' server-*.log
+          grep -q 'stopping reason=Requested' server-*.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: canary
+          path: canary/
+          if-no-files-found: error
+          retention-days: 14
+          # The archive is packed already.
+          compression-level: 0
+
+  # May write to the repository, so there is nothing from the repository in it: no checkout and no
+  # scripts, only the finished archive.
+  publish:
+    needs: build
+    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/stage-1' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: canary
+          path: canary
+      # The tag is moved last. If anything fails before that, the next run does all of it again and
+      # its list still begins at the build before.
+      - name: Put the build on the page
+        run: |
+          build=$(cat canary/build.txt)
+          before=$(gh api "repos/$GH_REPO/git/matching-refs/tags/canary" \
+            --jq '.[] | select(.ref == "refs/tags/canary") | .object.sha')
+          changes="- первая сборка"
+          if [ -n "$before" ]; then
+            gh api "repos/$GH_REPO/compare/$before...$SHA" >compare.json
+            # Somebody has started an old run again.
+            if [ "$(jq -r .status compare.json)" = behind ]; then
+              echo "::notice::The page has a newer build than $build"
+              exit 0
+            fi
+            # A merge has the title of its pull request in the third line. Without «@», or GitHub
+            # would notify somebody.
+            changes=$(jq -r '.commits[].commit.message | split("\n")
+              | select(.[0] | startswith("Merge pull request #"))
+              | "- \(.[2] // "" | gsub("[@<>]"; "")) (\(.[0] | capture("(?<number>#[0-9]+)").number))"' \
+              compare.json)
+          fi
+          cat >notes.md <<NOTES
+          Самая свежая сборка игры для Mac с Apple Silicon, из коммита $build. Её проверил бот, но не человек.
+
+          **Запустить:** \`./play canary\` в папке проекта. Или скачайте \`forgotten-toys-canary-mac.zip\`, распакуйте и откройте. macOS ответит, что не может проверить программу. Тогда откройте «Системные настройки» → «Конфиденциальность и безопасность» и нажмите «Всё равно открыть».
+
+          Сохранения у канарейки свои и могут не подойти следующей сборке.
+
+          **Что нового:**
+
+          ${changes:-- та же игра, собранная ещё раз}
+          NOTES
+
+          gh release view canary >/dev/null 2>&1 ||
+            gh release create canary --target "$SHA" --prerelease --title "Canary $build" --notes-file notes.md
+          gh release upload canary --clobber canary/forgotten-toys-canary-mac.zip
+          gh release upload canary --clobber canary/build.txt
+          # The same commit again: the list of the first time is the right one.
+          [ "$before" = "$SHA" ] ||
+            gh release edit canary --prerelease --title "Canary $build" --notes-file notes.md
+          gh api --silent -X PATCH "repos/$GH_REPO/git/refs/tags/canary" -f sha="$SHA" -F force=true
