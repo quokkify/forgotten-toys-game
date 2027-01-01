@@ -566,6 +566,37 @@ async fn full_run() {
     server.shutdown().await;
 }
 
+/// The 24 comes from `data/`: the mouse is a prize worth 120, a newcomer's level costs 60
+/// (`xp_first`), and a prize gives at most `prize_share` = 0.4 of it. Whoever changes these numbers
+/// updates the one here.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_soldier_gets_experience_for_the_mouse() {
+    let dir = TempDir::new().unwrap();
+    write_content(SHIPPED, dir.path(), &[]);
+    let content = content::load(&dir.path().join("content")).unwrap().content;
+    let server = server::start(config(dir.path(), hooks())).await.unwrap();
+    let mut party = Party::new(server.addr, &content);
+    party.gather_in_the_town().await;
+    party.plan(Plan::Wait);
+    party.winner.plan = Plan::ToThePortal;
+    party
+        .until("the winner at the portal", |party| {
+            party.winner.is_at_the_portal()
+        })
+        .await;
+    party.winner.driver.send(ClientMsg::EnterPortal);
+    party.winner.plan = Plan::Fight;
+    let learned = |party: &Party| {
+        let character = party.winner.client().character();
+        character.is_some_and(|character| character.xp > 0)
+    };
+    party.until("experience", learned).await;
+    let character = party.winner.client().character().unwrap();
+    assert_eq!(character.class.0, "soldier");
+    assert_eq!((character.level, character.xp), (1, 24));
+    server.shutdown().await;
+}
+
 /// What one player puts down is for the others as soon as it is on disk without it. Whoever takes it is
 /// the only one to have it, and what is unique is for nobody else.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

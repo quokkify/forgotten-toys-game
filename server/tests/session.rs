@@ -1407,9 +1407,10 @@ async fn dying_shows_the_screen_after_the_write() {
     let DeathReport {
         killer,
         rounds,
+        level,
         gear,
     } = report;
-    assert_eq!((killer.as_str(), rounds), ("Заводная мышь", 0));
+    assert_eq!((killer.as_str(), rounds, level), ("Заводная мышь", 0, 1));
     let musket = ItemDefId("musket_t1".to_owned());
     assert_eq!(gear[0].as_ref().map(|item| &item.def), Some(&musket));
 
@@ -2723,6 +2724,7 @@ async fn without_its_flag_the_server_refuses_a_developer() {
         DevCommand::Give(ItemDefId("tea".to_owned())),
         DevCommand::Switches(switches),
         DevCommand::Move(aside),
+        DevCommand::Xp(60),
     ] {
         client.develop(command).await;
         assert_eq!(client.refusal().await, Refusal::NoDev);

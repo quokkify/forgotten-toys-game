@@ -17,7 +17,9 @@ public record GameState(
     Confirmed confirmed,
     Point shown,
     Area hero,
-    int sounds) {
+    int sounds,
+    Integer level,
+    Integer xp) {
 
   /** Where the hero is as the server has it, after a tick of the hero's own. In tiles. */
   public record Confirmed(long tick, double x, double y) {

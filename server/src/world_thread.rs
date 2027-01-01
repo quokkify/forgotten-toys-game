@@ -393,7 +393,7 @@ impl Host {
         self.save(id, Some(place), done.dropped);
     }
 
-    /// Only things are ever saved.
+    /// Only things are saved at once. Experience is saved with the next step.
     #[cfg(feature = "dev")]
     fn develop(&mut self, id: EntityId, command: &DevCommand, place: Option<OwnedSemaphorePermit>) {
         let Some(guest) = self.guests.get(&id) else {

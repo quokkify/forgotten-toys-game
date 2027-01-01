@@ -629,6 +629,8 @@ mod tests {
                 actions,
             }],
             loot: None,
+            xp: 0,
+            prize: false,
         };
         let lump = enemy(0.5, vec![attack("ring", 1), Action::Wait(1.0)]);
         content.enemies = [(id("boss"), enemy(0.9, actions)), (id("lump"), lump)].into();

@@ -17,6 +17,7 @@ public class TownUiTest extends BaseUiTest {
         // On the mat, where nothing stands in front of the hero.
         .verify()
         .heroIsDrawn()
+        .heroIsNewcomer()
         .backToSteps()
         .walkRight(2.0)
         .waitUntilHeroStands()
