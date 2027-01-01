@@ -241,7 +241,7 @@ figure{margin:0;min-width:0}figcaption{color:var(--dim);font-size:.8rem;margin-t
 .frame{display:block;border-radius:8px;overflow:auto;max-width:100%;max-height:420px;line-height:0}
 .flat .frame{background:repeating-conic-gradient(#3a3146 0 25%,#2c2536 0 50%) 0 0/16px 16px;padding:6px}
 .flat img{max-width:160px;max-height:160px;width:auto;height:auto}
-.small img{width:calc(var(--w)*4px);max-width:160px;height:auto;image-rendering:pixelated}
+.small img{width:calc(var(--w)*4px);max-width:160px;max-height:none;height:auto;image-rendering:pixelated}
 .game .frame{padding:calc(12px*var(--scale))}
 .game img{width:calc(var(--w)*var(--scale)*1px);height:auto;max-width:none}
 body[data-bg=wood] .game .frame{background:#5a4030 var(--wood) 0 0/calc(24px*var(--scale))}
@@ -467,6 +467,10 @@ fn card(entry: &Entry, uses: Option<&Uses>, url: &impl Fn(&File) -> String) -> S
     }
 
     let mut marks = Vec::new();
+    // A pose stands with its picture even when no action asks for it, so its card has to say so.
+    if uses.is_some_and(|uses| !uses.contains_key(&entry.name)) {
+        marks.push("нигде не используется".to_owned());
+    }
     if entry.placeholder.is_none() {
         marks.push("нет заглушки".to_owned());
     }
@@ -713,8 +717,9 @@ mod tests {
 
         let html = page(&[toy(), pose], Some(&uses), &[], "s");
 
-        // No file names the pose, and yet it is not among the unused.
+        // It stands with its picture, and the card says that nothing names it.
         assert!(!html.contains("Нигде не используется"));
+        assert_eq!(html.matches("нигде не используется").count(), 1);
         assert!(html.find("toy@8x.png") < html.find("toy.still.png"));
     }
 
