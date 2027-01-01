@@ -5,13 +5,16 @@
 # and whether the fight is fair if `data/` differs.
 # ./check part page|play|net|rest: a quarter of everything. GitHub runs the four at once, each on a
 # machine of its own (.github/workflows/game-ci.yml).
+# ./check packed FOLDER: whether the server and the app in there are without the developer panel.
+# `mac/pack` asks for it.
 set -eu
 cd "$(dirname "$0")"
 
 case "$*" in
     "" | fair | quick | "part page" | "part play" | "part net" | "part rest") ;;
+    "packed "*) ;;
     *)
-        echo "usage: ./check [fair | quick | part page|play|net|rest]" >&2
+        echo "usage: ./check [fair | quick | part page|play|net|rest | packed FOLDER]" >&2
         exit 2
         ;;
 esac
@@ -42,6 +45,9 @@ NET="bot server"
 # What only the developer panel says, and only the log of a server that obeys it.
 PANEL="Вещи остаются у персонажа"
 COMMAND="developer command"
+# What the server and the app have for everyone.
+IN_SERVER="backup made"
+IN_APP="Новый заход"
 
 style() {
     cargo fmt --check
@@ -53,18 +59,25 @@ style() {
     cargo clippy --locked -p server -p app --features server/dev,app/dev -- -D warnings
     no_hooks -p server
     no_hooks --workspace
+    no_dev -p app --target wasm32-unknown-unknown
 }
 
 # Crates that are built together share the features of what they use, so one of them could bring the
-# hooks of the tests or the developer panel to the server and the app. Only the page has those of
-# `sim`, for `?selftest`.
-no_hooks() {
+# developer panel or the hooks of the tests to the server and the app.
+no_dev() {
     features=$(cargo tree --locked "$@" --edges no-dev --format '{p} ,{f},')
     case "$features" in
         *,dev,*)
             echo "check: with $*, the game for players has the developer panel" >&2
             exit 1
             ;;
+    esac
+}
+
+# Only the page has the hooks of `sim`, for `?selftest`.
+no_hooks() {
+    no_dev "$@"
+    case "$features" in
         *test-hooks*)
             echo "check: with $*, the game for players has the hooks of the tests" >&2
             exit 1
@@ -102,11 +115,11 @@ no_panel_in() {
 }
 
 no_panel_in_server() {
-    no_panel_in server "backup made" "$COMMAND"
+    no_panel_in server "$IN_SERVER" "$COMMAND"
 }
 
 no_panel_in_app() {
-    no_panel_in app "Новый заход" "$PANEL"
+    no_panel_in app "$IN_APP" "$PANEL"
 }
 
 tests() {
@@ -155,7 +168,7 @@ page() {
 
     # Builds the page, which takes a while, so it comes last.
     ./size
-    no_panel target/page "Новый заход"
+    no_panel target/page "$IN_APP"
 }
 
 # shellcheck disable=SC2046,SC2086 # Several arguments.
@@ -200,4 +213,8 @@ case "$*" in
         no_panel_in_server
         ;;
     "part rest") tests --workspace $(each --exclude $PLAY $NET) ;;
+    "packed "*)
+        no_panel "$2/server" "$IN_SERVER"
+        no_panel "$2/app" "$IN_APP"
+        ;;
 esac
