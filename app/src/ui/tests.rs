@@ -108,7 +108,9 @@ struct Painted {
     loaded: Vec<String>,
     asked: Option<ClientMsg>,
     change: Option<Change>,
+    /// The first click on a thing, and how many there were.
     press: Option<Press>,
+    presses: usize,
     drag: Option<(Dragged, Target)>,
     cursor: egui::CursorIcon,
     /// The size of the picture that is the cursor.
@@ -277,6 +279,7 @@ impl Stage {
             now: self.now,
         };
         let (mut asked, mut change, mut press, mut drag) = (None, None, None, None);
+        let mut presses = 0;
         // It may be laid out twice.
         let output = self.ctx.run_ui(input, |ui| {
             let answer = show(ui, viewport(self.window), &shown);
@@ -286,8 +289,10 @@ impl Stage {
             if let Some(answer) = answer.change {
                 assert_eq!(change.replace(answer), None, "changed twice");
             }
-            if let Some(answer) = answer.press {
-                assert_eq!(press.replace(answer), None, "pressed twice");
+            if let Some(&first) = answer.presses.first() {
+                assert_eq!(press.replace(first), None, "pressed twice");
+                assert!(answer.presses.iter().all(|press| *press == first));
+                presses = answer.presses.len();
             }
             if let Some(answer) = answer.drag {
                 assert_eq!(drag.replace(answer), None, "dragged twice");
@@ -305,6 +310,7 @@ impl Stage {
             asked,
             change,
             press,
+            presses,
             drag,
             cursor: output.platform_output.cursor_icon,
             cursor_size: output

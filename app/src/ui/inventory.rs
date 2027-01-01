@@ -1,7 +1,7 @@
 //! The things of the player on the panel: what it wears, what it carries, and what lies on the rug
 //! before it.
 
-use egui::{Id, PointerButton, Rect, Response, Sense, Ui, UiBuilder, Vec2, vec2};
+use egui::{Event, Id, PointerButton, Rect, Response, Sense, Ui, UiBuilder, Vec2, vec2};
 use sim::EntityId;
 use sim::character::Item;
 use sim::defs::Slot;
@@ -22,7 +22,8 @@ const FADED: f32 = 0.45;
 /// What the mouse does on the panel.
 #[derive(Default)]
 pub(super) struct Touched {
-    pub press: Option<Press>,
+    /// Every click of this frame on a thing, in order.
+    pub presses: Vec<Press>,
     pub pointed: Option<Pointed>,
     /// A thing that was let go in this frame, and where.
     pub drag: Option<(Dragged, Target)>,
@@ -226,7 +227,10 @@ fn thing(ui: &mut Ui, shown: &Shown, place: &Place, held: Option<Dragged>, touch
     let below: Below = you.zip(place.thing.map(|(_, item)| item.uid));
     let left = PointerButton::Primary;
     let pressed_for = pressed_for(ui, &slot, below);
-    let left = slot.clicked_by(left) && pressed_for;
+    let clicks = match slot.clicked_by(left) && pressed_for {
+        true => clicks_on(ui, slot.rect),
+        false => 0,
+    };
     if let Some(what) = held
         && ui
             .input(|input| input.pointer.latest_pos())
@@ -256,9 +260,24 @@ fn thing(ui: &mut Ui, shown: &Shown, place: &Place, held: Option<Dragged>, touch
             top: slot.rect.top(),
         });
     }
-    if left {
-        touched.press = Some(Press::Left(spot));
-    }
+    let clicks = std::iter::repeat_n(Press::Left(spot), clicks);
+    touched.presses.extend(clicks);
+}
+
+/// How often `at`, which was clicked, was clicked in this frame. A quick hand does it twice between
+/// two pictures, and egui tells of one.
+fn clicks_on(ui: &Ui, at: Rect) -> usize {
+    let is_one = |event: &&Event| match event {
+        Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed: false,
+            ..
+        } => at.contains(*pos),
+        _ => false,
+    };
+    let clicks = ui.input(|input| input.events.iter().filter(is_one).count());
+    clicks.max(1)
 }
 
 /// Whether the press of the left button on `at` that lasts or ends in this frame began when `below`

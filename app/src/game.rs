@@ -541,7 +541,7 @@ impl Game {
         if let Some(change) = answer.change {
             self.change(change);
         }
-        if let Some(press) = answer.press {
+        for press in answer.presses {
             self.handle(press);
         }
         if let Some((what, to)) = answer.drag {
@@ -2439,6 +2439,52 @@ pub(crate) mod tests {
         let asked = sent.iter();
         let asked = asked.filter(|message| matches!(message, ClientMsg::Inv { .. }));
         assert_eq!(asked.count(), 0, "{sent:?}");
+    }
+
+    /// Regression guard: two whole clicks between two pictures came as one, and nothing was done.
+    #[test]
+    fn two_clicks_within_one_frame_are_a_double_click() {
+        let page = Page::new();
+        let clicks = |game: &mut Game, pos: Pos2, times: usize| {
+            page.move_to(game, pos);
+            let button = |pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            let events: Vec<bool> = [true, false].repeat(times);
+            for &pressed in &events {
+                game.mouse_button(MouseButton::Left, pressed, true);
+            }
+            page.draw(game, events.into_iter().map(button).collect());
+            game.frame(game.now + 1.0 / 60.0);
+        };
+        let (mut game, line) = with_things();
+        let place = page.find(&mut game, "armor_t2");
+        clicks(&mut game, place, 2);
+        assert_eq!(asked(&line), [InvAction::Take(BAG, 0)]);
+
+        // One is still one, and a run of them acts once, however it falls between the pictures.
+        for run in [
+            vec![1],
+            vec![3],
+            vec![4],
+            vec![1, 2],
+            vec![2, 1],
+            vec![2, 2],
+        ] {
+            let (mut game, line) = with_things();
+            let place = page.find(&mut game, "musket_t3");
+            for &times in &run {
+                clicks(&mut game, place, times);
+            }
+            let expected = match run[..] {
+                [1] => vec![],
+                _ => vec![InvAction::Equip(0)],
+            };
+            assert_eq!(asked(&line), expected, "{run:?}");
+        }
     }
 
     /// The panel stands beside the field, and nothing of it has to be there for that.

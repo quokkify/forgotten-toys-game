@@ -144,7 +144,7 @@ pub(super) fn show(ui: &Ui, at: Rect, shown: &Shown) -> Answer {
         let answer = Answer {
             request,
             change,
-            press: touched.press,
+            presses: touched.presses,
             drag: touched.drag,
         };
         // A thing on its way asks for no card.

@@ -385,6 +385,12 @@ fn a_click_is_for_what_was_there_when_the_button_went_down() {
         stage.wait();
         let at_once = stage.pass(vec![button(true), button(false)]);
         assert_eq!(at_once.press, Some(press), "{which:?}");
+        assert_eq!(at_once.presses, 1);
+        // A quick hand clicks twice between two pictures.
+        stage.wait();
+        let twice = [true, false, true, false].map(button);
+        let at_once = stage.pass(twice.to_vec());
+        assert_eq!((at_once.press, at_once.presses), (Some(press), 2));
     }
     // Nothing was there when the button went down.
     stage.character = rich();
@@ -512,6 +518,7 @@ fn a_click_that_ends_as_the_next_one_begins_is_for_its_own_press() {
         }
         let both = stage.pass(vec![button(false), button(true)]);
         assert_eq!(both.press, expected.filter(|_| !changes), "{changes}");
+        assert_eq!(both.presses, usize::from(!changes));
         // The second one is for what is there now.
         assert_eq!(stage.pass(vec![button(false)]).press, expected);
     }

@@ -185,8 +185,8 @@ pub(crate) struct Answer {
     /// What the player asks the server for.
     pub request: Option<ClientMsg>,
     pub change: Option<Change>,
-    /// What the player does with a thing.
-    pub press: Option<Press>,
+    /// What the player does with a thing: every click of this frame, in order.
+    pub presses: Vec<Press>,
     /// A thing that was let go in this frame, and where.
     pub drag: Option<(Dragged, Target)>,
 }
