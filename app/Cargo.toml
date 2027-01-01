@@ -6,7 +6,7 @@ publish.workspace = true
 
 [features]
 # For the browser tests in `test-automation`: the page tells what it shows. Never for players.
-e2e = ["dep:serde_json"]
+e2e = []
 
 [dependencies]
 anyhow = "1"
@@ -21,7 +21,7 @@ protocol = { path = "../protocol" }
 render = { path = "../render" }
 ron.workspace = true
 serde.workspace = true
-serde_json = { version = "1", optional = true }
+serde_json = "1"
 sim = { path = "../sim" }
 winit = { version = "0.30.13", features = ["serde"] }
 
@@ -51,6 +51,7 @@ web-sys = { version = "0.3", features = [
     "KeyboardEvent",
     "Location",
     "MouseEvent",
+    "RequestInit",
     "Response",
     "Storage",
     "Window",
@@ -62,5 +63,4 @@ web-time = "1.1"
 bot = { path = "../bot" }
 content = { path = "../content" }
 image = { workspace = true, features = ["jpeg"] }
-serde_json = "1"
 tempfile = "3"

@@ -1,7 +1,6 @@
 //! What the player deals with: the window or the page of a browser, the keys, the menus and the
 //! panels beside the field. Everything but the window and the page also works without one.
 
-#[cfg(any(test, target_arch = "wasm32"))]
 mod bench;
 mod camerawork;
 mod canvas;

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use client::{Camera, Client, Driver, Screen, Sight, Socket, ViewState};
 use glam::Vec2;
 use protocol::ClientMsg;
+use protocol::bench::SCENE;
 use render::{DrawItem, Field, Viewport, build_scene};
 use sim::Tick;
 use sim::defs::Bundle;
@@ -13,6 +14,7 @@ use sim::world::WorldKind;
 use winit::event::MouseButton;
 use winit::keyboard::{KeyCode, ModifiersState};
 
+use crate::bench::{Crowd, Stage};
 use crate::camerawork::Camerawork;
 use crate::frames::FrameTimes;
 use crate::hands::{Hands, Press, Things};
@@ -28,6 +30,8 @@ const TAP_LIFE: f64 = 0.1;
 const LONGEST_ABSENCE: f64 = 60.0;
 /// For how many seconds the player is told that the settings could not be saved.
 const UNSAVED_TIME: f64 = 10.0;
+/// How often the game asks to get into the scene for measurements, in seconds.
+const ASK_EVERY: f64 = 1.0;
 const UNSAVED: &str = "Не удалось сохранить настройки. После выхода вернутся прежние";
 
 /// Keeps the settings for the next time.
@@ -64,6 +68,8 @@ pub struct Game {
     command_held: bool,
     /// How much of the field the panels have covered last, as in `Field`.
     columns: [f32; 2],
+    /// When it can ask the next time to get into the scene.
+    ask_at: f64,
 }
 
 impl Game {
@@ -93,6 +99,7 @@ impl Game {
             open: None,
             command_held: false,
             columns: [0.0; 2],
+            ask_at: 0.0,
         }
     }
 
@@ -339,6 +346,67 @@ impl Game {
         }
     }
 
+    /// For a measurement: on a server with `--bench`, the game gets into the scene by itself. There it
+    /// walks in circles and shoots, while the view turns. Anywhere else it leaves that to the player.
+    /// Has to be called with every frame.
+    pub(crate) fn play_scene(&mut self) {
+        if !self.is_in_scene() {
+            return;
+        }
+        let client = &self.driver.client;
+        let view = client.view();
+        let request = match view.screen {
+            Screen::World if view.world == WorldKind::Town => Some(ClientMsg::EnterPortal),
+            _ => client.way_in(),
+        };
+        let fights = view.screen == Screen::World && view.world == WorldKind::Arena;
+        if let Some(request) = request
+            && self.now >= self.ask_at
+        {
+            self.driver.send(request);
+            self.ask_at = self.now + ASK_EVERY;
+        }
+        if fights {
+            let mut settings = self.input.settings().clone();
+            settings.turning = Turning::Smooth;
+            self.input.set_settings(settings);
+            for command in [Command::Up, Command::TurnRight, Command::Shoot] {
+                self.input.hold(command);
+            }
+        }
+    }
+
+    /// Whether the server has the scene for measurements.
+    pub(crate) fn is_in_scene(&self) -> bool {
+        let boss = |bundle: &Arc<Bundle>| bundle.content.enemies.keys().any(|id| id.0 == SCENE);
+        self.bundle().is_some_and(boss)
+    }
+
+    /// What a frame of this moment counts for in a measurement.
+    pub(crate) fn stage(&self) -> Stage {
+        let view = self.view();
+        match (&view.screen, view.world) {
+            (Screen::World, WorldKind::Arena) if self.is_in_scene() => Stage::Scene,
+            (Screen::World, _) if !self.is_in_scene() => Stage::Game,
+            _ => Stage::Elsewhere,
+        }
+    }
+
+    /// Who is there, on a field as in `scene`.
+    pub(crate) fn crowd(&self, half: Vec2) -> Crowd {
+        let (view, camera) = (self.view(), self.camera());
+        let on_screen = |at: &Vec2| camera.to_view(*at).abs().cmple(half).all();
+        let bullets = view.bullets.iter().filter(|bullet| bullet.hostile);
+        let bullets = bullets.map(|bullet| bullet.pos);
+        let enemies = view.enemies.iter().map(|enemy| enemy.pos);
+        Crowd {
+            bullets: bullets.clone().count(),
+            bullets_on_screen: bullets.filter(on_screen).count(),
+            enemies: enemies.clone().count(),
+            enemies_on_screen: enemies.filter(on_screen).count(),
+        }
+    }
+
     /// The last frame has taken `work` seconds, without waiting for the screen.
     pub fn count_frame(&mut self, work: f64) {
         self.frames.count(self.now, work);
@@ -453,7 +521,7 @@ pub(crate) mod tests {
     use protocol::{ContentPart, ServerMsg, Snapshot, decode, encode};
     use sim::EntityId;
     use sim::character::{Character, CharacterSummary, Item};
-    use sim::defs::Slot;
+    use sim::defs::{EnemyDefId, Slot};
     use sim::inventory::InvAction;
     use sim::loot::LootBag;
     use sim::math::Angle;
@@ -584,10 +652,13 @@ pub(crate) mod tests {
         in_world(WorldKind::Town, "town")
     }
 
-    /// One second after the start.
     fn in_world(world: WorldKind, map: &str) -> (Game, Rc<RefCell<Line>>) {
+        in_world_of(content::load(DATA.as_ref()).unwrap(), world, map)
+    }
+
+    /// One second after the start.
+    fn in_world_of(bundle: Bundle, world: WorldKind, map: &str) -> (Game, Rc<RefCell<Line>>) {
         let (mut game, line) = connected();
-        let bundle = content::load(DATA.as_ref()).unwrap();
         let enter = enter(&bundle, world, map);
         say_content(&line, bundle);
         say(&line, enter);
@@ -617,6 +688,89 @@ pub(crate) mod tests {
         game.frame(1.1);
         let sent = line.borrow().sent.clone();
         assert!(!sent.is_empty() && !sent.contains(&ClientMsg::Hidden));
+    }
+
+    /// The content of a server with `--bench`, as far as a client can tell.
+    fn scene() -> Bundle {
+        let mut bundle = content::load(DATA.as_ref()).unwrap();
+        let enemies = &mut bundle.content.enemies;
+        let (_, enemy) = enemies.first_key_value().unwrap();
+        let enemy = enemy.clone();
+        enemies.insert(EnemyDefId(SCENE.to_owned()), enemy);
+        bundle
+    }
+
+    #[test]
+    fn in_the_scene_the_game_plays_by_itself() {
+        let (mut game, line) = connected();
+        say_content(&line, scene());
+        let characters = Vec::new();
+        say(&line, ServerMsg::Welcome { characters });
+        // Asks for a character, and not with every frame.
+        let asked = |game: &mut Game, from: f64| {
+            line.borrow_mut().sent.clear();
+            for frame in 0..30 {
+                game.frame(from + f64::from(frame) / 60.0);
+                game.play_scene();
+            }
+            let sent = line.borrow().sent.clone();
+            let asked = sent.into_iter().filter(|message| {
+                !matches!(message, ClientMsg::Inputs { .. } | ClientMsg::Ping { .. })
+            });
+            Vec::from_iter(asked)
+        };
+        let class = scene().content.classes.into_keys().next().unwrap();
+        assert_eq!(asked(&mut game, 2.0), [ClientMsg::Create { class }]);
+
+        say(&line, enter(&scene(), WorldKind::Town, "town"));
+        assert_eq!(asked(&mut game, 4.0), [ClientMsg::EnterPortal]);
+        assert_eq!(game.stage(), Stage::Elsewhere);
+
+        say(&line, enter(&scene(), WorldKind::Arena, "arena"));
+        let before = degrees(&game);
+        assert_eq!(asked(&mut game, 6.0), []);
+        assert_eq!(game.stage(), Stage::Scene);
+        assert!((20.0..80.0).contains(&(degrees(&game) - before)));
+        // Something had taken the keys away, for example another window.
+        game.focus(false);
+        game.play_scene();
+        line.borrow_mut().sent.clear();
+        game.frame(6.6);
+        let sent = line.borrow().sent.clone();
+        let inputs = sent.iter().find_map(|message| match message {
+            ClientMsg::Inputs { frames, .. } => frames.last(),
+            _ => None,
+        });
+        let input = inputs.expect("inputs are sent");
+        assert!(input.mv.is_some() && input.buttons == SHOOT, "{input:?}");
+    }
+
+    /// `?bench=60` measures there too, but the character is the player's.
+    #[test]
+    fn outside_of_the_scene_the_game_leaves_the_play_to_the_player() {
+        let begins = [at_the_list, in_town, || in_world(WorldKind::Arena, "arena")];
+        for (begin, stage) in begins
+            .into_iter()
+            .zip([Stage::Elsewhere, Stage::Game, Stage::Game])
+        {
+            let (mut game, line) = begin();
+            assert_eq!(game.stage(), stage);
+            for frame in 0..90 {
+                game.play_scene();
+                game.frame(1.0 + f64::from(frame) / 60.0);
+            }
+            assert_eq!(degrees(&game), 0.0);
+            for message in &line.borrow().sent {
+                match message {
+                    ClientMsg::Inputs { frames, .. } => {
+                        let idle = |input: &InputFrame| input.mv.is_none() && input.buttons == 0;
+                        assert!(frames.iter().all(idle));
+                    }
+                    ClientMsg::Ping { .. } => {}
+                    other => panic!("{other:?}"),
+                }
+            }
+        }
     }
 
     #[test]

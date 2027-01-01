@@ -28,7 +28,7 @@ pub struct Renderer {
     /// Where the next frame goes, once `wait` has got it.
     place: Option<Place>,
     lost: Arc<AtomicBool>,
-    backend: wgpu::Backend,
+    card: wgpu::AdapterInfo,
 }
 
 struct Place {
@@ -121,7 +121,7 @@ impl Renderer {
             background,
             place: None,
             lost,
-            backend: adapter.get_info().backend,
+            card: adapter.get_info(),
         };
         renderer.resize(size);
         Ok(renderer)
@@ -143,7 +143,12 @@ impl Renderer {
 
     /// What draws: in a browser `webgpu`, or `gl` for WebGL2.
     pub fn backend(&self) -> &'static str {
-        self.backend.to_str()
+        self.card.backend.to_str()
+    }
+
+    /// The name of the graphics card, as far as the system or the browser tells it.
+    pub fn card(&self) -> &str {
+        &self.card.name
     }
 
     /// How large a texture may be, in pixels.

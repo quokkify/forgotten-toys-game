@@ -85,6 +85,14 @@ impl InputState {
         }
     }
 
+    /// As if the key of `command` were down all the time.
+    pub fn hold(&mut self, command: Command) {
+        let press = self.presses.entry(command).or_default();
+        if !press.down {
+            press.set(true);
+        }
+    }
+
     pub fn mouse(&mut self, cursor: Vec2) {
         self.cursor = cursor;
     }

@@ -3,13 +3,14 @@
 use anyhow::{Context, anyhow, ensure};
 use js_sys::{ArrayBuffer, Uint8Array};
 use log::{Level, LevelFilter, Log, Metadata, Record};
+use protocol::bench::ClientReport;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::convert::FromWasmAbi;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
     AddEventListenerOptions, Document, Event, EventTarget, HtmlCanvasElement, HtmlElement,
-    KeyboardEvent, Location, MouseEvent, Response, console,
+    KeyboardEvent, Location, MouseEvent, RequestInit, Response, console,
 };
 
 use crate::settings::Drawer;
@@ -118,12 +119,27 @@ pub fn report_log() {
 
 /// Of the server that the page is from.
 pub async fn fetch(file: &str) -> anyhow::Result<Vec<u8>> {
-    let response = JsFuture::from(window().fetch_with_str(file)).await;
-    let response: Response = response.map_err(failure)?.dyn_into().map_err(failure)?;
-    ensure!(response.ok(), "{file}: {}", response.status());
+    let response = ask(file, &RequestInit::new()).await?;
     let bytes = JsFuture::from(response.array_buffer().map_err(failure)?).await;
     let bytes: ArrayBuffer = bytes.map_err(failure)?.dyn_into().map_err(failure)?;
     Ok(Uint8Array::new(&bytes).to_vec())
+}
+
+/// To a server with `--bench`. No other one takes it.
+pub async fn hand_in(report: &ClientReport) -> anyhow::Result<()> {
+    let request = RequestInit::new();
+    request.set_method("POST");
+    request.set_body(&serde_json::to_string(report)?.into());
+    ask("bench-report", &request).await?;
+    Ok(())
+}
+
+async fn ask(path: &str, request: &RequestInit) -> anyhow::Result<Response> {
+    let response = window().fetch_with_str_and_init(path, request);
+    let response = JsFuture::from(response).await.map_err(failure)?;
+    let response: Response = response.dyn_into().map_err(failure)?;
+    ensure!(response.ok(), "{path}: {}", response.status());
+    Ok(response)
 }
 
 /// The `localStorage` of the page.
