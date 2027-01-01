@@ -178,12 +178,16 @@ fn characters(ui: &mut Ui, list: &[CharacterSummary], shown: &Shown) -> Answer {
             }
         }
     }
-    if let Some(id) = focused.filter(|_| waiting) {
-        // egui takes it from a button that cannot be pressed.
-        ui.memory_mut(|memory| memory.request_focus(id));
-    }
     ui.add_space(3.0);
     let settings = button(ui, "Настройки").clicked();
+    if let Some(id) = focused.filter(|_| waiting) {
+        // egui takes it from a button that cannot be pressed. With Tab, another one may have it now.
+        ui.memory_mut(|memory| {
+            if memory.focused().is_none() {
+                memory.request_focus(id);
+            }
+        });
+    }
     Answer {
         request,
         change: settings.then_some(Change::Open),
