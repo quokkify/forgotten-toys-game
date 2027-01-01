@@ -41,12 +41,17 @@ const SMALL_TEXTURES: &str = "Видеокарта или браузер не п
 const LOST_GRAPHICS: &str = "Браузер отключил графику игры. Персонаж вернулся домой, перезагрузите \
                              страницу и играйте дальше.";
 
+const REFUSED_REPORT: &str =
+    "Сервер не принял отчёт о замере, поэтому ./play bench его не дождётся.";
+
 /// What comes in from outside of the loop.
 enum News {
     Graphics(anyhow::Result<Box<Renderer>>),
     GraphicsLost,
     /// The name and the file.
     Background(String, Vec<u8>),
+    /// The server has not taken the report of a measurement.
+    ReportRefused,
     /// While Command is held, a Mac does not tell about keys that are let go.
     CommandKey,
 }
@@ -77,7 +82,7 @@ pub fn run() {
         start: Instant::now(),
         metronome: Metronome::default(),
         pulse: Pulse::default(),
-        bench: flags.bench.map(Bench::new),
+        bench: flags.bench.map(Bench::of_page),
         webgl2: flags.webgl2,
         outside: event_loop.create_proxy(),
         window: None,
@@ -219,9 +224,11 @@ impl App {
         log::info!("{text}");
         self.game.report(text);
         if self.game.is_in_scene() {
+            let outside = self.outside.clone();
             spawn_local(async move {
                 if let Err(error) = page::hand_in(&report).await {
                     log::error!("the server has not taken the report: {error:#}");
+                    tell(&outside, News::ReportRefused);
                 }
             });
         }
@@ -262,6 +269,7 @@ impl ApplicationHandler<News> for App {
                     canvas.skin().add_background(&name, file);
                 }
             }
+            News::ReportRefused => self.game.report(REFUSED_REPORT.to_owned()),
             News::CommandKey => {
                 self.game.focus(false);
                 self.game.refuse();

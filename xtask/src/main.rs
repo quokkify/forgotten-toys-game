@@ -1,6 +1,7 @@
 mod backgrounds;
 mod bench;
 mod changed;
+mod memory;
 mod pen;
 mod shot;
 mod sprites;
@@ -17,7 +18,7 @@ const USAGE: &str = "usage: cargo run -p xtask -- sprites
        cargo run -p xtask -- changed-crates < <list of files>
        cargo run -p xtask -- content-size
        cargo run -p xtask -- shot [--map town] [--at 24.5,30] [--angle 0] [--size 1920x1080] <out.png>
-       cargo run -p xtask -- bench <app|safari> <report> <memory> <commit> <out.json>";
+       cargo run -p xtask -- bench <app|safari|safari-webgl2> <report> <processes> <commit> <out.json>";
 
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();

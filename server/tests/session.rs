@@ -2411,6 +2411,8 @@ async fn a_bench_takes_one_sound_report() {
         assert!(0.0 < mean && mean <= longest && p99 <= longest, "{ticks:?}");
     }
     assert!(ticks.step.mean < ticks.tick.mean, "{ticks:?}");
+    // Before the client came, there was nobody.
+    assert_eq!(ticks.players, 0);
 
     assert_eq!(hand_in(addr, None, &report).await, "409");
     assert_eq!(

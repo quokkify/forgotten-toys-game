@@ -2,6 +2,9 @@
 
 use protocol::bench::{BULLETS, ClientReport, Count, Display, ENEMIES, Times};
 
+#[cfg(any(test, target_arch = "wasm32"))]
+use crate::metronome::USUAL_PERIOD;
+
 /// For how many seconds everything has to be there before it counts: the first frames in a world
 /// load its pictures.
 const SETTLE: f64 = 3.0;
@@ -40,6 +43,8 @@ pub(crate) struct Frame {
 
 pub(crate) struct Bench {
     span: f64,
+    /// What the frames are judged by, if not by their own period.
+    period: Option<f64>,
     /// Since when everything has been there.
     ready: Option<f64>,
     frames: Vec<Frame>,
@@ -47,9 +52,20 @@ pub(crate) struct Bench {
 }
 
 impl Bench {
+    /// For a page, which cannot ask how long the screen shows a frame. What it guesses from its own
+    /// frames is no measure for them: if every second one is missing, they still come evenly.
+    #[cfg(any(test, target_arch = "wasm32"))]
+    pub fn of_page(secs: u32) -> Self {
+        Self {
+            period: Some(USUAL_PERIOD),
+            ..Self::new(secs)
+        }
+    }
+
     pub fn new(secs: u32) -> Self {
         Self {
             span: secs.into(),
+            period: None,
             ready: None,
             frames: Vec::new(),
             told: false,
@@ -87,7 +103,7 @@ impl Bench {
             return None;
         }
         self.told = true;
-        self.report(secs, frame.period, display())
+        self.report(secs, self.period.unwrap_or(frame.period), display())
     }
 
     fn report(&self, secs: f64, period: f64, display: Display) -> Option<ClientReport> {
@@ -246,6 +262,22 @@ mod tests {
         ] {
             assert!(text.contains(part), "{text}");
         }
+    }
+
+    #[test]
+    fn a_page_that_shows_every_second_frame_misses_the_others() {
+        let mut bench = Bench::of_page(2);
+        let mut report = None;
+        for number in 0..180 {
+            let next = Frame {
+                period: 2.0 * PERIOD,
+                ..frame(f64::from(number) * 2.0 * PERIOD, Stage::Game)
+            };
+            report = report.or(bench.count(next, display));
+        }
+        let report = report.expect("a report");
+        assert_eq!(report.missed_percent, 100.0);
+        assert!((report.period - 1000.0 * PERIOD).abs() < 1e-9, "{report:?}");
     }
 
     #[test]

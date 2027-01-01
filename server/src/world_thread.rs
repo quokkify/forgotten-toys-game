@@ -371,6 +371,7 @@ impl Host {
         let out = self.world.step();
         if let Some(ticks) = &mut self.ticks {
             ticks.step.add(start.elapsed());
+            ticks.guests.add(self.guests.len());
         }
         for (id, tick) in out.lost {
             tracing::debug!(player = id.0, tick, "tick lost to the connection");
@@ -580,6 +581,24 @@ mod tests {
         // Tick 7 is next.
         assert_eq!(slack(&mut host, &[8, 5]), -2);
         assert_eq!(slack(&mut host, &[u32::MAX]), i16::MAX);
+    }
+
+    #[test]
+    fn a_world_that_counts_its_ticks_knows_how_many_were_there() {
+        let (mut host, content) = host(WorldKind::Arena);
+        host.obey(Command::CountTicks);
+        let _me = join(&mut host, &content, ME);
+        let _other = join(&mut host, &content, OTHER);
+        let players = |host: &mut Host| {
+            host.step();
+            let ticks = host.ticks.as_mut().unwrap();
+            // Only the loop of the thread knows how long all of a tick has taken.
+            ticks.whole.add(Duration::ZERO);
+            ticks.report().unwrap().players
+        };
+        assert_eq!(players(&mut host), 2);
+        host.obey(Command::Leave(OTHER));
+        assert_eq!(players(&mut host), 1);
     }
 
     #[test]

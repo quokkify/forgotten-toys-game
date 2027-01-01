@@ -30,7 +30,8 @@ pub struct AppOptions {
     pub profile: String,
     pub settings_dir: PathBuf,
     /// For how many seconds in the world to measure the frames, on the whole screen. Then the report
-    /// is printed, and the app ends.
+    /// is printed. The game goes on: for the server, the minute ends only when it gets the report,
+    /// and until then everyone has to be there.
     pub bench: Option<u32>,
 }
 
@@ -106,7 +107,6 @@ impl App {
             && let Some(report) = canvas.count(bench, &self.game, [now, work, self.period])
         {
             println!("{}", serde_json::to_string(&report)?);
-            event_loop.exit();
         }
         self.can_draw = canvas.renderer.wait();
         Ok(())

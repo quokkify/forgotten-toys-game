@@ -145,12 +145,15 @@ fn ticks(ticks: u16) -> f32 {
     f32::from(ticks) / TICK_RATE as f32
 }
 
-/// How long the last ticks of a world have taken.
+/// The last ticks of a world.
 #[derive(Default)]
 pub(crate) struct Ticks {
-    pub whole: Recent,
+    /// How long they have taken.
+    pub whole: Recent<Duration>,
     /// `World::step` in them.
-    pub step: Recent,
+    pub step: Recent<Duration>,
+    /// How many players were there.
+    pub guests: Recent<usize>,
 }
 
 impl Ticks {
@@ -158,21 +161,24 @@ impl Ticks {
         Some(ServerReport {
             tick: self.whole.times()?,
             step: self.step.times()?,
+            players: self.guests.0.iter().copied().min()?,
         })
     }
 }
 
 #[derive(Default)]
-pub(crate) struct Recent(VecDeque<Duration>);
+pub(crate) struct Recent<T>(VecDeque<T>);
 
-impl Recent {
-    pub fn add(&mut self, time: Duration) {
+impl<T> Recent<T> {
+    pub fn add(&mut self, of_tick: T) {
         if self.0.len() == TICKS {
             self.0.pop_front();
         }
-        self.0.push_back(time);
+        self.0.push_back(of_tick);
     }
+}
 
+impl Recent<Duration> {
     fn times(&self) -> Option<Times> {
         Times::of(self.0.iter().map(Duration::as_secs_f64))
     }
@@ -316,6 +322,24 @@ mod tests {
             let right = BULLETS..BULLETS + BULLETS / 10;
             assert!(right.contains(&bullets), "{bullets} on tick {tick}");
         }
+    }
+
+    #[test]
+    fn whoever_was_missing_for_a_tick_of_the_last_minute_is_missed() {
+        let mut ticks = Ticks::default();
+        let mut players = |guests: &[usize]| {
+            for guests in guests {
+                ticks.whole.add(Duration::from_millis(1));
+                ticks.step.add(Duration::from_millis(1));
+                ticks.guests.add(*guests);
+            }
+            ticks.report().unwrap().players
+        };
+        assert_eq!(players(&[0, 8]), 0);
+        assert_eq!(players(&[9; TICKS - 2]), 0);
+        assert_eq!(players(&[9]), 8);
+        assert_eq!(players(&[9]), 9);
+        assert_eq!(players(&[7, 9]), 7);
     }
 
     #[test]

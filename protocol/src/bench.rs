@@ -59,7 +59,8 @@ pub struct ClientReport {
     pub secs: f64,
     pub frames: usize,
     pub per_second: f64,
-    /// How long the screen shows a frame, in milliseconds.
+    /// How long the screen shows a frame, in milliseconds. A page does not know, and expects 60 frames
+    /// a second.
     pub period: f64,
     /// Frames that were on the screen for longer than one and a half periods.
     pub missed_percent: f64,
@@ -94,6 +95,8 @@ pub struct ServerReport {
     pub tick: Times,
     /// The part of the rules in that: `World::step`.
     pub step: Times,
+    /// How many players were there at least, the one who measures among them.
+    pub players: usize,
 }
 
 /// What the server writes down.
