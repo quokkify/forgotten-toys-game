@@ -68,7 +68,8 @@ impl<'a> Things<'a> {
 struct Waiting {
     press: Press,
     /// The places it is about, with what was there. As soon as one of them changes, the server has
-    /// done it.
+    /// done it, or another player was quicker at a bag for everyone: then the next press may come too
+    /// early, and at worst the server says that nothing is there.
     was: Vec<(Spot, Option<Item>)>,
     since: f64,
 }
@@ -608,6 +609,72 @@ pub(crate) mod tests {
         assert_eq!(world.press(1.3, Press::Left(Bag(4))), None);
         let take = InvAction::Take(BagId(BAG.0 + 1), 4);
         assert_eq!(world.press(1.8, Press::Left(Bag(4))), Some(take));
+        // None ever gets shorter.
+        world.bag.as_mut().unwrap().items.truncate(5);
+        world.go_on(2.0);
+        let places: Vec<_> = world.hands.cells.places().flatten().collect();
+        assert_eq!(places, [0, 1, 2, 4]);
+    }
+
+    /// It comes to the end of the bag, and until it is on disk, only its place is told of.
+    #[test]
+    fn what_another_player_drops_moves_nothing() {
+        let things = (20..23).map(|uid| item(uid, "pot_def")).collect();
+        let mut world = World::new(Default::default(), things);
+        let take = world.press(1.0, Press::Left(Bag(0))).unwrap();
+        world.answer(1.1, take);
+        let shown = |world: &World| world.hands.cells.places().collect::<Vec<_>>();
+        let mut cells = vec![None; 8];
+        cells[1] = Some(1);
+        cells[2] = Some(2);
+        assert_eq!(shown(&world), cells);
+
+        world.bag.as_mut().unwrap().items.push(None);
+        world.go_on(2.0);
+        assert_eq!(shown(&world), cells);
+        assert!(!world.hands.is_waiting(Bag(1)) && !world.hands.is_waiting(Bag(2)));
+
+        // A friend empties the backpack, and one thing after the other is on disk.
+        let mut now = 2.0;
+        for (place, free) in [(3, 0), (4, 3), (5, 4)] {
+            now += 0.1;
+            let bag = world.bag.as_mut().unwrap();
+            bag.items[usize::from(place)] = item(30 + u64::from(place), "king_pillow");
+            bag.items.push(None);
+            world.go_on(now);
+            cells[free] = Some(place);
+            assert_eq!(shown(&world), cells);
+            assert!(!world.hands.is_waiting(Bag(1)) && !world.hands.is_waiting(Bag(2)));
+            // The click may have been for what was there before.
+            assert!(world.hands.is_waiting(Bag(place)));
+        }
+        assert_eq!(
+            world.press(now, Press::Left(Bag(2))),
+            Some(InvAction::Take(BAG, 2))
+        );
+    }
+
+    /// Not even for something better.
+    #[test]
+    fn a_full_panel_stays_as_it_is_while_the_bag_grows() {
+        let things = (20..30).map(|uid| item(uid, "pot_def")).collect();
+        let mut world = World::new(Default::default(), things);
+        world.go_on(1.0);
+        let shown = |world: &World| world.hands.cells.places().flatten().collect::<Vec<_>>();
+        let cells = [0, 1, 2, 3, 4, 5, 6, 7];
+        for (now, more) in [(1.1, 1), (1.2, 2), (1.3, 3)] {
+            let bag = world.bag.as_mut().unwrap();
+            bag.items.push(item(40 + more, "king_pillow"));
+            world.go_on(now);
+            assert_eq!(shown(&world), cells);
+            assert_eq!(world.hands.cells.hidden() as u64, 2 + more);
+            let waits = |place: &u8| world.hands.is_waiting(Bag(*place));
+            assert!(!cells.iter().any(waits));
+        }
+        // It is the first to come to a free cell.
+        let take = world.press(1.4, Press::Left(Bag(5))).unwrap();
+        world.answer(1.5, take);
+        assert_eq!(shown(&world), [0, 1, 2, 3, 4, 10, 6, 7]);
     }
 
     #[test]
@@ -733,13 +800,20 @@ pub(crate) mod tests {
         // The same if another bag has fallen meanwhile, but not with the first one.
         let mut world = World::new(Default::default(), vec![item(20, "pot_def")]);
         assert!(world.press(1.0, Press::Left(Bag(0))).is_some());
-        world.bag.as_mut().unwrap().items = vec![item(20, "pot_def"), item(30, "king_pillow")];
+        let other = BagId(BAG.0 + 1);
+        world.bag = Some(sim::loot::Bag {
+            id: other,
+            ..bag(
+                Vec2::ZERO,
+                vec![item(20, "pot_def"), item(30, "king_pillow")],
+            )
+        });
         for place in [0, 1] {
             assert_eq!(world.press(1.2, Press::Left(Bag(place))), None);
         }
         assert_eq!(
             world.press(1.7, Press::Left(Bag(1))),
-            Some(InvAction::Take(BAG, 1))
+            Some(InvAction::Take(other, 1))
         );
     }
 

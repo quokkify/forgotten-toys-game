@@ -7,8 +7,8 @@ use sim::loot::Bag;
 
 /// How many there are beside the backpack.
 const CELLS: usize = 8;
-/// For so many seconds, a thing that has come to the place of another one cannot be taken: the click
-/// was meant for the other one.
+/// For so many seconds, a thing that has come to a cell cannot be taken: the click may have been meant
+/// for another one that was there.
 const SETTLING: f64 = 0.4;
 
 #[derive(Default)]
@@ -22,13 +22,13 @@ pub(crate) struct Cells {
 struct Cell {
     /// The place in the bag, which is another one than that of the cell.
     place: u8,
-    /// When it has come there. `None` if nothing was there before.
+    /// When it has come there. `None` if no bag was seen before.
     since: Option<f64>,
 }
 
 impl Cells {
-    /// Fills the cells that have become empty. The others stay as they are, so that nothing moves
-    /// below the mouse.
+    /// Fills the cells that are empty. The others stay as they are, so that nothing moves below the
+    /// mouse, whoever takes something out of the bag or puts something in.
     pub fn go_on(&mut self, now: f64, bag: Option<&Bag>, content: &Content) {
         if self.bag.as_ref() == bag {
             return;
@@ -75,7 +75,7 @@ impl Cells {
         items.flatten().count() - self.cells.iter().flatten().count()
     }
 
-    /// Whether what is at `place` of the bag has only just taken the cell of something else.
+    /// Whether what is at `place` of the bag has only just come to its cell.
     pub fn is_settling(&self, now: f64, place: u8) -> bool {
         let cell = self.cells.iter().find(|cell| is_of(cell, place));
         let since = cell.and_then(|cell| cell.as_ref()?.since);
@@ -87,10 +87,13 @@ fn is_of(cell: &Option<Cell>, place: u8) -> bool {
     cell.is_some_and(|cell| cell.place == place)
 }
 
-/// Whether nothing has happened to it but that things were taken out.
+/// Whether nothing has happened to it but what happens to a bag: things are taken out, others come to
+/// its end, and what was hidden from the player shows up at its place. So it never gets shorter, and
+/// no thing ever takes the place of another one.
 fn is_same(old: &Bag, new: &Bag) -> bool {
     let both = old.items.iter().zip(&new.items);
     let mut both = both.filter_map(|(old, new)| old.as_ref().zip(new.as_ref()));
-    let shape = |bag: &Bag| (bag.id, bag.pos, bag.items.len());
-    shape(old) == shape(new) && both.all(|(old, new)| old == new)
+    (old.id, old.pos) == (new.id, new.pos)
+        && old.items.len() <= new.items.len()
+        && both.all(|(old, new)| old == new)
 }
