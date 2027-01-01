@@ -244,10 +244,11 @@ fn enemies() -> BTreeMap<EnemyDefId, EnemyDef> {
         .map(|(id, def)| (EnemyDefId(id.to_owned()), def))
         .collect();
     for (id, xp, prize) in [("moody", 120, true), ("lump", 40, false)] {
-        if let Some(def) = enemies.get_mut(&EnemyDefId(id.to_owned())) {
-            def.xp = xp;
-            def.prize = prize;
-        }
+        let def = enemies
+            .get_mut(&EnemyDefId(id.to_owned()))
+            .expect("an enemy of the testkit");
+        def.xp = xp;
+        def.prize = prize;
     }
     enemies
 }

@@ -55,6 +55,11 @@ fn level_rules_must_be_sound() {
         "levels.prize_share",
     );
     assert_rejects(
+        |b| b.content.rules.levels.prize_share = 1.5,
+        "rules.ron",
+        "levels.prize_share",
+    );
+    assert_rejects(
         |b| b.content.rules.levels.xp_radius = 0.0,
         "rules.ron",
         "levels.xp_radius",
