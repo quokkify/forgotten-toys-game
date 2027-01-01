@@ -136,6 +136,12 @@ impl Stay {
         self.confirmed_event = self.seen_event;
     }
 
+    /// Whether nothing hurts the player, although this may not be the town.
+    #[cfg(feature = "dev")]
+    pub fn set_safe(&mut self, safe: bool) {
+        self.prediction.safe = safe || self.world == WorldKind::Town;
+    }
+
     pub fn hear_character(&mut self, character: Character) {
         self.character = character;
     }
@@ -159,6 +165,10 @@ impl Stay {
         self.others.hear(snapshot.tick, snapshot.others);
         let old = &self.prediction.state.stats;
         let guessed_wrong = snapshot.gear.is_some() || snapshot.me.stats != *old;
+        // Someone who is moved has not fired from where the client has guessed either.
+        #[cfg(feature = "dev")]
+        let guessed_wrong =
+            guessed_wrong || snapshot.me.resumed_event != self.prediction.state.resumed_event;
         if guessed_wrong {
             self.take_back_shots(&snapshot.events);
         }

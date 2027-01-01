@@ -21,7 +21,7 @@ use sim::inventory::InvAction;
 use sim::loot::LootBag;
 use sim::math::{Angle, secs};
 use sim::player::{InputFrame, PlayerShot, PlayerState, SHOOT, shot_def, shot_pos};
-use sim::world::{CombatEvent, FREEZE_AFTER, World, WorldKind};
+use sim::world::{CombatEvent, DevCommand, FREEZE_AFTER, Switches, World, WorldKind};
 use sim::{EntityId, Tick};
 
 const ME: EntityId = EntityId(1);
@@ -2288,4 +2288,154 @@ fn content_in_one_message_ends_the_connection_in_the_same_way() {
     for bytes in [small, large, Vec::new()] {
         assert_eq!(end(bytes), unclear);
     }
+}
+
+// --- The developer panel -------------------------------------------------------------------------
+
+/// Both sides agree at once on the place, the health and the shots in the air, and nothing looks like
+/// a bad link.
+#[test]
+fn whoever_is_moved_goes_on_from_there() {
+    let fire = Intent {
+        buttons: SHOOT,
+        ..WALK
+    };
+    let mut game = Game::start(WorldKind::Arena);
+    let inputs = game.frames(10, &fire);
+    game.play(&inputs);
+    game.update();
+    // The next shot is due in the middle of these, and the client fires it from where it is.
+    let inputs = game.frames(20, &fire);
+    game.play(&inputs[..4]);
+    let to = game.me().pos + vec2(-3.0, -6.0);
+    game.world.dev(ME, &DevCommand::Move(to)).unwrap();
+    game.world.dev(ME, &DevCommand::OwnHealth(50)).unwrap();
+    game.play(&inputs[4..6]);
+    game.update();
+    assert_near(game.me().pos, to + vec2(2.0 * STRIDE, 0.0));
+
+    // The rest of what the player was doing is done from there, a moment later also on the screen.
+    let more = game.frames(6, &fire);
+    assert_near(game.whole_steps(), to + vec2(22.0 * STRIDE, 0.0));
+    game.play(&[&inputs[6..], &more].concat());
+    assert_near(game.whole_steps(), game.me().pos);
+    assert_eq!(game.shown(), game.fired());
+    assert!(!game.shown().is_empty());
+    for _ in 0..30 {
+        game.update();
+        let inputs = game.frames(4, &fire);
+        game.play(&inputs);
+        assert_near(game.whole_steps(), game.me().pos);
+        assert_eq!(game.client.view().me.hp, game.me().hp);
+        assert_eq!(game.shown(), game.fired());
+        assert!(!game.client.view().bad_link);
+    }
+    assert!(game.me().hp < 110.0, "{}", game.me().hp);
+}
+
+impl Game {
+    /// What the client asks for of its own accord right before the next inputs.
+    fn wishes(&mut self) -> Vec<DevCommand> {
+        self.now += 1.5 * TICK;
+        let mut sent = self.client.frame(self.now, &STILL);
+        sent.retain(|message| !matches!(message, ClientMsg::Ping(_)));
+        let inputs = matches!(sent.pop(), Some(ClientMsg::Inputs { .. }));
+        assert!(inputs, "{sent:?}");
+        let wishes = sent.into_iter().map(|message| match message {
+            ClientMsg::Dev { you, command } => {
+                assert_eq!(you, ME);
+                command
+            }
+            other => panic!("{other:?}"),
+        });
+        wishes.collect()
+    }
+
+    fn switch(&mut self, switches: Switches) {
+        let message = self.client.develop(DevCommand::Switches(switches)).unwrap();
+        assert!(self.client.on_ask(self.now, &message));
+    }
+}
+
+const SAFE: Switches = Switches {
+    safe: true,
+    still: false,
+};
+
+/// Nothing hurts the player on the screen either, or its health would jump back all the time.
+#[test]
+fn a_switch_holds_from_one_stay_to_the_next() {
+    let mut game = Game::start(WorldKind::Arena);
+    let hurt = |game: &mut Game| {
+        let inputs = game.frames(4, &STILL);
+        game.play(&inputs);
+        game.update();
+        let (tick, pos) = (inputs[3].tick + 2, game.me().pos);
+        game.fire("mine", tick, pos);
+        let before = game.client.view().me.hp;
+        let inputs = game.frames(4, &STILL);
+        let hurt = game.client.view().me.hp < before;
+        game.play(&inputs);
+        hurt
+    };
+    assert!(hurt(&mut game));
+    game.switch(SAFE);
+    assert_eq!(game.client.switches(), SAFE);
+    assert!(!hurt(&mut game));
+
+    // The world of the next stay does not know of it, so it is told once, before anything is played.
+    for lost in [false, true] {
+        game.world.leave(ME);
+        if lost {
+            game.client.on_close();
+            game.client.on_open();
+            for part in parts(&game.bundle) {
+                game.tell(part);
+            }
+        }
+        game.enter();
+        assert_eq!(game.wishes(), [DevCommand::Switches(SAFE)], "{lost}");
+        assert_eq!(game.wishes(), []);
+        assert!(!hurt(&mut game));
+    }
+
+    game.switch(Switches::default());
+    assert!(hurt(&mut game));
+    game.world.leave(ME);
+    game.enter();
+    assert_eq!(game.wishes(), []);
+}
+
+/// One that is not started for developers says so and plays on. One that is built for players does
+/// not understand and closes the connection, again and again if it were asked again and again.
+#[test]
+fn a_server_for_players_is_asked_only_once() {
+    for (refusal, closes) in [(Refusal::NoDev, false), (Refusal::Malformed, true)] {
+        let mut game = Game::start(WorldKind::Arena);
+        game.switch(SAFE);
+        game.tell(ServerMsg::Refused(refusal));
+        assert_eq!(game.client.switches(), Switches::default());
+        if closes {
+            game.client.on_close();
+            game.client.on_open();
+            for part in parts(&game.bundle) {
+                game.tell(part);
+            }
+            game.tell(ServerMsg::Welcome {
+                characters: Vec::new(),
+            });
+        }
+        game.frame(1.0, &STILL);
+        let notice = game.client.view().notice.as_deref();
+        assert_eq!(notice, Some(Refusal::NoDev.text()));
+        game.world.leave(ME);
+        game.enter();
+        assert_eq!(game.wishes(), []);
+    }
+
+    // Nobody has asked for anything of the kind.
+    let mut game = Game::start(WorldKind::Arena);
+    game.tell(ServerMsg::Refused(Refusal::Malformed));
+    let notice = game.client.view().notice.as_deref();
+    assert_eq!(notice, Some(Refusal::Malformed.text()));
 }

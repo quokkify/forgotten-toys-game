@@ -420,6 +420,7 @@ dependencies = [
 name = "client"
 version = "0.1.0"
 dependencies = [
+ "client",
  "content",
  "futures-util",
  "glam",
