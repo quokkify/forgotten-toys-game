@@ -215,6 +215,26 @@ fn rejects_bullet_that_would_outlive_its_event() {
     assert_rejects("patterns.ron", "life: 4.0", "life: 9.67", "mouse_ring.life");
 }
 
+/// It is judged once a tick, and between two ticks nothing can be hit.
+#[test]
+fn rejects_shot_that_would_fly_over_an_enemy() {
+    // 0.15 and the 0.5 of the smallest enemy, sixty times a second.
+    load_with("items.ron", "speed: 12.0", "speed: 39.0").unwrap();
+    let loaded = load_with("items.ron", "speed: 12.0", "speed: 39.5").map(drop);
+    let [error] = &loaded.expect_err("content should be rejected")[..] else {
+        panic!("one error expected");
+    };
+    let field = "musket_t1.kind.shot.speed";
+    assert_eq!((&*error.file, &*error.field), ("items.ron", field));
+    for number in ["39.5", "39.0"] {
+        assert!(error.reason.contains(number), "{}", error.reason);
+    }
+    // A new enemy can be too small for the shots that are there already.
+    let loaded = load_with("enemies.ron", "radius: 0.5", "radius: 0.04").map(drop);
+    let errors = loaded.expect_err("content should be rejected");
+    assert!(errors.iter().any(|e| e.field == field), "{errors:#?}");
+}
+
 #[test]
 fn rejects_short_telegraph() {
     load_with("enemies.ron", "telegraph: 0.5", "telegraph: 0.4").unwrap();

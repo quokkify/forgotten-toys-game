@@ -215,6 +215,10 @@ impl Check<'_> {
 
     fn shot(&mut self, path: &str, shot: &ShotDef) {
         const FILE: &str = "items.ron";
+        let enemies = self.bundle.content.enemies.values();
+        let smallest = enemies.map(|e| e.radius).fold(f32::INFINITY, f32::min);
+        // Hits are judged once a tick: a faster one could be before an enemy and then behind it.
+        let fastest = (shot.radius + smallest) * TICK_RATE as f32;
         for (name, value) in [
             ("arc_deg", shot.arc_deg),
             ("speed", shot.speed),
@@ -223,6 +227,15 @@ impl Check<'_> {
         ] {
             self.number(FILE, format!("{path}.{name}"), value);
         }
+        self.require(
+            shot.speed <= fastest,
+            FILE,
+            format!("{path}.speed"),
+            format!(
+                "is {:?}, but must be at most {fastest:.1}, or it flies over the smallest enemy",
+                shot.speed
+            ),
+        );
         self.require(
             shot.count > 0,
             FILE,
