@@ -13,7 +13,7 @@ use sim::character::{Character, CharacterId, CharacterSummary, Item};
 use sim::defs::{Bundle, ClassId, MAX_PAGE_PIXELS, MAX_PAGE_SIDE, Page, at_most};
 use sim::inventory::{InvAction, InvReject};
 use sim::loot::Bag;
-use sim::map::{BLOCK, Block, MAX_BLOCK_SIDE, Map};
+use sim::map::{BLOCK, Block, MAX_BLOCK_SIDE, Map, Picture};
 use sim::player::{InputFrame, PlayerState};
 use sim::world::{CombatEvent, World, WorldKind};
 #[cfg(feature = "dev")]
@@ -22,7 +22,7 @@ use sim::{EntityId, Tick};
 
 pub use parts::{ContentPart, ContentParts, MAX_CONTENT, MAX_PART, PartError};
 
-pub const PROTOCOL_VERSION: u32 = 17;
+pub const PROTOCOL_VERSION: u32 = 18;
 /// The most frames that one `ClientMsg::Inputs` may carry: about a second of them.
 pub const MAX_FRAMES: usize = 64;
 /// The most living characters a profile may have.
@@ -381,6 +381,9 @@ fn sound_bundle<'de, D: Deserializer<'de>>(d: D) -> Result<Box<Bundle>, D::Error
     if !bundle.maps.values().all(has_all_tiles) {
         return Err(D::Error::custom("a map has unsound tiles"));
     }
+    if !bundle.maps.values().all(has_sorted_pictures) {
+        return Err(D::Error::custom("the pictures of a map are out of order"));
+    }
     let sizes: Option<Vec<_>> = bundle.pages.iter().map(page_size).collect();
     let sizes = sizes.ok_or_else(|| D::Error::custom("a page is not made of strips"))?;
     if sizes
@@ -479,6 +482,13 @@ fn has_all_tiles(map: &Map) -> bool {
         && map.names.first().is_some_and(String::is_empty)
         && map.tiles.iter().filter(|n| **n != BLOCK).all(numbered)
         && has_sound_blocks(map)
+}
+
+/// Whether the renderer finds those in view.
+fn has_sorted_pictures(map: &Map) -> bool {
+    [&map.decals, &map.props]
+        .into_iter()
+        .all(|pictures| Picture::are_sorted(pictures))
 }
 
 /// Whether every block is as `sim` says it is, and every tile with the number of a block is under
@@ -1179,6 +1189,41 @@ mod tests {
         }
     }
 
+    /// The renderer looks only at a part of each list, and that part has to be the right one.
+    #[test]
+    fn a_map_whose_pictures_are_not_in_their_order_is_not_taken() {
+        let lists: [fn(&mut Map) -> &mut Vec<Picture>; 2] = [|m| &mut m.decals, |m| &mut m.props];
+        for (i, list) in lists.into_iter().enumerate() {
+            let takes = |change: fn(&mut Vec<Picture>)| {
+                takes_map(|map| {
+                    // Two in a row, one below them, and one in the very same place as that.
+                    let places = [(0.5, 2.5), (1.5, 0.5), (0.5, 2.5), (0.5, 0.5)];
+                    *list(map) = Picture::sorted(places.map(|(x, y)| (vec2(x, y), "wood")));
+                    change(list(map));
+                })
+            };
+            let sound: [fn(&mut Vec<Picture>); 4] = [
+                |_| {},
+                Vec::clear,
+                // What covers what is of no matter here, and neither is how large the numbers are.
+                |pictures| pictures[0].order = u32::MAX,
+                |pictures| pictures.swap(2, 3),
+            ];
+            for (j, change) in sound.into_iter().enumerate() {
+                assert!(takes(change), "list {i}, change {j}");
+            }
+            let unsound: [fn(&mut Vec<Picture>); 4] = [
+                |pictures| pictures.swap(0, 1),
+                |pictures| pictures.swap(1, 2),
+                |pictures| pictures.reverse(),
+                |pictures| pictures[3].pos.y = -1.0,
+            ];
+            for (j, change) in unsound.into_iter().enumerate() {
+                assert!(!takes(change), "list {i}, change {j}");
+            }
+        }
+    }
+
     /// Whoever is on a map has only the common pages and those of this map.
     #[test]
     fn a_map_without_its_pictures_is_refused() {
@@ -1215,11 +1260,11 @@ mod tests {
             },
             |b| {
                 let attic = b.maps.get_mut("attic").unwrap();
-                attic.decals.push((vec2(1.0, 1.0), "wood".to_owned()));
+                attic.decals = Picture::sorted([(vec2(1.0, 1.0), "wood")]);
             },
             |b| {
                 let attic = b.maps.get_mut("attic").unwrap();
-                attic.props.push((vec2(1.0, 1.0), "wood".to_owned()));
+                attic.props = Picture::sorted([(vec2(1.0, 1.0), "wood")]);
             },
             |b| b.maps.get_mut("attic").unwrap().backdrop = Some("wood".to_owned()),
         ];

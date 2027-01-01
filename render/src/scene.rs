@@ -9,7 +9,7 @@ mod signs;
 use client::{BulletView, Camera, EnemyView, TILE, ViewState};
 use glam::{UVec2, Vec2, uvec2, vec2};
 use sim::defs::{Bundle, ClassId, OwnSprite, Sprite};
-use sim::map::Map;
+use sim::map::{Map, Picture};
 use sim::math::Angle;
 
 use crate::viewport::{Bars, Field};
@@ -215,6 +215,8 @@ impl<'a> Scene<'a> {
         for block in map.blocks_in(first, last) {
             self.obstacle(map, block.corner, block.size, Name::of_block(map, block));
         }
+        // Looked up once for each picture, and not again on every tile.
+        let sizes: Vec<_> = map.names.iter().map(|name| self.size(name)).collect();
         for y in first.y..last.y {
             for x in first.x..last.x {
                 let tile = uvec2(x, y);
@@ -227,34 +229,53 @@ impl<'a> Scene<'a> {
                 } else if !sprite.get().is_empty() {
                     let corners = self.corners(tile, UVec2::ONE);
                     if self.in_view(&corners, 0.0) {
-                        self.push(Layer::Floor, 0.0, sprite, Shape::Quad(corners), PLAIN);
+                        let number = map.tiles[(y * map.size.x + x) as usize];
+                        let shape = part_on(tile, sizes[usize::from(number)], corners);
+                        self.push(Layer::Floor, 0.0, sprite, shape, PLAIN);
                     }
                 }
             }
         }
-        for (pos, sprite) in &map.decals {
-            let decal = self.lying(*pos, self.size(sprite) / TILE);
-            self.push(Layer::Floor, 1.0, sprite, decal, PLAIN);
+        for Picture { pos, sprite, .. } in self.pictures_around(map, &map.decals) {
+            let corners = self.lying(*pos, self.size(sprite) / TILE);
+            if self.in_view(&corners, 0.0) {
+                self.push(Layer::Floor, 1.0, sprite, Shape::Quad(corners), PLAIN);
+            }
         }
     }
 
-    /// Something on the floor that turns with it. `size` is in tiles.
-    fn lying(&self, pos: Vec2, size: Vec2) -> Shape {
+    /// The corners of something on the floor that turns with it. `size` is in tiles.
+    fn lying(&self, pos: Vec2, size: Vec2) -> [Vec2; 4] {
         let half = size / 2.0;
         let corner = |x, y| self.cam.to_view(pos + vec2(x, y) * half);
-        Shape::Quad([
+        [
             corner(-1.0, -1.0),
             corner(1.0, -1.0),
             corner(1.0, 1.0),
             corner(-1.0, 1.0),
-        ])
+        ]
+    }
+
+    /// The rectangle of the world that has all of the one on the screen in it.
+    fn world_around(&self, low: Vec2, high: Vec2) -> (Vec2, Vec2) {
+        let corners = [low, vec2(high.x, low.y), high, vec2(low.x, high.y)];
+        bounds(&corners.map(|corner| self.cam.to_world(corner)))
+    }
+
+    /// Those of `pictures`, which are decals or props of the map, that can be in view. Each comes
+    /// after all that it covers.
+    fn pictures_around(&self, map: &Map, pictures: &'a [Picture]) -> Vec<&'a Picture> {
+        let reach = self.half + map.max_lying() * TILE;
+        let (low, high) = self.world_around(-reach, reach);
+        let mut near: Vec<_> = Picture::within(pictures, low, high).collect();
+        near.sort_unstable_by_key(|picture| picture.order);
+        near
     }
 
     /// The first tile and the one after the last of those that can be in view.
     fn tiles_around(&self, map: &Map) -> (UVec2, UVec2) {
-        let (low, high) = (-self.half, self.half + vec2(0.0, walls::HEIGHT));
-        let field = [low, vec2(high.x, low.y), high, vec2(low.x, high.y)];
-        let (low, high) = bounds(&field.map(|corner| self.cam.to_world(corner)));
+        let below = vec2(0.0, walls::HEIGHT);
+        let (low, high) = self.world_around(-self.half, self.half + below);
         let clamp = |tile: Vec2| tile.max(Vec2::ZERO).as_uvec2().min(map.size);
         (clamp(low.floor()), clamp(high.ceil()))
     }
@@ -402,6 +423,22 @@ impl<'a> Scene<'a> {
         let half = vec2(0.0, self.bullet.1.y / 2.0);
         let foot = self.cam.to_view(bullet.pos) + half;
         self.push(layer, 0.0, &bullet.sprite, Shape::Upright(foot), tint);
+    }
+}
+
+/// What is seen on `tile`, which has these `corners`, of a floor whose picture has `size` points. The
+/// picture lies over the world as a grid, and may be several tiles wide and high.
+fn part_on(tile: UVec2, size: Vec2, corners: [Vec2; 4]) -> Shape {
+    let tiles = (size / TILE).as_uvec2().max(UVec2::ONE);
+    if tiles == UVec2::ONE {
+        return Shape::Quad(corners);
+    }
+    let part = size / tiles.as_vec2();
+    let from = (tile % tiles).as_vec2() * part;
+    Shape::Part {
+        corners,
+        from,
+        to: from + part,
     }
 }
 

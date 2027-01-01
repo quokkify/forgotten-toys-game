@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use glam::{IVec2, UVec2, Vec2, uvec2, vec2};
@@ -9,6 +10,9 @@ use crate::world::WorldKind;
 pub const BLOCK: u16 = u16::MAX;
 /// The most tiles that a block has each way.
 pub const MAX_BLOCK_SIDE: u32 = 8;
+/// The longest side of a picture that lies or stands on a map, in tiles. Whoever looks for those in
+/// view goes so much further than the edge of the screen. See `Map::max_lying`.
+pub const MAX_LYING: f32 = 12.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Map {
@@ -29,10 +33,11 @@ pub struct Map {
     pub entrances: Vec<Vec2>,
     /// The doors to other worlds.
     pub portals: Vec<Portal>,
-    /// Pictures that lie on the floor.
-    pub decals: Vec<(Vec2, String)>,
-    /// Pictures that stand upright. They are in nobody's way, and may be outside the map.
-    pub props: Vec<(Vec2, String)>,
+    /// Pictures that lie on the floor, from `Picture::sorted`.
+    pub decals: Vec<Picture>,
+    /// Pictures that stand upright, from `Picture::sorted`. They are in nobody's way, and may be
+    /// outside the map.
+    pub props: Vec<Picture>,
     /// The picture under everything, repeated over the whole world.
     pub backdrop: Option<String>,
 }
@@ -53,6 +58,52 @@ impl Block {
     pub fn tiles(self) -> impl Iterator<Item = UVec2> {
         let Self { corner, size, .. } = self;
         (0..size.y).flat_map(move |y| (0..size.x).map(move |x| corner + uvec2(x, y)))
+    }
+}
+
+/// A picture that lies on the floor or stands on it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Picture {
+    /// Its middle if it lies, its foot if it stands.
+    pub pos: Vec2,
+    pub sprite: String,
+    /// How many others were laid before it. It covers those, wherever they are in the list.
+    pub order: u32,
+}
+
+impl Picture {
+    /// `laid` the way a map keeps them: row by row, and from left to right.
+    pub fn sorted<S: Into<String>>(laid: impl IntoIterator<Item = (Vec2, S)>) -> Vec<Self> {
+        let laid = (0..).zip(laid).map(|(order, (pos, sprite))| Self {
+            pos,
+            sprite: sprite.into(),
+            order,
+        });
+        let mut pictures: Vec<_> = laid.collect();
+        pictures.sort_by(Self::by_place);
+        pictures
+    }
+
+    pub fn are_sorted(pictures: &[Self]) -> bool {
+        pictures.is_sorted_by(|a, b| a.by_place(b).is_le())
+    }
+
+    fn by_place(&self, other: &Self) -> Ordering {
+        let (a, b) = (self.pos, other.pos);
+        a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x))
+    }
+
+    /// Those of the sorted `pictures` whose place is in the rectangle from `low` to `high`.
+    pub fn within(pictures: &[Self], low: Vec2, high: Vec2) -> impl Iterator<Item = &Self> {
+        let near = Self::in_rows(pictures, low.y, high.y).iter();
+        near.filter(move |picture| (low.x..=high.x).contains(&picture.pos.x))
+    }
+
+    /// There may be thousands of others.
+    fn in_rows(pictures: &[Self], low: f32, high: f32) -> &[Self] {
+        let from = pictures.partition_point(|picture| picture.pos.y < low);
+        let to = pictures.partition_point(|picture| picture.pos.y <= high);
+        &pictures[from..to.max(from)]
     }
 }
 
@@ -201,6 +252,12 @@ impl Map {
         })
     }
 
+    /// The longest side that a picture of this map may have, in tiles. Only the rug of an arena is as
+    /// large as its circle, and there is little else to look at.
+    pub fn max_lying(&self) -> f32 {
+        MAX_LYING + self.circle.map_or(0.0, |(_, radius)| 2.0 * radius)
+    }
+
     /// The names of all sprites that it is drawn with. A wall may have one of its own for the top, and
     /// that name is among them even if there is none.
     pub fn sprites(&self) -> BTreeSet<String> {
@@ -215,7 +272,7 @@ impl Map {
         let tops = walls
             .into_iter()
             .map(|number| format!("{}.top", self.names[usize::from(number)]));
-        let things = self.decals.iter().chain(&self.props).map(|(_, name)| name);
+        let things = self.decals.iter().chain(&self.props).map(|p| &p.sprite);
         let doors = self.portals.iter().map(|portal| &portal.sprite);
         let named = self.names.iter().chain(things).chain(doors);
         let named = named.chain(&self.backdrop);
@@ -304,11 +361,8 @@ mod tests {
     #[test]
     fn a_map_names_every_sprite_that_it_is_drawn_with() {
         let mut m = Map {
-            decals: vec![(Vec2::ONE, "mat".to_owned())],
-            props: vec![
-                (Vec2::ONE, "tree".to_owned()),
-                (Vec2::ZERO, "tree".to_owned()),
-            ],
+            decals: Picture::sorted([(Vec2::ONE, "mat")]),
+            props: Picture::sorted([(Vec2::ONE, "tree"), (Vec2::ZERO, "tree")]),
             backdrop: Some("lawn".to_owned()),
             portals: vec![door(Vec2::ONE, "hatch")],
             ..room()
@@ -435,6 +489,73 @@ mod tests {
         let sprites = attic().sprites();
         let sprites: Vec<_> = sprites.iter().map(String::as_str).collect();
         assert_eq!(sprites, ["floor", "trunk", "trunk.top"]);
+    }
+
+    #[test]
+    fn pictures_are_kept_row_by_row_and_know_how_they_were_laid() {
+        let laid = [
+            (vec2(3.0, 5.0), "runner"),
+            (vec2(-1.0, 5.0), "button"),
+            (vec2(9.0, -2.5), "mat"),
+            (vec2(3.0, 5.0), "glow"),
+        ];
+        let pictures = Picture::sorted(laid);
+        let kept: Vec<_> = pictures.iter().map(|p| (p.order, &*p.sprite)).collect();
+        let expected = [(2, "mat"), (1, "button"), (0, "runner"), (3, "glow")];
+        assert_eq!(kept, expected);
+        for picture in &pictures {
+            assert_eq!(picture.pos, laid[picture.order as usize].0);
+        }
+        assert!(Picture::are_sorted(&pictures));
+        assert!(Picture::are_sorted(&[]));
+        for (a, b) in [(0, 1), (1, 2)] {
+            let mut pictures = pictures.clone();
+            pictures.swap(a, b);
+            assert!(!Picture::are_sorted(&pictures), "{a} and {b}");
+        }
+        // Whatever a file says, the list is one that a client takes.
+        let odd = [f32::NAN, 0.0, -0.0, f32::INFINITY, -f32::NAN, -1.0];
+        let odd = odd.iter().flat_map(|y| odd.map(|x| (vec2(x, *y), "odd")));
+        assert!(Picture::are_sorted(&Picture::sorted(odd)));
+    }
+
+    #[test]
+    fn pictures_within_a_rectangle_have_their_place_in_it() {
+        let places = (0..100).map(|i| (vec2((i * 7 % 10) as f32, (i / 10) as f32), "leaf"));
+        let pictures = Picture::sorted(places);
+        for (low, high, count) in [
+            (vec2(2.0, 3.0), vec2(4.0, 6.0), 3 * 4),
+            (vec2(2.1, 2.9), vec2(3.9, 5.9), 3),
+            (vec2(-5.0, -5.0), vec2(20.0, 20.0), 100),
+            (vec2(-5.0, 9.5), vec2(20.0, 20.0), 0),
+            (vec2(4.0, 6.0), vec2(2.0, 3.0), 0),
+            (Vec2::NAN, Vec2::NAN, 0),
+        ] {
+            let found: Vec<_> = Picture::within(&pictures, low, high).collect();
+            assert_eq!(found.len(), count, "from {low} to {high}");
+            let inside = |p: &&&Picture| p.pos.cmpge(low).all() && p.pos.cmple(high).all();
+            assert_eq!(found.iter().filter(inside).count(), count);
+        }
+    }
+
+    #[test]
+    fn pictures_far_above_and_below_are_not_looked_at() {
+        // 8 in each of 512 rows.
+        let places = (0..4096).map(|i| (vec2((i % 8 * 64) as f32, (i / 8) as f32), "leaf"));
+        let pictures = Picture::sorted(places);
+        assert_eq!(Picture::in_rows(&pictures, 100.0, 109.0).len(), 80);
+        assert_eq!(Picture::in_rows(&pictures, -30.0, -1.0).len(), 0);
+        assert_eq!(Picture::in_rows(&pictures, 510.5, 600.0).len(), 8);
+    }
+
+    #[test]
+    fn only_an_arena_has_pictures_as_large_as_its_circle() {
+        assert_eq!(room().max_lying(), MAX_LYING);
+        let arena = Map {
+            circle: Some((vec2(2.5, 2.0), 18.0)),
+            ..room()
+        };
+        assert_eq!(arena.max_lying(), 36.0 + MAX_LYING);
     }
 
     #[test]

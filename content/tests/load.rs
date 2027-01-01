@@ -5,7 +5,7 @@ use content::{ContentError, load};
 use glam::{UVec2, ivec2, uvec2, vec2};
 use image::{Rgba, RgbaImage};
 use sim::defs::{Bundle, OwnSprite, Sprite};
-use sim::map::BLOCK;
+use sim::map::{BLOCK, Picture};
 use sim::world::WorldKind;
 use tempfile::TempDir;
 
@@ -724,6 +724,8 @@ fn an_arena_needs_its_circle_and_a_town_its_portals() {
     let maps = dir.path().join("maps");
     fs::copy(maps.join("arena.tmx"), maps.join("cellar.tmx")).unwrap();
     replace(dir.path(), "maps/cellar.tmx", circle, "");
+    // The rug is as wide as the circle, and no other picture may be.
+    replace(dir.path(), "maps/cellar.tmx", "\"rug\"", "\"mat_round\"");
     let cellar = &load(dir.path()).unwrap().maps["cellar"];
     assert_eq!((cellar.circle, &cellar.portals[..]), (None, &[][..]));
 }
@@ -962,7 +964,7 @@ fn props_are_placed_like_decals() {
     // Unlike a decal, it may stand beyond the edge of the map.
     let prop = r#"name="prop" x="60" y="-36""#;
     let map = &load_with(arena, decal, prop).unwrap().maps["arena"];
-    assert_eq!(map.props, [(vec2(2.5, -1.5), "rug".to_owned())]);
+    assert_eq!(map.props, Picture::sorted([(vec2(2.5, -1.5), "rug")]));
     assert_eq!(map.decals, []);
 
     let nowhere = r#"name="prop" x="60" y="nan""#;
@@ -1008,9 +1010,11 @@ fn a_block_takes_whole_tiles_of_the_map() {
     // The second one is above the first, and as large as one may be.
     let blocks = [
         block(["240", "192"], ["144", "96"]),
-        block(["480", "24"], ["192", "192"]),
+        block(["480", "24"], ["192", "192"]).replace("trunk", "chest"),
     ];
     let dir = arena_with(&blocks.concat());
+    add_sprite(&dir, "chest.png", (24, 24), BLUE);
+    add_sprite(&dir, "chest.top.png", (192, 192), BLUE);
     let map = &load(dir.path()).unwrap().maps["arena"];
     let places = map.blocks.iter().map(|b| (b.corner, b.size));
     let places: Vec<_> = places.collect();
@@ -1103,6 +1107,161 @@ fn a_block_has_pictures_that_hide_the_floor() {
     }
 }
 
+/// Its pictures are stretched over its tiles, so those of another size would be out of shape.
+#[test]
+fn a_block_has_pictures_of_its_size() {
+    let trunk = block(["240", "192"], ["144", "96"]);
+    let errors = |objects: &str, change: &dyn Fn(&TempDir)| {
+        let dir = arena_with(objects);
+        change(&dir);
+        let errors = load(dir.path()).map(drop).err().unwrap_or_default();
+        let errors = errors.into_iter().map(|error| {
+            assert_eq!((&*error.file, &*error.field), (ARENA, "blocks"));
+            error.reason
+        });
+        Vec::from_iter(errors)
+    };
+    let sized = |file: &'static str, size| move |dir: &TempDir| add_sprite(dir, file, size, BLUE);
+    let nothing = |_: &TempDir| {};
+    assert_eq!(errors(&trunk, &nothing), [""; 0]);
+
+    let bare = |dir: &TempDir| fs::remove_file(dir.path().join("sprites/trunk.top.png")).unwrap();
+    assert_eq!(
+        errors(&trunk, &bare),
+        [r#"unknown sprite "trunk.top", the top of a block"#]
+    );
+    // A tile too many and too few, and right but for the last point.
+    for (width, height) in [(168, 96), (144, 72), (143, 96), (24, 24)] {
+        let expected = format!(
+            "trunk.top.png is {width}×{height}, but the block at tile (10, 8) has 6×4 tiles \
+             and needs 144×96"
+        );
+        let change = sized("trunk.top.png", (width, height));
+        assert_eq!(errors(&trunk, &change), [expected]);
+    }
+    for (width, height) in [(48, 24), (24, 96), (12, 12)] {
+        let expected =
+            format!("trunk.png is {width}×{height}, but the side of a block needs 24×24");
+        let change = sized("trunk.png", (width, height));
+        assert_eq!(errors(&trunk, &change), [expected]);
+    }
+    // It is the size on the screen that counts, not that of the file.
+    let detailed = |dir: &TempDir| add_sprite(dir, "trunk.top@4x.png", (576, 384), BLUE);
+    assert_eq!(errors(&trunk, &detailed), [""; 0]);
+
+    // One of another size needs another name. However many there are, they are one mistake.
+    let others = ["480", "600", "720"].map(|x| block([x, "192"], ["96", "144"]));
+    let other =
+        "trunk.top.png is 144×96, but the block at tile (20, 8) has 4×6 tiles and needs 96×144";
+    assert_eq!(errors(&(others.concat() + &trunk), &nothing), [other]);
+}
+
+/// The tiles under it do not turn with it.
+#[test]
+fn a_block_is_not_turned() {
+    let trunk = block(["240", "192"], ["144", "96"]);
+    let turned = |by: &str| trunk.replace(" width=", &format!(" rotation=\"{by}\" width="));
+    for by in ["90", "-0.5", "360", "nan"] {
+        let dir = arena_with(&(trunk.replace("240", "480") + &turned(by)));
+        let errors = load(dir.path()).map(drop).expect_err(by);
+        assert_eq!(errors.len(), 1, "{by}: {errors:#?}");
+        assert_eq!((&*errors[0].file, &*errors[0].field), (ARENA, "blocks[1]"));
+        assert_eq!(errors[0].reason, "must not be turned");
+    }
+    load(arena_with(&turned("0")).path()).unwrap();
+}
+
+/// It lies over the world as a grid, so every tile has to show a whole part of it.
+#[test]
+fn a_floor_is_made_of_whole_tiles() {
+    let town = "maps/town.tmx";
+    for (size, fits) in [
+        ((24, 24), true),
+        ((48, 96), true),
+        ((96, 96), true),
+        ((240, 24), true),
+        ((36, 24), false),
+        ((24, 100), false),
+        ((12, 12), false),
+        ((95, 96), false),
+    ] {
+        let dir = placeholders();
+        add_sprite(&dir, "floor_tile.png", size, BLUE);
+        let errors = load(dir.path()).map(drop).err().unwrap_or_default();
+        assert_eq!(errors.is_empty(), fits, "{size:?}: {errors:#?}");
+        if let [error, others @ ..] = &errors[..] {
+            assert_eq!(others, [], "{size:?}");
+            assert_eq!((&*error.file, &*error.field), (town, "floor"));
+            let (width, height) = size;
+            let reason = format!(
+                "floor_tile.png is {width}×{height}, but a floor needs whole tiles of 24×24"
+            );
+            assert_eq!(error.reason, reason);
+        }
+    }
+}
+
+/// The renderer looks no further than that for what lies or stands at the edge of the screen.
+#[test]
+fn a_picture_on_a_map_is_not_too_large() {
+    let errors = |map: &str, sprite: &str, size| {
+        let dir = placeholders();
+        add_sprite(&dir, "moss.png", size, BLUE);
+        replace(dir.path(), map, &format!("{sprite:?}"), "\"moss\"");
+        let errors = load(dir.path()).map(drop).err().unwrap_or_default();
+        let errors = errors.into_iter().map(|e| (e.file, e.field, e.reason));
+        Vec::from_iter(errors)
+    };
+    let town = "maps/town.tmx";
+    // In the town, 10 other pictures come before this mat, and 38 before this animal.
+    for (sprite, field) in [("mat_round", "decals[10]"), ("hedgehog", "props[38]")] {
+        for size in [(288, 288), (288, 1), (24, 288)] {
+            assert_eq!(errors(town, sprite, size), [], "{sprite} of {size:?}");
+        }
+        for (width, height) in [(289, 24), (24, 289), (912, 912)] {
+            let reason =
+                format!("moss.png is {width}×{height}, but no side may be longer than 288");
+            let expected = (town.to_owned(), field.to_owned(), reason);
+            assert_eq!(errors(town, sprite, (width, height)), [expected]);
+        }
+    }
+    // The rug is as large as the circle of the arena, which is 36 tiles wide.
+    assert_eq!(errors(ARENA, "rug", (48 * 24, 48 * 24)), []);
+    let large = errors(ARENA, "rug", (48 * 24 + 1, 24));
+    assert_eq!(large.len(), 1, "{large:#?}");
+    assert_eq!((&*large[0].0, &*large[0].1), (ARENA, "decals[0]"));
+}
+
+/// The list of a map is sorted to find them, but they cover each other as in the file.
+#[test]
+fn pictures_keep_the_order_of_the_file() {
+    let dir = data_copy();
+    let town = &load(dir.path()).unwrap().maps["town"];
+    let text = fs::read_to_string(dir.path().join("maps/town.tmx")).unwrap();
+    for (kind, pictures) in [("decal", &town.decals), ("prop", &town.props)] {
+        assert!(Picture::are_sorted(pictures));
+        let mut laid: Vec<_> = pictures.iter().collect();
+        laid.sort_by_key(|picture| picture.order);
+        let names: Vec<_> = laid.iter().map(|picture| &*picture.sprite).collect();
+        let kind = format!("name=\"{kind}\"");
+        let in_file = text.split(&kind).skip(1).map(|object| {
+            let (_, name) = object.split_once("name=\"sprite\" value=\"").unwrap();
+            name.split('"').next().unwrap()
+        });
+        assert_eq!(names, Vec::from_iter(in_file));
+        assert!(names.len() > 20);
+    }
+    // The mat before the door covers the end of the runner, though it lies further up.
+    let of = |name: &str| {
+        let decals = town.decals.iter().filter(|p| p.sprite == name);
+        Vec::from_iter(decals.map(|p| (p.order, p.pos.y)))
+    };
+    let (runner, mat) = (of("runner"), of("mat_portal"));
+    let covers = |(a, _): &(u32, f32)| runner.iter().all(|(b, _)| a > b);
+    assert!(mat.iter().all(covers), "{runner:?} {mat:?}");
+    assert!(mat[0].1 < runner[0].1, "{runner:?} {mat:?}");
+}
+
 #[test]
 fn bundle_survives_the_wire() {
     let bundle = load(Path::new("../data")).unwrap();
@@ -1127,7 +1286,7 @@ fn map_circle_and_walls_block() {
     assert!(!m.blocked(c, 0.3));
     assert!(m.blocked(c + vec2(r - 0.2, 0.0), 0.3));
     assert!(!m.blocked(m.spawn, 0.3));
-    assert_eq!(m.decals, [(c, "rug".to_owned())]);
+    assert_eq!(m.decals, Picture::sorted([(c, "rug")]));
 }
 
 // --- Sprites ---

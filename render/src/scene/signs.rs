@@ -165,7 +165,7 @@ impl<'a> Scene<'a> {
         };
         let size = self.size(OwnSprite::BOSS_MARK) / TILE;
         // Chalk on the rug, so it turns with it.
-        let mark = self.lying(pos, size);
+        let mark = Shape::Quad(self.lying(pos, size));
         self.push(Layer::Floor, 2.0, OwnSprite::BOSS_MARK, mark, PLAIN);
         let at = self.cam.to_view(pos);
         let height = DIGIT.y * COUNTDOWN;

@@ -11,7 +11,7 @@ use image::{Rgba, RgbaImage};
 use render::{DrawItem, Layer, Shape, build_scene, draw_offscreen, viewport};
 use sim::EntityId;
 use sim::defs::ClassId;
-use sim::map::Portal;
+use sim::map::{Picture, Portal};
 use sim::world::WorldKind;
 
 const GREEN: Rgba<u8> = Rgba([0, 255, 0, 255]);
@@ -41,7 +41,7 @@ fn props_stand_and_sort_with_figures() {
     ]);
     let mut map = map(uvec2(20, 20), "tile", &[]);
     let place = vec2(10.0, 10.0);
-    map.props = vec![(place, "box".to_owned())];
+    map.props = Picture::sorted([(place, "box")]);
     for degrees in sixteen_angles() {
         let camera = camera(place, degrees);
         // A little up the screen from the box, and a little down.
@@ -87,7 +87,7 @@ fn props_stand_and_sort_with_figures() {
 fn nobody_gets_lost_behind_a_prop() {
     let place = vec2(10.0, 10.0);
     let mut map = map(uvec2(20, 20), "floor_wood", &[]);
-    map.props = vec![(place, "plush_king".to_owned())];
+    map.props = Picture::sorted([(place, "plush_king")]);
     let kept = |view: &ViewState| {
         let scene = build_scene(view, &map, bundle(), &camera(place, 0.0), HALF);
         let things = upright(&scene);
@@ -123,7 +123,7 @@ fn nobody_gets_lost_behind_a_prop() {
 #[test]
 fn a_shadow_lies_under_everything_that_stands() {
     let mut map = map(uvec2(20, 20), "floor_wood", &[]);
-    map.props = vec![(vec2(8.0, 10.0), "plush_king".to_owned())];
+    map.props = Picture::sorted([(vec2(8.0, 10.0), "plush_king")]);
     map.portals = vec![Portal {
         centre: vec2(12.0, 10.0),
         radius: 1.0,

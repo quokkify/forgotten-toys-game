@@ -4,7 +4,7 @@ use std::path::Path;
 
 use glam::{UVec2, Vec2, vec2};
 use sim::defs::OwnSprite;
-use sim::map::{Map, Portal};
+use sim::map::{Map, Picture, Portal};
 use sim::world::WorldKind;
 use tiled::{Loader, ObjectShape, PropertyValue, TileLayer};
 
@@ -154,12 +154,13 @@ fn load_map(path: &Path) -> Result<Map, (String, String)> {
                 pictures.push((corner, sprite.clone()));
             }
             ("block", &ObjectShape::Rect { width, height }) => {
+                let field = format!("blocks[{}]", blocks.len());
+                if object.rotation != 0.0 {
+                    return Err(fail(&field, "must not be turned"));
+                }
                 let sprite = match object.properties.get("sprite") {
                     Some(PropertyValue::StringValue(sprite)) => sprite.clone(),
-                    _ => {
-                        let field = format!("blocks[{}]", blocks.len());
-                        return Err(fail(&field, "needs a string property `sprite`"));
-                    }
+                    _ => return Err(fail(&field, "needs a string property `sprite`")),
                 };
                 blocks.push((vec2(object.x, object.y), vec2(width, height), sprite));
             }
@@ -177,8 +178,8 @@ fn load_map(path: &Path) -> Result<Map, (String, String)> {
         spawn: spawn.ok_or_else(|| fail("spawn", "object is missing"))?,
         entrances,
         portals,
-        decals,
-        props,
+        decals: Picture::sorted(decals),
+        props: Picture::sorted(props),
         backdrop,
     };
     for (i, (corner, size, sprite)) in blocks.iter().enumerate() {

@@ -1,10 +1,12 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use glam::{UVec2, Vec2};
 use sim::defs::{
     Action, Aim, Bundle, EnemyDefId, ItemDefId, ItemKind, LootDef, ShotDef, Slot, Sprite, Stats,
     Target,
 };
+use sim::map::{Map, Picture};
 use sim::math::secs;
 use sim::world::WorldKind;
 use sim::world::{EVENTS_KEPT, FREEZE_AFTER, PLAN_AHEAD};
@@ -588,6 +590,8 @@ impl Check<'_> {
                     );
                 }
             }
+            self.floor(&file, map);
+            self.blocks(&file, map);
             let own = match name.as_str() {
                 "town" => Some(WorldKind::Town),
                 "arena" => Some(WorldKind::Arena),
@@ -607,17 +611,18 @@ impl Check<'_> {
                     "leads into the world that it is in",
                 );
             }
-            for (i, (position, sprite)) in map.decals.iter().enumerate() {
-                self.number(&file, format!("decals[{i}].x"), position.x);
-                self.number(&file, format!("decals[{i}].y"), position.y);
-                self.sprite(&file, format!("decals[{i}]"), sprite);
+            let most = map.max_lying() * TILE as f32;
+            for Picture { pos, sprite, order } in &map.decals {
+                self.number(&file, format!("decals[{order}].x"), pos.x);
+                self.number(&file, format!("decals[{order}].y"), pos.y);
+                self.picture(&file, format!("decals[{order}]"), sprite, most);
             }
-            for (i, (position, sprite)) in map.props.iter().enumerate() {
-                for (axis, value) in [("x", position.x), ("y", position.y)] {
-                    let field = format!("props[{i}].{axis}");
+            for Picture { pos, sprite, order } in &map.props {
+                for (axis, value) in [("x", pos.x), ("y", pos.y)] {
+                    let field = format!("props[{order}].{axis}");
                     self.require(value.is_finite(), &file, field, "must be a finite number");
                 }
-                self.sprite(&file, format!("props[{i}]"), sprite);
+                self.picture(&file, format!("props[{order}]"), sprite, most);
             }
             if let Some(sprite) = &map.backdrop {
                 self.sprite(&file, "backdrop", sprite);
@@ -635,6 +640,96 @@ impl Check<'_> {
                     format!("{sprite:?} is see-through, and there is nothing behind it"),
                 );
             }
+        }
+    }
+
+    /// In points. `None` if it is unknown, which is a mistake of its own.
+    fn size(&self, sprite: &str) -> Option<Vec2> {
+        self.bundle.sprites.get(sprite).map(Sprite::size)
+    }
+
+    /// A floor lies over the world as a grid, and every tile shows its part of it.
+    fn floor(&mut self, file: &str, map: &Map) {
+        let free = map
+            .tiles
+            .iter()
+            .zip(&map.solid)
+            .filter(|(_, solid)| !**solid);
+        let floors: BTreeSet<_> = free.map(|(number, _)| usize::from(*number)).collect();
+        for sprite in floors.into_iter().map(|number| &map.names[number]) {
+            let Some(size) = self.size(sprite) else {
+                continue;
+            };
+            self.require(
+                (size % TILE as f32).cmpeq(Vec2::ZERO).all(),
+                file,
+                "floor",
+                format!(
+                    "{sprite}.png is {}×{}, but a floor needs whole tiles of {TILE}×{TILE}",
+                    size.x, size.y
+                ),
+            );
+        }
+    }
+
+    /// The picture of the top is stretched over all tiles of a block, and the other one over each
+    /// tile of its sides.
+    fn blocks(&mut self, file: &str, map: &Map) {
+        // Of those with the same pictures and the same size, the first one stands for all.
+        let mut kinds: BTreeMap<_, BTreeMap<_, _>> = BTreeMap::new();
+        for block in &map.blocks {
+            let sizes = kinds.entry(&map.names[usize::from(block.name)]);
+            let places = sizes.or_default().entry(block.size.to_array());
+            places.or_insert(block.corner);
+        }
+        for (side, places) in kinds {
+            let Some(size) = self.size(side) else {
+                continue;
+            };
+            self.require(
+                size == Vec2::splat(TILE as f32),
+                file,
+                "blocks",
+                format!(
+                    "{side}.png is {}×{}, but the side of a block needs {TILE}×{TILE}",
+                    size.x, size.y
+                ),
+            );
+            let top = format!("{side}.top");
+            let Some(size) = self.size(&top) else {
+                let reason = format!("unknown sprite {top:?}, the top of a block");
+                self.fail(file, "blocks", reason);
+                continue;
+            };
+            for ([x, y], corner) in places {
+                let needed = UVec2::new(x, y) * TILE;
+                self.require(
+                    size == needed.as_vec2(),
+                    file,
+                    "blocks",
+                    format!(
+                        "{top}.png is {}×{}, but the block at tile ({}, {}) has {x}×{y} tiles and \
+                         needs {}×{}",
+                        size.x, size.y, corner.x, corner.y, needed.x, needed.y
+                    ),
+                );
+            }
+        }
+    }
+
+    /// Something that lies or stands on a map. No side of it may be longer than `most` points.
+    fn picture(&mut self, file: &str, field: String, sprite: &str, most: f32) {
+        self.sprite(file, field.clone(), sprite);
+        if let Some(size) = self.size(sprite) {
+            self.require(
+                size.max_element() <= most,
+                file,
+                field,
+                format!(
+                    "{sprite}.png is {}×{}, but no side may be longer than {most}",
+                    size.x, size.y
+                ),
+            );
         }
     }
 }

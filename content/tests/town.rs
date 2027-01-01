@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use content::load;
 use glam::{IVec2, Vec2, ivec2, uvec2, vec2};
 use sim::defs::Bundle;
-use sim::map::Map;
+use sim::map::{Map, Picture};
 
 /// The middle of every room, and what lies on its floor.
 const ROOMS: [(&str, Vec2, &str); 5] = [
@@ -143,13 +143,13 @@ fn trees_never_hide_a_room() {
         !inside || floor_at(map, place).is_empty()
     };
     let mut trees = 0;
-    for (place, sprite) in map.props.iter().filter(|(place, _)| outside(*place)) {
+    for Picture { pos, sprite, .. } in map.props.iter().filter(|prop| outside(prop.pos)) {
         let height = bundle().sprites[sprite].size().y / 24.0;
         trees += u32::from(height > 3.0);
-        let far = to_walls(map, *place);
+        let far = to_walls(map, *pos);
         assert!(
             far >= height - 1.5,
-            "{sprite} at {place} is {height} high and {far} from a wall"
+            "{sprite} at {pos} is {height} high and {far} from a wall"
         );
     }
     assert!(trees >= 20, "only {trees} trees");

@@ -5,7 +5,7 @@ use client::{MeView, TILE};
 use glam::{IVec2, Vec2, ivec2, vec2};
 use sim::defs::{ItemKind, OwnSprite, Tier};
 use sim::loot::Bag;
-use sim::map::Map;
+use sim::map::{Map, Picture};
 
 use super::{Layer, Name, PLAIN, PLAYER_FOOT, Scene, Shape, bounds};
 
@@ -112,7 +112,7 @@ impl<'a> Scene<'a> {
         let size = class.map_or(Vec2::ZERO, |class| self.size(&class.sprite));
         let foot = self.cam.to_view(me.pos) + vec2(0.0, PLAYER_FOOT);
         let player = (Rect::standing(foot, size), self.depth(me.pos));
-        for (pos, sprite) in &map.props {
+        for Picture { pos, sprite, .. } in self.pictures_around(map, &map.props) {
             self.thing(sprite, *pos, player);
         }
         for portal in &map.portals {

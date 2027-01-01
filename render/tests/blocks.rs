@@ -10,7 +10,7 @@ use common::{HALF, ODD_ANGLES, PLAIN, alone, bundle, camera, floor_of, map, mous
 use glam::{UVec2, Vec2, uvec2, vec2};
 use render::{DrawItem, Layer, Shape, build_scene};
 use sim::defs::Bundle;
-use sim::map::{Block, Map};
+use sim::map::{Block, Map, Picture};
 
 /// Walls are so many points high, and blocks, too.
 const HEIGHT: Vec2 = vec2(0.0, 20.0);
@@ -278,10 +278,7 @@ fn figures_are_behind_a_block_or_before_it_however_the_camera_turns() {
     let places = around_the_trunk();
     let (enemies, props) = places.split_at(places.len() / 2);
     let mut map = attic();
-    map.props = props
-        .iter()
-        .map(|pos| (*pos, "floor_lamp".to_owned()))
-        .collect();
+    map.props = Picture::sorted(props.iter().map(|pos| (*pos, "floor_lamp")));
     let crowd = ViewState {
         enemies: enemies.iter().copied().map(mouse).collect(),
         ..alone(vec2(4.0, 4.0))
