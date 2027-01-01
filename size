@@ -1,8 +1,18 @@
 #!/bin/sh
 # What a player of a browser downloads: every file of the page, compressed as a web server would,
 # and the content as the server sends it. Fails if that is more than the limit. `./check` runs it.
+# `./size why` tells in Russian what weighs how much, and `./size why --with art/attic` whether that
+# would fit too. It is only a question, so then too much is no failure.
 set -eu
 cd "$(dirname "$0")"
+
+case "${1-}" in
+    "" | why) ;;
+    *)
+        echo "usage: ./size [why [--all] [--with <file or folder of art/> ...]]" >&2
+        exit 2
+        ;;
+esac
 
 LIMIT=10000000
 # Not `app/dist`: a server that is running hands that one out.
@@ -11,6 +21,13 @@ PACKED="$PWD/target/page.gz"
 
 if ! command -v cargo >/dev/null 2>&1; then
     PATH="$(brew --prefix rustup)/bin:$PATH"
+fi
+why=
+if [ "${1-}" = why ]; then
+    why=1
+    shift
+    # A mistyped path should not wait until the page is built.
+    cargo run --locked --release --quiet -p xtask -- weight check "$@"
 fi
 if ! command -v trunk >/dev/null 2>&1; then
     echo "size: Trunk builds the page. Install it with: brew install trunk" >&2
@@ -35,6 +52,9 @@ fi
 page=$(wc -c <"$PACKED")
 total=$((page + content))
 
+if [ -n "$why" ]; then
+    exec cargo run --locked --release --quiet -p xtask -- weight "$PAGE" "$LIMIT" "$total" "$@"
+fi
 echo "download: $total of $LIMIT bytes (page $((page)), content $content)"
 if [ "$total" -gt "$LIMIT" ]; then
     echo "size: the download is $((total - LIMIT)) bytes too large" >&2
