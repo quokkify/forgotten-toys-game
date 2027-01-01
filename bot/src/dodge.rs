@@ -9,8 +9,8 @@ use std::collections::VecDeque;
 use std::f32::consts::TAU;
 use std::mem;
 
-use client::{Camera, HALF, Intent, PANEL_WIDTH, Screen, Sight, ViewState};
-use glam::{Vec2, vec2};
+use client::{Camera, HALF, Intent, Screen, Sight, ViewState};
+use glam::Vec2;
 use rand::{RngExt, SeedableRng};
 use rand_pcg::Pcg32;
 use sim::TICK_RATE;
@@ -48,20 +48,10 @@ const HABIT: f32 = 0.2;
 /// The share of health at which it drinks tea.
 const THIRSTY: f32 = 0.5;
 
-/// How far below the middle of the screen the left and the right panel reach in a fight, in points.
-/// The things of the player are on the left. A test in `app` compares it with the real ones.
-const PANELS: [f32; 2] = [54.0, 0.0];
-
 /// Whether everyone sees something of what is `radius` around `at`, in points from the middle of
-/// the screen.
+/// the field.
 pub fn on_screen(at: Vec2, radius: f32) -> bool {
-    let free = HALF.x - PANEL_WIDTH;
-    let [left, right] = PANELS;
-    let between = (vec2(-free, -HALF.y), vec2(free, HALF.y));
-    let below_left = (vec2(-HALF.x, left), vec2(free, HALF.y));
-    let below_right = (vec2(-free, right), HALF);
-    let near = |(low, high): (Vec2, Vec2)| at.distance(at.clamp(low, high)) <= radius;
-    [between, below_left, below_right].into_iter().any(near)
+    at.distance(at.clamp(-HALF, HALF)) <= radius
 }
 
 /// Keeps its distance from the boss, shoots at it, and goes where no bullet will be.
@@ -319,6 +309,7 @@ mod tests {
     use std::sync::LazyLock;
 
     use client::{BulletView, EnemyView};
+    use glam::vec2;
     use sim::defs::{Bundle, EnemyDefId};
 
     use super::*;
@@ -354,35 +345,31 @@ mod tests {
     }
 
     #[test]
-    fn the_upper_corners_are_covered() {
+    fn everyone_sees_the_field_up_to_its_corners_and_nothing_beside_it() {
         for (x, y, seen) in [
             (0.0, -179.0, true),
             (0.0, -181.0, false),
-            (189.0, -20.0, true),
-            (191.0, -1.0, false),
-            (191.0, 1.0, true),
-            // The things of the player stand on the left.
-            (-189.0, -20.0, true),
-            (-191.0, -20.0, false),
-            (-191.0, 53.0, false),
-            (-191.0, 55.0, true),
-            (319.0, 179.0, true),
-            (321.0, 90.0, false),
             (0.0, 181.0, false),
+            (244.0, -179.0, true),
+            (-244.0, -179.0, true),
+            (244.0, 179.0, true),
+            (-246.0, 0.0, false),
+            // There is the panel.
+            (246.0, 0.0, false),
         ] {
             assert_eq!(on_screen(vec2(x, y), 0.0), seen, "{x}, {y}");
         }
         assert!(on_screen(vec2(0.0, -184.0), 5.0));
         assert!(!on_screen(vec2(0.0, -186.0), 5.0));
-        // As near to the free part beside the column as to that below.
-        assert!(on_screen(vec2(-194.0, 50.0), 5.0));
-        assert!(!on_screen(vec2(-196.0, 48.0), 5.0));
+        // Beyond a corner, it is the way to the corner that counts.
+        assert!(on_screen(vec2(248.0, 183.0), 5.0));
+        assert!(!on_screen(vec2(249.0, 184.0), 5.0));
     }
 
     /// Regression guard for the judge: it must not get better than a person.
     #[test]
     fn a_bullet_is_noticed_late_and_only_on_the_screen() {
-        // The edge of the screen is 10 tiles ahead of the player and 5 behind. On tick 7, the bullet
+        // The edge of the field is 10 tiles ahead of the player and 5 behind. On tick 7, the bullet
         // is 0.03 tiles nearer than that. It flies 5 tiles a second.
         for (side, edge) in [(-1.0, 10.0), (1.0, 5.0)] {
             let way = |tick: Tick| vec2(0.0, side * (edge + 0.55 - tick as f32 / 12.0));
@@ -397,10 +384,10 @@ mod tests {
                 }
             }
         }
-        // Under the panel in the corner.
+        // Beside the field, which reaches 10.2 tiles to either side.
         let mut brain = brain();
         for tick in 0..60 {
-            brain.think(&view(tick, &[vec2(-9.0, tick as f32 / 12.0 - 8.0)]));
+            brain.think(&view(tick, &[vec2(10.4, tick as f32 / 12.0 - 8.0)]));
             assert!(brain.noticed_bullets().is_empty());
         }
     }
@@ -459,15 +446,15 @@ mod tests {
         }
     }
 
-    /// The view ends 10 tiles ahead of the player and 5 behind, and beside the panels sooner.
+    /// The view ends 10 tiles ahead of the player and 5 behind.
     #[test]
     fn a_boss_off_the_screen_is_looked_for_at_the_edge() {
         for (way, edge) in [
             (vec2(0.0, -14.0), 10.0),
             (vec2(0.0, 14.0), 5.0),
-            (vec2(14.0, 0.0), 320.0 / 24.0),
-            (vec2(-14.0, 0.0), 320.0 / 24.0),
-            (vec2(-14.0, -7.0), 190.0 / 24.0 * 1.25_f32.sqrt()),
+            (vec2(14.0, 0.0), 245.0 / 24.0),
+            (vec2(-14.0, 0.0), 245.0 / 24.0),
+            (vec2(-14.0, -7.0), 245.0 / 24.0 * 1.25_f32.sqrt()),
         ] {
             let mut brain = brain();
             let mut view = view(0, &[]);

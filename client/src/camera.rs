@@ -3,11 +3,11 @@ use serde::{Deserialize, Serialize};
 
 /// Points of the screen per tile.
 pub const TILE: f32 = 24.0;
-/// From the middle of the screen to its corner, in points: what every window shows at least. A fight
+/// From the middle of the field to its corner, in points: what every window shows at least. A fight
 /// has to be fair for whoever sees no more.
-pub const HALF: Vec2 = vec2(320.0, 180.0);
-/// The panels may cover the upper corners of the screen: so much of it on either side, in points.
-pub const PANEL_WIDTH: f32 = 130.0;
+pub const HALF: Vec2 = vec2(245.0, 180.0);
+/// Of the panel, which stands to the right of the field and covers nothing of it, in points.
+pub const PANEL_WIDTH: f32 = 150.0;
 
 /// Looks straight down at `center` and is turned by `angle` radians to the right, so the world
 /// turns to the left on the screen.
@@ -15,11 +15,11 @@ pub const PANEL_WIDTH: f32 = 130.0;
 pub struct Camera {
     pub center: Vec2,
     pub angle: f32,
-    /// Where the player is on the screen, in points from its middle. The view turns around it.
+    /// Where the player is on the field, in points from its middle. The view turns around it.
     pub player: Vec2,
 }
 
-/// Where the player is on the screen when nothing moves.
+/// Where the player is on the field when nothing moves.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Sight {
     /// Below the middle, to see further ahead than back.
@@ -29,7 +29,7 @@ pub enum Sight {
 }
 
 impl Sight {
-    /// In points from the middle of the screen, the same in every window.
+    /// In points from the middle of the field, the same in every window.
     pub fn place(self) -> Vec2 {
         match self {
             Self::Ahead => vec2(0.0, 60.0),
@@ -39,7 +39,7 @@ impl Sight {
 }
 
 impl Camera {
-    /// In points from the middle of the screen, Y down.
+    /// In points from the middle of the field, Y down.
     pub fn to_view(&self, world: Vec2) -> Vec2 {
         self.player + Vec2::from_angle(-self.angle).rotate(world - self.center) * TILE
     }
@@ -48,7 +48,7 @@ impl Camera {
         self.center + Vec2::from_angle(self.angle).rotate((view - self.player) / TILE)
     }
 
-    /// The world angle from the player to `cursor`, in points from the middle of the screen.
+    /// The world angle from the player to `cursor`, in points from the middle of the field.
     pub fn aim_angle(&self, cursor: Vec2) -> f32 {
         (cursor - self.player).to_angle() + self.angle
     }

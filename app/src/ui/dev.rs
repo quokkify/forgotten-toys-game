@@ -7,13 +7,14 @@ use sim::defs::{Content, EnemyDefId, ItemDefId};
 use sim::world::{DevCommand, Switches};
 use winit::keyboard::KeyCode;
 
+use super::hud::RIGHT;
 use super::widgets::{divider, height_of, panel_at};
 use super::{ACCENT, DIM, Shown, WARNING, bold};
 
 /// Opens and closes it. It is no command of the settings, or it would be in the file of the player.
 pub(crate) const KEY: KeyCode = KeyCode::F1;
 
-const NAME: &str = "dev";
+pub(crate) const NAME: &str = "dev";
 /// Of a line with a button, in points.
 const LINE: f32 = 13.0;
 /// Of the whole health, in percent.
@@ -30,17 +31,16 @@ pub(crate) struct Panel {
     item: Option<ItemDefId>,
 }
 
-/// Over the right column, which is as high as `beneath`. Returns what the developer asks for, and how
-/// high the column is now.
+/// Over the right column, and at least as high. Returns what the developer asks for.
 pub(crate) fn show(
     ui: &Ui,
-    field: Rect,
+    screen: Rect,
     shown: &Shown,
     switches: Switches,
     panel: &mut Panel,
-    beneath: f32,
-) -> (Option<DevCommand>, f32) {
-    let (corner, width) = (field.right_top(), Viewport::PANEL_WIDTH);
+) -> Option<DevCommand> {
+    let (corner, width) = (screen.right_top(), Viewport::PANEL_WIDTH);
+    let beneath = height_of(ui, RIGHT);
     let command = panel_at(ui, NAME, Align2::RIGHT_TOP, corner, width, |ui| {
         let top = ui.cursor().top();
         // All of it has to fit into the column.
@@ -67,7 +67,7 @@ pub(crate) fn show(
     });
     let layer = LayerId::new(Order::Middle, egui::Id::unique(NAME));
     ui.ctx().move_to_top(layer);
-    (command, height_of(ui, NAME))
+    command
 }
 
 fn fight(ui: &mut Ui, content: &Content, panel: &mut Panel) -> Option<DevCommand> {

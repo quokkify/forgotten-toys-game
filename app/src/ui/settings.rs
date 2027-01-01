@@ -72,7 +72,7 @@ impl Place {
     }
 }
 
-/// In points. It fits between the two columns of the town.
+/// In points. It fits into the field of the town, beside the panel.
 pub(super) const WIDTH: f32 = 372.0;
 /// Of a command.
 const LINE: f32 = 18.0;
@@ -117,8 +117,9 @@ const COMMANDS: [&[(Command, &str)]; 2] = [
     ],
 ];
 
-pub(super) fn show(ui: &Ui, field: Rect, shown: &Shown, open: &Open) -> Option<Change> {
-    let (side, middle) = (Align2::CENTER_CENTER, field.center());
+/// In the middle of `area`.
+pub(super) fn show(ui: &Ui, area: Rect, shown: &Shown, open: &Open) -> Option<Change> {
+    let (side, middle) = (Align2::CENTER_CENTER, area.center());
     let change = panel_at(ui, "settings", side, middle, WIDTH, |ui| {
         content(ui, shown, open)
     });

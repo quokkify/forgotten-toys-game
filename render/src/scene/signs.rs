@@ -7,7 +7,6 @@ use glam::{Vec2, vec2};
 use sim::defs::{ClassId, OwnSprite};
 
 use super::{ENEMY_FOOT, Layer, PLAIN, PLAYER_FOOT, Scene, Shape, square};
-use crate::viewport::Viewport;
 
 /// How far below its point the bars of a player and of an enemy begin.
 const PLAYER_BARS: f32 = 11.0;
@@ -149,13 +148,7 @@ impl<'a> Scene<'a> {
     /// The middle of the place for a sign on this side of an arrow of `size` points at `at`.
     fn before_arrow(&self, at: Vec2, size: Vec2, way: Vec2) -> Vec2 {
         let sign = self.size(OwnSprite::TELEGRAPH);
-        let beside = at - way * (size.y / 2.0 + GAP + sign.y / 2.0);
-        if beside.x.abs() + sign.x / 2.0 <= self.half.x - Viewport::PANEL_WIDTH {
-            return beside;
-        }
-        // Below a column, it may be higher than the arrow.
-        let top = self.below_column(beside) + GAP + sign.y / 2.0;
-        beside.with_y(beside.y.max(top))
+        at - way * (size.y / 2.0 + GAP + sign.y / 2.0)
     }
 
     /// Where the boss will appear, and in how many seconds.
@@ -231,40 +224,16 @@ impl<'a> Scene<'a> {
         }
     }
 
-    /// Whether nothing of the app covers what is there, and the field has not ended.
+    /// Whether the field has not ended there.
     fn in_sight(&self, at: Vec2) -> bool {
-        let covered = if at.y < self.below_column(at) {
-            Viewport::PANEL_WIDTH
-        } else {
-            0.0
-        };
-        at.abs().cmplt(self.half - Vec2::X * covered).all()
+        at.abs().cmplt(self.half).all()
     }
 
-    /// Where the column on the side of `at` ends. Below that, the field is free up to its edge.
-    fn below_column(&self, at: Vec2) -> f32 {
-        self.columns[usize::from(at.x > 0.0)] - self.half.y
-    }
-
-    /// The last place on the way from the player that is `margin` points away from all that is out
-    /// of sight.
+    /// The last place on the way from the player that is `margin` points away from every edge of
+    /// the field.
     fn edge(&self, way: Vec2, margin: f32) -> Vec2 {
         let from = self.cam.player;
-        let within = |half: Vec2| {
-            let corner = (half - margin).copysign(way);
-            from + way * ((corner - from) / way).min_element()
-        };
-        let below = self.below_column(way) + margin;
-        let at = within(self.half);
-        // At the upper edge, the last digit may say that it is under a column that is not there.
-        if at.y >= below || self.below_column(way) <= -self.half.y {
-            return at;
-        }
-        let beside = within(self.half - Vec2::X * Viewport::PANEL_WIDTH);
-        if beside.y <= below {
-            return beside;
-        }
-        // It comes to the panel from below.
-        from + way * ((below - from.y) / way.y)
+        let corner = (self.half - margin).copysign(way);
+        from + way * ((corner - from) / way).min_element()
     }
 }

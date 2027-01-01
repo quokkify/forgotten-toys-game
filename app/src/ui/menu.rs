@@ -33,15 +33,15 @@ const BOARD_FONT: f32 = 16.0;
 /// How far down the board the text is. The arch is higher than the ends of the text.
 const BOARD_MIDDLE: f32 = 0.58;
 
-pub(super) fn show(ui: &Ui, field: Rect, shown: &Shown) -> Answer {
+pub(super) fn show(ui: &Ui, screen: Rect, shown: &Shown) -> Answer {
     let back = match shown.view.screen {
         Screen::Characters(_) | Screen::WrongVersion => "bg_menu",
         _ => "bg_offline",
     };
     background(ui, back);
-    let mut middle = field.center();
+    let mut middle = screen.center();
     if let Screen::Characters(_) = shown.view.screen {
-        middle.y += board(ui, field);
+        middle.y += board(ui, screen);
     }
     panel_at(ui, PANEL, Align2::CENTER_CENTER, middle, MENU_WIDTH, |ui| {
         ui.vertical_centered(|ui| content(ui, shown)).inner
@@ -50,15 +50,15 @@ pub(super) fn show(ui: &Ui, field: Rect, shown: &Shown) -> Answer {
 
 /// The name of the game above the panel, if there is room for it. Returns how far the panel has to
 /// go down for that.
-fn board(ui: &Ui, field: Rect) -> f32 {
+fn board(ui: &Ui, screen: Rect) -> f32 {
     let board = piece(ui, "title_board");
     let size = size_of(ui, &board);
     let all = size.y + GAP + height_of(ui, PANEL);
-    if all > field.height() {
+    if all > screen.height() {
         return 0.0;
     }
-    let top = field.center().y - all / 2.0;
-    let place = Rect::from_center_size(pos2(field.center().x, top + size.y / 2.0), size);
+    let top = screen.center().y - all / 2.0;
+    let place = Rect::from_center_size(pos2(screen.center().x, top + size.y / 2.0), size);
     draw_at(ui, &board, Align2::CENTER_CENTER, place);
     let middle = pos2(place.center().x, place.top() + size.y * BOARD_MIDDLE);
     let font = FontId::new(BOARD_FONT, ornate());

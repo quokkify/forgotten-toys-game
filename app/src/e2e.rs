@@ -297,7 +297,7 @@ mod tests {
         for (window, scale_factor) in [(WINDOW, 1.0), (WINDOW * 2, 2.0)] {
             let picture = picture(window, scale_factor);
             let state = told(&mut Probe::default(), 1.0, &game, picture);
-            let expected = json!({ "x": 619.0, "y": 448.0, "width": 42.0, "height": 48.0 });
+            let expected = json!({ "x": 469.0, "y": 448.0, "width": 42.0, "height": 48.0 });
             assert_eq!(state["hero"], expected, "{window}");
         }
     }

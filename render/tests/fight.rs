@@ -52,52 +52,23 @@ fn all<'a>(scene: &[DrawItem<'a>], sprite: &str) -> Vec<DrawItem<'a>> {
 
 /// `half` of the narrowest window, of the usual one, of the one of the owner and of the widest.
 const FIELDS: [Vec2; 4] = [
-    vec2(320.0, 240.0),
+    vec2(245.0, 240.0),
     HALF,
-    vec2(334.88, 180.0),
-    vec2(432.0, 180.0),
+    vec2(259.88, 180.0),
+    vec2(357.0, 180.0),
 ];
 
-/// The columns of the app in all of these: as high as they may be, short ones, and none.
-fn fields() -> impl Iterator<Item = Field> {
-    let columns = [
-        [180.0, 180.0],
-        [100.0, 150.0],
-        [180.0, 0.0],
-        [0.0, 60.0],
-        // The things of the player reach down below the middle.
-        [234.0, 177.0],
-        // As high as with all that can be told at once.
-        [325.0, 315.0],
-    ];
-    let fields = FIELDS.into_iter();
-    fields.flat_map(move |half| {
-        columns.map(|columns| Field {
-            columns,
-            ..half.into()
-        })
-    })
-}
-
-/// How far down the column beside `at` reaches.
-fn below_column(at: Vec2, field: Field) -> f32 {
-    field.columns[usize::from(at.x > 0.0)] - field.half.y
-}
-
-/// How far from the middle to the side it is free at `at`. The columns are 130 points wide.
-fn free(at: Vec2, field: Field) -> f32 {
-    let beside_a_column = at.y < below_column(at, field);
-    field.half.x - if beside_a_column { 130.0 } else { 0.0 }
-}
-
-fn assert_not_covered(item: &DrawItem, field: Field) {
+/// Whatever the angle at which it is drawn.
+fn assert_on_field(item: &DrawItem, half: Vec2) {
     let (at, size) = placed(item);
-    let reach = size.max_element() / 2.0;
-    // Where it only touches a column, the last digit may say otherwise.
-    let free = free(at - vec2(0.0, reach - 1e-3), field) + 1e-3;
-    assert!(at.x.abs() + reach <= free, "{item:?} on {field:?}");
-    let half = field.half.y + 1e-3;
-    assert!(at.y.abs() + reach <= half, "{item:?} on {field:?}");
+    let reach = at.abs() + size.max_element() / 2.0;
+    // Where it only touches the edge, the last digit may say otherwise.
+    assert!(reach.cmple(half + 1e-3).all(), "{item:?} on {half}");
+}
+
+/// How far `at` is from the nearest edge.
+fn from_edge(at: Vec2, half: Vec2) -> f32 {
+    (half - at.abs()).min_element()
 }
 
 #[test]
@@ -238,7 +209,7 @@ fn a_warning_stands_above_the_head_and_never_leaves_the_field() {
             let [sign] = all(&scene, "telegraph")[..] else {
                 panic!("one sign expected");
             };
-            assert_not_covered(&sign, half.into());
+            assert_on_field(&sign, half);
             let enemy = camera(middle, degrees).to_view(middle + way);
             (placed(&sign).0, enemy)
         };
@@ -253,29 +224,29 @@ fn a_warning_stands_above_the_head_and_never_leaves_the_field() {
     }
 }
 
-/// Wherever it is, and whatever the window and the columns are.
+/// Wherever it is, and whatever the window is.
 fn arrows_lead_to_the_boss(sight: Sight) {
     let (map, middle) = rug();
     let with = |boss: EnemyView| ViewState {
         enemies: vec![boss],
         ..alone(middle)
     };
-    let ways = fields().flat_map(|field| {
+    let ways = FIELDS.into_iter().flat_map(|half| {
         let angles = ODD_ANGLES.into_iter();
-        angles.flat_map(move |degrees| (0..24).map(move |step| (field, degrees, step)))
+        angles.flat_map(move |degrees| (0..24).map(move |step| (half, degrees, step)))
     });
-    for (field, degrees, step) in ways {
+    for (half, degrees, step) in ways {
         let way = Vec2::from_angle(step as f32 * 0.27) * 22.0;
         let boss = mouse(middle + way);
         let camera = camera_of(sight, middle, degrees);
         let on_screen = (camera.to_view(boss.pos) - camera.player).normalize();
         let view = with(boss.clone());
-        let shown = build_scene(&view, &map, bundle(), &camera, field);
+        let shown = build_scene(&view, &map, bundle(), &camera, half);
         let [arrow] = all(&shown, "arrow")[..] else {
             panic!("one arrow expected towards {way}");
         };
         assert_eq!(all(&shown, "telegraph"), []);
-        assert_not_covered(&arrow, field);
+        assert_on_field(&arrow, half);
         // It lies between the player and the boss, points there and is close to an edge.
         let (at, size) = placed(&arrow);
         let from_player = (at - camera.player).normalize();
@@ -286,28 +257,20 @@ fn arrows_lead_to_the_boss(sight: Sight) {
         let up = (left - below).normalize();
         assert!(up.distance(on_screen) < 1e-3);
         assert!((right - left).perp_dot(below - left) > 0.0, "mirrored");
-        // That of the field or that of a column, from the side or from below.
-        let beside = free(at - vec2(0.0, 20.0), field) - at.x.abs();
-        let mut gap = beside.min(field.half.y - at.y.abs());
-        if at.x.abs() > field.half.x - 130.0 {
-            gap = gap.min(at.y - below_column(at, field));
-        }
-        assert!(
-            gap < 30.0,
-            "{at} is {gap} points from the edge of {field:?}"
-        );
+        let gap = from_edge(at, half);
+        assert!(gap < 30.0, "{at} is {gap} points from the edge of {half}");
 
         // An attack is on its way: larger, and with the same sign as above the head.
         let view = with(EnemyView {
             warning: Some(0.5),
             ..boss
         });
-        let shown = build_scene(&view, &map, bundle(), &camera, field);
+        let shown = build_scene(&view, &map, bundle(), &camera, half);
         let ([arrow], [sign]) = (&all(&shown, "arrow")[..], &all(&shown, "telegraph")[..]) else {
             panic!("an arrow and a sign expected towards {way}");
         };
-        assert_not_covered(arrow, field);
-        assert_not_covered(sign, field);
+        assert_on_field(arrow, half);
+        assert_on_field(sign, half);
         let (large, sign) = (placed(arrow), placed(sign));
         assert!(large.1.x > size.x * 1.2);
         let apart = large.0.distance(sign.0);
@@ -326,7 +289,7 @@ fn offscreen_boss_has_an_arrow() {
     for way in [
         vec2(3.0, 0.0),
         vec2(0.0, -6.0),
-        vec2(-12.0, 3.0),
+        vec2(-10.0, 3.0),
         vec2(9.0, 6.5),
     ] {
         let view = with(mouse(middle + way));
@@ -359,7 +322,7 @@ fn others_warn_from_beyond_the_edge_with_the_sign_alone() {
     let in_sight = with(lump(middle + vec2(3.0, 0.0)));
     let in_sight = all(&scene(&in_sight, &map, 0.0, HALF), "telegraph")[0].tint;
     for sight in [Sight::Centered, Sight::Ahead] {
-        for field in fields() {
+        for half in FIELDS {
             for (degrees, step) in ODD_ANGLES
                 .into_iter()
                 .flat_map(|d| (0..24).map(move |s| (d, s)))
@@ -368,34 +331,27 @@ fn others_warn_from_beyond_the_edge_with_the_sign_alone() {
                 let camera = camera_of(sight, middle, degrees);
                 let on_screen = (camera.to_view(enemy.pos) - camera.player).normalize();
                 let view = with(enemy.clone());
-                let shown = build_scene(&view, &map, bundle(), &camera, field);
+                let shown = build_scene(&view, &map, bundle(), &camera, half);
                 assert_eq!(all(&shown, "arrow"), []);
                 let [sign] = all(&shown, "telegraph")[..] else {
                     panic!("one sign expected towards {on_screen}");
                 };
-                assert_not_covered(&sign, field);
+                assert_on_field(&sign, half);
                 assert_eq!(sign.tint, in_sight);
-                // On the way there, and close to an edge: of the field or of a column.
+                // On the way there, and close to an edge.
                 let (at, size) = placed(&sign);
                 assert_eq!(size, vec2(28.0, 28.0));
                 let from_player = (at - camera.player).normalize();
                 assert!(from_player.distance(on_screen) < 1e-3, "{at}");
-                let beside = free(at - vec2(0.0, 20.0), field) - at.x.abs();
-                let mut gap = beside.min(field.half.y - at.y.abs());
-                if at.x.abs() > field.half.x - 130.0 {
-                    gap = gap.min(at.y - below_column(at, field));
-                }
-                assert!(
-                    gap < 20.0,
-                    "{at} is {gap} points from the edge of {field:?}"
-                );
+                let gap = from_edge(at, half);
+                assert!(gap < 20.0, "{at} is {gap} points from the edge of {half}");
 
                 // Too far away to hurt, it is no news.
                 let view = with(EnemyView {
                     reaches: false,
                     ..enemy
                 });
-                let shown = build_scene(&view, &map, bundle(), &camera, field);
+                let shown = build_scene(&view, &map, bundle(), &camera, half);
                 assert_eq!(all(&shown, "telegraph"), []);
             }
         }
@@ -439,7 +395,7 @@ fn signs_at_the_edge_do_not_cover_each_other() {
     };
     assert!(arrow.distance(*sign) >= 14.0 + size.max_element() / 2.0);
     assert!(arrow.distance(*sign) < 50.0 && sign.x < arrow.x, "{sign}");
-    for field in fields() {
+    for half in FIELDS {
         for step in 0..24 {
             let way = Vec2::from_angle(step as f32 * 0.27);
             let view = ViewState {
@@ -449,14 +405,14 @@ fn signs_at_the_edge_do_not_cover_each_other() {
                 ],
                 ..alone(middle)
             };
-            let shown = scene(&view, &map, 0.0, field);
+            let shown = scene(&view, &map, 0.0, half);
             let ([arrow], [sign]) = (&all(&shown, "arrow")[..], &all(&shown, "telegraph")[..])
             else {
                 panic!("an arrow and a sign expected towards {way}");
             };
-            assert_not_covered(sign, field);
+            assert_on_field(sign, half);
             let apart = placed(arrow).0.distance(placed(sign).0);
-            assert!(apart > 26.0, "{apart} points apart on {field:?}");
+            assert!(apart > 26.0, "{apart} points apart on {half}");
         }
     }
     // And when the boss warns as well, one of them is enough.
@@ -468,13 +424,13 @@ fn signs_at_the_edge_do_not_cover_each_other() {
 }
 
 /// The places and the colours of all signs of `enemies`, who are in ascending order of ids.
-fn signs(enemies: &[&EnemyView], field: Field) -> Vec<((Vec2, Vec2), [u8; 4])> {
+fn signs(enemies: &[&EnemyView], half: Vec2) -> Vec<((Vec2, Vec2), [u8; 4])> {
     let (map, middle) = rug();
     let view = ViewState {
         enemies: enemies.iter().copied().cloned().collect(),
         ..alone(middle)
     };
-    let shown = scene(&view, &map, 0.0, field);
+    let shown = scene(&view, &map, 0.0, half);
     let signs = all(&shown, "telegraph");
     signs.iter().map(|sign| (placed(sign), sign.tint)).collect()
 }
@@ -487,17 +443,17 @@ fn a_sign_at_the_edge_gives_way_to_one_above_a_head() {
         lump(middle + vec2(0.5, -7.0)),
         lump(middle + vec2(0.0, -12.0)),
     );
-    for field in fields() {
-        let above = signs(&[&seen], field);
+    for half in FIELDS {
+        let above = signs(&[&seen], half);
         assert_eq!(above.len(), 1);
-        assert_ne!(signs(&[&beyond], field), above);
-        assert_eq!(signs(&[&seen, &beyond], field), above);
-        assert_eq!(signs(&[&beyond, &seen], field), above);
+        assert_ne!(signs(&[&beyond], half), above);
+        assert_eq!(signs(&[&seen, &beyond], half), above);
+        assert_eq!(signs(&[&beyond, &seen], half), above);
     }
     // Where there is room for both, both are there.
     let aside = lump(middle + vec2(4.0, -7.0));
-    assert_eq!(signs(&[&aside, &beyond], HALF.into()).len(), 2);
-    assert_eq!(signs(&[&beyond, &aside], HALF.into()).len(), 2);
+    assert_eq!(signs(&[&aside, &beyond], HALF).len(), 2);
+    assert_eq!(signs(&[&beyond, &aside], HALF).len(), 2);
 }
 
 #[test]
@@ -510,18 +466,15 @@ fn of_signs_in_one_place_at_the_edge_the_furthest_into_its_wind_up_stays() {
     let (here, there) = (vec2(20.0, 0.0), vec2(17.0, 0.5));
     for (further, other) in [(here, there), (there, here)] {
         let (further, other) = (lump(further, 0.8), lump(other, 0.3));
-        let brighter = signs(&[&further], HALF.into());
+        let brighter = signs(&[&further], HALF);
         assert_eq!(brighter.len(), 1);
-        assert_eq!(signs(&[&further, &other], HALF.into()), brighter);
-        assert_eq!(signs(&[&other, &further], HALF.into()), brighter);
+        assert_eq!(signs(&[&further, &other], HALF), brighter);
+        assert_eq!(signs(&[&other, &further], HALF), brighter);
     }
     // Of two alike, always the same one, or it would flicker.
     let (first, second) = (lump(here, 0.5), lump(there, 0.5));
     for [one, other] in [[&first, &second], [&second, &first]] {
-        assert_eq!(
-            signs(&[one, other], HALF.into()),
-            signs(&[one], HALF.into())
-        );
+        assert_eq!(signs(&[one, other], HALF), signs(&[one], HALF));
     }
 }
 
@@ -540,35 +493,30 @@ fn the_arrow_points_from_the_player() {
         panic!("one arrow expected");
     };
     let (at, _) = placed(&arrow);
-    assert!((at.y - 60.0).abs() < 1e-3 && at.x > 280.0, "{at}");
+    assert!((at.y - 60.0).abs() < 1e-3 && at.x > 220.0, "{at}");
 }
 
-/// Under a column of the app, it is as good as gone. Each window has them somewhere else.
-///
-/// Regression guard: all of them counted as 180 points high, so an arrow lay on a boss that was in
-/// plain sight below a shorter one.
+/// The panel stands right behind that edge.
 #[test]
-fn a_boss_under_a_column_has_an_arrow() {
+fn the_arrow_keeps_to_the_field() {
     let (map, middle) = rug();
-    let arrows = |on_screen: Vec2, field: Field| {
-        let view = ViewState {
-            enemies: vec![mouse(middle + on_screen / 24.0)],
-            ..alone(middle)
-        };
-        all(&scene(&view, &map, 0.0, field), "arrow").len()
-    };
-    for field in fields() {
-        for (side, height) in [-1.0, 1.0].into_iter().zip(field.columns) {
-            let (half, inner) = (field.half, field.half.x - 130.0);
-            // The middle of the mouse is 11 points above its point.
-            let at =
-                |x: f32, from_top: f32| arrows(vec2(x * side, from_top + 11.0 - half.y), field);
-            assert_eq!(at(inner - 10.0, 40.0), 0, "{field:?}");
-            assert_eq!(at(inner + 10.0, height + 10.0), 0, "{field:?}");
-            assert_eq!(at(half.x - 10.0, 2.0 * half.y - 30.0), 0, "{field:?}");
-            if height > 0.0 {
-                assert_eq!(at(inner + 10.0, height - 10.0), 1, "{field:?}");
-                assert_eq!(at(inner + 10.0, 10.0), 1, "{field:?}");
+    for sight in [Sight::Ahead, Sight::Centered] {
+        // Just out of sight, and far away.
+        for x in [HALF.x + 1.0, 400.0] {
+            let camera = camera_of(sight, middle, 0.0);
+            let view = ViewState {
+                enemies: vec![mouse(camera.to_world(vec2(x, 0.0)))],
+                ..alone(middle)
+            };
+            let scene = build_scene(&view, &map, bundle(), &camera, HALF);
+            let [arrow] = all(&scene, "arrow")[..] else {
+                panic!("one arrow expected towards {x}");
+            };
+            let Shape::Quad(corners) = arrow.shape else {
+                panic!("{arrow:?}");
+            };
+            for corner in corners {
+                assert!(corner.x < 245.0, "{corner} is on the panel");
             }
         }
     }
@@ -637,7 +585,7 @@ fn the_mark_shows_where_the_boss_appears() {
     let [(_, at)] = &digits[..] else {
         panic!("one digit expected");
     };
-    assert!(at.x < -200.0 && at.x > -320.0, "{at}");
+    assert!(at.x < -180.0 && at.x > -245.0, "{at}");
 }
 
 #[test]

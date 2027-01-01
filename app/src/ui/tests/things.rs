@@ -81,11 +81,11 @@ fn slots(painted: &Painted) -> Vec<Vec<&str>> {
 /// Every text is in its column, and none is written over another.
 #[track_caller]
 fn assert_tidy(stage: &Stage, painted: &Painted) {
-    let field = stage.field();
+    let (field, screen) = (stage.field(), stage.screen());
     for (number, (text, rect)) in painted.texts.iter().enumerate() {
-        assert!(field.contains_rect(*rect), "{text:?} at {rect}");
+        assert!(screen.contains_rect(*rect), "{text:?} at {rect}");
         let left = rect.right() <= field.left() + 121.0;
-        let right = rect.left() >= field.right() - 121.0 && rect.right() <= field.right() - 9.0;
+        let right = rect.left() >= field.right() + 9.0 && rect.right() <= screen.right() - 9.0;
         assert!(left || right, "{text:?} at {rect} leaves its column");
         for (other, place) in &painted.texts[..number] {
             let shared = rect.shrink(1.0).intersect(place.shrink(1.0));
@@ -621,7 +621,7 @@ fn the_hint_compares_with_what_is_worn() {
     // So its numbers need no room beside them.
     let edge = |painted: &Painted, number: String| {
         let place = painted.texts.iter().rfind(|(text, _)| *text == number);
-        stage.field().right() - place.unwrap().1.right()
+        stage.screen().right() - place.unwrap().1.right()
     };
     let (alone, _) = hint(&stage, "musket_t2");
     assert!(edge(&alone, real("musket_t2").to_string()) < 12.0);
@@ -806,7 +806,7 @@ fn a_hint_belongs_to_the_mouse() {
             let place = stage.settled().picture("armor_t4") / viewport(stage.window).scale;
             let painted = stage.pass(vec![Event::PointerMoved(place.center())]);
             let name = painted.find("Парадный мундир");
-            let right_side = stage.field().right() - 130.5;
+            let right_side = stage.field().right();
             assert!(name.left() >= right_side && name.top() < 40.0, "{name}");
             let said = right(&stage);
             assert!(said.ends_with(&trouble.map(str::to_owned)), "{said:?}");
@@ -926,7 +926,7 @@ fn a_thing_fades_until_the_server_has_answered() {
             auto: false,
         };
         let output = stage.ctx.run_ui(RawInput::default(), |ui| {
-            show(ui, field(window), &shown);
+            show(ui, window, &shown);
         });
         for clipped in &output.shapes {
             if let Shape::Mesh(mesh) = &clipped.shape
@@ -1055,7 +1055,7 @@ fn every_thing_has_a_hint_that_fits() {
                 let painted = stage.pass(Vec::new());
                 assert_eq!(painted.text().contains("Ещё раз"), marked);
                 let name = &stage.bundle.content.items[&ItemDefId(id.clone())].name;
-                let height = painted.columns[1];
+                let [_, height] = stage.columns(&painted);
                 assert!(height <= 360.0, "{id} is {height} high");
                 assert_tidy(&stage, &painted);
                 let said = right_of(&stage, painted);
@@ -1074,7 +1074,7 @@ fn the_columns_always_fit() {
         stage.character = rich();
         stage.view.notice = Some(protocol::Notice::SaveFailed.text().to_owned());
         stage.view.bad_link = true;
-        let columns = stage.settled().columns;
+        let columns = stage.columns(&stage.settled());
         let fits = columns.iter().all(|height| *height <= 360.0);
         assert!(fits, "{what}: {columns:?}");
     };

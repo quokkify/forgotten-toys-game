@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::io::Cursor;
 use std::sync::LazyLock;
 
-use client::{BulletView, EnemyView, HALF, Screen, Sight, nearest_bag};
+use client::{BulletView, EnemyView, Screen, Sight, nearest_bag};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Shape, TextureId};
 use glam::{UVec2, Vec2, uvec2, vec2};
 use image::{ImageFormat, Rgba, RgbaImage, imageops};
@@ -28,8 +28,6 @@ use crate::settings::{Binding, Command, MouseKey, Turning};
 
 /// As on the screen of the owner's Mac.
 const SCALE_FACTOR: f64 = 2.0;
-/// Everything within so many points of the player is left free: 7.5 tiles.
-const FIGHT: f32 = 180.0;
 
 fn bundle() -> Bundle {
     // It takes long to load.
@@ -98,7 +96,6 @@ struct Painted {
     asked: Option<ClientMsg>,
     change: Option<Change>,
     press: Option<Press>,
-    columns: [f32; 2],
     cursor: egui::CursorIcon,
     /// The size of the picture that is the cursor.
     cursor_size: Option<[u16; 2]>,
@@ -143,6 +140,22 @@ impl Stage {
         field(viewport(self.window))
     }
 
+    fn screen(&self) -> Rect {
+        screen(viewport(self.window))
+    }
+
+    /// How high the left and the right column are, in points. Zero for one that is not there.
+    fn columns(&self, painted: &Painted) -> [f32; 2] {
+        let edge = self.field().right() - 0.5;
+        let frames = painted.quads.iter().filter(|quad| quad.texture == "panel");
+        let frames = frames.map(|quad| quad.to / viewport(self.window).scale);
+        [false, true].map(|right| {
+            let column = frames.clone().filter(|rect| (rect.left() > edge) == right);
+            let column = column.fold(Rect::NOTHING, Rect::union);
+            column.height().max(0.0)
+        })
+    }
+
     fn pass(&self, events: Vec<Event>) -> Painted {
         let mut input = RawInput {
             // How large it is follows from the window.
@@ -180,11 +193,10 @@ impl Stage {
             report: self.report.as_deref(),
             auto: self.auto,
         };
-        let (mut asked, mut change, mut press, mut columns) = (None, None, None, [0.0; 2]);
+        let (mut asked, mut change, mut press) = (None, None, None);
         // It may be laid out twice.
         let output = self.ctx.run_ui(input, |ui| {
-            let answer = show(ui, self.field(), &shown);
-            columns = answer.columns;
+            let answer = show(ui, viewport(self.window), &shown);
             if let Some(request) = answer.request {
                 assert_eq!(asked.replace(request), None, "asked twice");
             }
@@ -204,7 +216,6 @@ impl Stage {
             asked,
             change,
             press,
-            columns,
             cursor: output.platform_output.cursor_icon,
             cursor_size: output
                 .platform_output
@@ -483,7 +494,7 @@ fn full(kind: WorldKind) -> Stage {
 }
 
 #[test]
-fn panels_stay_out_of_the_fight() {
+fn the_columns_keep_to_their_places() {
     for window in [
         uvec2(640, 360),
         uvec2(1280, 720),
@@ -513,7 +524,7 @@ fn panels_stay_out_of_the_fight() {
             let mut stage = full(kind);
             stage.window = window;
             stage.report = stage.report.filter(|_| report);
-            let field = stage.field();
+            let (field, screen) = (stage.field(), stage.screen());
             let mut painted = stage.settled();
             for thing in ["musket_t4", "pot_wis", "ring_t3", "armor_t4"] {
                 assert!(painted.quads.iter().any(|quad| quad.texture == thing));
@@ -536,19 +547,14 @@ fn panels_stay_out_of_the_fight() {
                 assert!((side - expected).abs() < 0.01, "{frames} in {window}");
             }
             // What is below the window is not among the rectangles.
-            let height = painted.columns[0];
+            let [height, _] = stage.columns(&painted);
             assert!(height <= 360.0, "{height} in {window}");
             for rect in painted.rects {
-                for sight in [Sight::Ahead, Sight::Centered] {
-                    let place = sight.place();
-                    let player = field.center() + egui::vec2(place.x, place.y);
-                    let distance = rect.distance_to_pos(player);
-                    assert!(distance >= FIGHT, "{rect} in {window} is {distance} away");
-                }
                 let left = rect.right() <= field.left() + 130.5;
-                let right = rect.left() >= field.right() - 130.5;
+                let right = rect.left() >= field.right() - 0.5;
                 assert!(left || right, "{rect} in {window} is not in a column");
-                assert!(field.expand(0.5).contains_rect(rect), "{rect} in {window}");
+                let inside = screen.expand(0.5).contains_rect(rect);
+                assert!(inside, "{rect} in {window}");
             }
         }
     }
@@ -576,12 +582,12 @@ fn long_names_of_keys_stay_in_the_column() {
     }
     let font = egui::FontId::new(7.5, bold());
     assert!(stage.ctx.fonts_mut(|fonts| fonts.has_glyphs(&font, "↑←↓→")));
-    let field = stage.field();
+    let (field, screen) = (stage.field(), stage.screen());
     for rect in painted.rects {
         let left = rect.right() <= field.left() + 130.5;
-        let right = rect.left() >= field.right() - 130.5;
+        let right = rect.left() >= field.right() - 0.5;
         assert!(left || right, "{rect} is not in a column");
-        assert!(field.expand(0.5).contains_rect(rect), "{rect}");
+        assert!(screen.expand(0.5).contains_rect(rect), "{rect}");
     }
 }
 
@@ -808,7 +814,7 @@ fn the_right_column_shows_a_report_and_the_key_that_closes_it() {
     assert!(!painted.text().contains("ходить"));
     let report = painted.find(stage.report.as_deref().unwrap());
     let close = painted.find("убрать");
-    let right = stage.field().right() - 130.5;
+    let right = stage.field().right();
     assert!(report.left() >= right && close.left() >= right);
     let beside = |rect: &Rect| (rect.center().y - close.center().y).abs() < 2.0;
     let mut texts = painted.texts.iter();
@@ -877,6 +883,21 @@ fn the_cursor_is_a_crosshair_only_over_the_field() {
     };
     assert_eq!(at(stage.field().center()), egui::CursorIcon::Crosshair);
     assert_eq!(at(name), egui::CursorIcon::Default);
+    // On the panel, also where nothing stands.
+    let panel = stage.screen().right_bottom() + egui::vec2(-20.0, -5.0);
+    assert_eq!(at(panel), egui::CursorIcon::Default);
+    // Unless the player goes on shooting there.
+    let trigger = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    at(stage.field().center());
+    stage.pass(vec![trigger(stage.field().center(), true)]);
+    assert_eq!(at(panel), egui::CursorIcon::Crosshair);
+    stage.pass(vec![trigger(panel, false)]);
+    assert_eq!(at(panel), egui::CursorIcon::Default);
     // The settings over the town are a menu, too.
     let open = settings(Place::Town, None);
     open.pass(vec![Event::PointerMoved(open.field().center())]);
@@ -915,13 +936,18 @@ fn a_click_on_a_panel_is_not_a_shot() {
     let shoots_at = |pos| !stage.covers(pos);
     assert!(shoots_at(stage.field().center()));
     assert!(!shoots_at(name));
-    assert!(!shoots_at(
-        stage.field().right_top() + egui::vec2(-20.0, 20.0)
-    ));
-    // Below the panels there is the field again.
+    // Below the left column there is the field again, and the right one covers nothing of it.
     assert!(shoots_at(
         stage.field().left_bottom() + egui::vec2(20.0, -5.0)
     ));
+    assert!(shoots_at(
+        stage.field().right_top() + egui::vec2(-1.0, 20.0)
+    ));
+    // All that is beside the field is for the panel, whatever stands there.
+    let beside = [stage.field().right() + 1.0, stage.screen().right() - 1.0];
+    for (x, y) in beside.into_iter().flat_map(|x| [(x, 20.0), (x, 355.0)]) {
+        assert!(!shoots_at(Pos2::new(x, y)), "{x}, {y}");
+    }
 
     // Regression guard: while any button was held, egui had no use for the mouse, and a click with
     // another one was for the game.
@@ -981,52 +1007,6 @@ fn a_click_hits_what_is_under_a_mouse_that_has_not_moved_since_the_window_change
     }
 }
 
-/// The arrow to the boss has to know what they cover.
-#[test]
-fn the_columns_tell_how_high_they_are() {
-    for stage in [
-        full(WorldKind::Town),
-        full(WorldKind::Arena),
-        Stage::new(world(WorldKind::Arena, vec2(20.0, 20.0))),
-        without_hints(WorldKind::Town),
-        without_hints(WorldKind::Arena),
-    ] {
-        let painted = stage.settled();
-        let middle = stage.field().center().x;
-        let scale = viewport(stage.window).scale;
-        for (side, height) in [-1.0, 1.0].into_iter().zip(painted.columns) {
-            let frames = painted.quads.iter().filter(|quad| quad.texture == "panel");
-            let frames = frames.filter(|quad| (quad.to.center().x / scale - middle) * side > 0.0);
-            let frame = frames.fold(Rect::NOTHING, |all, quad| all.union(quad.to));
-            let there = if frame.is_positive() {
-                frame.height()
-            } else {
-                0.0
-            };
-            let off = there / scale - height;
-            assert!(off.abs() <= 1.0 / scale, "{height}, but {frame}");
-        }
-    }
-    assert_eq!(characters(Vec::new()).settled().columns, [0.0; 2]);
-}
-
-/// The bot judges whether a fight is fair. So the columns cover as much for it as for a player.
-#[test]
-fn the_bot_knows_how_high_the_columns_are_in_a_fight() {
-    let in_fight = |view: &ViewState| matches!(view.phase, ArenaPhase::Fight { .. });
-    let mut views = phases().into_iter().map(|(view, _)| view);
-    let fight = views.find(in_fight).unwrap();
-    let mut stage = Stage::new(fight);
-    stage.auto = true;
-    let columns = stage.settled().columns;
-    for (side, height) in [-1.0, 1.0].into_iter().zip(columns) {
-        let sees = |y: f32| bot::on_screen(vec2(side * (HALF.x - 1.0), y - HALF.y), 0.0);
-        let covered = (0..360).take_while(|y| !sees(*y as f32)).count() as f32;
-        // To within the thickness of a frame.
-        assert!((covered - height).abs() <= 4.0, "{covered}, but {height}");
-    }
-}
-
 // --- Settings --------------------------------------------------------------------------------------
 
 fn without_hints(kind: WorldKind) -> Stage {
@@ -1069,7 +1049,7 @@ fn right(stage: &Stage) -> Vec<String> {
 }
 
 fn right_of(stage: &Stage, painted: Painted) -> Vec<String> {
-    let edge = stage.field().right() - 130.5;
+    let edge = stage.field().right();
     let texts = painted.texts.into_iter();
     let right = texts.filter(|(_, rect)| rect.left() >= edge);
     right.map(|(text, _)| text).collect()
@@ -1083,7 +1063,7 @@ fn hidden_hints_leave_one_line_in_the_town() {
     town.settings.keys.insert(Command::Hints, key);
     assert_eq!(right(&town), ["F1", "подсказки"]);
 
-    // On the rug there is nothing at all, and the place is free.
+    // On the rug there is nothing at all.
     let rug = without_hints(WorldKind::Arena);
     assert_eq!(right(&rug), [""; 0]);
     let painted = rug.settled();
@@ -1091,11 +1071,7 @@ fn hidden_hints_leave_one_line_in_the_town() {
     for rect in &painted.rects {
         assert!(rect.right() < half, "{rect} is on the right");
     }
-    assert!(painted.columns[0] > 50.0);
-    assert_eq!(painted.columns[1], 0.0);
-    let corner = rug.field().right_top() + egui::vec2(-20.0, 20.0);
-    assert!(!rug.covers(corner));
-    assert_eq!(rug.click_at(corner).cursor, egui::CursorIcon::Crosshair);
+    assert!(rug.columns(&painted)[0] > 50.0);
 
     // Trouble is always told of, and so are the debug numbers.
     let notice = protocol::Notice::PortalTooFar.text();
@@ -1116,7 +1092,7 @@ fn hidden_hints_leave_one_line_in_the_town() {
         assert_eq!(right(&stage).len(), before.len() + 5);
         // A line stands only between two things.
         let quads = stage.settled().quads;
-        let edge = (stage.field().right() - 130.5) * viewport(stage.window).scale;
+        let edge = stage.field().right() * viewport(stage.window).scale;
         let line = |quad: &&Quad| quad.texture == "divider" && quad.to.left() >= edge;
         let lines = quads.iter().filter(line).count() / 3;
         assert_eq!(lines, usize::from(!before.is_empty()));
@@ -1141,8 +1117,7 @@ fn the_key_to_the_sight_is_told_in_the_town() {
     assert_eq!(told(WorldKind::Arena), 0);
 }
 
-/// Regression guard: a row of its own for it made the left column higher than the bot and the fight
-/// reckon with.
+/// Regression guard: a row of its own for it made the left column higher.
 #[test]
 fn auto_fire_is_told_while_it_is_on() {
     for kind in [WorldKind::Town, WorldKind::Arena] {
@@ -1156,7 +1131,7 @@ fn auto_fire_is_told_while_it_is_on() {
         let mark = on.find("авто");
         assert!(mark.left() > name.right() && mark.center().y > name.top());
         assert!(mark.center().y < name.bottom() && mark.right() < 131.0);
-        assert_eq!(on.columns, off.columns, "{kind:?}");
+        assert_eq!(stage.columns(&on), stage.columns(&off), "{kind:?}");
     }
     // Its key is in the list.
     let town = Stage::new(world(WorldKind::Town, vec2(20.0, 15.0)));
@@ -1518,8 +1493,9 @@ fn the_settings_leave_nothing_else_to_click() {
     );
 }
 
+/// In the town beside the panel, which stays in sight.
 #[test]
-fn the_settings_fit_between_the_columns() {
+fn the_settings_fit_into_the_field() {
     for window in [
         uvec2(640, 360),
         uvec2(1280, 720),
@@ -1548,30 +1524,25 @@ fn the_settings_fit_between_the_columns() {
             }
             let painted = stage.settled();
             assert_says(&painted, &["Не удалось сохранить настройки"]);
-            let field = stage.field();
-            let (left, right) = match place {
-                Place::List => (field.left(), field.right()),
-                Place::Town => (field.left() + 130.0, field.right() - 130.0),
+            let area = match place {
+                Place::List => stage.screen(),
+                Place::Town => stage.field(),
             };
-            let scale = viewport(window).scale;
-            let panels = painted.quads.iter().filter(|quad| quad.texture == "panel");
-            let panel = panels
-                .map(|quad| quad.to / scale)
-                .filter(|rect| rect.left() > left - 0.5 && rect.right() < right + 0.5)
-                .fold(Rect::NOTHING, Rect::union);
-            assert!(
-                field.expand(0.5).contains_rect(panel),
-                "{panel} in {window}"
-            );
+            let panel = stage.ctx.memory(|memory| {
+                let panel = memory.area_rect(egui::Id::unique("settings"));
+                panel.expect("the settings are not there")
+            });
+            let inside = area.expand(0.5).contains_rect(panel);
+            assert!(inside, "{panel} in {window}");
             assert!(panel.width() > 300.0, "{panel} in {window}");
-            for (text, rect) in &painted.texts {
-                let column = rect.right() < left + 0.5 || rect.left() > right - 0.5;
-                let inside = panel.contains_rect(*rect);
-                assert!(column || inside, "{text:?} at {rect} in {window}");
-            }
-            // Nothing is written over something else.
-            for (number, (text, rect)) in painted.texts.iter().enumerate() {
-                for (other, place) in &painted.texts[..number] {
+            // The left column lies beneath them in the town, so it is painted before.
+            let mut texts = painted.texts.iter();
+            let begin = texts.rposition(|(text, _)| text == "Настройки").unwrap();
+            let own = &painted.texts[begin..];
+            for (number, (text, rect)) in own.iter().enumerate() {
+                assert!(panel.contains_rect(*rect), "{text:?} at {rect} in {window}");
+                // Nothing is written over something else.
+                for (other, place) in &own[..number] {
                     let shared = rect.shrink(1.0).intersect(place.shrink(1.0));
                     assert!(!shared.is_positive(), "{text:?} over {other:?}, {window}");
                 }
@@ -1800,7 +1771,7 @@ fn the_list_has_room_for_four() {
     assert!(!full.text().contains("Новый"));
     assert_says(&full, &["Персонаж уже в игре", "Забытые игрушки"]);
     for rect in full.rects {
-        assert!(stage.field().contains_rect(rect), "{rect}");
+        assert!(stage.screen().contains_rect(rect), "{rect}");
     }
 
     // The name of the game is the first to go when there is too much to say.
@@ -1808,7 +1779,7 @@ fn the_list_has_room_for_four() {
     let crowded = stage.settled();
     assert!(!crowded.text().contains("Забытые игрушки"));
     for rect in crowded.rects {
-        assert!(stage.field().contains_rect(rect), "{rect}");
+        assert!(stage.screen().contains_rect(rect), "{rect}");
     }
 }
 
@@ -2432,7 +2403,7 @@ fn dragging_the_edge_of_the_window_is_cheap() {
             let frames = frames.fold(Rect::NOTHING, |all, quad| all.union(quad.to));
             let points = frames.width() / viewport(stage.window).scale;
             let expected = match stage.view.screen {
-                Screen::World => stage.field().width(),
+                Screen::World => stage.screen().width(),
                 _ if stage.open.is_some() => super::settings::WIDTH,
                 _ => MENU_WIDTH,
             };

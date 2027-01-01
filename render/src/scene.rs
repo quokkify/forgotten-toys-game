@@ -23,7 +23,7 @@ const SHADOW_FOOT: f32 = 4.0;
 const PLAIN: [u8; 4] = [255; 4];
 const DIMMED: [u8; 4] = [255, 255, 255, 110];
 
-/// In points from the middle of the screen, Y down.
+/// In points from the middle of the field, Y down.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Shape {
     /// The middle of the lower edge of a sprite that is never turned and begins at a whole pixel.
@@ -75,17 +75,12 @@ pub fn build_scene<'a>(
     cam: &Camera,
     field: impl Into<Field>,
 ) -> Vec<DrawItem<'a>> {
-    let Field {
-        half,
-        columns,
-        bars,
-    } = field.into();
+    let Field { half, bars } = field.into();
     let mut scene = Scene {
         items: Vec::new(),
         bundle: b,
         cam: *cam,
         half,
-        columns,
         down: Vec2::from_angle(cam.angle).perp(),
         arrow: None,
         warnings: Vec::new(),
@@ -135,8 +130,6 @@ struct Scene<'a> {
     cam: Camera,
     /// The way from the middle of the field to its bottom right corner.
     half: Vec2,
-    /// As in `Field`.
-    columns: [f32; 2],
     /// The way down the screen in the world.
     down: Vec2,
     /// The middle and the size of the arrow, if there is one.

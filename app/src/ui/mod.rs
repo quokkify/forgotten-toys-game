@@ -15,8 +15,8 @@ use std::sync::Arc;
 
 use client::{Screen, ViewState};
 use egui::{
-    Color32, CursorIcon, FontData, FontDefinitions, FontFamily, FontId, Order, Rect, RichText,
-    TextStyle, Ui, vec2,
+    Color32, CursorIcon, FontData, FontDefinitions, FontFamily, FontId, Order, Pos2, Rect,
+    RichText, TextStyle, Ui, vec2,
 };
 use epaint_default_fonts::HACK_REGULAR;
 use protocol::ClientMsg;
@@ -67,18 +67,31 @@ pub(crate) struct Shown<'a> {
     pub auto: bool,
 }
 
+/// Where the player sees the world.
 pub(crate) fn field(viewport: Viewport) -> Rect {
     let corner = viewport.origin.as_vec2() / viewport.scale;
     let size = viewport.half * 2.0;
     Rect::from_min_size(corner.to_array().into(), size.to_array().into())
 }
 
-/// Whether something of the interface is at `point`, in points from the middle of the field.
+/// The field with the panel beside it.
+pub(crate) fn screen(viewport: Viewport) -> Rect {
+    let field = field(viewport);
+    field.with_max_x(field.right() + Viewport::PANEL_WIDTH)
+}
+
+/// Whether `pos` is on the panel beside the field, even where nothing stands on it.
+fn is_beside(viewport: Viewport, pos: Pos2) -> bool {
+    let panel = screen(viewport).with_min_x(field(viewport).right());
+    panel.contains(pos)
+}
+
+/// Whether the interface is at `point`, in points from the middle of the field.
 /// `egui_wants_pointer_input` is not the same: as long as any button is held, it is about that one.
 pub(crate) fn covers(ctx: &egui::Context, viewport: Viewport, point: glam::Vec2) -> bool {
-    let point = field(viewport).center() + vec2(point.x, point.y);
-    let layer = ctx.layer_id_at(point);
-    layer.is_some_and(|layer| layer.order != Order::Background)
+    let pos = field(viewport).center() + vec2(point.x, point.y);
+    let layer = ctx.layer_id_at(pos);
+    is_beside(viewport, pos) || layer.is_some_and(|layer| layer.order != Order::Background)
 }
 
 fn bold() -> FontFamily {
@@ -149,19 +162,23 @@ pub(crate) struct Answer {
     pub change: Option<Change>,
     /// What the player does with a thing.
     pub press: Option<Press>,
-    /// As in `render::Field`.
-    pub columns: [f32; 2],
 }
 
-pub(crate) fn show(ui: &mut Ui, field: Rect, shown: &Shown) -> Answer {
+pub(crate) fn show(ui: &mut Ui, viewport: Viewport, shown: &Shown) -> Answer {
     let skin = Skin::of(ui.ctx());
+    let screen = screen(viewport);
     if shown.view.screen == Screen::World {
         skin.forget_background();
-        let mut answer = hud::show(ui, field, shown);
+        let mut answer = hud::show(ui, screen, shown);
         if let Some(open) = &shown.open {
-            answer.change = settings::show(ui, field, shown, open);
+            answer.change = settings::show(ui, field(viewport), shown, open);
         }
-        let aims = shown.open.is_none() && !ui.ctx().egui_wants_pointer_input();
+        // Whoever shoots goes on with it over the panel.
+        let beside = ui.input(|input| {
+            let pos = input.pointer.latest_pos();
+            pos.is_some_and(|pos| is_beside(viewport, pos)) && !input.pointer.any_down()
+        });
+        let aims = shown.open.is_none() && !beside && !ui.ctx().egui_wants_pointer_input();
         cursor(ui, &skin, aims);
         return answer;
     }
@@ -170,15 +187,15 @@ pub(crate) fn show(ui: &mut Ui, field: Rect, shown: &Shown) -> Answer {
         (_, Some(open)) => {
             widgets::background(ui, "bg_menu");
             Answer {
-                change: settings::show(ui, field, shown, open),
+                change: settings::show(ui, screen, shown, open),
                 ..Answer::default()
             }
         }
         (Screen::Dead(report), None) => Answer {
-            request: death::show(ui, field, report, shown),
+            request: death::show(ui, screen, report, shown),
             ..Answer::default()
         },
-        _ => menu::show(ui, field, shown),
+        _ => menu::show(ui, screen, shown),
     }
 }
 

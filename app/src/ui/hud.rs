@@ -1,4 +1,5 @@
-//! The two columns beside the fight. Between them, there are no words while the player plays.
+//! The two columns: the left one stands on the field, the right one beside it. Between them, there
+//! are no words while the player plays.
 
 use egui::{Align, Align2, FontId, Layout, Rect, RichText, Ui, pos2, vec2};
 use protocol::ClientMsg;
@@ -11,13 +12,15 @@ use winit::keyboard::KeyCode;
 use super::inventory::{self, Pointed};
 use super::settings::Change;
 use super::skin::{Skin, TEA};
-use super::widgets::{bar, button, divider, height_of, icon, key, panel_at, picture, row};
+use super::widgets::{bar, button, divider, icon, key, panel_at, picture, row};
 use super::{ACCENT, Answer, DIM, Shown, TEXT, WARNING, bold, class_name, hint, title};
 use crate::frames::Pace;
 use crate::settings::{Binding, Command, MouseKey, Turning};
 
-/// In points. The fight begins 10 points further in.
-const WIDTH: f32 = Viewport::PANEL_WIDTH;
+/// Of the left column, in points.
+const WIDTH: f32 = 130.0;
+/// The right column.
+pub(super) const RIGHT: &str = "right";
 /// Of a line with a bar or a small picture.
 const LINE: f32 = 12.0;
 /// Of a line with a key.
@@ -25,8 +28,8 @@ const KEY_LINE: f32 = 16.0;
 /// At least so much is left for the number beside a bar, so that both bars end at the same place.
 const NUMBER: f32 = 29.0;
 
-pub(super) fn show(ui: &Ui, field: Rect, shown: &Shown) -> Answer {
-    let (left, right) = (field.left_top(), field.right_top());
+pub(super) fn show(ui: &Ui, screen: Rect, shown: &Shown) -> Answer {
+    let (left, right) = (screen.left_top(), screen.right_top());
     let (touched, (request, change)) = panel_at(ui, "left", Align2::LEFT_TOP, left, WIDTH, |ui| {
         let asks = character(ui, shown);
         let mut touched = inventory::show(ui, shown);
@@ -37,10 +40,10 @@ pub(super) fn show(ui: &Ui, field: Rect, shown: &Shown) -> Answer {
         place(ui, shown);
         (touched, buttons(ui, shown))
     });
-    let mut columns = [height_of(ui, "left"), 0.0];
     let sections = sections(shown, touched.pointed);
     if !sections.is_empty() {
-        panel_at(ui, "right", Align2::RIGHT_TOP, right, WIDTH, |ui| {
+        let width = Viewport::PANEL_WIDTH;
+        panel_at(ui, RIGHT, Align2::RIGHT_TOP, right, width, |ui| {
             for (number, section) in sections.iter().enumerate() {
                 if number > 0 {
                     divider(ui);
@@ -57,13 +60,11 @@ pub(super) fn show(ui: &Ui, field: Rect, shown: &Shown) -> Answer {
                 }
             }
         });
-        columns[1] = height_of(ui, "right");
     }
     Answer {
         request,
         change,
         press: touched.press,
-        columns,
     }
 }
 

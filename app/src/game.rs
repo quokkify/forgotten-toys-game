@@ -68,8 +68,6 @@ pub struct Game {
     open: Option<Open>,
     /// Whatever is pressed together with Command is for the system.
     command_held: bool,
-    /// How much of the field the panels have covered last, as in `Field`.
-    columns: [f32; 2],
     /// When it can ask the next time to get into the scene.
     ask_at: f64,
     /// Who has switched the shooting on. Nobody else shoots on its own.
@@ -104,7 +102,6 @@ impl Game {
             unsaved_until: 0.0,
             open: None,
             command_held: false,
-            columns: [0.0; 2],
             ask_at: 0.0,
             auto_for: None,
             #[cfg(feature = "dev")]
@@ -493,7 +490,6 @@ impl Game {
     pub fn scene(&self, half: Vec2) -> Vec<DrawItem<'_>> {
         let field = Field {
             half,
-            columns: self.columns,
             bars: self.input.settings().bars,
         };
         match (self.driver.client.map(), self.bundle()) {
@@ -506,10 +502,9 @@ impl Game {
 
     /// The panels or the menu, over a field at `viewport`.
     pub fn ui(&mut self, ui: &mut egui::Ui, viewport: Viewport) {
-        let answer = ui::show(ui, ui::field(viewport), &self.shown());
-        self.columns = answer.columns;
+        let answer = ui::show(ui, viewport, &self.shown());
         #[cfg(feature = "dev")]
-        let wish = self.show_dev(ui, ui::field(viewport));
+        let wish = self.show_dev(ui, ui::screen(viewport));
         if std::mem::take(&mut self.stale) {
             // Or a button of the mouse that is down by now would click as soon as it is let go.
             ui.input_mut(|input| input.pointer = egui::PointerState::default());
@@ -531,15 +526,14 @@ impl Game {
     }
 
     #[cfg(feature = "dev")]
-    fn show_dev(&mut self, ui: &egui::Ui, field: egui::Rect) -> Option<DevCommand> {
+    fn show_dev(&mut self, ui: &egui::Ui, screen: egui::Rect) -> Option<DevCommand> {
         if !self.dev.open || !self.can_develop() {
             return None;
         }
         let mut panel = std::mem::take(&mut self.dev);
-        let (switches, beneath) = (self.driver.client.switches(), self.columns[1]);
-        let (wish, height) = ui::dev::show(ui, field, &self.shown(), switches, &mut panel, beneath);
+        let switches = self.driver.client.switches();
+        let wish = ui::dev::show(ui, screen, &self.shown(), switches, &mut panel);
         self.dev = panel;
-        self.columns[1] = height;
         wish
     }
 
@@ -1277,7 +1271,7 @@ pub(crate) mod tests {
             let me = game.view().me.pos;
             edges.map(|edge| (camera.to_world(edge).distance(me) * 100.0).round() / 100.0)
         }
-        let (ahead, centered) = ([10.0, 5.0, 13.33, 13.33], [7.5, 7.5, 13.33, 13.33]);
+        let (ahead, centered) = ([10.0, 5.0, 10.21, 10.21], [7.5, 7.5, 10.21, 10.21]);
         for (world, map) in [(WorldKind::Town, "town"), (WorldKind::Arena, "arena")] {
             let (mut game, line) = in_world(world, map);
             let saved = Rc::new(RefCell::new(Vec::new()));
@@ -1636,29 +1630,6 @@ pub(crate) mod tests {
         let (mut game, line) = at_the_list();
         press(&mut game);
         assert_eq!(line.borrow().sent, []);
-    }
-
-    #[test]
-    fn the_scene_knows_how_high_the_columns_are() {
-        let (mut game, _line) = in_town();
-        assert_eq!(game.columns, [0.0; 2]);
-        let ctx = egui::Context::default();
-        ui::set_style(&ctx);
-        let viewport = render::viewport(glam::uvec2(1280, 720));
-        let draw = |game: &mut Game| {
-            let output = ctx.run_ui(Default::default(), |ui| game.ui(ui, viewport));
-            output.drop_without_applying_deltas();
-            game.columns
-        };
-        let [left, right] = draw(&mut game);
-        assert!(
-            left > 50.0 && right > 50.0 && left != right,
-            "{left}, {right}"
-        );
-        // The debug numbers stand on the right.
-        game.key(KeyCode::F3, true);
-        let more = draw(&mut game);
-        assert!(more[0] == left && more[1] > right, "{more:?}");
     }
 
     /// When the height of the menu changes, its frame is laid out twice, and only the first time
@@ -2213,6 +2184,35 @@ pub(crate) mod tests {
             let (_, place) = texts.last().unwrap_or_else(|| panic!("no {text:?}"));
             self.click_at(game, place.center(), MouseButton::Left);
         }
+    }
+
+    /// The panel stands beside the field, and nothing of it has to be there for that.
+    #[test]
+    fn shooting_goes_on_over_the_panel() {
+        let (mut game, line) = in_world(WorldKind::Arena, "arena");
+        let page = Page::new();
+        page.draw(&mut game, Vec::new());
+        let middle = ui::field(page.viewport).center();
+        let panel = middle + egui::vec2(300.0, 0.0);
+        let shoots = |game: &mut Game| {
+            let inputs = play(game, &line, 60, 0.05);
+            let last = *inputs.iter().flatten().last().expect("no inputs");
+            (last.buttons == SHOOT, last.aim.dir())
+        };
+        page.mouse(&mut game, middle, MouseButton::Left, true);
+        assert!(shoots(&mut game).0);
+        game.mouse(vec2(300.0, 0.0));
+        let (shooting, aim) = shoots(&mut game);
+        assert!(shooting, "it stops at the edge of the field");
+        // The player is 60 points below the middle.
+        let right = vec2(300.0, -60.0).normalize();
+        assert!(aim.abs_diff_eq(right, 2e-3), "{aim}");
+        page.mouse(&mut game, panel, MouseButton::Left, false);
+        assert!(!shoots(&mut game).0);
+
+        page.mouse(&mut game, panel, MouseButton::Left, true);
+        assert!(!shoots(&mut game).0, "a click on the panel is a shot");
+        page.mouse(&mut game, panel, MouseButton::Left, false);
     }
 
     fn press(game: &mut Game, key: KeyCode) {
@@ -2809,6 +2809,10 @@ pub(crate) mod tests {
         // That was not it, and neither is a click on something else of the panel.
         page.click(&mut game, "50%");
         assert_eq!(wishes(&line), [DevCommand::OwnHealth(50)]);
+        // Nor is one below it: that is no floor, either.
+        let below = ui::screen(page.viewport).right_bottom() + egui::vec2(-20.0, -5.0);
+        page.click_at(&mut game, below, MouseButton::Left);
+        assert_eq!(wishes(&line), []);
         let there = game.camera().to_world(glam::vec2(60.0, 48.0));
         page.mouse(&mut game, floor, MouseButton::Left, true);
         assert_eq!(wishes(&line), [DevCommand::Move(there)]);
@@ -2850,8 +2854,8 @@ pub(crate) mod tests {
                 game.frame(game.now + 0.01);
                 page.draw(&mut game, Vec::new());
                 let texts = page.draw(&mut game, Vec::new());
-                let field = ui::field(page.viewport);
-                let column = field.with_min_x(field.right() - 130.0);
+                let screen = ui::screen(page.viewport);
+                let column = screen.with_min_x(ui::field(page.viewport).right());
                 let begin = texts.iter().position(|(text, _)| text == PANEL).unwrap();
                 let mut panel = texts[begin..].iter();
                 assert!(panel.clone().any(|(found, _)| found == king));
@@ -2864,8 +2868,10 @@ pub(crate) mod tests {
                     .iter()
                     .filter(|(_, place)| column.intersects(*place));
                 let lowest = lowest.fold(0.0f32, |low, (_, place)| low.max(place.bottom()));
-                assert!(game.columns[1] <= field.height(), "{:?}", game.columns);
-                assert!(game.columns[1] > lowest, "{:?} {lowest}", game.columns);
+                let id = egui::Id::unique(ui::dev::NAME);
+                let panel = page.ctx.memory(|memory| memory.area_rect(id)).unwrap();
+                assert!(column.contains_rect(panel), "{panel}");
+                assert!(panel.bottom() > lowest, "{panel} {lowest}");
             }
         }
     }
