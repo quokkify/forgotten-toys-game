@@ -372,8 +372,13 @@ impl Painter {
         // Items that follow each other on the same page.
         let mut runs: Vec<(u8, Range<u32>)> = Vec::new();
         let scene = if self.pages.is_empty() { &[] } else { scene };
+        // The sprite of the last item. Most are bullets with the same one.
+        let mut last = ("", None);
         for item in scene {
-            let Some(sprite) = self.sprites.find(item.sprite) else {
+            if last.0 != item.sprite {
+                last = (item.sprite, self.sprites.find(item.sprite));
+            }
+            let Some(sprite) = last.1 else {
                 continue;
             };
             let instance = Instance::new(item, &sprite, &field, size.as_vec2());
