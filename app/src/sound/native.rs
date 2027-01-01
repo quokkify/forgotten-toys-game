@@ -89,6 +89,7 @@ mod tests {
         for (sound, seconds, peaks) in [
             (Sound::Hurt, 0.3, 0.70..0.72),
             (Sound::Shot, 0.2, 0.43..0.51),
+            (Sound::Hit, 0.09, 0.42..0.46),
         ] {
             for file in &files[sound.takes()] {
                 assert_eq!(file.sample_rate, 48_000);

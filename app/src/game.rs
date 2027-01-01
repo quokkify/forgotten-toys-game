@@ -2480,27 +2480,12 @@ pub(crate) mod tests {
         }
     }
 
-    /// A ring that starts where the player stands hits with two bullets at once.
-    #[test]
-    fn every_blow_is_heard_once() {
-        let (mut game, line) = in_world(WorldKind::Arena, "arena");
+    /// The server tells of `events` now. Nothing protects the player any more.
+    fn happen(game: &Game, line: &RefCell<Line>, events: Vec<CombatEvent>) {
         let tick = game.view().tick as Tick;
         let bundle = game.bundle().unwrap();
         let spawn = bundle.maps["arena"].spawn;
-        let blow = |seq, tick| {
-            let ring = Emission {
-                seq,
-                enemy: EntityId(900),
-                tick,
-                origin: spawn,
-                angle: Angle(0),
-                pattern: PatternId("mouse_ring".to_owned()),
-                speed_mul: 1.0,
-            };
-            (seq, CombatEvent::Fire(ring))
-        };
         let mut me = PlayerState::enter(&newcomer(bundle), &bundle.content, spawn, tick);
-        // Nothing protects whoever has been here for a while.
         me.resumed_event = 0;
         let snapshot = Snapshot {
             tick,
@@ -2509,19 +2494,62 @@ pub(crate) mod tests {
             slack: 2,
             gear: None,
             others: Vec::new(),
-            events: vec![blow(1, tick + 5), blow(2, tick + 25)],
+            events: (1..).zip(events).collect(),
         };
-        say(&line, ServerMsg::Snapshot(snapshot));
+        say(line, ServerMsg::Snapshot(snapshot));
+    }
 
-        let (start, mut hits, mut heard) = (game.now, 0, Vec::new());
-        for frame in 1..=40 {
+    /// How many bullets hit the player within `frames` of a sixtieth of a second, and what is heard.
+    fn hits_and_sounds(game: &mut Game, frames: u32) -> (usize, Vec<Played>) {
+        let start = game.now;
+        let (mut hits, mut heard) = (0, Vec::new());
+        for frame in 1..=frames {
             game.frame(start + f64::from(frame) / 60.0);
             hits += game.driver.client.hits().len();
             heard.extend_from_slice(game.heard());
         }
+        (hits, heard)
+    }
+
+    /// A ring that starts where the player stands hits with two bullets at once.
+    #[test]
+    fn every_blow_is_heard_once() {
+        let (mut game, line) = in_world(WorldKind::Arena, "arena");
+        let (tick, origin) = (game.view().tick as Tick, game.view().me.pos);
+        let ring = |seq, tick| {
+            CombatEvent::Fire(Emission {
+                seq,
+                enemy: EntityId(900),
+                tick,
+                origin,
+                angle: Angle(0),
+                pattern: PatternId("mouse_ring".to_owned()),
+                speed_mul: 1.0,
+            })
+        };
+        happen(&game, &line, vec![ring(1, tick + 5), ring(2, tick + 25)]);
+        let (hits, heard) = hits_and_sounds(&mut game, 40);
         assert_eq!((hits, heard.len()), (4, 2), "{heard:?}");
         let hurt = |played: &Played| Sound::Hurt.takes().contains(&played.file);
         assert!(heard.iter().all(hurt), "{heard:?}");
+    }
+
+    /// Of a volley, several bullets get there at a time.
+    #[test]
+    fn a_hit_on_an_enemy_is_heard_once() {
+        let (mut game, line) = in_world(WorldKind::Arena, "arena");
+        let hit = CombatEvent::EnemyHit {
+            enemy: EntityId(900),
+            by: EntityId(1),
+            damage: 13,
+            tick: 100,
+        };
+        happen(&game, &line, vec![hit; 3]);
+        let (_, heard) = hits_and_sounds(&mut game, 40);
+        let [Played { file, .. }] = heard[..] else {
+            panic!("one sound expected, got {heard:?}");
+        };
+        assert!(Sound::Hit.takes().contains(&file));
     }
 
     /// Until there is a sound for it that the owner has approved.

@@ -1633,6 +1633,44 @@ fn a_warning_of_an_unknown_attack_is_at_its_height_with_the_last_shot() {
 }
 
 #[test]
+fn a_hit_on_an_enemy_is_told_once_and_only_to_whoever_has_dealt_it() {
+    let mut game = Game::start(WorldKind::Arena);
+    let inputs = game.frames(5, &STILL);
+    game.play(&inputs);
+    let hit = |by| CombatEvent::EnemyHit {
+        enemy: ENEMY,
+        by,
+        damage: 13,
+        tick: inputs[4].tick,
+    };
+    game.announce(hit(OTHER));
+    game.frame(TICK, &STILL);
+    assert_eq!(game.client.dealt(), 0);
+
+    // In two messages before the same frame.
+    game.announce(hit(ME));
+    game.announce(hit(ME));
+    game.frame(TICK, &STILL);
+    assert_eq!(game.client.dealt(), 2);
+    game.frame(0.0, &STILL);
+    assert_eq!(game.client.dealt(), 0);
+
+    // Whoever comes back is told what has happened before. That is no news.
+    game.tell(ServerMsg::Enter {
+        world: WorldKind::Arena,
+        map: map_of(WorldKind::Arena).to_owned(),
+        tick: game.world.tick(),
+        you: ME,
+        state: game.me().clone(),
+        character: starter(&game.bundle),
+        events: vec![hit(ME)],
+        seen_event: 57,
+    });
+    game.frame(TICK, &STILL);
+    assert_eq!(game.client.dealt(), 0);
+}
+
+#[test]
 fn numbers_tell_what_was_dealt_and_taken() {
     let mut game = Game::start(WorldKind::Arena);
     let inputs = game.frames(5, &STILL);

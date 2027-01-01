@@ -395,4 +395,10 @@ impl Client {
     pub fn shots(&self) -> &[PlayerShot] {
         &self.news.shots
     }
+
+    /// How many times the player has hit an enemy, as the server has told since the frame before the
+    /// last one.
+    pub fn dealt(&self) -> usize {
+        self.news.dealt
+    }
 }

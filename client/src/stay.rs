@@ -1,6 +1,8 @@
 //! The character's stay in a world, from one `Enter` to the next: ties the clock, the prediction
 //! and everything else that is shown together.
 
+use std::mem;
+
 use glam::Vec2;
 use protocol::{MAX_FRAMES, Snapshot};
 use sim::arena::ArenaPhase;
@@ -60,22 +62,28 @@ pub(crate) struct Stay {
     /// How far the character is still drawn from where it is, and since when that fades.
     offset: (Vec2, f64),
     heard_at: f64,
+    /// Hits of this player on enemies that the next frame will tell of.
+    dealt: usize,
     /// From the last snapshot.
     slack: i16,
     confirmed: Option<(Tick, Vec2)>,
 }
 
-/// What the last frame has predicted. Every tick is predicted here once.
+/// What is new since the frame before the last one: what the last one has predicted, every tick once,
+/// and what the server has told.
 #[derive(Default)]
 pub(crate) struct News {
     pub hits: Vec<(Tick, Hit)>,
     pub shots: Vec<PlayerShot>,
+    /// Only the server knows of these.
+    pub dealt: usize,
 }
 
 impl News {
     pub fn clear(&mut self) {
         self.hits.clear();
         self.shots.clear();
+        self.dealt = 0;
     }
 }
 
@@ -116,6 +124,7 @@ impl Stay {
             confirmed_event: entry.seen_event,
             offset: (Vec2::ZERO, now),
             heard_at: now,
+            dealt: 0,
             slack: 0,
             confirmed: None,
         };
@@ -182,6 +191,10 @@ impl Stay {
         self.settled = snapshot.me.tick;
         for (number, event) in snapshot.events {
             self.seen_event = number;
+            // Not so in `new`: what is told there is over.
+            if matches!(event, CombatEvent::EnemyHit { by, .. } if by == self.you()) {
+                self.dealt += 1;
+            }
             self.hear_event(now, event);
         }
         if let Some(map) = self.map(bundle) {
@@ -243,6 +256,7 @@ impl Stay {
         bundle: &Bundle,
         news: &mut News,
     ) -> Vec<InputFrame> {
+        news.dealt = mem::take(&mut self.dealt);
         self.others.advance(now);
         self.clock.advance(now);
         if now - self.heard_at > MAX_BREAK {

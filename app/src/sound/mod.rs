@@ -20,7 +20,11 @@ pub(crate) use native::Speaker;
 pub(crate) use web::Speaker;
 
 /// Only what the owner has approved: `docs/audio/README.md` has the list.
-const FILES: [&[u8]; 8] = [
+const FILES: [&[u8]; 12] = [
+    include_bytes!("../../sounds/hit_1.ogg"),
+    include_bytes!("../../sounds/hit_2.ogg"),
+    include_bytes!("../../sounds/hit_3.ogg"),
+    include_bytes!("../../sounds/hit_4.ogg"),
     include_bytes!("../../sounds/hurt_1.ogg"),
     include_bytes!("../../sounds/hurt_2.ogg"),
     include_bytes!("../../sounds/hurt_3.ogg"),
@@ -37,14 +41,17 @@ pub(crate) enum Sound {
     Hurt,
     /// Of the weapon, whatever number of bullets it fires at a time.
     Shot,
+    /// The player has hit an enemy.
+    Hit,
 }
 
 impl Sound {
     /// Places in `FILES`.
     pub fn takes(self) -> Range<usize> {
         match self {
-            Self::Hurt => 0..4,
-            Self::Shot => 4..8,
+            Self::Hit => 0..4,
+            Self::Hurt => 4..8,
+            Self::Shot => 8..12,
         }
     }
 
@@ -53,6 +60,8 @@ impl Sound {
         match self {
             // Or the blows of a whole swarm would run together into one crunch.
             Self::Hurt => 0.12,
+            // As long as it is, so that the bullets of a volley do not pile up.
+            Self::Hit => 0.09,
             // The weapon itself sees to it.
             Self::Shot => 0.0,
         }
@@ -76,7 +85,12 @@ pub(crate) fn of(client: &Client) -> Vec<Sound> {
         )
     });
     let hurt = !client.hits().is_empty();
-    let sounds = [(hurt, Sound::Hurt), (by_weapon, Sound::Shot)];
+    let hit = client.dealt() > 0;
+    let sounds = [
+        (hurt, Sound::Hurt),
+        (by_weapon, Sound::Shot),
+        (hit, Sound::Hit),
+    ];
     let sounds = sounds.into_iter().filter(|(heard, _)| *heard);
     sounds.map(|(_, sound)| sound).collect()
 }
@@ -155,7 +169,7 @@ mod tests {
     #[test]
     fn a_sound_never_has_the_same_take_twice_in_a_row() {
         let mut all = BTreeSet::new();
-        for sound in [Sound::Hurt, Sound::Shot] {
+        for sound in [Sound::Hurt, Sound::Shot, Sound::Hit] {
             let mut mixer = Mixer::default();
             let mut last = None;
             let mut heard = BTreeSet::new();
@@ -181,7 +195,7 @@ mod tests {
 
     /// Under a hail of bullets it would be one long crunch.
     #[test]
-    fn a_hurt_is_not_heard_again_at_once_but_the_shot_is() {
+    fn blows_are_not_heard_again_at_once_but_the_shot_is() {
         let mut mixer = Mixer::default();
         let mut count = |sound, start: u32| {
             let frames = (start..start + 60).map(|frame| f64::from(frame) / 60.0);
@@ -189,7 +203,8 @@ mod tests {
             heard.sum::<usize>()
         };
         assert_eq!(count(Sound::Hurt, 0), 8);
-        assert_eq!(count(Sound::Shot, 60), 60);
+        assert_eq!(count(Sound::Hit, 60), 10);
+        assert_eq!(count(Sound::Shot, 120), 60);
 
         // One does not silence the other.
         let both = [Sound::Hurt, Sound::Shot];
