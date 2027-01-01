@@ -479,7 +479,7 @@ impl Host {
 mod tests {
     use protocol::{ContentParts, Snapshot, decode};
     use sim::character::Item;
-    use sim::defs::{EnemyDefId, PatternId, Slot};
+    use sim::defs::{EnemyDefId, ItemDefId, PatternId, Slot};
     use sim::inventory::InvReject;
     use sim::loot::Bag;
     use sim::math::Angle;
@@ -920,6 +920,48 @@ mod tests {
         handle(&mut host, &places, ME, InvAction::Equip(0));
         assert_eq!(places.available_permits(), 2);
         assert!(events.try_recv().is_err() && messages.try_recv().is_err());
+    }
+
+    /// One that does not fit is none. What was dropped before waits for its own.
+    #[test]
+    fn a_given_thing_is_one_change_to_save() {
+        let (mut host, content) = host(WorldKind::Town);
+        let (_messages, mut events) = join(&mut host, &content, ME);
+        let places = Arc::new(Semaphore::new(1));
+        let musket = host.world.character(ME).unwrap().gear[0].clone().unwrap();
+        handle(&mut host, &places, ME, InvAction::Drop(musket.uid));
+        let dropped = events.try_recv();
+        assert!(matches!(
+            dropped,
+            Ok(WorldEvent::Changed {
+                dropped: Some(_),
+                ..
+            })
+        ));
+        drop(dropped);
+
+        let mut give = |host: &mut Host| {
+            let place = places.clone().try_acquire_owned().unwrap();
+            let tea = DevCommand::Give(ItemDefId("tea".to_owned()));
+            host.obey(Command::Dev(ME, tea, Some(place)));
+            host.step();
+            let change = events.try_recv().ok();
+            assert!(events.try_recv().is_err());
+            change
+        };
+        for number in 1..=8 {
+            let change = give(&mut host);
+            let Some(WorldEvent::Changed {
+                character,
+                place: Some(_),
+                dropped: None,
+            }) = change
+            else {
+                panic!("not one change to save");
+            };
+            assert_eq!(character.bag.iter().flatten().count(), number);
+        }
+        assert!(give(&mut host).is_none());
     }
 
     /// Whoever took it any earlier could have it together with the character that is on disk.

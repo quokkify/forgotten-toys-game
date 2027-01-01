@@ -117,6 +117,7 @@ impl World {
         if let Some(old) = old {
             self.kill(old, self.tick);
         }
+        // As with every round that begins: what someone has put down stays.
         self.clear_loot();
 
         let players: Vec<_> = self.present().map(|(_, seat)| seat.state.pos).collect();

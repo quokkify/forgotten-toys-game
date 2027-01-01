@@ -1,6 +1,7 @@
 //! On the rug, against the small enemies of `testkit`.
 
 use glam::{Vec2, vec2};
+use rand::RngExt;
 
 use super::*;
 use crate::arena::ArenaPhase;
@@ -8,6 +9,7 @@ use crate::bullets::Emission;
 use crate::character::Character;
 use crate::defs::{Action, Aim, Content, LootId, PatternId, Target};
 use crate::enemy::Enemy;
+use crate::inventory::InvAction;
 use crate::math::Angle;
 use crate::player::{InputFrame, PlayerState, SHOOT};
 use crate::testkit::{self, attack, dash, drift, enemy};
@@ -346,6 +348,39 @@ fn what_was_taken_from_the_boss_counts_for_the_loot() {
     assert_eq!(w.bags_for(ME).len(), 1);
 }
 
+/// As when the next round begins: the time to gather is over, but not that of what someone has put
+/// down.
+#[test]
+fn a_called_boss_clears_the_rug_as_the_next_round_does() {
+    let left = |called: bool| {
+        let mut w = rug();
+        let mut content = content();
+        let chest = LootId("chest".to_owned());
+        content.enemies.get_mut(&def("turret")).unwrap().loot = Some(chest);
+        w.set_content(testkit::rug().into(), content.into());
+        call(&mut w, "turret", 0).unwrap();
+        play(&mut w, 30);
+        let boss = boss(&w);
+        w.hurt(boss, ME, 1000, w.tick());
+        play(&mut w, 1);
+        let musket = w.character(ME).unwrap().gear[0].as_ref().unwrap().uid;
+        w.inventory(ME, InvAction::Drop(musket)).unwrap();
+        let before = w.bags_for(ME);
+        assert_eq!(before.len(), 2);
+        if called {
+            call(&mut w, "moody", 0).unwrap();
+        }
+        while !matches!(round(&w), (ArenaPhase::Countdown { round: 2, .. }, 0)) {
+            play(&mut w, 1);
+        }
+        let after = w.bags_for(ME);
+        assert_eq!(after, before[1..]);
+        assert_eq!(after[0].items[0].as_ref().unwrap().uid, musket);
+        after
+    };
+    assert_eq!(left(true), left(false));
+}
+
 #[test]
 fn a_thing_goes_into_the_backpack_if_there_is_room() {
     let mut w = rug();
@@ -371,6 +406,32 @@ fn a_thing_goes_into_the_backpack_if_there_is_room() {
     // Nothing else of what is saved has changed.
     let bag = before.bag.clone();
     assert_eq!(Character { bag, ..full }, before);
+}
+
+/// Also among what the player has put down and may take again.
+#[test]
+fn a_given_thing_has_a_number_of_its_own() {
+    let mut w = rug();
+    let give = DevCommand::Give(ItemDefId("skates".to_owned()));
+    w.dev(ME, &give).unwrap();
+    // The dice happen to bring the same number again.
+    let next = w.random.clone().random();
+    let things = &mut w.players.get_mut(&ME).unwrap().character.bag;
+    things[0].as_mut().unwrap().uid = next;
+    w.inventory(ME, InvAction::Drop(next)).unwrap();
+    w.dev(ME, &give).unwrap();
+    let lying = w.bags_for(ME)[0].id;
+    w.inventory(ME, InvAction::Take(lying, 0)).unwrap();
+
+    let things = w.character(ME).unwrap();
+    let mut uids: Vec<_> = things.bag.iter().flatten().map(|item| item.uid).collect();
+    // It is the given one that is different: a thing keeps its number on the floor.
+    assert_eq!(uids[1..], [next]);
+    uids.extend(things.gear.iter().flatten().map(|item| item.uid));
+    uids.sort_unstable();
+    uids.dedup();
+    // The two that the soldier comes with have the same number in the tests.
+    assert_eq!(uids.len(), 2 + 1);
 }
 
 #[test]
