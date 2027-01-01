@@ -966,6 +966,80 @@ fn own_shots_appear_at_once_and_are_not_doubled() {
     assert!(most >= 2, "never more than {most} shots in the air");
 }
 
+/// Whoever makes a shot heard must not hear of it twice.
+#[test]
+fn a_shot_is_told_once_and_only_as_first_predicted() {
+    let fire = Intent {
+        buttons: SHOOT,
+        ..WALK
+    };
+    let mut game = Game::start(WorldKind::Arena);
+    game.frames(5, &STILL);
+    assert_eq!(game.client.shots(), []);
+    let mut told = Vec::new();
+    let mut waiting = VecDeque::new();
+    for _ in 0..120 {
+        waiting.extend(game.frame(TICK, &fire));
+        let news = game.client.shots().to_vec();
+        // The world answers eight ticks later: shots come back and are played again and again.
+        if waiting.len() > 8 {
+            let input = waiting.pop_front().unwrap();
+            game.play(&[input]);
+            game.update();
+        }
+        assert_eq!(game.client.shots(), news);
+        told.extend(news);
+    }
+    let rest: Vec<InputFrame> = waiting.into();
+    game.play(&rest);
+
+    let events = game.world.events_since(0).iter();
+    let fired = events.filter_map(|(_, event)| match event {
+        CombatEvent::PlayerFired(shot) => Some(shot.clone()),
+        _ => None,
+    });
+    assert!(told.len() > 4, "{told:?}");
+    assert_eq!(told, Vec::from_iter(fired));
+}
+
+#[test]
+fn neither_a_correction_nor_another_player_makes_a_new_shot() {
+    let fire = Intent {
+        buttons: SHOOT,
+        ..STILL
+    };
+    let mut game = Game::start(WorldKind::Arena);
+    let inputs = game.frames(5, &STILL);
+    game.play(&inputs);
+    game.frames(10, &fire);
+    assert_eq!(game.bullets(false).len(), 1);
+
+    // The server knew of another weapon all the time, so the shot is taken back and fired again.
+    let mut snapshot = game.snapshot();
+    let mut gear = game.gear.clone();
+    gear[0].as_mut().unwrap().def = ItemDefId("musket_spring".to_owned());
+    snapshot.gear = Some(gear);
+    let other = PlayerShot {
+        seq: 0,
+        owner: OTHER,
+        tick: game.client.view().tick as Tick,
+        origin: game.me().pos,
+        angle: Angle(0),
+        item: musket(),
+        index: 0,
+    };
+    snapshot.events = vec![(99, CombatEvent::PlayerFired(other))];
+    game.tell(ServerMsg::Snapshot(snapshot));
+    assert_eq!(game.client.shots(), []);
+    game.frame(0.0, &STILL);
+    assert_eq!(game.client.shots(), []);
+    assert_eq!(
+        game.bullets(false).len(),
+        4,
+        "three of the new one and one of the other"
+    );
+}
+
 impl Game {
     /// The own bullets that are in the air for the world at the moment that the client shows, with
     /// their pictures.
@@ -1556,6 +1630,44 @@ fn a_warning_of_an_unknown_attack_is_at_its_height_with_the_last_shot() {
     let passed = (game.client.view().tick - f64::from(from_tick)) as f32;
     let warning = game.client.view().enemies[0].warning.unwrap();
     assert!((warning - passed / 90.0).abs() < 1e-3, "{warning}");
+}
+
+#[test]
+fn a_hit_on_an_enemy_is_told_once_and_only_to_whoever_has_dealt_it() {
+    let mut game = Game::start(WorldKind::Arena);
+    let inputs = game.frames(5, &STILL);
+    game.play(&inputs);
+    let hit = |by| CombatEvent::EnemyHit {
+        enemy: ENEMY,
+        by,
+        damage: 13,
+        tick: inputs[4].tick,
+    };
+    game.announce(hit(OTHER));
+    game.frame(TICK, &STILL);
+    assert_eq!(game.client.dealt(), 0);
+
+    // In two messages before the same frame.
+    game.announce(hit(ME));
+    game.announce(hit(ME));
+    game.frame(TICK, &STILL);
+    assert_eq!(game.client.dealt(), 2);
+    game.frame(0.0, &STILL);
+    assert_eq!(game.client.dealt(), 0);
+
+    // Whoever comes back is told what has happened before. That is no news.
+    game.tell(ServerMsg::Enter {
+        world: WorldKind::Arena,
+        map: map_of(WorldKind::Arena).to_owned(),
+        tick: game.world.tick(),
+        you: ME,
+        state: game.me().clone(),
+        character: starter(&game.bundle),
+        events: vec![hit(ME)],
+        seen_event: 57,
+    });
+    game.frame(TICK, &STILL);
+    assert_eq!(game.client.dealt(), 0);
 }
 
 #[test]

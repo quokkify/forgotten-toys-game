@@ -16,7 +16,8 @@ public record GameState(
     String world,
     Confirmed confirmed,
     Point shown,
-    Area hero) {
+    Area hero,
+    int sounds) {
 
   /** Where the hero is as the server has it, after a tick of the hero's own. In tiles. */
   public record Confirmed(long tick, double x, double y) {

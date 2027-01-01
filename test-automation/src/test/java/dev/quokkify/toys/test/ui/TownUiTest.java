@@ -8,7 +8,7 @@ import org.testng.annotations.Test;
 @Feature("Игра в браузере")
 public class TownUiTest extends BaseUiTest {
 
-  @Test(description = "Новичок входит в город и идёт вправо")
+  @Test(description = "Новичок входит в город, идёт вправо и слышит свои выстрелы")
   public void newcomerWalksRight() {
     gamePageSteps
         .openTestPage()
@@ -23,6 +23,8 @@ public class TownUiTest extends BaseUiTest {
         .verify()
         .heroMovedRightAtLeast(2.0)
         .heroKeptItsRow(0.05)
-        .screenAgreesWithServer(0.05);
+        .screenAgreesWithServer(0.05)
+        .backToSteps()
+        .shootUntilHeard(3);
   }
 }

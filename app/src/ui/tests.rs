@@ -24,7 +24,7 @@ use super::settings::{Choosing, Page, Place};
 use super::skin::{ALL_ICONS, BACKGROUNDS, LARGEST_ICON, PIECES, Skin, TEA, cut, shrink, shrunk};
 use super::*;
 use crate::fit::{Fit, REST, Steady};
-use crate::settings::{Binding, Command, MouseKey, Turning};
+use crate::settings::{Binding, Command, MouseKey, Turning, Volume};
 
 /// As on the screen of the owner's Mac.
 const SCALE_FACTOR: f64 = 2.0;
@@ -1033,13 +1033,9 @@ fn settings(place: Place, choosing: Option<Command>) -> Stage {
     stage
 }
 
-/// The same with the other page.
-fn settings_of_the_view(place: Place) -> Stage {
+fn settings_at(place: Place, page: Page) -> Stage {
     let mut stage = settings(place, None);
-    stage.open = stage.open.map(|open| Open {
-        page: Page::View,
-        ..open
-    });
+    stage.open = stage.open.map(|open| Open { page, ..open });
     stage
 }
 
@@ -1334,6 +1330,7 @@ fn the_left_button_works_the_settings_and_can_be_chosen() {
             assert_eq!(stage.change("Готово"), Some(Change::Close));
             assert_eq!(stage.change("Вернуть обычные"), Some(Change::ResetKeys));
             assert_eq!(stage.change("Вид"), Some(Change::Page(Page::View)));
+            assert_eq!(stage.change("Звук"), Some(Change::Page(Page::Sound)));
             let portal = Change::Choose(Command::Portal);
             assert_eq!(stage.change("На ковёр"), Some(portal));
         }
@@ -1347,7 +1344,7 @@ fn the_left_button_works_the_settings_and_can_be_chosen() {
 #[test]
 fn every_choice_about_the_view_is_on_its_page() {
     for place in PLACES {
-        let stage = settings_of_the_view(place);
+        let stage = settings_at(place, Page::View);
         for (text, change) in [
             ("Кнопки", Change::Page(Page::Keys)),
             ("Показать", Change::Hints(true)),
@@ -1371,18 +1368,48 @@ fn every_choice_about_the_view_is_on_its_page() {
     }
 }
 
+#[test]
+fn every_volume_has_its_own_buttons() {
+    for place in PLACES {
+        let mut stage = settings_at(place, Page::Sound);
+        stage.settings.volume = Volume {
+            all: 75,
+            effects: 25,
+        };
+        let painted = stage.settled();
+        for (what, text, all, effects) in [
+            ("Общая громкость", "Выкл", 0, 25),
+            ("Общая громкость", "50", 50, 25),
+            ("Общая громкость", "100", 100, 25),
+            ("Эффекты", "Выкл", 75, 0),
+            ("Эффекты", "75", 75, 75),
+            ("Эффекты", "100", 75, 100),
+        ] {
+            let label = painted.find(what).bottom();
+            let mut buttons = painted.texts.iter();
+            let button = buttons.find(|(t, rect)| t == text && rect.top() >= label);
+            let button = button.expect("no such button").1.center();
+            let change = stage.click_at(button).change;
+            let expected = Change::Volume(Volume { all, effects });
+            assert_eq!(change, Some(expected), "{what}: {text}");
+        }
+    }
+}
+
 /// Whoever goes from one page to the other and back does not have to look for the button.
 #[test]
-fn both_pages_are_equally_high() {
+fn all_pages_are_equally_high() {
     for place in PLACES {
         for window in [uvec2(1280, 720), uvec2(2560, 1376), uvec2(1024, 768)] {
             let find = |mut stage: Stage| {
                 stage.window = window;
                 let painted = stage.settled();
-                ["Кнопки", "Вид", "Готово"].map(|text| painted.find(text))
+                ["Кнопки", "Вид", "Звук", "Готово"].map(|text| painted.find(text))
             };
             let keys = find(settings(place, None));
-            assert_eq!(find(settings_of_the_view(place)), keys, "{window}");
+            for page in [Page::View, Page::Sound] {
+                assert_eq!(find(settings_at(place, page)), keys, "{page:?}, {window}");
+            }
         }
     }
 }
@@ -1506,11 +1533,11 @@ fn the_settings_fit_into_the_field() {
     ] {
         for (place, page) in PLACES
             .into_iter()
-            .flat_map(|place| [Page::Keys, Page::View].map(|page| (place, page)))
+            .flat_map(|place| [Page::Keys, Page::View, Page::Sound].map(|page| (place, page)))
         {
             let mut stage = match page {
                 Page::Keys => settings(place, Some(Command::Heal)),
-                Page::View => settings_of_the_view(place),
+                Page::View | Page::Sound => settings_at(place, page),
             };
             stage.window = window;
             stage.unsaved = Some("Не удалось сохранить настройки. После выхода вернутся прежние");
@@ -2035,7 +2062,7 @@ fn screens() -> Vec<Stage> {
     stages.push(Stage::new(world(WorldKind::Town, vec2(23.9, 11.75))));
     stages.push(settings(Place::List, None));
     stages.push(settings(Place::Town, Some(Command::Heal)));
-    stages.push(settings_of_the_view(Place::Town));
+    stages.push(settings_at(Place::Town, Page::View));
     stages
 }
 
