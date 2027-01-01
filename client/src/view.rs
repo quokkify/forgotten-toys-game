@@ -6,6 +6,7 @@ use sim::arena::ArenaPhase;
 use sim::character::CharacterSummary;
 use sim::defs::{ClassId, EnemyDefId};
 use sim::loot::{BAG_REACH, Bag};
+use sim::math::Angle;
 use sim::world::WorldKind;
 use sim::{EntityId, TICK_RATE};
 
@@ -56,6 +57,8 @@ pub struct MeView {
     pub mp: f32,
     pub max_mp: f32,
     pub heals: u8,
+    /// While it shoots and a little longer: where its last shot went, in the world.
+    pub shooting: Option<Angle>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -65,6 +68,8 @@ pub struct OtherView {
     pub pos: Vec2,
     /// The share of health left.
     pub hp: f32,
+    /// While it shoots and a little longer: where its last shot went, in the world.
+    pub shooting: Option<Angle>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -159,6 +164,7 @@ impl Default for ViewState {
                 mp: 0.0,
                 max_mp: 0.0,
                 heals: 0,
+                shooting: None,
             },
             others: Vec::new(),
             enemies: Vec::new(),

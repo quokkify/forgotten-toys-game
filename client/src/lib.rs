@@ -7,6 +7,7 @@ mod clock;
 #[cfg(feature = "dev")]
 mod dev;
 mod driver;
+mod fired;
 mod numbers;
 mod others;
 mod ping;

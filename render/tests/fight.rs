@@ -12,6 +12,7 @@ use sim::character::Item;
 use sim::defs::{ClassId, EnemyDefId, ItemDefId};
 use sim::loot::{Bag, BagId};
 use sim::map::Map;
+use sim::math::Angle;
 
 /// The player is in the middle of it.
 fn rug() -> (Map, Vec2) {
@@ -29,7 +30,7 @@ fn placed(item: &DrawItem) -> (Vec2, Vec2) {
             ..
         } => ((a + c) / 2.0, vec2(a.distance(b), b.distance(c))),
         Shape::Level { at, from, to } => (at + (from + to) / 2.0, to - from),
-        Shape::Upright(foot) => {
+        Shape::Upright(foot) | Shape::Mirrored(foot) => {
             let size = bundle().sprites[item.sprite].size();
             (foot - vec2(0.0, size.y / 2.0), size)
         }
@@ -98,6 +99,135 @@ fn assert_not_covered(item: &DrawItem, field: Field) {
     assert!(at.x.abs() + reach <= free, "{item:?} on {field:?}");
     let half = field.half.y + 1e-3;
     assert!(at.y.abs() + reach <= half, "{item:?} on {field:?}");
+}
+
+/// Angles of the world.
+const EAST: Angle = Angle(0);
+const WEST: Angle = Angle(1 << 15);
+
+/// The standing pictures whose names begin with `name`, with their shapes.
+fn figures(view: &ViewState, map: &Map, name: &str) -> Vec<(String, Shape)> {
+    let scene = scene(view, map, 0.0, HALF);
+    let standing = scene.iter().filter(|item| item.layer == Layer::Standing);
+    let named = standing.filter(|item| item.sprite.starts_with(name));
+    named
+        .map(|item| (item.sprite.to_owned(), item.shape))
+        .collect()
+}
+
+fn figure(sprite: &str, shape: Shape) -> (String, Shape) {
+    (sprite.to_owned(), shape)
+}
+
+#[test]
+fn a_hero_that_shoots_wears_the_pose() {
+    let (map, middle) = rug();
+    let stands = alone(middle);
+    let stands = scene(&stands, &map, 0.0, HALF);
+    let [foot] = feet(&stands, "toy_soldier")[..] else {
+        panic!("one soldier expected");
+    };
+    // It stands where it stood, whatever it does.
+    for (shooting, shown) in [
+        (None, figure("toy_soldier", Shape::Upright(foot))),
+        (
+            Some(EAST),
+            figure("toy_soldier.shoot", Shape::Upright(foot)),
+        ),
+        (
+            Some(WEST),
+            figure("toy_soldier.shoot", Shape::Mirrored(foot)),
+        ),
+    ] {
+        let mut view = alone(middle);
+        view.me.shooting = shooting;
+        assert_eq!(figures(&view, &map, "toy_soldier"), [shown], "{shooting:?}");
+        let scene = scene(&view, &map, 0.0, HALF);
+        // The shadow does not turn.
+        assert_eq!(feet(&scene, "shadow"), feet(&stands, "shadow"));
+    }
+}
+
+/// Regression guard: the side was taken from the angle in the world, so with the view turned by
+/// `Q` and `E` the soldier fired behind himself.
+#[test]
+fn the_weapon_points_to_where_the_cursor_is_however_the_view_is_turned() {
+    let (map, middle) = rug();
+    for degrees in [0.0, 45.0, 90.0, 135.0, 180.0, 270.0, 37.0] {
+        let camera = camera(middle, degrees);
+        for (cursor, mirrored) in [
+            (vec2(100.0, 0.0), false),
+            (vec2(-100.0, 0.0), true),
+            (vec2(60.0, -80.0), false),
+            (vec2(-60.0, 80.0), true),
+            // Straight up and straight down count as right.
+            (vec2(0.0, -100.0), false),
+            (vec2(0.0, 100.0), false),
+        ] {
+            let mut view = alone(middle);
+            view.me.shooting = Some(Angle::from_radians(camera.aim_angle(cursor)));
+            let scene = build_scene(&view, &map, bundle(), &camera, HALF);
+            let poses = scene
+                .iter()
+                .filter(|item| item.sprite == "toy_soldier.shoot");
+            let shapes = Vec::from_iter(poses.map(|item| matches!(item.shape, Shape::Mirrored(_))));
+            assert_eq!(shapes, [mirrored], "{cursor} at {degrees}");
+        }
+    }
+}
+
+#[test]
+fn another_hero_wears_the_pose() {
+    let (map, middle) = rug();
+    let other = |shooting| OtherView {
+        id: EntityId(2),
+        class: ClassId("soldier".to_owned()),
+        pos: middle + vec2(3.0, 0.0),
+        hp: 0.5,
+        shooting,
+    };
+    let shown = |shooting| {
+        let view = ViewState {
+            others: vec![other(shooting)],
+            ..alone(middle)
+        };
+        figures(&view, &map, "toy_soldier")
+    };
+    // The others come first: the player is in front of them.
+    let stand = shown(None);
+    let [(_, Shape::Upright(foot)), me] = &stand[..] else {
+        panic!("two soldiers expected: {stand:?}");
+    };
+    assert_eq!(
+        shown(Some(WEST)),
+        [
+            figure("toy_soldier.shoot", Shape::Mirrored(*foot)),
+            me.clone()
+        ]
+    );
+    assert_eq!(
+        shown(Some(EAST)),
+        [
+            figure("toy_soldier.shoot", Shape::Upright(*foot)),
+            me.clone()
+        ]
+    );
+}
+
+/// Its usual picture looks the way it was drawn.
+#[test]
+fn a_hero_without_the_pose_is_never_mirrored() {
+    let (map, middle) = rug();
+    let view = |shooting| {
+        let mut view = alone(middle);
+        // No class of that name: its picture is called like it, and that one has no pose.
+        view.me.class = ClassId("plush_king".to_owned());
+        view.me.shooting = shooting;
+        view
+    };
+    let stands = figures(&view(None), &map, "plush_king");
+    assert!(matches!(&stands[..], [(name, Shape::Upright(_))] if name == "plush_king"));
+    assert_eq!(figures(&view(Some(WEST)), &map, "plush_king"), stands);
 }
 
 #[test]
@@ -767,6 +897,7 @@ fn bars_follow_the_setting() {
             class: ClassId("soldier".to_owned()),
             pos: middle + vec2(-3.0, 0.0),
             hp: 0.5,
+            shooting: None,
         }],
         ..alone(middle)
     };
