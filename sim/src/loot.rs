@@ -60,17 +60,22 @@ pub fn roll(
 
     let mut items: Vec<Item> = Vec::new();
     for def in found {
-        let uid = loop {
-            let uid = random.random();
-            let mut known = owner.items().chain(&items);
-            if uid != 0 && known.all(|item| item.uid != uid) {
-                break uid;
-            }
-        };
+        let uid = new_uid(owner, &items, random);
         let def = def.clone();
         items.push(Item { uid, def });
     }
     items
+}
+
+/// Another one than anything has that `owner` has or that is in `others`. 0 is none.
+pub(crate) fn new_uid(owner: &Character, others: &[Item], random: &mut Pcg32) -> u64 {
+    loop {
+        let uid = random.random();
+        let mut known = owner.items().chain(others);
+        if uid != 0 && known.all(|item| item.uid != uid) {
+            return uid;
+        }
+    }
 }
 
 /// Any of the items that `fits` takes, each as likely as the others.

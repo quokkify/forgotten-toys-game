@@ -45,6 +45,8 @@ impl World {
     /// Announces everything that the enemies do on the tick that is `PLAN_AHEAD` from now. In
     /// ascending order of ids.
     pub(super) fn plan_enemies(&mut self) {
+        #[cfg(any(test, feature = "dev"))]
+        self.hold_enemies();
         let players = self.present().filter(|(_, seat)| !seat.frozen());
         let players = players.map(|(_, seat)| Mark {
             tick: seat.state.tick,

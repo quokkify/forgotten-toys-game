@@ -49,9 +49,12 @@ pub(crate) struct Seat {
     shielded: VecDeque<Tick>,
     /// Due in town. The character waits, out of reach, to be taken there.
     gone: bool,
-    /// Whether a test wants the player to live through everything.
-    #[cfg(any(test, feature = "test-hooks"))]
+    /// Whether a test or the developer wants the player to live through everything.
+    #[cfg(any(test, feature = "test-hooks", feature = "dev"))]
     pub protected: bool,
+    /// Whether the developer wants the enemies to stand still.
+    #[cfg(any(test, feature = "dev"))]
+    pub holds_enemies: bool,
 }
 
 impl Seat {
@@ -68,8 +71,10 @@ impl Seat {
             lost: VecDeque::new(),
             shielded: VecDeque::new(),
             gone: false,
-            #[cfg(any(test, feature = "test-hooks"))]
+            #[cfg(any(test, feature = "test-hooks", feature = "dev"))]
             protected: false,
+            #[cfg(any(test, feature = "dev"))]
+            holds_enemies: false,
             state,
             character,
         }

@@ -1,4 +1,6 @@
 mod bags;
+#[cfg(any(test, feature = "dev"))]
+mod dev;
 mod enemies;
 mod log;
 mod shots;
@@ -12,6 +14,8 @@ use rand_pcg::Pcg32;
 use serde::{Deserialize, Serialize};
 
 use bags::Fallen;
+#[cfg(any(test, feature = "dev"))]
+pub use dev::{DevCommand, DevReject, Switches};
 use log::EventLog;
 pub use log::{ACK_LIMIT, CombatEvent, EVENTS_KEPT};
 use shots::Flight;
@@ -337,7 +341,7 @@ impl World {
             seat.state.resumed_event = self.log.last;
         }
         let safe = self.kind == WorldKind::Town;
-        #[cfg(any(test, feature = "test-hooks"))]
+        #[cfg(any(test, feature = "test-hooks", feature = "dev"))]
         let safe = safe || seat.protected;
         let env = Env {
             owner: id,
