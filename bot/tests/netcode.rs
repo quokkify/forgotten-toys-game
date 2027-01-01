@@ -957,16 +957,18 @@ fn loot_is_seen_and_taken_over_a_link() {
     let mouse = EnemyDefId("windup_mouse".to_owned());
     let mut harness = Harness::new(shipped_fight(&mouse, 300), link(80, 20), 7);
     let mut hunter = Hunter(RandomWalk::new(7));
-    let mut bag = None;
+    let mut bags = Vec::new();
     for _ in 0..600 {
         assert_eq!(harness.run(0.1, &mut hunter).secs, 0.1, "the bot has died");
-        bag.clone_from(&harness.client.view().loot);
-        if bag.is_some() {
+        bags.clone_from(&harness.client.view().loot);
+        if !bags.is_empty() {
             break;
         }
     }
-    let bag = bag.expect("no loot");
-    assert_eq!(Some(&bag), harness.world.loot(PLAYER));
+    assert_eq!(bags, harness.world.bags_for(PLAYER));
+    let [bag] = &bags[..] else {
+        panic!("{bags:?}");
+    };
     for _ in 0..100 {
         if harness.world.player(PLAYER).unwrap().pos.distance(bag.pos) < 1.0 {
             break;
@@ -975,8 +977,8 @@ fn loot_is_seen_and_taken_over_a_link() {
     }
     let before = harness.client.character().unwrap().clone();
     // An impatient one.
-    harness.handle(InvAction::TakeAll);
-    harness.handle(InvAction::TakeAll);
+    harness.handle(InvAction::TakeAll(bag.id));
+    harness.handle(InvAction::TakeAll(bag.id));
     harness.run(0.5, &mut Porter(bag.pos));
     let after = harness.client.character().unwrap();
     assert_eq!(Some(after), harness.world.character(PLAYER));
@@ -984,7 +986,7 @@ fn loot_is_seen_and_taken_over_a_link() {
     let taken = taken + usize::from(after.heals - before.heals);
     assert_eq!(taken, bag.items.len());
     let view = harness.client.view();
-    assert_eq!(view.loot, None);
+    assert_eq!(view.loot, []);
     let nothing = Notice::Inv(InvReject::Nothing).text();
     assert_eq!(view.notice.as_deref(), Some(nothing));
 }

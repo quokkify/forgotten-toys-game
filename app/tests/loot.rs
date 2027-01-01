@@ -252,8 +252,8 @@ impl Player {
 #[test]
 fn a_weapon_from_the_rug_hurts_with_the_next_shot() {
     let mut player = Player::new();
-    player.fight(|game| game.view().loot.is_some());
-    let bag = player.game.view().loot.clone().unwrap();
+    player.fight(|game| !game.view().loot.is_empty());
+    let bag = player.game.view().loot[0].clone();
     let content = player.server.borrow().bundle.content.clone();
     let atk = player.has().base.atk;
     let damage = |id: &str| {

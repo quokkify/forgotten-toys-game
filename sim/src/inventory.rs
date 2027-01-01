@@ -6,16 +6,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::character::{Character, Item};
 use crate::defs::{Content, ItemKind, Slot, Stat, Tier};
-use crate::loot::LootBag;
+use crate::loot::{Bag, BagId};
 
 /// The numbers are places: in the bag on the rug for `Take`, in the backpack for `Use` and `Equip`.
 /// Only `Discard` has the `Item::uid` of a thing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InvAction {
     /// Tea goes to the tea, everything else into the backpack.
-    Take(u8),
+    Take(BagId, u8),
     /// As much as there is room for, by `rank`.
-    TakeAll,
+    TakeAll(BagId),
     /// Drinks it.
     Use(u8),
     /// What was worn before goes to the same place of the backpack.
@@ -38,20 +38,20 @@ pub enum InvReject {
     TooFar,
 }
 
-/// `loot` is the bag on the rug, if there is one in reach.
+/// `loot` is the bag that `action` names, if there is one in reach.
 pub fn apply(
     c: &mut Character,
-    loot: Option<&mut LootBag>,
+    loot: Option<&mut Bag>,
     action: InvAction,
     content: &Content,
 ) -> Result<(), InvReject> {
     let items = loot.map_or(&mut [][..], |bag| &mut bag.items);
     match action {
-        InvAction::Take(place) => {
+        InvAction::Take(_, place) => {
             let from = items.get_mut(usize::from(place));
             take(c, from.ok_or(InvReject::Nothing)?, content)
         }
-        InvAction::TakeAll => {
+        InvAction::TakeAll(_) => {
             let mut best: Vec<_> = items.iter_mut().collect();
             // The sort is stable: of equals, the first in the bag stays first.
             best.sort_by_key(|from| from.as_ref().map(|item| rank(item, content)));
@@ -180,6 +180,7 @@ mod tests {
     use crate::testkit;
 
     const PLACES: u8 = 8;
+    const BAG: BagId = BagId(6);
 
     fn thing(uid: u64, def: &str) -> Option<Item> {
         let def = ItemDefId(def.to_owned());
@@ -187,13 +188,17 @@ mod tests {
     }
 
     /// The items get the numbers from 100 on.
-    fn bag(items: &[&str]) -> LootBag {
-        LootBag {
+    fn bag(items: &[&str]) -> Bag {
+        Bag {
+            id: BAG,
             pos: Vec2::ZERO,
             items: (100..)
                 .zip(items)
                 .map(|(uid, def)| thing(uid, def))
                 .collect(),
+            owner: None,
+            until: None,
+            pending: Vec::new(),
         }
     }
 
@@ -209,7 +214,7 @@ mod tests {
 
     /// What comes of it. A refused action must not have changed anything.
     #[track_caller]
-    fn act(c: &mut Character, loot: &mut LootBag, action: InvAction) -> Result<(), InvReject> {
+    fn act(c: &mut Character, loot: &mut Bag, action: InvAction) -> Result<(), InvReject> {
         let before = (c.clone(), loot.clone());
         let result = apply(c, Some(loot), action, &testkit::content());
         if result.is_err() {
@@ -225,29 +230,29 @@ mod tests {
         let mut c = carrier(&["skates"; 8]);
         let mut loot = bag(&["locket", "tea", "cannon"]);
         let full = Err(InvReject::BagFull);
-        assert_eq!(act(&mut c, &mut loot, InvAction::Take(0)), full);
+        assert_eq!(act(&mut c, &mut loot, InvAction::Take(BAG, 0)), full);
         assert_eq!(
             act(&mut c, &mut loot, InvAction::Unequip(Slot::Weapon)),
             full
         );
         // Tea does not go into the backpack.
-        assert_eq!(act(&mut c, &mut loot, InvAction::TakeAll), Ok(()));
+        assert_eq!(act(&mut c, &mut loot, InvAction::TakeAll(BAG)), Ok(()));
         assert_eq!(c.heals, 3);
         assert_eq!(
             loot.items,
             [thing(100, "locket"), None, thing(102, "cannon")]
         );
-        assert_eq!(act(&mut c, &mut loot, InvAction::TakeAll), full);
+        assert_eq!(act(&mut c, &mut loot, InvAction::TakeAll(BAG)), full);
 
         // One place is enough for one of them, and the other one stays.
         assert_eq!(act(&mut c, &mut loot, InvAction::Discard(15)), Ok(()));
-        assert_eq!(act(&mut c, &mut loot, InvAction::TakeAll), Ok(()));
+        assert_eq!(act(&mut c, &mut loot, InvAction::TakeAll(BAG)), Ok(()));
         assert_eq!(c.bag[5], thing(100, "locket"));
         assert_eq!(loot.items, [None, None, thing(102, "cannon")]);
         // Nothing needs a free place to be swapped.
         assert_eq!(act(&mut c, &mut loot, InvAction::Equip(5)), Ok(()));
         assert_eq!((&c.gear[3], &c.bag[5]), (&thing(100, "locket"), &None));
-        assert_eq!(act(&mut c, &mut loot, InvAction::Take(2)), Ok(()));
+        assert_eq!(act(&mut c, &mut loot, InvAction::Take(BAG, 2)), Ok(()));
         assert_eq!(act(&mut c, &mut loot, InvAction::Equip(5)), Ok(()));
         assert_eq!(c.gear[0], thing(102, "cannon"));
         assert_eq!(c.bag[5], thing(1, "musket"));
@@ -293,14 +298,14 @@ mod tests {
         let mut c = carrier(&["tea"]);
         c.heals = 4;
         let mut loot = bag(&["tea", "tea", "tea"]);
-        assert_eq!(act(&mut c, &mut loot, InvAction::Take(1)), Ok(()));
+        assert_eq!(act(&mut c, &mut loot, InvAction::Take(BAG, 1)), Ok(()));
         assert_eq!(c.heals, 5);
-        assert_eq!(act(&mut c, &mut loot, InvAction::TakeAll), Ok(()));
+        assert_eq!(act(&mut c, &mut loot, InvAction::TakeAll(BAG)), Ok(()));
         assert_eq!(c.heals, 6);
         assert_eq!(loot.items, [None, None, thing(102, "tea")]);
         let full = Err(InvReject::BagFull);
-        assert_eq!(act(&mut c, &mut loot, InvAction::Take(2)), full);
-        assert_eq!(act(&mut c, &mut loot, InvAction::TakeAll), full);
+        assert_eq!(act(&mut c, &mut loot, InvAction::Take(BAG, 2)), full);
+        assert_eq!(act(&mut c, &mut loot, InvAction::TakeAll(BAG)), full);
         assert_eq!(act(&mut c, &mut loot, InvAction::Use(0)), full);
         c.heals = 5;
         assert_eq!(act(&mut c, &mut loot, InvAction::Use(0)), Ok(()));
@@ -314,7 +319,7 @@ mod tests {
         let nothing = Err(InvReject::Nothing);
         for place in [3, PLACES - 1, PLACES, u8::MAX] {
             for action in [
-                InvAction::Take(place),
+                InvAction::Take(BAG, place),
                 InvAction::Use(place),
                 InvAction::Equip(place),
             ] {
@@ -323,8 +328,8 @@ mod tests {
         }
         let armor = InvAction::Unequip(Slot::Armor);
         assert_eq!(act(&mut c, &mut loot, armor), nothing);
-        assert_eq!(act(&mut c, &mut bag(&[]), InvAction::TakeAll), nothing);
-        for action in [InvAction::Take(0), InvAction::TakeAll] {
+        assert_eq!(act(&mut c, &mut bag(&[]), InvAction::TakeAll(BAG)), nothing);
+        for action in [InvAction::Take(BAG, 0), InvAction::TakeAll(BAG)] {
             assert_eq!(apply(&mut c, None, action, &testkit::content()), nothing);
         }
 
@@ -334,7 +339,7 @@ mod tests {
         // What the content has forgotten can only be moved and thrown away.
         assert_eq!(act(&mut c, &mut loot, InvAction::Equip(2)), wrong);
         assert_eq!(act(&mut c, &mut loot, InvAction::Use(2)), wrong);
-        assert_eq!(act(&mut c, &mut loot, InvAction::Take(0)), Ok(()));
+        assert_eq!(act(&mut c, &mut loot, InvAction::Take(BAG, 0)), Ok(()));
         assert_eq!(c.bag[3], thing(100, "of the past"));
         assert_eq!(act(&mut c, &mut loot, InvAction::Discard(100)), Ok(()));
         c.gear[3] = thing(9, "of the past");
@@ -384,8 +389,8 @@ mod tests {
             };
             *tier = wanted;
         }
-        let take_all = |c: &mut Character, loot: &mut LootBag| {
-            apply(c, Some(loot), InvAction::TakeAll, &content)
+        let take_all = |c: &mut Character, loot: &mut Bag| {
+            apply(c, Some(loot), InvAction::TakeAll(BAG), &content)
         };
         let carried = |c: &Character| c.bag.clone().map(|p| p.map(|item| item.def.0));
 
@@ -439,7 +444,12 @@ mod tests {
             c.heals = heals;
             let item = thing(100, def).unwrap();
             let asked = can_take(&c, &item, &content);
-            let done = apply(&mut c, Some(&mut bag(&[def])), InvAction::Take(0), &content);
+            let done = apply(
+                &mut c,
+                Some(&mut bag(&[def])),
+                InvAction::Take(BAG, 0),
+                &content,
+            );
             assert_eq!(asked, done.is_ok(), "{def} {carried} {heals}");
         }
         let mut c = carrier(&[]);
@@ -495,14 +505,14 @@ mod tests {
             let carried = c.bag.iter().flatten().any(|item| item.uid == uid);
             let slots = [Slot::Weapon, Slot::Ability, Slot::Armor, Slot::Ring];
             let action = match dice(12) {
-                0..=3 => InvAction::Take(place),
-                4 => InvAction::TakeAll,
+                0..=3 => InvAction::Take(BAG, place),
+                4 => InvAction::TakeAll(BAG),
                 5 | 6 => InvAction::Use(place),
                 7 | 8 => InvAction::Equip(place),
                 9 | 10 => InvAction::Unequip(slots[dice(4)]),
                 _ => InvAction::Discard(uid),
             };
-            let all = |c: &Character, loot: &LootBag| {
+            let all = |c: &Character, loot: &Bag| {
                 let items = c.items().chain(loot.items.iter().flatten());
                 let mut items: Vec<_> = items.map(|item| (item.uid, item.def.0.clone())).collect();
                 items.sort();
@@ -523,7 +533,7 @@ mod tests {
             );
             let teas = usize::from(c.heals - heals);
             match action {
-                InvAction::Take(_) | InvAction::TakeAll => {
+                InvAction::Take(..) | InvAction::TakeAll(_) => {
                     assert_eq!(gone.len(), teas);
                     assert!(gone.iter().all(|(_, def)| def == "tea"));
                 }

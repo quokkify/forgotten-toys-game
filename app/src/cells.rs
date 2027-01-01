@@ -3,7 +3,7 @@
 use sim::character::Item;
 use sim::defs::Content;
 use sim::inventory::rank;
-use sim::loot::LootBag;
+use sim::loot::Bag;
 
 /// How many there are beside the backpack.
 const CELLS: usize = 8;
@@ -14,7 +14,7 @@ const SETTLING: f64 = 0.4;
 #[derive(Default)]
 pub(crate) struct Cells {
     /// As it was last seen.
-    bag: Option<LootBag>,
+    bag: Option<Bag>,
     cells: [Option<Cell>; CELLS],
 }
 
@@ -29,7 +29,7 @@ struct Cell {
 impl Cells {
     /// Fills the cells that have become empty. The others stay as they are, so that nothing moves
     /// below the mouse.
-    pub fn go_on(&mut self, now: f64, bag: Option<&LootBag>, content: &Content) {
+    pub fn go_on(&mut self, now: f64, bag: Option<&Bag>, content: &Content) {
         if self.bag.as_ref() == bag {
             return;
         }
@@ -87,9 +87,10 @@ fn is_of(cell: &Option<Cell>, place: u8) -> bool {
     cell.is_some_and(|cell| cell.place == place)
 }
 
-/// Things only ever leave a bag. A new one is full, so it differs in at least one of them.
-fn is_same(old: &LootBag, new: &LootBag) -> bool {
+/// Whether nothing has happened to it but that things were taken out.
+fn is_same(old: &Bag, new: &Bag) -> bool {
     let both = old.items.iter().zip(&new.items);
     let mut both = both.filter_map(|(old, new)| old.as_ref().zip(new.as_ref()));
-    (old.pos, old.items.len()) == (new.pos, new.items.len()) && both.all(|(old, new)| old == new)
+    let shape = |bag: &Bag| (bag.id, bag.pos, bag.items.len());
+    shape(old) == shape(new) && both.all(|(old, new)| old == new)
 }

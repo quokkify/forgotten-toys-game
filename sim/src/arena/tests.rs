@@ -12,6 +12,7 @@ use crate::bullets::Emission;
 use crate::character::Character;
 use crate::defs::{Action, Aim, LootId, PatternId, Target};
 use crate::inventory::{InvAction, InvReject};
+use crate::loot::Bag;
 use crate::math::Angle;
 use crate::player::{HEAL, InputFrame, SHOOT};
 use crate::testkit::{self, attack, dash, drift, enemy, pose, summon};
@@ -1001,15 +1002,23 @@ fn rich() -> Content {
     content
 }
 
+/// The only bag that `id` sees, if there is any.
+#[track_caller]
+fn bag_of(w: &World, id: EntityId) -> Option<Bag> {
+    let mut bags = w.bags_for(id);
+    assert!(bags.len() <= 1, "{bags:?}");
+    bags.pop()
+}
+
 #[test]
 fn unclaimed_loot_disappears() {
     let mut rug = Rug::with(rich(), 1);
     for n in 0..4 {
         rug.next_fight();
-        assert_eq!(rug.w.loot(ME), None);
+        assert_eq!(rug.w.bags_for(ME), []);
         // It lies there from the step on which the boss falls.
         rug.win();
-        let bag = rug.w.loot(ME).unwrap().clone();
+        let bag = bag_of(&rug.w, ME).unwrap();
         // One more potion on the second lap.
         assert_eq!(bag.items.len(), if n < 3 { 4 } else { 5 });
         let centre = testkit::rug().circle.unwrap().0;
@@ -1017,12 +1026,13 @@ fn unclaimed_loot_disappears() {
 
         rug.play(PAUSE / 2, stand);
         // The bosses come close, so the bag is in reach.
-        assert_eq!(rug.w.inventory(ME, InvAction::Take(0)), Ok(()));
+        assert_eq!(rug.w.inventory(ME, InvAction::Take(bag.id, 0)), Ok(()));
         rug.play(PAUSE - PAUSE / 2 - 1, stand);
-        assert_eq!(rug.w.loot(ME).unwrap().items[1..], bag.items[1..]);
+        let left = bag_of(&rug.w, ME).unwrap();
+        assert_eq!((left.id, &left.items[1..]), (bag.id, &bag.items[1..]));
         rug.play(1, stand);
-        assert_eq!(rug.w.loot(ME), None);
-        let late = rug.w.inventory(ME, InvAction::Take(1));
+        assert_eq!(rug.w.bags_for(ME), []);
+        let late = rug.w.inventory(ME, InvAction::Take(bag.id, 1));
         assert_eq!(late, Err(InvReject::Nothing));
         // What was taken in time stays.
         let mine = &rug.w.character(ME).unwrap().bag;
@@ -1036,15 +1046,17 @@ fn loot_stays_behind_with_the_run() {
     let mut rug = Rug::with(rich(), 2);
     rug.next_fight();
     rug.win();
-    let theirs = rug.w.loot(OTHER).unwrap().clone();
+    let theirs = bag_of(&rug.w, OTHER);
+    assert!(theirs.is_some());
     rug.w.leave(ME).unwrap();
     rug.play(1, stand);
-    assert_eq!((rug.w.loot(ME), rug.w.loot(OTHER)), (None, Some(&theirs)));
+    assert_eq!(rug.w.bags_for(ME), []);
+    assert_eq!(bag_of(&rug.w, OTHER), theirs);
     rug.w.leave(OTHER).unwrap();
     rug.w.join(THIRD, toy(2)).unwrap();
     rug.play(1, stand);
     for id in [ME, OTHER, THIRD] {
-        assert_eq!(rug.w.loot(id), None);
+        assert_eq!(rug.w.bags_for(id), []);
     }
 }
 
@@ -1056,7 +1068,7 @@ fn the_same_run_leaves_the_same_things() {
         for _ in 0..4 {
             rug.next_fight();
             rug.win();
-            found.extend([ME, OTHER].map(|id| rug.w.loot(id).cloned()));
+            found.extend([ME, OTHER].map(|id| bag_of(&rug.w, id)));
         }
         found
     };

@@ -10,7 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use sim::character::{Character, CharacterId, CharacterSummary, Item};
 use sim::defs::{Bundle, ClassId, MAX_PAGE_PIXELS, MAX_PAGE_SIDE, Page, at_most};
 use sim::inventory::{InvAction, InvReject};
-use sim::loot::LootBag;
+use sim::loot::Bag;
 use sim::map::Map;
 use sim::player::{InputFrame, PlayerState};
 use sim::world::{CombatEvent, World, WorldKind};
@@ -18,7 +18,7 @@ use sim::{EntityId, Tick};
 
 pub use parts::{ContentPart, ContentParts, MAX_CONTENT, MAX_PART, PartError};
 
-pub const PROTOCOL_VERSION: u32 = 12;
+pub const PROTOCOL_VERSION: u32 = 13;
 /// The most frames that one `ClientMsg::Inputs` may carry: about a second of them.
 pub const MAX_FRAMES: usize = 64;
 /// The most living characters a profile may have.
@@ -84,9 +84,9 @@ pub enum ServerMsg {
         seen_event: u32,
     },
     Snapshot(Snapshot),
-    /// The bag that is waiting for this player on the rug, whenever it has changed. There is none on
-    /// entering a world. Nobody else is told of it.
-    Loot(Option<LootBag>),
+    /// Every bag that this player may see, as `World::bags_for` has them, whenever that has changed.
+    /// There are none on entering a world.
+    Loot(Vec<Bag>),
     /// The character as it is on disk now.
     Character(Character),
     Died(DeathReport),
@@ -146,7 +146,7 @@ pub struct Feed {
     /// The slack in the last snapshot.
     last_slack: i16,
     gear: [Option<Item>; 4],
-    loot: Option<LootBag>,
+    loot: Vec<Bag>,
 }
 
 impl Feed {
@@ -160,7 +160,7 @@ impl Feed {
             slack: None,
             last_slack: 0,
             gear: character.gear.clone(),
-            loot: None,
+            loot: Vec::new(),
         };
         let enter = ServerMsg::Enter {
             world: world.kind(),
@@ -183,14 +183,14 @@ impl Feed {
         slack
     }
 
-    /// The news about the bag of the player, if there is any.
+    /// The news about the bags that the player may see, if there is any.
     pub fn loot(&mut self, world: &World) -> Option<ServerMsg> {
-        let loot = world.loot(self.player);
-        if loot == self.loot.as_ref() {
+        let loot = world.bags_for(self.player);
+        if loot == self.loot {
             return None;
         }
-        self.loot = loot.cloned();
-        Some(ServerMsg::Loot(self.loot.clone()))
+        self.loot.clone_from(&loot);
+        Some(ServerMsg::Loot(loot))
     }
 
     /// `None` if the player is not in the world any more.
@@ -445,6 +445,7 @@ mod tests {
         ArenaRules, Content, EnemyDefId, ItemDefId, MAX_PAGES, MAX_STRIPS, PatternId, PlayerRules,
         Rules, STRIP, Slot, Sprite, Stats,
     };
+    use sim::loot::BagId;
     use sim::math::Angle;
 
     use super::*;
@@ -746,10 +747,20 @@ mod tests {
             }],
             events: events(),
         });
-        let loot = ServerMsg::Loot(Some(LootBag {
+        let bag = Bag {
+            id: BagId(70_003),
             pos: vec2(20.0, 21.5),
             items: vec![None, musket()],
-        }));
+            owner: Some(7),
+            until: None,
+            pending: Vec::new(),
+        };
+        let common = Bag {
+            owner: None,
+            until: Some(70_004),
+            ..bag.clone()
+        };
+        let loot = ServerMsg::Loot(vec![bag, common]);
         let notice = ServerMsg::Notice(Notice::Inv(InvReject::TooFar));
         for message in [enter, snapshot, loot, notice, bundle(uvec2(2, 3), 6, 6)] {
             assert_eq!(decode(&encode(&message)), Ok(message));
@@ -757,9 +768,13 @@ mod tests {
 
         let take = ClientMsg::Inv {
             you: EntityId(5),
-            action: InvAction::Take(3),
+            action: InvAction::Take(BagId(70_003), 3),
         };
-        for message in [inputs(1), take] {
+        let take_all = ClientMsg::Inv {
+            you: EntityId(5),
+            action: InvAction::TakeAll(BagId(70_003)),
+        };
+        for message in [inputs(1), take, take_all] {
             assert_eq!(decode(&encode(&message)), Ok(message));
         }
     }

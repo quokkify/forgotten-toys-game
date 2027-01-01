@@ -21,7 +21,7 @@ use sim::Tick;
 use sim::character::{Character, CharacterId};
 use sim::defs::{Content, Slot};
 use sim::inventory::{InvAction, apply};
-use sim::loot::LootBag;
+use sim::loot::Bag;
 use sim::world::WorldKind;
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
@@ -157,7 +157,7 @@ struct Witness {
     /// The last of that, until it hears of it again.
     pending: Option<InvAction>,
     /// As it was at first. What is taken leaves its place empty, so no number ever changes.
-    bag: Option<LootBag>,
+    bag: Option<Bag>,
     told_dead: bool,
 }
 
@@ -202,9 +202,9 @@ async fn play_and_kill(mut server: Server, round: usize, random: &mut Pcg32) -> 
             player.enter_arena().await;
             let (bag, character) = player.win().await;
             witness.confirmed = character;
-            let places = 0..bag.items.len() as u8;
+            let (id, places) = (bag.id, 0..bag.items.len() as u8);
             witness.bag = Some(bag);
-            Box::new(places.map(InvAction::Take))
+            Box::new(places.map(move |place| InvAction::Take(id, place)))
         }
         Act::Swap => {
             let swap = [InvAction::Unequip(Slot::Weapon), InvAction::Equip(0)];
@@ -356,7 +356,7 @@ async fn killed_server_keeps_items_consistent() {
     let told = known.iter().filter(|(witness, _)| witness.told_dead);
     let (dead, told) = (dead.count(), told.count());
     let asked = || known.iter().flat_map(|(witness, _)| &witness.asked);
-    let taken = asked().filter(|action| matches!(action, InvAction::Take(_)));
+    let taken = asked().filter(|action| matches!(action, InvAction::Take(..)));
     let equipped = asked().filter(|action| matches!(action, InvAction::Equip(_)));
     let (taken, equipped) = (taken.count(), equipped.count());
     println!("dead: {dead}, of whom {told} were told. Asked to take {taken}, to equip {equipped}");

@@ -10,7 +10,7 @@ use sim::EntityId;
 use sim::arena::ArenaPhase;
 use sim::character::Item;
 use sim::defs::{ClassId, EnemyDefId, ItemDefId};
-use sim::loot::LootBag;
+use sim::loot::{Bag, BagId};
 use sim::map::Map;
 
 /// The player is in the middle of it.
@@ -122,6 +122,17 @@ fn an_enemy_wears_its_pose() {
     }
 }
 
+fn bag(pos: Vec2, items: Vec<Option<Item>>) -> Bag {
+    Bag {
+        id: BagId(1),
+        pos,
+        items,
+        owner: Some(1),
+        until: None,
+        pending: Vec::new(),
+    }
+}
+
 /// The keepsake has been taken, and the potion is still there.
 #[test]
 fn a_bag_changes_as_it_is_emptied() {
@@ -134,7 +145,7 @@ fn a_bag_changes_as_it_is_emptied() {
     let sprite_of = |items: Vec<Option<Item>>| {
         let pos = middle + vec2(3.0, 0.0);
         let view = ViewState {
-            loot: Some(LootBag { pos, items }),
+            loot: vec![bag(pos, items)],
             ..alone(middle)
         };
         let scene = build_scene(&view, &map, bundle(), &camera, HALF);
@@ -170,11 +181,11 @@ fn the_bag_on_the_rug_tells_what_is_in_it() {
             def: ItemDefId((*def).to_owned()),
         });
         let view = ViewState {
-            loot: Some(LootBag {
-                pos: middle + vec2(3.0, 0.0),
+            loot: vec![bag(
+                middle + vec2(3.0, 0.0),
                 // Something has been taken out already.
-                items: std::iter::once(None).chain(items.map(Some)).collect(),
-            }),
+                std::iter::once(None).chain(items.map(Some)).collect(),
+            )],
             ..alone(middle)
         };
         let scene = build_scene(&view, &map, bundle(), &camera, HALF);
@@ -186,6 +197,29 @@ fn the_bag_on_the_rug_tells_what_is_in_it() {
         // It stands on its place like a prop.
         assert_eq!(feet(&scene, sprite), [vec2(72.0, 6.0)]);
     }
+}
+
+/// Each where it lies and with what is in it, whoever it is for.
+#[test]
+fn every_bag_is_drawn() {
+    let (map, middle) = rug();
+    let thing = |def: &str| {
+        let def = ItemDefId(def.to_owned());
+        vec![Some(Item { uid: 1, def })]
+    };
+    let common = Bag {
+        id: BagId(2),
+        owner: None,
+        until: Some(900),
+        ..bag(middle - vec2(4.0, 0.0), thing("pot_hp"))
+    };
+    let view = ViewState {
+        loot: vec![bag(middle + vec2(3.0, 0.0), thing("tea")), common],
+        ..alone(middle)
+    };
+    let scene = scene(&view, &map, 0.0, HALF);
+    assert_eq!(feet(&scene, "loot_bag"), [vec2(72.0, 6.0)]);
+    assert_eq!(feet(&scene, "loot_bag_potion"), [vec2(-96.0, 6.0)]);
 }
 
 #[test]

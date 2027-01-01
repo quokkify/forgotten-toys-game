@@ -2,11 +2,12 @@
 
 use sim::character::effective_stats;
 use sim::defs::{ItemKind, Slot, Stat};
-use sim::loot::BAG_REACH;
+use sim::loot::{BAG_REACH, BagId};
 use sim::player::damage_to_enemy;
 
 use super::*;
 use crate::hands::Spot::{Backpack, Bag, Worn};
+use crate::hands::tests::{BAG, bag};
 
 pub(super) fn item(uid: u64, def: &str) -> Option<Item> {
     let def = ItemDefId(def.to_owned());
@@ -38,7 +39,7 @@ pub(super) fn rich() -> Character {
 }
 
 /// A bag at `pos` with more than there is room to show.
-pub(super) fn heap(pos: Vec2) -> LootBag {
+pub(super) fn heap(pos: Vec2) -> sim::loot::Bag {
     let things = [
         "musket_t4",
         "pot_atk",
@@ -53,10 +54,7 @@ pub(super) fn heap(pos: Vec2) -> LootBag {
         "ring_t4",
     ];
     let items = (100..).zip(things).map(|(uid, def)| item(uid, def));
-    LootBag {
-        pos,
-        items: items.collect(),
-    }
+    bag(pos, items.collect())
 }
 
 /// In the town, with the backpack of `rich` and nothing on the ground.
@@ -144,7 +142,7 @@ fn the_bag_is_shown_only_near_it() {
     assert!(!stage.settled().text().contains(far));
     for (distance, near) in [(0.0, true), (0.99, true), (1.01, false), (5.0, false)] {
         let pos = me + vec2(0.6, 0.8) * BAG_REACH * distance;
-        stage.view.loot = Some(heap(pos));
+        stage.view.loot = vec![heap(pos)];
         let painted = stage.settled();
         assert_eq!(slots(&painted).len(), if near { 20 } else { 12 });
         for told in ["Взять всё", "Мешок", "ещё 3", "G"] {
@@ -155,17 +153,14 @@ fn the_bag_is_shown_only_near_it() {
     // Neither is one that is empty.
     let mut bag = heap(me);
     bag.items.fill(None);
-    stage.view.loot = Some(bag);
+    stage.view.loot = vec![bag];
     assert_eq!(slots(&stage.settled()).len(), 12);
 }
 
 /// A bag at the feet of the player, with the numbers from 0 on.
 fn at_the_feet(stage: &mut Stage, things: &[&str]) {
     let items = (0..).zip(things).map(|(uid, def)| item(uid, def));
-    stage.view.loot = Some(LootBag {
-        pos: stage.view.me.pos,
-        items: items.collect(),
-    });
+    stage.view.loot = vec![bag(stage.view.me.pos, items.collect())];
 }
 
 /// What is in the eight cells of the bag, and how much more there is.
@@ -219,7 +214,7 @@ fn the_best_of_a_full_bag_is_seen_first() {
     assert_eq!(names, all);
     assert_eq!(more, None);
     // What is taken leaves its place empty.
-    stage.view.loot.as_mut().unwrap().items[1] = None;
+    stage.view.loot[0].items[1] = None;
     let all = ["pot_def", "", "armor_t3", "king_pillow", "", "", "", ""];
     assert_eq!(cells(&stage), (all.map(str::to_owned).into(), None));
 }
@@ -243,7 +238,7 @@ fn every_thing_in_the_bag_is_seen_and_none_moves() {
             let cell = there.clone().find(|cell| !names[*cell].is_empty());
             let cell = cell.unwrap();
             let place = ELEVEN.iter().position(|name| *name == names[cell]);
-            stage.view.loot.as_mut().unwrap().items[place.unwrap()] = None;
+            stage.view.loot[0].items[place.unwrap()] = None;
             if left == 0 {
                 break;
             }
@@ -271,7 +266,7 @@ fn every_thing_in_the_bag_is_seen_and_none_moves() {
 #[test]
 fn a_click_tells_which_place_it_was() {
     let mut stage = stage();
-    stage.view.loot = Some(heap(stage.view.me.pos));
+    stage.view.loot = vec![heap(stage.view.me.pos)];
     let pos = |picture: &str| {
         let place = stage.settled().picture(picture);
         (place / viewport(stage.window).scale).center()
@@ -482,9 +477,14 @@ fn a_click_that_ends_as_the_next_one_begins_is_for_its_own_press() {
 /// Regression guard: whoever held the button through a portal emptied the bag at the other side.
 #[test]
 fn taking_all_is_for_the_bag_that_was_there_when_the_button_went_down() {
-    for (you, expected) in [(1, Some(Press::TakeAll)), (2, None)] {
+    let other = BagId(BAG.0 + 1);
+    for (you, id, expected) in [
+        (1, BAG, Some(Press::TakeAll)),
+        (2, BAG, None),
+        (1, other, None),
+    ] {
         let mut stage = stage();
-        stage.view.loot = Some(heap(stage.view.me.pos));
+        stage.view.loot = vec![heap(stage.view.me.pos)];
         let pos = stage.settled().find("Взять всё").center();
         let button = |pressed| Event::PointerButton {
             pos,
@@ -495,6 +495,7 @@ fn taking_all_is_for_the_bag_that_was_there_when_the_button_went_down() {
         stage.pass(vec![Event::PointerMoved(pos)]);
         stage.pass(vec![button(true)]);
         stage.you = EntityId(you);
+        stage.view.loot[0].id = id;
         stage.pass(Vec::new());
         assert_eq!(stage.pass(vec![button(false)]).press, expected);
         // The next press is a new one.
@@ -506,7 +507,7 @@ fn taking_all_is_for_the_bag_that_was_there_when_the_button_went_down() {
 #[test]
 fn the_hint_compares_with_what_is_worn() {
     let mut stage = stage();
-    stage.view.loot = Some(heap(stage.view.me.pos));
+    stage.view.loot = vec![heap(stage.view.me.pos)];
     let content = stage.bundle.content.clone();
     let shot = |id: &str| match &content.items[&ItemDefId(id.to_owned())].kind {
         ItemKind::Gear {
@@ -671,10 +672,7 @@ fn a_potion_tells_what_it_does_and_how_far_it_goes() {
     assert!(!said.contains(&"Щелчок – выпить".to_owned()), "{said:?}");
 
     // Tea goes to the tea.
-    stage.view.loot = Some(LootBag {
-        pos: stage.view.me.pos,
-        items: vec![item(5, "tea")],
-    });
+    stage.view.loot = vec![bag(stage.view.me.pos, vec![item(5, "tea")])];
     stage.character.heals = 2;
     let (_, said) = hint(&stage, "heal");
     let all = said.join("\n");
@@ -725,10 +723,7 @@ fn a_full_backpack_is_told_of_before_the_click() {
 #[test]
 fn an_unknown_item_has_a_name() {
     let mut stage = stage();
-    stage.view.loot = Some(LootBag {
-        pos: stage.view.me.pos,
-        items: vec![item(5, "lost_long_ago")],
-    });
+    stage.view.loot = vec![bag(stage.view.me.pos, vec![item(5, "lost_long_ago")])];
     stage.character.gear[3] = item(4, "lost_too");
     // Room for the one in the bag.
     stage.character.bag[7] = None;
@@ -827,7 +822,7 @@ fn the_right_button_marks_a_thing_before_it_is_gone() {
     // It is marked itself, too.
     assert!(painted.rects.len() > calm);
     // Nothing worn or lying on the rug can be thrown away.
-    stage.view.loot = Some(heap(stage.view.me.pos));
+    stage.view.loot = vec![heap(stage.view.me.pos)];
     for picture in ["armor_t2", "musket_t4"] {
         let (_, said) = hint(&stage, picture);
         assert!(
@@ -975,7 +970,7 @@ fn every_thing_has_a_hint_that_fits() {
                 .collect();
             let mut places = vec![4, 12];
             stage.character.bag[0] = item(50, id);
-            stage.view.loot.as_mut().unwrap().items = vec![item(51, id)];
+            stage.view.loot[0].items = vec![item(51, id)];
             if let Some(slot) = slot {
                 stage.character.gear[slot as usize] = item(52, id);
                 places.push(slot as usize);
@@ -1010,11 +1005,11 @@ fn the_columns_always_fit() {
     for bag in [false, true] {
         for (what, pos) in [("town", vec2(20.0, 15.0)), ("portal", vec2(23.9, 11.75))] {
             let mut view = world(WorldKind::Town, pos);
-            view.loot = bag.then(|| heap(pos));
+            view.loot = bag.then(|| heap(pos)).into_iter().collect();
             measure(&format!("{what}, bag {bag}"), Stage::new(view));
         }
         for (mut view, texts) in phases() {
-            view.loot = bag.then(|| heap(view.me.pos));
+            view.loot = bag.then(|| heap(view.me.pos)).into_iter().collect();
             measure(&format!("{texts:?}, bag {bag}"), Stage::new(view));
         }
     }

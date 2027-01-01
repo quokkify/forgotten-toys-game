@@ -31,7 +31,9 @@ pub use camera::{Camera, HALF, PANEL_WIDTH, Sight, TILE};
 pub use driver::Driver;
 pub use numbers::BLOW;
 pub use socket::{FakeLag, LagQueue, Socket, SocketEvent, connect};
-pub use view::{BulletView, EnemyView, MeView, NumberView, OtherView, Screen, ViewState};
+pub use view::{
+    BulletView, EnemyView, MeView, NumberView, OtherView, Screen, ViewState, nearest_bag,
+};
 
 use ping::Pings;
 use stay::{Entry, Stay};

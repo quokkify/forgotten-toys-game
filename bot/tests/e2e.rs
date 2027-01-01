@@ -7,7 +7,7 @@ use std::fmt::{self, Debug, Formatter};
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
-use client::{Client, Driver, Intent, OtherView, Screen, ViewState, connect};
+use client::{Client, Driver, Intent, OtherView, Screen, ViewState, connect, nearest_bag};
 use common::{config, write_content};
 use glam::Vec2;
 use protocol::{ClientMsg, DeathReport};
@@ -17,7 +17,6 @@ use sim::arena::ArenaPhase;
 use sim::character::{CharacterSummary, Item};
 use sim::defs::{Content, EnemyDefId, ItemKind};
 use sim::inventory::InvAction;
-use sim::loot::BAG_REACH;
 use sim::player::{ABILITY, HEAL, SHOOT};
 use sim::world::WorldKind;
 use tempfile::TempDir;
@@ -143,14 +142,16 @@ impl Bot {
         })
     }
 
-    /// The first piece of gear in its bag on the rug, if that is in reach, and its place there.
-    fn finds_gear(&self) -> Option<(u8, Item)> {
+    /// The first piece of gear in the bag that it reaches into, and how to take it.
+    fn finds_gear(&self) -> Option<(InvAction, Item)> {
         let items = &self.client().bundle()?.content.items;
         let is_gear = |item: &Item| matches!(items[&item.def].kind, ItemKind::Gear { .. });
-        let bag = self.view().loot.as_ref()?;
-        let bag = self.is_near(bag.pos, BAG_REACH).then_some(bag)?;
+        let bag = nearest_bag(self.view())?;
         let mut places = (0..).zip(&bag.items);
-        places.find_map(|(place, item)| Some((place, item.clone().filter(is_gear)?)))
+        places.find_map(|(place, item)| {
+            let gear = item.clone().filter(is_gear)?;
+            Some((InvAction::Take(bag.id, place), gear))
+        })
     }
 
     fn handle(&mut self, action: InvAction) {
@@ -189,7 +190,7 @@ impl Bot {
             Plan::Wait | Plan::Play => None,
             Plan::ToThePortal => self.portal(),
             Plan::Fight | Plan::Perish => boss.map(|boss| boss.pos).or(view.mark()),
-            Plan::ToTheLoot => view.loot.as_ref().map(|bag| bag.pos),
+            Plan::ToTheLoot => view.loot.first().map(|bag| bag.pos),
         };
         let way = goal.map_or(Vec2::ZERO, |goal| goal - view.me.pos);
         let mut buttons = 0;
@@ -371,8 +372,8 @@ impl Party {
             party.winner.finds_gear().is_some()
         })
         .await;
-        let (place, gear) = self.winner.finds_gear().unwrap();
-        self.winner.handle(InvAction::Take(place));
+        let (take, gear) = self.winner.finds_gear().unwrap();
+        self.winner.handle(take);
         let place = |party: &Self| {
             let bag = &party.winner.client().character()?.bag;
             bag.iter().position(|item| item.as_ref() == Some(&gear))

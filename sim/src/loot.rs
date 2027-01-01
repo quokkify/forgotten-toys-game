@@ -1,28 +1,58 @@
-//! What a boss leaves behind: a bag on the rug for everyone who has done enough to it.
+//! The bags in a world. A boss leaves one for everyone who has done enough to it.
 
 use glam::Vec2;
 use rand::RngExt;
 use rand_pcg::Pcg32;
 use serde::{Deserialize, Serialize};
 
-use crate::character::{Character, Item};
+use crate::Tick;
+use crate::character::{Character, CharacterId, Item};
 use crate::defs::{Content, ItemDefId, ItemKind, LootDef, Tier};
 use crate::math::pow;
 
 /// How far from a bag a player can still reach into it, in tiles.
 pub const BAG_REACH: f32 = 1.5;
 
-/// It belongs to one player, and nobody else hears of it.
+/// Of a bag, in its world.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct BagId(pub u32);
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct LootBag {
+pub struct Bag {
+    pub id: BagId,
     pub pos: Vec2,
     /// What is taken leaves its place empty. Then a quick second click can never mean the neighbour.
     pub items: Vec<Option<Item>>,
+    /// Nobody else hears of it. `None` if it is for everyone.
+    pub owner: Option<CharacterId>,
+    /// When it disappears. `None` for what a boss has left: that stays until the next countdown, or
+    /// until its owner goes.
+    pub until: Option<Tick>,
+    /// The `Item::uid` of everything that is not on disk yet, and who has put it down. Until it is,
+    /// nobody else hears of it.
+    pub pending: Vec<(u64, CharacterId)>,
 }
 
-impl LootBag {
+impl Bag {
     pub fn has_any(&self) -> bool {
         self.items.iter().any(Option::is_some)
+    }
+
+    /// What `who` may know of it. `None` if that is nothing. Every thing is at its own place.
+    pub fn seen_by(&self, who: CharacterId) -> Option<Bag> {
+        if self.owner.is_some_and(|owner| owner != who) {
+            return None;
+        }
+        let hidden = |item: &Item| {
+            let mut pending = self.pending.iter();
+            pending.any(|(uid, by)| *uid == item.uid && *by != who)
+        };
+        let mut seen = self.clone();
+        for place in &mut seen.items {
+            place.take_if(|item| hidden(item));
+        }
+        seen.pending.clear();
+        seen.has_any().then_some(seen)
     }
 }
 
@@ -100,6 +130,56 @@ mod tests {
 
     use super::*;
     use crate::testkit;
+
+    #[test]
+    fn a_bag_shows_to_everyone_what_is_for_them() {
+        let thing = |uid| {
+            let def = ItemDefId("tea".to_owned());
+            Some(Item { uid, def })
+        };
+        // 11 was put down by character 1, and 13 by character 2. Neither is on disk yet.
+        let common = Bag {
+            id: BagId(4),
+            pos: Vec2::new(3.0, 5.0),
+            items: vec![thing(10), thing(11), None, thing(13)],
+            owner: None,
+            until: Some(700),
+            pending: vec![(11, 1), (13, 2)],
+        };
+        for (who, items) in [
+            (1, [thing(10), thing(11), None, None]),
+            (2, [thing(10), None, None, thing(13)]),
+            (3, [thing(10), None, None, None]),
+        ] {
+            let expected = Bag {
+                items: items.into(),
+                pending: Vec::new(),
+                ..common.clone()
+            };
+            assert_eq!(common.seen_by(who), Some(expected), "{who}");
+        }
+        // With nothing else in it, it is not there for the others.
+        let fresh = Bag {
+            items: vec![None, thing(11)],
+            ..common.clone()
+        };
+        assert!(fresh.seen_by(1).is_some());
+        assert_eq!([2, 3].map(|who| fresh.seen_by(who)), [None, None]);
+
+        let private = Bag {
+            owner: Some(1),
+            pending: Vec::new(),
+            ..common
+        };
+        assert_eq!(private.seen_by(1), Some(private.clone()));
+        assert_eq!(private.seen_by(2), None);
+        let empty = Bag {
+            items: vec![None, None],
+            ..private
+        };
+        assert!(!empty.has_any());
+        assert_eq!(empty.seen_by(1), None);
+    }
 
     #[test]
     fn the_same_dice_give_the_same_things() {

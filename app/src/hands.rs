@@ -5,7 +5,7 @@ use sim::EntityId;
 use sim::character::{Character, Item};
 use sim::defs::{Content, ItemKind, Slot};
 use sim::inventory::{InvAction, InvReject, apply};
-use sim::loot::LootBag;
+use sim::loot::Bag;
 
 use crate::cells::Cells;
 
@@ -47,7 +47,8 @@ pub(crate) enum Press {
 pub(crate) struct Things<'a> {
     pub you: EntityId,
     pub character: &'a Character,
-    pub bag: Option<&'a LootBag>,
+    /// The one that `client::nearest_bag` picks.
+    pub bag: Option<&'a Bag>,
     pub content: &'a Content,
 }
 
@@ -75,7 +76,7 @@ struct Waiting {
 /// How everything was when the player asked for the whole bag.
 struct Wanted {
     character: Character,
-    bag: LootBag,
+    bag: Bag,
     since: f64,
 }
 
@@ -166,7 +167,7 @@ impl Hands {
                 });
                 let places = 0..bag.items.len().min(usize::from(u8::MAX));
                 let spots = places.map(|place| Spot::Bag(place as u8));
-                (InvAction::TakeAll, spots.collect())
+                (InvAction::TakeAll(bag.id), spots.collect())
             }
             Press::Left(spot) => {
                 let item = things.at(spot)?;
@@ -174,7 +175,7 @@ impl Hands {
                     return None;
                 }
                 match (spot, things.content.items.get(&item.def)) {
-                    (Spot::Bag(place), _) => (InvAction::Take(place), vec![spot]),
+                    (Spot::Bag(place), _) => (InvAction::Take(things.bag?.id, place), vec![spot]),
                     (Spot::Worn(slot), _) => (InvAction::Unequip(slot), vec![spot]),
                     (Spot::Backpack(place), Some(def)) => match def.kind {
                         // What is worn now comes to the same place.
@@ -259,14 +260,14 @@ impl Wanted {
     /// backpack change one after the other.
     fn is_done(&self, things: Things) -> bool {
         let Some(bag) = things.bag else { return false };
-        if *things.character == self.character || *bag == self.bag {
+        if *things.character == self.character || *bag == self.bag || bag.id != self.bag.id {
             return false;
         }
         let (mut character, mut bag) = (things.character.clone(), bag.clone());
         let more = apply(
             &mut character,
             Some(&mut bag),
-            InvAction::TakeAll,
+            InvAction::TakeAll(self.bag.id),
             things.content,
         );
         more == Err(InvReject::BagFull)
@@ -274,10 +275,12 @@ impl Wanted {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::LazyLock;
 
+    use glam::Vec2;
     use sim::defs::ItemDefId;
+    use sim::loot::BagId;
 
     use super::*;
 
@@ -291,25 +294,39 @@ mod tests {
         Some(Item { uid, def })
     }
 
+    /// What `bag` makes.
+    pub(crate) const BAG: BagId = BagId(6);
+
+    /// As a boss leaves it for the player.
+    pub(crate) fn bag(pos: Vec2, items: Vec<Option<Item>>) -> sim::loot::Bag {
+        sim::loot::Bag {
+            id: BAG,
+            pos,
+            items,
+            owner: Some(1),
+            until: None,
+            pending: Vec::new(),
+        }
+    }
+
     /// What the server knows, with a way to do there what is asked.
     struct World {
         hands: Hands,
         character: Character,
-        bag: Option<LootBag>,
+        bag: Option<sim::loot::Bag>,
         view: ViewState,
         you: EntityId,
     }
 
     impl World {
-        fn new(backpack: [Option<Item>; 8], bag: Vec<Option<Item>>) -> Self {
+        fn new(backpack: [Option<Item>; 8], things: Vec<Option<Item>>) -> Self {
             let (class, def) = CONTENT.classes.first_key_value().unwrap();
             let mut character = Character::new(class.clone(), def, || 1);
             character.bag = backpack;
-            let pos = glam::Vec2::ZERO;
             Self {
                 hands: Hands::default(),
                 character,
-                bag: (!bag.is_empty()).then_some(LootBag { pos, items: bag }),
+                bag: (!things.is_empty()).then(|| bag(Vec2::ZERO, things)),
                 view: ViewState::default(),
                 you: EntityId(1),
             }
@@ -355,7 +372,7 @@ mod tests {
         fn answer(&mut self, now: f64, action: InvAction) {
             let mut character = self.character.clone();
             let done = apply(&mut character, self.bag.as_mut(), action, &CONTENT);
-            self.bag = self.bag.take().filter(LootBag::has_any);
+            self.bag = self.bag.take().filter(sim::loot::Bag::has_any);
             self.go_on(now);
             match done {
                 Ok(()) => self.character = character,
@@ -373,10 +390,10 @@ mod tests {
     #[test]
     fn a_press_does_what_the_thing_is_for() {
         for (spot, action) in [
-            (Bag(0), Some(InvAction::Take(0))),
-            (Bag(1), Some(InvAction::Take(1))),
+            (Bag(0), Some(InvAction::Take(BAG, 0))),
+            (Bag(1), Some(InvAction::Take(BAG, 1))),
             // Whatever it is, it can be taken.
-            (Bag(2), Some(InvAction::Take(2))),
+            (Bag(2), Some(InvAction::Take(BAG, 2))),
             (Bag(3), None),
             (Bag(4), None),
             (Backpack(0), Some(InvAction::Equip(0))),
@@ -396,7 +413,10 @@ mod tests {
         world.character.bag[2] = item(6, "tea");
         let tea = world.press(1.0, Press::Left(Backpack(2)));
         assert_eq!(tea, Some(InvAction::Use(2)));
-        assert_eq!(world.press(1.0, Press::TakeAll), Some(InvAction::TakeAll));
+        assert_eq!(
+            world.press(1.0, Press::TakeAll),
+            Some(InvAction::TakeAll(BAG))
+        );
         world.bag = None;
         assert_eq!(world.press(9.0, Press::TakeAll), None);
     }
@@ -480,21 +500,27 @@ mod tests {
         for place in [0, 1, 2] {
             let now = 1.0 + f64::from(place) / 10.0;
             let action = world.press(now, Press::Left(Bag(place)));
-            assert_eq!(action, Some(InvAction::Take(place)));
+            assert_eq!(action, Some(InvAction::Take(BAG, place)));
         }
     }
 
     #[test]
     fn taking_all_is_one_request_for_the_whole_bag() {
         let mut world = World::rich();
-        assert_eq!(world.press(1.0, Press::TakeAll), Some(InvAction::TakeAll));
+        assert_eq!(
+            world.press(1.0, Press::TakeAll),
+            Some(InvAction::TakeAll(BAG))
+        );
         assert_eq!(world.press(1.5, Press::TakeAll), None);
         for place in 0..3 {
             assert!(world.hands.is_waiting(Bag(place)));
             assert_eq!(world.press(1.6, Press::Left(Bag(place))), None);
         }
         assert!(!world.hands.is_waiting(Backpack(0)));
-        assert_eq!(world.press(2.1, Press::TakeAll), Some(InvAction::TakeAll));
+        assert_eq!(
+            world.press(2.1, Press::TakeAll),
+            Some(InvAction::TakeAll(BAG))
+        );
     }
 
     #[test]
@@ -508,9 +534,12 @@ mod tests {
         };
         for room in 1..=5 {
             let mut world = crowd(room);
-            assert_eq!(world.press(1.0, Press::TakeAll), Some(InvAction::TakeAll));
+            assert_eq!(
+                world.press(1.0, Press::TakeAll),
+                Some(InvAction::TakeAll(BAG))
+            );
             assert_eq!(world.hands.notice(), None);
-            world.answer(1.1, InvAction::TakeAll);
+            world.answer(1.1, InvAction::TakeAll(BAG));
             let left = (room < 5).then_some("В мешке ещё есть вещи");
             assert_eq!(world.hands.notice(), left, "{room}");
             assert_eq!(world.view.notice, None);
@@ -522,24 +551,50 @@ mod tests {
         // The server says it itself if nothing at all has room.
         let mut world = crowd(0);
         world.press(1.0, Press::TakeAll);
-        world.answer(1.1, InvAction::TakeAll);
+        world.answer(1.1, InvAction::TakeAll(BAG));
         let full = protocol::Notice::Inv(sim::inventory::InvReject::BagFull).text();
         assert_eq!(world.view.notice.as_deref(), Some(full));
         assert_eq!(world.hands.notice(), None);
         // Whoever takes one thing sees what is left.
         let mut world = crowd(1);
         world.press(1.0, Press::Left(Bag(0)));
-        world.answer(1.1, InvAction::Take(0));
+        world.answer(1.1, InvAction::Take(BAG, 0));
         assert_eq!(world.hands.notice(), None);
         // One that was taken just before is not the answer to the whole bag.
         let mut world = crowd(5);
         world.press(1.0, Press::Left(Bag(0)));
         world.press(1.01, Press::TakeAll);
-        world.answer(1.1, InvAction::Take(0));
+        world.answer(1.1, InvAction::Take(BAG, 0));
         assert_eq!(world.hands.notice(), None);
-        world.answer(1.2, InvAction::TakeAll);
+        world.answer(1.2, InvAction::TakeAll(BAG));
         assert_eq!(world.hands.notice(), None);
         assert_eq!(world.bag, None);
+        // Neither is another bag that is seen once the first one is empty.
+        world.bag = Some(sim::loot::Bag {
+            id: BagId(BAG.0 + 1),
+            ..bag(Vec2::ZERO, vec![item(300, "ring_t1")])
+        });
+        world.character.bag.fill(item(301, "ring_t1"));
+        world.go_on(1.3);
+        assert_eq!(world.hands.notice(), None);
+    }
+
+    /// Even if it lies in the same place and looks the same.
+    #[test]
+    fn another_bag_is_laid_out_anew() {
+        let things = (20..29).map(|uid| item(uid, "pot_def")).collect();
+        let mut world = World::new(Default::default(), things);
+        world.go_on(1.0);
+        world.bag.as_mut().unwrap().items[3] = None;
+        world.go_on(1.1);
+        assert_eq!(world.hands.cells.places().nth(3), Some(Some(8)));
+        world.bag.as_mut().unwrap().id = BagId(BAG.0 + 1);
+        world.go_on(1.2);
+        assert_eq!(world.hands.cells.places().nth(3), Some(Some(4)));
+        // Whoever clicks then has meant the first one.
+        assert_eq!(world.press(1.3, Press::Left(Bag(4))), None);
+        let take = InvAction::Take(BagId(BAG.0 + 1), 4);
+        assert_eq!(world.press(1.8, Press::Left(Bag(4))), Some(take));
     }
 
     #[test]
@@ -643,10 +698,10 @@ mod tests {
         let mut world = World::new(Default::default(), things);
         assert_eq!(
             world.press(1.0, Press::Left(Bag(3))),
-            Some(InvAction::Take(3))
+            Some(InvAction::Take(BAG, 3))
         );
         assert!(!world.hands.cells.places().any(|place| place == Some(8)));
-        world.answer(1.1, InvAction::Take(3));
+        world.answer(1.1, InvAction::Take(BAG, 3));
         assert_eq!(world.hands.cells.places().nth(3), Some(Some(8)));
         for now in [1.15, 1.3, 1.45] {
             assert!(world.hands.is_waiting(Bag(8)));
@@ -655,11 +710,11 @@ mod tests {
         // The ones that were there all the time are not concerned.
         assert_eq!(
             world.press(1.45, Press::Left(Bag(4))),
-            Some(InvAction::Take(4))
+            Some(InvAction::Take(BAG, 4))
         );
         assert_eq!(
             world.press(1.9, Press::Left(Bag(8))),
-            Some(InvAction::Take(8))
+            Some(InvAction::Take(BAG, 8))
         );
 
         // The same if another bag has fallen meanwhile, but not with the first one.
@@ -671,7 +726,7 @@ mod tests {
         }
         assert_eq!(
             world.press(1.7, Press::Left(Bag(1))),
-            Some(InvAction::Take(1))
+            Some(InvAction::Take(BAG, 1))
         );
     }
 
@@ -680,7 +735,7 @@ mod tests {
     fn ask(world: &mut World, server: &mut Character, now: f64, press: Press) {
         if let Some(action) = world.press(now, press) {
             let _ = apply(server, world.bag.as_mut(), action, &CONTENT);
-            world.bag = world.bag.take().filter(LootBag::has_any);
+            world.bag = world.bag.take().filter(sim::loot::Bag::has_any);
         }
     }
 

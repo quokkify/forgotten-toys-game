@@ -20,6 +20,7 @@ use crate::arena::{Arena, ArenaPhase, Cue, Stage};
 use crate::character::{Character, CharacterId};
 use crate::defs::{Content, EnemyDefId};
 use crate::enemy::Enemy;
+use crate::loot::{Bag, BagId};
 use crate::map::Map;
 use crate::player::{Env, Hit, InputFrame, PlayerState, step_player};
 use crate::seat::{Seat, Turn};
@@ -110,6 +111,10 @@ pub struct World {
     log: EventLog,
     /// The beaten of this step, until their loot is handed out.
     fallen: Vec<Fallen>,
+    /// None of them is without any items.
+    bags: BTreeMap<BagId, Bag>,
+    /// The number of the next one.
+    next_bag: u32,
     /// `None` in the town.
     arena: Option<Arena>,
 }
@@ -130,6 +135,8 @@ impl World {
             shooters: BTreeMap::new(),
             log: EventLog::default(),
             fallen: Vec::new(),
+            bags: BTreeMap::new(),
+            next_bag: 0,
             arena: (kind == WorldKind::Arena).then(Arena::default),
         }
     }
@@ -159,6 +166,7 @@ impl World {
     /// Takes the player out at once, whatever inputs are still waiting.
     pub fn leave(&mut self, id: EntityId) -> Option<Character> {
         let seat = self.players.remove(&id)?;
+        self.clear_loot_of(seat.character.id);
         if let Some(arena) = self.arena.as_mut().filter(|_| seat.has_played()) {
             arena.escape(seat.character.id);
         }
@@ -287,6 +295,7 @@ impl World {
             match turn {
                 Turn::Input(input) if !self.log.overdue(input.seen_event, input.tick) => {
                     if !self.play(id, seat, &input, out) {
+                        self.clear_loot_of(seat.character.id);
                         return false;
                     }
                 }
@@ -305,6 +314,7 @@ impl World {
             seat.give_up();
         }
         if seat.is_gone() {
+            self.clear_loot_of(seat.character.id);
             out.to_town.push(id);
         }
         if seat.character.heals != heals {

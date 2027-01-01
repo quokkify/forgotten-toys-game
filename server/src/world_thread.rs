@@ -419,7 +419,7 @@ mod tests {
     use protocol::{ContentParts, Snapshot, decode};
     use sim::defs::{EnemyDefId, PatternId, Slot};
     use sim::inventory::InvReject;
-    use sim::loot::LootBag;
+    use sim::loot::Bag;
     use sim::math::Angle;
     use sim::player::SHOOT;
     use sim::world::CombatEvent;
@@ -511,7 +511,8 @@ mod tests {
         id: EntityId,
     ) -> (Receiver<Parcel>, UnboundedReceiver<WorldEvent>) {
         let (class, def) = content.rules.classes.first_key_value().unwrap();
-        let character = Box::new(newcomer(class.clone(), def));
+        let mut character = Box::new(newcomer(class.clone(), def));
+        character.id = id.0.into();
         let (client, mut messages) = Outgoing::new();
         client.send_content(content);
         messages.try_recv().unwrap();
@@ -710,11 +711,11 @@ mod tests {
     }
 
     /// What the messages say about things: the bags and the notices.
-    fn news(messages: &mut Receiver<Parcel>) -> (Vec<Option<LootBag>>, Vec<Notice>) {
+    fn news(messages: &mut Receiver<Parcel>) -> (Vec<Vec<Bag>>, Vec<Notice>) {
         let (mut bags, mut notices) = (Vec::new(), Vec::new());
         while let Some(message) = next(messages) {
             match message {
-                ServerMsg::Loot(bag) => bags.push(bag),
+                ServerMsg::Loot(seen) => bags.push(seen),
                 ServerMsg::Notice(notice) => notices.push(notice),
                 _ => {}
             }
@@ -754,7 +755,7 @@ mod tests {
             }
             host.step();
         };
-        while host.world.loot(ME).is_none() {
+        while host.world.bags_for(ME).is_empty() {
             assert!(host.world.tick() < 600, "the boss does not fall");
             step(&mut host);
         }
@@ -762,15 +763,16 @@ mod tests {
         for events in [&mut my_events, &mut their_events] {
             assert_eq!(changed(events).len(), 1);
         }
-        let my_bag = host.world.loot(ME).cloned();
-        let their_bag = host.world.loot(OTHER).cloned();
-        assert!(my_bag != their_bag && their_bag.is_some());
-        assert_eq!(news(&mut mine), (vec![my_bag.clone()], vec![]));
-        assert_eq!(news(&mut theirs), (vec![their_bag.clone()], vec![]));
+        let my_bags = host.world.bags_for(ME);
+        let their_bags = host.world.bags_for(OTHER);
+        assert_eq!((my_bags.len(), their_bags.len()), (1, 1));
+        assert_ne!(my_bags[0].id, their_bags[0].id);
+        assert_eq!(news(&mut mine), (vec![my_bags.clone()], vec![]));
+        assert_eq!(news(&mut theirs), (vec![their_bags], vec![]));
 
         // The bag may be far from where they stand.
         let places = Arc::new(Semaphore::new(8));
-        let bag = my_bag.unwrap();
+        let bag = &my_bags[0];
         while host.world.player(ME).unwrap().pos.distance(bag.pos) > 1.0 {
             let (tick, way) = (
                 host.world.tick() + 1,
@@ -787,10 +789,10 @@ mod tests {
         news(&mut mine);
         // A quick hand, or two of them: all of it comes between the same two steps.
         for action in [
-            InvAction::TakeAll,
-            InvAction::TakeAll,
-            InvAction::Take(0),
-            InvAction::TakeAll,
+            InvAction::TakeAll(bag.id),
+            InvAction::TakeAll(bag.id),
+            InvAction::Take(bag.id, 0),
+            InvAction::TakeAll(bag.id),
         ] {
             handle(&mut host, &places, ME, action);
         }
@@ -803,13 +805,13 @@ mod tests {
         assert_eq!(taken, bag.items.len());
         step(&mut host);
         let nothing = Notice::Inv(InvReject::Nothing);
-        assert_eq!(news(&mut mine), (vec![None], vec![nothing; 3]));
+        assert_eq!(news(&mut mine), (vec![vec![]], vec![nothing; 3]));
 
         // When the pause is over, the other one goes as well.
-        while host.world.loot(OTHER).is_some() {
+        while !host.world.bags_for(OTHER).is_empty() {
             step(&mut host);
         }
-        assert_eq!(news(&mut theirs), (vec![None], vec![]));
+        assert_eq!(news(&mut theirs), (vec![vec![]], vec![]));
         assert_eq!(news(&mut mine), (vec![], vec![]));
         assert_eq!(changed(&mut their_events).len(), 0);
     }

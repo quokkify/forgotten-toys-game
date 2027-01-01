@@ -16,7 +16,7 @@ use sim::bullets::Emission;
 use sim::character::{Character, CharacterId, CharacterSummary};
 use sim::defs::{Bundle, ClassId, EnemyDefId, PatternId};
 use sim::inventory::InvAction;
-use sim::loot::LootBag;
+use sim::loot::Bag;
 use sim::math::Angle;
 use sim::player::{InputFrame, SHOOT};
 use sim::world::WorldKind;
@@ -98,6 +98,12 @@ pub struct Player {
     pub seen: u32,
     /// The last tick it has sent an input for.
     pub sent: Tick,
+}
+
+/// Nobody sees more than the one that the boss has left for them.
+pub fn only(mut bags: Vec<Bag>) -> Option<Bag> {
+    assert!(bags.len() <= 1, "{bags:?}");
+    bags.pop()
 }
 
 impl Player {
@@ -333,14 +339,14 @@ impl Player {
 
     /// Shoots the boss, which must have a single point of health, until the round is on disk and the
     /// bag is there.
-    pub async fn win(&mut self) -> (LootBag, Character) {
+    pub async fn win(&mut self) -> (Bag, Character) {
         let (mut bag, mut saved) = (None, None);
         let start = Instant::now();
         loop {
             assert!(start.elapsed() < PATIENCE, "{} cannot win", self.name);
             match self.recv().await.expect("the connection is closed") {
                 ServerMsg::Snapshot(snapshot) => self.answer(&snapshot, None, SHOOT),
-                ServerMsg::Loot(loot) => bag = loot,
+                ServerMsg::Loot(bags) => bag = only(bags),
                 ServerMsg::Character(character) => saved = Some(character),
                 other => panic!("{other:?} instead of loot"),
             }

@@ -7,9 +7,10 @@ use glam::Vec2;
 
 use super::World;
 use crate::arena::Arena;
+use crate::character::CharacterId;
 use crate::defs::LootId;
 use crate::inventory::{InvAction, InvReject, apply};
-use crate::loot::{BAG_REACH, LootBag, roll};
+use crate::loot::{BAG_REACH, Bag, BagId, roll};
 use crate::{EntityId, Tick};
 
 /// An enemy that was beaten on this step and has something to leave.
@@ -50,30 +51,55 @@ impl World {
                 continue;
             };
             for (id, dealt) in &fallen.damage {
-                let seat = self.players.get_mut(id).filter(|seat| !seat.is_gone());
+                let seat = self.players.get(id).filter(|seat| !seat.is_gone());
                 let Some(seat) = seat else { continue };
                 if *dealt as f32 / (fallen.max_hp as f32) < share {
                     continue;
                 }
                 let items = roll(table, lap, &seat.character, &self.content, &mut self.random);
-                // Something else may have left them another one just now.
-                let old = seat.loot.take().map_or(Vec::new(), |bag| bag.items);
-                let items: Vec<_> = old.into_iter().chain(items.into_iter().map(Some)).collect();
-                let pos = fallen.at;
-                seat.loot = (!items.is_empty()).then_some(LootBag { pos, items });
+                let items = items.into_iter().map(Some);
+                let (owner, pos) = (Some(seat.character.id), fallen.at);
+                let is_theirs = |bag: &&mut Bag| bag.owner == owner && bag.until.is_none();
+                if let Some(bag) = self.bags.values_mut().find(is_theirs) {
+                    // Something else has left it for them just now.
+                    bag.items.extend(items);
+                    bag.pos = pos;
+                } else if items.len() > 0 {
+                    let id = BagId(self.next_bag);
+                    self.next_bag += 1;
+                    let bag = Bag {
+                        id,
+                        pos,
+                        items: items.collect(),
+                        owner,
+                        until: None,
+                        pending: Vec::new(),
+                    };
+                    self.bags.insert(id, bag);
+                }
             }
         }
     }
 
+    /// Removes what the bosses have left.
     pub(super) fn clear_loot(&mut self) {
-        for seat in self.players.values_mut() {
-            seat.loot = None;
-        }
+        self.bags.retain(|_, bag| bag.until.is_some());
     }
 
-    /// The bag that is waiting for the player. Nobody else is to know of it.
-    pub fn loot(&self, id: EntityId) -> Option<&LootBag> {
-        self.players.get(&id)?.loot.as_ref()
+    /// Removes what the bosses have left for someone who goes.
+    pub(super) fn clear_loot_of(&mut self, owner: CharacterId) {
+        self.bags
+            .retain(|_, bag| bag.until.is_some() || bag.owner != Some(owner));
+    }
+
+    /// The bags as the player may see them, in ascending order of ids. It is to know of nothing else.
+    pub fn bags_for(&self, id: EntityId) -> Vec<Bag> {
+        let Some(seat) = self.players.get(&id) else {
+            return Vec::new();
+        };
+        let bags = self.bags.values();
+        bags.filter_map(|bag| bag.seen_by(seat.character.id))
+            .collect()
     }
 
     /// Does what the player asks for with its things, between two steps: its next tick already goes by
@@ -82,19 +108,38 @@ impl World {
     pub fn inventory(&mut self, id: EntityId, action: InvAction) -> Result<(), InvReject> {
         let seat = self.players.get_mut(&id).filter(|seat| !seat.is_gone());
         let seat = seat.ok_or(InvReject::Nothing)?;
-        let here = seat.state.pos;
-        let loot = match action {
-            InvAction::Take(_) | InvAction::TakeAll => seat.loot.as_mut(),
+        let seen = match action {
+            InvAction::Take(bag, _) | InvAction::TakeAll(bag) => {
+                // Whoever asks for what it cannot see is told that there is nothing.
+                let bag = self.bags.get(&bag);
+                let seen = bag.and_then(|bag| bag.seen_by(seat.character.id));
+                Some(seen.ok_or(InvReject::Nothing)?)
+            }
             _ => None,
         };
-        if loot
+        let here = seat.state.pos;
+        if seen
             .as_ref()
             .is_some_and(|bag| bag.pos.distance(here) > BAG_REACH)
         {
             return Err(InvReject::TooFar);
         }
-        apply(&mut seat.character, loot, action, &self.content)?;
-        seat.loot = seat.loot.take().filter(LootBag::has_any);
+        let mut left = seen.clone();
+        apply(&mut seat.character, left.as_mut(), action, &self.content)?;
+        if let Some((seen, left)) = seen.zip(left)
+            && let Some(bag) = self.bags.get_mut(&seen.id)
+        {
+            // What the player cannot see is still in it.
+            let places = seen.items.iter().zip(&left.items);
+            for (place, (seen, left)) in bag.items.iter_mut().zip(places) {
+                if seen != left {
+                    *place = None;
+                }
+            }
+            if !bag.has_any() {
+                self.bags.remove(&seen.id);
+            }
+        }
         let pace = seat.state.stats.spd;
         seat.refresh(&self.content);
         // Until the client knows of it, the player is not where its screen shows it.

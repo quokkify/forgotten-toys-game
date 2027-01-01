@@ -7,7 +7,7 @@ use crate::bullets::Emission;
 use crate::character::Item;
 use crate::defs::{Action, Aim, ItemDefId, ItemKind, LootId, PatternId, Slot, StatBonus};
 use crate::inventory::{InvAction, InvReject};
-use crate::loot::LootBag;
+use crate::loot::{Bag, BagId};
 use crate::math::{Angle, secs};
 use crate::player::{ABILITY, HEAL, SHOOT};
 use crate::testkit;
@@ -1325,7 +1325,16 @@ fn being_late_never_costs_a_hit() {
     assert!(spared > 0);
 }
 
+/// The only bag that `id` sees, if there is any.
+#[track_caller]
+fn bag_of(w: &World, id: EntityId) -> Option<Bag> {
+    let mut bags = w.bags_for(id);
+    assert!(bags.len() <= 1, "{bags:?}");
+    bags.pop()
+}
+
 /// An arena without rounds, where `players` stand on a boss that waits to be shot and leaves a chest.
+/// Each is the character with the number of its entity.
 fn hoard(players: &[EntityId]) -> (World, EntityId) {
     let mut content = testkit::content();
     let mut def = testkit::enemy(1000, vec![(0.0, vec![Action::Wait(60.0)])]);
@@ -1336,7 +1345,9 @@ fn hoard(players: &[EntityId]) -> (World, EntityId) {
     let place = map.spawn;
     let mut w = World::new(WorldKind::Arena, map.into(), content.into(), 7);
     for id in players {
-        w.join(*id, testkit::soldier()).unwrap();
+        let mut soldier = testkit::soldier();
+        soldier.id = id.0.into();
+        w.join(*id, soldier).unwrap();
     }
     let boss = w.spawn(&boss, place, 1.0, 1.0).unwrap();
     play(&mut w, PLAN_AHEAD);
@@ -1352,13 +1363,88 @@ fn finish(w: &mut World, boss: EntityId) {
         buttons: SHOOT,
         ..stand(w.tick() + 1, last_event(w))
     };
-    let before = w.loot(ME).cloned();
+    let before = w.bags_for(ME);
     w.push_input(ME, input).unwrap();
     w.step();
     assert!(w.enemies.contains_key(&boss));
-    assert_eq!(w.loot(ME), before.as_ref());
+    assert_eq!(w.bags_for(ME), before);
     play(w, 1);
     assert!(!w.enemies.contains_key(&boss));
+}
+
+#[test]
+fn everyone_sees_only_their_own_boss_bag() {
+    let (mut w, boss) = hoard(&[ME, OTHER]);
+    w.enemies.get_mut(&boss).unwrap().hurt(OTHER, 400);
+    finish(&mut w, boss);
+    let [mine, theirs] = [ME, OTHER].map(|id| bag_of(&w, id).unwrap());
+    assert_ne!(mine.id, theirs.id);
+    for (bag, id) in [(&mine, ME), (&theirs, OTHER)] {
+        assert_eq!(bag.owner, Some(w.character(id).unwrap().id));
+        assert_eq!((bag.until, &bag.pending[..]), (None, &[][..]));
+        assert!(bag.has_any());
+    }
+    // To everyone else, it is as if there was none.
+    for action in [InvAction::Take(theirs.id, 0), InvAction::TakeAll(theirs.id)] {
+        assert_eq!(w.inventory(ME, action), Err(InvReject::Nothing));
+    }
+    assert_eq!(bag_of(&w, OTHER), Some(theirs));
+    assert_eq!(w.bags_for(EntityId(3)), []);
+}
+
+/// What was put down stays, and so does what belongs to others.
+#[test]
+fn only_the_boss_bag_goes_with_its_owner() {
+    type Way = fn(&mut World);
+    let ways: [(&str, Way); 3] = [
+        ("leaves", |w| assert!(w.leave(ME).is_some())),
+        ("is silent", |w| while silence(w, 1) != [[ME]] {}),
+        ("dies", |w| {
+            w.players.get_mut(&ME).unwrap().state.hp = 1.0;
+            let tick = w.tick() + 1;
+            let bullet = drop_bullet(w, "dot", tick);
+            w.push_input(ME, stand(tick, bullet)).unwrap();
+            assert_eq!(w.step().deaths.len(), 1);
+        }),
+    ];
+    for (name, go) in ways {
+        let (mut w, boss) = hoard(&[ME, OTHER]);
+        w.enemies.get_mut(&boss).unwrap().hurt(OTHER, 400);
+        finish(&mut w, boss);
+        let theirs = bag_of(&w, OTHER).unwrap();
+        let dropped = Bag {
+            id: BagId(77),
+            until: Some(Tick::MAX),
+            ..bag_of(&w, ME).unwrap()
+        };
+        w.bags.insert(dropped.id, dropped.clone());
+        go(&mut w);
+        let left: Vec<_> = w.bags.values().cloned().collect();
+        assert_eq!(left, [theirs, dropped], "{name}");
+    }
+}
+
+#[test]
+fn only_what_is_seen_can_be_taken() {
+    let (mut w, boss) = hoard(&[ME, OTHER]);
+    finish(&mut w, boss);
+    let full = bag_of(&w, ME).unwrap();
+    let hidden = full.items[0].clone().unwrap();
+    let bag = w.bags.get_mut(&full.id).unwrap();
+    bag.owner = None;
+    bag.pending = vec![(hidden.uid, 1)];
+    assert_eq!(bag_of(&w, ME).unwrap().items, full.items);
+    assert_eq!(bag_of(&w, OTHER).unwrap().items[0], None);
+    let take = InvAction::Take(full.id, 0);
+    assert_eq!(w.inventory(OTHER, take), Err(InvReject::Nothing));
+    assert_eq!(w.inventory(OTHER, InvAction::TakeAll(full.id)), Ok(()));
+    assert_eq!(w.bags_for(OTHER), []);
+    assert_eq!(w.inventory(OTHER, take), Err(InvReject::Nothing));
+    let left = bag_of(&w, ME).unwrap().items;
+    assert_eq!(left, [Some(hidden.clone()), None, None, None]);
+    assert_eq!(w.inventory(ME, take), Ok(()));
+    assert_eq!(w.character(ME).unwrap().bag[0], Some(hidden));
+    assert!(w.bags.is_empty());
 }
 
 #[test]
@@ -1378,23 +1464,24 @@ fn below_five_percent_gets_nothing() {
     finish(&mut w, boss);
 
     // Two potions, tea and a piece of gear.
-    let mine = w.loot(ME).unwrap().clone();
+    let mine = bag_of(&w, ME).unwrap();
     assert_eq!((mine.pos, mine.items.len()), (place, 4));
-    let theirs = w.loot(enough).unwrap().clone();
+    let theirs = bag_of(&w, enough).unwrap();
     assert_eq!((theirs.pos, theirs.items.len()), (place, 4));
     for id in [little, away, back] {
-        assert_eq!(w.loot(id), None);
-        assert_eq!(w.inventory(id, InvAction::TakeAll), Err(InvReject::Nothing));
+        assert_eq!(w.bags_for(id), []);
+        for bag in [mine.id, theirs.id] {
+            let refused = w.inventory(id, InvAction::TakeAll(bag));
+            assert_eq!(refused, Err(InvReject::Nothing));
+        }
     }
     // To each their own.
-    let uids = |bag: &LootBag| Vec::from_iter(bag.items.iter().flatten().map(|item| item.uid));
+    let uids = |bag: &Bag| Vec::from_iter(bag.items.iter().flatten().map(|item| item.uid));
     assert!(uids(&mine).iter().all(|uid| !uids(&theirs).contains(uid)));
-    assert_eq!(w.inventory(enough, InvAction::TakeAll), Ok(()));
-    assert_eq!((w.loot(enough), w.loot(ME)), (None, Some(&mine)));
-    assert_eq!(
-        w.inventory(enough, InvAction::TakeAll),
-        Err(InvReject::Nothing)
-    );
+    let take_all = InvAction::TakeAll(theirs.id);
+    assert_eq!(w.inventory(enough, take_all), Ok(()));
+    assert_eq!((bag_of(&w, enough), bag_of(&w, ME)), (None, Some(mine)));
+    assert_eq!(w.inventory(enough, take_all), Err(InvReject::Nothing));
     let theirs = w.character(enough).unwrap();
     assert_eq!((theirs.bag.iter().flatten().count(), theirs.heals), (3, 3));
     assert_eq!(w.player(enough).unwrap().heals, 3);
@@ -1402,7 +1489,7 @@ fn below_five_percent_gets_nothing() {
     // Whoever goes leaves it behind.
     w.leave(ME).unwrap();
     w.join(ME, testkit::soldier()).unwrap();
-    assert_eq!(w.loot(ME), None);
+    assert_eq!(w.bags_for(ME), []);
 }
 
 /// No enemy of the game can do it today, but the content may give a minion a loot table too.
@@ -1410,16 +1497,21 @@ fn below_five_percent_gets_nothing() {
 fn what_two_leave_is_in_one_bag() {
     let (mut w, boss) = hoard(&[ME]);
     let def = EnemyDefId("boss".to_owned());
-    let second = w.spawn(&def, w.map.spawn, 1.0, 1.0).unwrap();
+    let beside = w.map.spawn + Vec2::new(0.3, 0.0);
+    let second = w.spawn(&def, beside, 1.0, 1.0).unwrap();
     play(&mut w, PLAN_AHEAD);
     finish(&mut w, boss);
-    let first = w.loot(ME).unwrap().items.clone();
+    let first = bag_of(&w, ME).unwrap();
     // Until the musket is ready again.
     play(&mut w, 60);
+    let place = w.timeline.pos(second, f64::from(w.tick())).unwrap();
     finish(&mut w, second);
-    let both = &w.loot(ME).unwrap().items;
-    assert_eq!((first.len(), both.len()), (4, 8));
-    assert_eq!(both[..4], first[..]);
+    let both = bag_of(&w, ME).unwrap();
+    assert_eq!((first.items.len(), both.items.len()), (4, 8));
+    assert_eq!(both.items[..4], first.items[..]);
+    // It is where the second one has fallen.
+    assert_ne!(first.pos, place);
+    assert_eq!((both.id, both.pos), (first.id, place));
 }
 
 #[test]
@@ -1429,45 +1521,46 @@ fn what_nobody_has_beaten_leaves_nothing() {
     w.set_content(Arc::new(testkit::field()), Arc::new(testkit::content()));
     assert!(!w.enemies.contains_key(&boss));
     play(&mut w, 5);
-    assert_eq!(w.loot(ME), None);
+    assert_eq!(w.bags_for(ME), []);
 }
 
 #[test]
 fn a_bag_can_be_reached_from_one_and_a_half_tiles() {
     let (mut w, boss) = hoard(&[ME]);
     finish(&mut w, boss);
-    let bag = w.loot(ME).unwrap().clone();
+    let bag = bag_of(&w, ME).unwrap();
+    let take = |place| InvAction::Take(bag.id, place);
     let go = |w: &mut World, away: f32| {
         w.players.get_mut(&ME).unwrap().state.pos = bag.pos + Vec2::new(0.0, away);
     };
     go(&mut w, 1.51);
-    for action in [InvAction::Take(0), InvAction::TakeAll, InvAction::Take(99)] {
+    for action in [take(0), InvAction::TakeAll(bag.id), take(99)] {
         assert_eq!(w.inventory(ME, action), Err(InvReject::TooFar));
     }
-    assert_eq!(
-        (w.loot(ME), w.character(ME)),
-        (Some(&bag), Some(&testkit::soldier()))
-    );
+    assert_eq!(bag_of(&w, ME).as_ref(), Some(&bag));
+    assert_eq!(w.character(ME), Some(&testkit::soldier()));
     go(&mut w, 1.5);
-    assert_eq!(w.inventory(ME, InvAction::Take(1)), Ok(()));
+    assert_eq!(w.inventory(ME, take(1)), Ok(()));
     assert_eq!(w.character(ME).unwrap().bag[0], bag.items[1]);
     // The others lie where they lay. What has been taken cannot be taken again.
-    let left = &w.loot(ME).unwrap().items;
+    let left = bag_of(&w, ME).unwrap().items;
     assert_eq!(
         (&left[0], &left[1], &left[2..]),
         (&bag.items[0], &None, &bag.items[2..])
     );
-    assert_eq!(w.inventory(ME, InvAction::Take(1)), Err(InvReject::Nothing));
+    assert_eq!(w.inventory(ME, take(1)), Err(InvReject::Nothing));
+    let other = InvAction::Take(BagId(bag.id.0 + 1), 0);
+    assert_eq!(w.inventory(ME, other), Err(InvReject::Nothing));
     // Everything else works anywhere.
     go(&mut w, 9.0);
     assert_eq!(w.inventory(ME, InvAction::Unequip(Slot::Weapon)), Ok(()));
     assert_eq!(w.inventory(ME, InvAction::Equip(1)), Ok(()));
     go(&mut w, 1.0);
     for place in [0, 2, 3] {
-        assert_eq!(w.inventory(ME, InvAction::Take(place)), Ok(()));
+        assert_eq!(w.inventory(ME, take(place)), Ok(()));
     }
     // An empty bag is none.
-    assert_eq!(w.loot(ME), None);
+    assert!(w.bags.is_empty());
 }
 
 #[test]
@@ -1556,8 +1649,8 @@ fn a_new_weapon_counts_from_the_next_tick() {
 #[test]
 fn whoever_is_not_there_has_no_hands() {
     let everything = [
-        InvAction::Take(0),
-        InvAction::TakeAll,
+        InvAction::Take(BagId(0), 0),
+        InvAction::TakeAll(BagId(0)),
         InvAction::Use(0),
         InvAction::Equip(1),
         InvAction::Unequip(Slot::Weapon),
@@ -1590,9 +1683,9 @@ fn whoever_is_not_there_has_no_hands() {
 
     let (mut w, boss) = hoard(&[ME]);
     finish(&mut w, boss);
-    assert!(w.loot(ME).is_some());
+    assert_eq!(bag_of(&w, ME).unwrap().id, BagId(0));
     while silence(&mut w, 1) != [[ME]] {}
     refuses(&mut w);
-    assert_eq!(w.loot(ME), None);
+    assert_eq!(w.bags_for(ME), []);
     assert_eq!(w.leave(ME), Some(testkit::soldier()));
 }

@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::io::Cursor;
 use std::sync::LazyLock;
 
-use client::{BulletView, EnemyView, HALF, Screen, Sight};
+use client::{BulletView, EnemyView, HALF, Screen, Sight, nearest_bag};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Shape, TextureId};
 use glam::{UVec2, Vec2, uvec2, vec2};
 use image::{ImageFormat, Rgba, RgbaImage, imageops};
@@ -16,7 +16,6 @@ use sim::character::{Character, CharacterSummary, Item};
 use sim::defs::{
     ClassId, EnemyDefId, ItemDef, ItemDefId, ItemKind, Page as SpritePage, STRIP, Sprite,
 };
-use sim::loot::LootBag;
 use sim::world::WorldKind;
 use winit::keyboard::KeyCode;
 
@@ -161,7 +160,7 @@ impl Stage {
         let things = Things {
             you: self.you,
             character: &self.character,
-            bag: self.view.loot.as_ref(),
+            bag: nearest_bag(&self.view),
             content: &self.bundle.content,
         };
         let things = (self.view.screen == Screen::World).then_some(things);
@@ -450,7 +449,7 @@ fn full(kind: WorldKind) -> Stage {
         let fight = fights.max_by_key(|view| view.enemies.len());
         view = fight.expect("there are phases");
     }
-    view.loot = Some(things::heap(view.me.pos));
+    view.loot = vec![things::heap(view.me.pos)];
     view.bad_link = true;
     view.notice = Some(protocol::Notice::SaveFailed.text().to_owned());
     view.rtt_ms = 1234.5;
