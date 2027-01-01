@@ -452,6 +452,33 @@ fn what_a_press_was_for_is_forgotten_once_the_button_is_up() {
     }
 }
 
+/// Regression guard: a click that ended in the same frame as the next press began counted for what that
+/// press was for.
+#[test]
+fn a_click_that_ends_as_the_next_one_begins_is_for_its_own_press() {
+    for changes in [false, true] {
+        let mut stage = stage();
+        let place = stage.settled().picture("armor_t4") / viewport(stage.window).scale;
+        let pos = place.center();
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let expected = Some(Press::Left(Backpack(2)));
+        stage.pass(vec![Event::PointerMoved(pos)]);
+        stage.pass(vec![button(true)]);
+        if changes {
+            stage.character.bag[2] = item(70, "armor_t4");
+        }
+        let both = stage.pass(vec![button(false), button(true)]);
+        assert_eq!(both.press, expected.filter(|_| !changes), "{changes}");
+        // The second one is for what is there now.
+        assert_eq!(stage.pass(vec![button(false)]).press, expected);
+    }
+}
+
 /// Regression guard: whoever held the button through a portal emptied the bag at the other side.
 #[test]
 fn taking_all_is_for_the_bag_that_was_there_when_the_button_went_down() {

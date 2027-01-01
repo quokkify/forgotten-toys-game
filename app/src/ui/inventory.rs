@@ -172,10 +172,13 @@ where
     T: Clone + PartialEq + Send + Sync + 'static,
 {
     let id = at.id.with(button as usize);
+    let mut pressed_for = ui.data(|data| data.get_temp::<T>(id));
     if at.contains_pointer() && ui.input(|input| input.pointer.button_pressed(button)) {
         ui.data_mut(|data| data.insert_temp(id, below.clone()));
+        // A press from before this frame has ended first, and the click is that one.
+        pressed_for.get_or_insert_with(|| below.clone());
     }
-    let clicked = at.clicked_by(button) && ui.data(|data| data.get_temp::<T>(id)) == Some(below);
+    let clicked = at.clicked_by(button) && pressed_for == Some(below);
     if !ui.input(|input| input.pointer.button_down(button)) {
         ui.data_mut(|data| data.remove::<T>(id));
     }
