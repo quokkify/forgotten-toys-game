@@ -271,7 +271,7 @@ pub(super) fn cut(bundle: &Bundle) -> HashMap<String, RgbaImage> {
     let names: BTreeSet<&str> = items.chain(classes).chain([TEA]).collect();
     // By the strips that they are on: each is unpacked once, and never two at a time.
     let mut strips: BTreeMap<_, Vec<_>> = BTreeMap::new();
-    let (mut room, mut too_large) = (ALL_ICONS, 0);
+    let (mut room, mut too_large) = (ALL_ICONS, Vec::new());
     for name in names {
         let Some(sprite) = bundle.sprites.get(name) else {
             continue;
@@ -280,7 +280,7 @@ pub(super) fn cut(bundle: &Bundle) -> HashMap<String, RgbaImage> {
         let [_, y, width, height] = rect;
         let area = width * height;
         if area > LARGEST_ICON.min(room) {
-            too_large += 1;
+            too_large.push(name);
             continue;
         }
         room -= area;
@@ -289,8 +289,11 @@ pub(super) fn cut(bundle: &Bundle) -> HashMap<String, RgbaImage> {
             sprites.push((name, rect));
         }
     }
-    if too_large > 0 {
-        log::warn!("{too_large} icons are left out: there is no room for pictures that large");
+    if let Some(first) = too_large.first() {
+        log::warn!(
+            "{} icons are left out, the first is {first}: there is no room for pictures that large",
+            too_large.len()
+        );
     }
     let mut pictures = HashMap::new();
     let mut broken = BTreeSet::new();
