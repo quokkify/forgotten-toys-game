@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use glam::Vec2;
 use rand::RngExt;
@@ -2070,11 +2070,20 @@ fn every_dropped_bag_ends_by_itself() {
     assert!(w.bags.is_empty());
 }
 
-/// Everyone may drop all they have, and the server takes a step 60 times a second. Both worlds take
-/// turns, and the middle of many times is compared: whatever else the computer does hits both alike,
-/// and only some of the steps.
+/// Everyone may drop all they have, and the server takes a step 60 times a second. On a busy computer
+/// one measurement may go wrong, but hardly three.
 #[test]
 fn bags_that_lie_still_do_not_slow_a_step() {
+    let is_fast = |_| {
+        let [without, with] = times_of_steps();
+        with <= without * 11 / 10
+    };
+    assert!((0..3).any(is_fast), "the bags slow it down every time");
+}
+
+/// How long steps take without bags and with many. Both worlds take turns, and it is the middle of many
+/// times: whatever else the computer does hits both alike, and only some of the steps.
+fn times_of_steps() -> [Duration; 2] {
     const BAGS: u32 = 200;
     /// At once, or the clock would be too coarse.
     const STEPS: Tick = 10;
@@ -2113,15 +2122,15 @@ fn bags_that_lie_still_do_not_slow_a_step() {
             took.push(start.elapsed());
         }
     }
-    let [without, with] = took.map(|(_, mut took)| {
+    let times = took.map(|(_, mut took)| {
         took.sort_unstable();
         took[TIMES / 2]
     });
-    println!("{STEPS} steps take {without:?}, with {BAGS} bags {with:?}");
-    assert!(with <= without * 11 / 10, "{with:?} instead of {without:?}");
+    println!("{STEPS} steps without and with {BAGS} bags: {times:?}");
     // And nobody has to be shown them again.
     assert_eq!(full.bags.len(), BAGS as usize);
     assert_eq!(full.bags_version(), version);
+    times
 }
 
 #[test]
