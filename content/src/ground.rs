@@ -1,0 +1,296 @@
+//! The small picture of a map that the minimap shows.
+
+use std::collections::BTreeMap;
+
+use glam::{Vec2, vec2};
+use image::{Rgba, RgbaImage};
+use sim::defs::{Ground, MAX_GROUND_BYTES, MAX_GROUNDS};
+use sim::map::Map;
+
+use crate::ContentError;
+use crate::atlas::Picture;
+use crate::maps::TILE;
+use crate::page::{self, Quality};
+
+/// The longest side, in tiles, of a map whose tiles have `FINE` pixels.
+const SMALL_MAP: u32 = 64;
+const FINE: u8 = 8;
+const COARSE: u8 = 2;
+/// Where there is nothing to see and no backdrop either.
+const DARK: [u8; 3] = [0x1b, 0x0f, 0x11];
+
+type Colour = [u8; 3];
+
+/// One of every map, as the players get them.
+pub(crate) fn all(
+    maps: &BTreeMap<String, Map>,
+    pictures: &[Picture],
+) -> Result<BTreeMap<String, Ground>, ContentError> {
+    if maps.len() > MAX_GROUNDS {
+        let reason = format!("are {}, but {MAX_GROUNDS} is the most", maps.len());
+        return Err(ContentError::new("maps", "", reason));
+    }
+    let ground = |(name, map): (&String, &Map)| {
+        let fail = |reason| ContentError::new("maps", name.as_str(), reason);
+        let picture = page::file_of(&draw(map, pictures), Quality::Good).map_err(fail)?;
+        if picture.len() > MAX_GROUND_BYTES {
+            return Err(fail(format!(
+                "its small picture has {} bytes, but {MAX_GROUND_BYTES} is the most",
+                picture.len()
+            )));
+        }
+        let per_tile = per_tile(map);
+        Ok((name.clone(), Ground { per_tile, picture }))
+    };
+    maps.iter().map(ground).collect()
+}
+
+fn per_tile(map: &Map) -> u8 {
+    if map.size.max_element() <= SMALL_MAP {
+        FINE
+    } else {
+        COARSE
+    }
+}
+
+/// Every tile in one colour, walls darker, and what lies on the floor shrunk on top of it.
+pub fn draw(map: &Map, pictures: &[Picture]) -> RgbaImage {
+    let pictures: BTreeMap<_, _> = pictures.iter().map(|p| (p.name.as_str(), p)).collect();
+    let colour_of = |name: &str| pictures.get(name).and_then(|p| average(&p.image));
+    let backdrop = map.backdrop.as_deref().and_then(colour_of).unwrap_or(DARK);
+    // There are thousands of tiles, but only a few of them differ.
+    let mut known = BTreeMap::new();
+    let tiles = map.floor.iter().zip(&map.solid);
+    let tiles: Vec<Colour> = tiles
+        .map(|(name, &solid)| {
+            *known.entry((name, solid)).or_insert_with(|| {
+                if !solid {
+                    return colour_of(name).unwrap_or(backdrop);
+                }
+                let wall = colour_of(&format!("{name}.top")).or_else(|| colour_of(name));
+                // Three fifths as bright as it is, to tell it from a floor.
+                wall.unwrap_or(backdrop)
+                    .map(|c| (u16::from(c) * 3 / 5) as u8)
+            })
+        })
+        .collect();
+
+    let per_tile = per_tile(map);
+    let side = u32::from(per_tile);
+    let mut ground = RgbaImage::from_fn(map.size.x * side, map.size.y * side, |x, y| {
+        let [r, g, b] = tiles[(y / side * map.size.x + x / side) as usize];
+        Rgba([r, g, b, 255])
+    });
+    for (pos, name) in &map.decals {
+        if let Some(picture) = pictures.get(name.as_str()) {
+            lay(&mut ground, picture, *pos * f32::from(per_tile), per_tile);
+        }
+    }
+    ground
+}
+
+/// What can be seen of a picture, in one colour. `None` if that is nothing.
+fn average(image: &RgbaImage) -> Option<Colour> {
+    let (mut sum, mut seen) = ([0u64; 3], 0u64);
+    for &Rgba([r, g, b, a]) in image.pixels() {
+        sum = [0, 1, 2].map(|c| sum[c] + u64::from([r, g, b][c]) * u64::from(a));
+        seen += u64::from(a);
+    }
+    (seen > 0).then(|| sum.map(|sum| ((sum + seen / 2) / seen) as u8))
+}
+
+/// Puts a picture on the ground with its middle at `middle`, in pixels of the ground. Each of those
+/// takes the mean of all the pixels of the picture that are on it.
+fn lay(ground: &mut RgbaImage, picture: &Picture, middle: Vec2, per_tile: u8) {
+    let image = &picture.image;
+    // Pixels of the picture along a pixel of the ground.
+    let step = f32::from(picture.density) * TILE as f32 / f32::from(per_tile);
+    let size = vec2(image.width() as f32, image.height() as f32);
+    let corner = middle - size / step / 2.0;
+    let limit = vec2(ground.width() as f32, ground.height() as f32);
+    let first = corner.floor().max(Vec2::ZERO).as_uvec2();
+    let end = (corner + size / step).ceil().min(limit).as_uvec2();
+    for (x, y) in (first.y..end.y).flat_map(|y| (first.x..end.x).map(move |x| (x, y))) {
+        let low = (vec2(x as f32, y as f32) - corner) * step;
+        let high = low + step;
+        let (from, to) = (low.max(Vec2::ZERO), high.min(size));
+        let (mut sum, mut seen) = ([0.0f64; 3], 0.0f64);
+        for j in from.y as u32..to.y.ceil() as u32 {
+            let height = to.y.min((j + 1) as f32) - from.y.max(j as f32);
+            for i in from.x as u32..to.x.ceil() as u32 {
+                let width = to.x.min((i + 1) as f32) - from.x.max(i as f32);
+                let Rgba([r, g, b, a]) = *image.get_pixel(i, j);
+                let weight = f64::from(width * height) * f64::from(a);
+                sum = [0, 1, 2].map(|c| sum[c] + f64::from([r, g, b][c]) * weight);
+                seen += weight;
+            }
+        }
+        if seen <= 0.0 {
+            continue;
+        }
+        // How much of the floor it hides.
+        let cover = seen / (255.0 * f64::from(step * step));
+        let under = ground.get_pixel_mut(x, y);
+        for (c, sum) in sum.into_iter().enumerate() {
+            let floor = f64::from(under[c]);
+            under[c] = (floor + (sum / seen - floor) * cover).round() as u8;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use glam::{UVec2, uvec2, vec2};
+    use image::Rgba;
+
+    use super::*;
+
+    const FLOOR: [u8; 3] = [100, 50, 200];
+
+    /// A map of `floor` tiles only.
+    fn map(size: UVec2) -> Map {
+        let tiles = (size.x * size.y) as usize;
+        Map {
+            size,
+            floor: vec!["floor".to_owned(); tiles],
+            solid: vec![false; tiles],
+            circle: None,
+            spawn: vec2(0.5, 0.5),
+            portal: None,
+            decals: Vec::new(),
+            props: Vec::new(),
+            backdrop: None,
+        }
+    }
+
+    fn plain(name: &str, side: u32, [r, g, b]: [u8; 3]) -> Picture {
+        Picture {
+            name: name.to_owned(),
+            density: 1,
+            image: RgbaImage::from_pixel(side, side, Rgba([r, g, b, 255])),
+        }
+    }
+
+    /// The colour of the middle of a tile.
+    fn tile(ground: &RgbaImage, x: u32, y: u32) -> [u8; 4] {
+        ground.get_pixel(x * 8 + 4, y * 8 + 4).0
+    }
+
+    #[test]
+    fn every_floor_is_one_colour_and_walls_are_darker() {
+        let mut map = map(uvec2(2, 1));
+        map.floor[1] = "wall".to_owned();
+        map.solid[1] = true;
+        // What cannot be seen does not count.
+        let mut floor = plain("floor", 24, FLOOR);
+        floor.image.put_pixel(0, 0, Rgba([255, 255, 255, 0]));
+        let pictures = [
+            floor,
+            plain("wall", 24, [10, 10, 10]),
+            plain("wall.top", 24, [200, 100, 50]),
+        ];
+        let ground = draw(&map, &pictures);
+        assert_eq!(ground.dimensions(), (16, 8));
+        for (x, y, pixel) in ground.enumerate_pixels() {
+            let [r, g, b] = if x < 8 { FLOOR } else { [120, 60, 30] };
+            assert_eq!(pixel.0, [r, g, b, 255], "at {x}, {y}");
+        }
+        // Without a top, the wall itself.
+        let ground = draw(&map, &pictures[..2]);
+        assert_eq!(tile(&ground, 1, 0), [6, 6, 6, 255]);
+    }
+
+    #[test]
+    fn where_there_is_nothing_to_see_is_the_backdrop() {
+        let mut map = map(uvec2(2, 1));
+        map.floor[0] = String::new();
+        map.floor[1] = "unknown".to_owned();
+        let dark = draw(&map, &[]);
+        assert_eq!(tile(&dark, 0, 0), [0x1b, 0x0f, 0x11, 255]);
+        assert_eq!(tile(&dark, 1, 0), [0x1b, 0x0f, 0x11, 255]);
+        map.backdrop = Some("lawn".to_owned());
+        let lawn = draw(&map, &[plain("lawn", 24, [1, 2, 3])]);
+        assert_eq!(tile(&lawn, 0, 0), [1, 2, 3, 255]);
+        assert_eq!(tile(&lawn, 1, 0), [1, 2, 3, 255]);
+    }
+
+    #[test]
+    fn a_rug_lies_on_the_floor() {
+        let mut map = map(uvec2(4, 4));
+        // Two tiles wide.
+        map.decals.push((vec2(2.0, 2.0), "rug".to_owned()));
+        let pictures = [plain("floor", 24, FLOOR), plain("rug", 48, [255, 0, 0])];
+        let ground = draw(&map, &pictures);
+        let [r, g, b] = FLOOR;
+        for (x, y, pixel) in ground.enumerate_pixels() {
+            let on_rug = (8..24).contains(&x) && (8..24).contains(&y);
+            let colour = if on_rug {
+                [255, 0, 0, 255]
+            } else {
+                [r, g, b, 255]
+            };
+            assert_eq!(pixel.0, colour, "at {x}, {y}");
+        }
+    }
+
+    /// It is shrunk by averaging all of its pixels, and may hang over the edge.
+    #[test]
+    fn a_decal_is_averaged_and_cut_at_the_edge() {
+        let mut map = map(uvec2(2, 2));
+        map.decals.push((vec2(0.0, 0.0), "check".to_owned()));
+        // Two tiles wide as well, with 6×6 of its pixels on one of the ground.
+        let mut check = plain("check", 96, [0, 0, 0]);
+        check.density = 2;
+        for (x, y, pixel) in check.image.enumerate_pixels_mut() {
+            // Every other one is white, and every second row cannot be seen.
+            *pixel = Rgba(match (x % 2, y % 2) {
+                (_, 1) => [9, 9, 9, 0],
+                (0, _) => [0, 0, 0, 255],
+                _ => [200, 200, 200, 255],
+            });
+        }
+        let ground = draw(&map, &[plain("floor", 24, [0, 0, 0]), check]);
+        // Half of the floor, half of the mean of black and white.
+        assert_eq!(ground.get_pixel(0, 0).0, [50, 50, 50, 255]);
+        assert_eq!(ground.get_pixel(7, 7).0, [50, 50, 50, 255]);
+        assert_eq!(ground.get_pixel(8, 8).0, [0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn large_maps_have_fewer_pixels() {
+        assert_eq!(per_tile(&map(uvec2(64, 3))), 8);
+        assert_eq!(per_tile(&map(uvec2(3, 65))), 2);
+        assert_eq!(
+            draw(&map(uvec2(65, 3)), &[]).dimensions(),
+            (130, 6),
+            "the size of the picture"
+        );
+    }
+
+    /// A client would refuse all of the content.
+    #[test]
+    fn what_no_client_would_read_is_not_made() {
+        let maps = |count| {
+            let maps = (0..count).map(|i| (format!("{i:02}"), map(uvec2(1, 1))));
+            maps.collect::<BTreeMap<_, _>>()
+        };
+        assert_eq!(all(&maps(MAX_GROUNDS), &[]).unwrap().len(), MAX_GROUNDS);
+        let error = all(&maps(MAX_GROUNDS + 1), &[]).unwrap_err();
+        assert_eq!(error.file, "maps");
+
+        // Tiles of so many colours that hardly anything repeats.
+        let mut noisy = map(uvec2(1024, 1024));
+        let mut random = 1u32;
+        for tile in &mut noisy.floor {
+            random ^= random << 13;
+            random ^= random >> 17;
+            random ^= random << 5;
+            *tile = format!("{}", random % 64);
+        }
+        let pictures: Vec<_> = (0..64u8)
+            .map(|i| plain(&i.to_string(), 1, [97, 57, 31].map(|k| i.wrapping_mul(k))))
+            .collect();
+        let error = all(&BTreeMap::from([("attic".to_owned(), noisy)]), &pictures);
+        assert_eq!(error.unwrap_err().field, "attic");
+    }
+}

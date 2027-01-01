@@ -63,6 +63,18 @@ pub fn files(pages: &[(RgbaImage, Quality)]) -> Result<Vec<Vec<Vec<u8>>>, String
     pages.collect()
 }
 
+/// A whole picture as one WebP file, however high it is.
+pub(crate) fn file_of(picture: &RgbaImage, quality: Quality) -> Result<Vec<u8>, String> {
+    let (width, height) = picture.dimensions();
+    let whole = Strip {
+        pixels: picture.as_raw(),
+        width,
+        rows: 0..height,
+        quality,
+    };
+    Ok(pack(&whole)?.to_vec())
+}
+
 fn cut(page: &RgbaImage, quality: Quality) -> impl Iterator<Item = Strip<'_>> {
     let (width, height) = page.dimensions();
     let reach = if quality == Quality::Exact { 0 } else { REACH };

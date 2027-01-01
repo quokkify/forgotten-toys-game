@@ -20,7 +20,7 @@ use sim::{EntityId, Tick};
 
 pub use parts::{ContentPart, ContentParts, MAX_CONTENT, MAX_PART, PartError};
 
-pub const PROTOCOL_VERSION: u32 = 13;
+pub const PROTOCOL_VERSION: u32 = 14;
 /// The most frames that one `ClientMsg::Inputs` may carry: about a second of them.
 pub const MAX_FRAMES: usize = 64;
 /// The most living characters a profile may have.
@@ -481,8 +481,8 @@ mod tests {
     use sim::arena::ArenaPhase;
     use sim::bullets::Emission;
     use sim::defs::{
-        ArenaRules, Content, EnemyDefId, ItemDefId, MAX_PAGES, MAX_STRIPS, PatternId, PlayerRules,
-        Rules, STRIP, Slot, Sprite, Stats,
+        ArenaRules, Content, EnemyDefId, Ground, ItemDefId, MAX_GROUND_BYTES, MAX_GROUNDS,
+        MAX_PAGES, MAX_STRIPS, PatternId, PlayerRules, Rules, STRIP, Slot, Sprite, Stats,
     };
     use sim::loot::BagId;
     use sim::math::Angle;
@@ -692,6 +692,7 @@ mod tests {
             pages: vec![single(webp(64, 64)), single(webp(32, 56))],
             sprites: BTreeMap::from([("wood".to_owned(), sprite)]),
             maps: BTreeMap::from([("town".to_owned(), map)]),
+            grounds: BTreeMap::new(),
         }))
     }
 
@@ -949,8 +950,9 @@ mod tests {
             // They come after the pages. What is left of them is a byte for each.
             bundle.sprites.clear();
             bundle.maps.clear();
+            bundle.grounds.clear();
             let mut bytes = encode(&ServerMsg::Content(bundle));
-            bytes.truncate(bytes.len() - 2);
+            bytes.truncate(bytes.len() - 3);
             bytes
         };
         let page = |strips| Page {
@@ -960,6 +962,35 @@ mod tests {
         check::<ServerMsg>(|pages| content(vec![page(0); pages]), MAX_PAGES);
         check::<ServerMsg>(|strips| content(vec![page(strips)]), MAX_STRIPS);
         check::<ClientMsg>(|frames| encode(&inputs(frames)), MAX_FRAMES);
+        // The grounds are the last thing of all.
+        let grounds = |count| {
+            let ServerMsg::Content(mut bundle) = bundle(uvec2(2, 3), 6, 6) else {
+                unreachable!();
+            };
+            bundle.grounds = (0..count).map(|i| (format!("{i:03}"), ground(0))).collect();
+            encode(&ServerMsg::Content(bundle))
+        };
+        check::<ServerMsg>(grounds, MAX_GROUNDS);
+    }
+
+    fn ground(bytes: usize) -> Ground {
+        Ground {
+            per_tile: 8,
+            picture: vec![0; bytes],
+        }
+    }
+
+    #[test]
+    fn content_with_a_ground_of_too_many_bytes_is_refused() {
+        let accepts = |bytes| {
+            let ServerMsg::Content(mut bundle) = bundle(uvec2(2, 3), 6, 6) else {
+                unreachable!();
+            };
+            bundle.grounds.insert("town".to_owned(), ground(bytes));
+            decode::<ServerMsg>(&encode(&ServerMsg::Content(bundle))).is_ok()
+        };
+        assert!(accepts(MAX_GROUND_BYTES));
+        assert!(!accepts(MAX_GROUND_BYTES + 1));
     }
 
     #[test]
