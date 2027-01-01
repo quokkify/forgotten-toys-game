@@ -165,7 +165,7 @@ impl Game {
         let steps = self.input.settings().turning == Turning::Steps;
         for command in self.input.commands(binding) {
             match command {
-                Command::Portal if playing => self.driver.send(ClientMsg::EnterPortal),
+                Command::Portal if in_town => self.driver.send(ClientMsg::EnterPortal),
                 Command::Escape if playing => self.driver.send(ClientMsg::Escape),
                 // Nobody should leave a fight for good by accident.
                 Command::Menu if in_town => self.driver.send(ClientMsg::ToMenu),
@@ -1457,6 +1457,16 @@ pub(crate) mod tests {
             game.key(key, true);
             game.key(key, false);
             assert_eq!(line.borrow_mut().sent.pop(), Some(message));
+            assert_eq!(line.borrow().sent, []);
+        }
+    }
+
+    /// Regression guard: on the rug it was sent too, and the server answered that there is no portal.
+    #[test]
+    fn the_key_of_the_portal_is_sent_only_in_the_town() {
+        for (mut game, line) in [in_world(WorldKind::Arena, "arena"), at_the_list()] {
+            game.key(KeyCode::KeyX, true);
+            game.key(KeyCode::KeyX, false);
             assert_eq!(line.borrow().sent, []);
         }
     }
