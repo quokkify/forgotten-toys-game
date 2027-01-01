@@ -2311,6 +2311,30 @@ fn refusals_and_notices_are_shown_for_a_while() {
 }
 
 #[test]
+fn a_new_level_of_the_player_is_told_for_three_seconds() {
+    let mut game = Game::start(WorldKind::Town);
+    let level_up = |game: &Game, who| {
+        let (tick, level) = (game.world.tick(), 8);
+        let mut snapshot = game.snapshot();
+        snapshot.events = vec![(game.told + 1, CombatEvent::LevelUp { who, level, tick })];
+        ServerMsg::Snapshot(snapshot)
+    };
+    let text = |game: &Game| game.client.view().notice.clone();
+
+    let message = level_up(&game, OTHER);
+    game.tell(message);
+    game.frame(0.0, &STILL);
+    assert_eq!(text(&game), None);
+
+    let message = level_up(&game, ME);
+    game.tell(message);
+    game.frame(2.9, &STILL);
+    assert_eq!(text(&game).as_deref(), Some("Новый уровень: 8"));
+    game.frame(0.2, &STILL);
+    assert_eq!(text(&game), None);
+}
+
+#[test]
 fn what_the_server_has_confirmed_is_not_what_is_predicted() {
     let mut game = Game::start(WorldKind::Town);
     assert_eq!(game.client.confirmed(), None, "nothing has come yet");

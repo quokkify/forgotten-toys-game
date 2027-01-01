@@ -25,6 +25,7 @@ pub(super) fn show(
             ui.vertical_centered(|ui| {
                 ui.label(title("Персонаж погиб"));
                 ui.label(format!("Кто победил: {}", report.killer));
+                ui.label(format!("Ур. {}", report.level));
                 ui.label(format!("Пройдено кругов: {}", report.rounds));
                 ui.add_space(6.0);
                 gear(ui, report, shown);
