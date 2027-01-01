@@ -1,7 +1,7 @@
 //! The cards beside the panel: what the thing or the stats under the mouse are good for, and what the
 //! line of text has no room for.
 
-use egui::{Align, Align2, Layout, Rect, RichText, Ui, pos2, vec2};
+use egui::{Align, Align2, Layout, Pos2, Rect, RichText, Ui, pos2, vec2};
 use sim::character::{Character, Item, effective_stats};
 use sim::defs::{Content, ItemKind, ShotDef, Slot, Stat, StatBonus, Tier};
 use sim::inventory::{can_take, growth, has_room_for_tea};
@@ -9,7 +9,7 @@ use sim::levels::xp_to_leave;
 use sim::player::damage_to_enemy;
 
 use super::inventory::{Pointed, What};
-use super::widgets::{self, Mouse, area_at, height_of, icon, panel_at, row};
+use super::widgets::{self, Mouse, SLOT_SIZE, area_at, height_of, icon, note_at, panel_at, row};
 use super::{ACCENT, DIM, GOOD, Shown, TEXT, TITLE, WARNING, bold, item_name};
 use crate::hands::{Spot, Things};
 
@@ -18,6 +18,9 @@ const WIDTH: f32 = 130.0;
 /// Of a message. In a fight, a wider one would come too near to the player, and so would the longest
 /// text in letters of the usual size.
 const MESSAGE_WIDTH: f32 = 110.0;
+const LOSS_WIDTH: f32 = 124.0;
+/// Between a thing on its way and what is told of it.
+const LOSS_GAP: f32 = 2.0;
 /// Of a line with a number.
 const LINE: f32 = 10.0;
 /// Of a line with a small picture.
@@ -98,6 +101,26 @@ pub(super) fn message(ui: &Ui, panel: Rect, text: &str) {
     });
 }
 
+/// Beside a thing that the mouse holds at `at` over the floor: what becomes of it there.
+pub(super) fn loss(ui: &Ui, at: Pos2, things: Things, item: &Item) {
+    // Up and to the left, where neither the thing nor the slots of the panel are.
+    let corner = at - egui::Vec2::splat(SLOT_SIZE / 2.0 + LOSS_GAP);
+    note_at(ui, "loss", Align2::RIGHT_BOTTOM, corner, |ui| {
+        widgets::panel(ui, LOSS_WIDTH, |ui| lost(ui, things, item));
+    });
+}
+
+/// What becomes of a thing that is put on the floor.
+fn lost(ui: &mut Ui, things: Things, item: &Item) {
+    let life = things.content.rules.player.drop_life;
+    ui.colored_label(WARNING, format!("Исчезнет с пола через {}", time(life)));
+    let kind = things.content.items.get(&item.def).map(|def| &def.kind);
+    // As `sim` puts it down.
+    if matches!(kind, Some(ItemKind::Gear { tier, .. }) if *tier == Tier::Unique) {
+        ui.colored_label(WARNING, "Увидите её только вы");
+    }
+}
+
 fn thing(ui: &mut Ui, shown: &Shown, spot: Spot) {
     let Some((things, item)) = shown.things.and_then(|t| Some((t, t.at(spot)?))) else {
         return;
@@ -171,17 +194,9 @@ fn thing(ui: &mut Ui, shown: &Shown, spot: Spot) {
     if let Some(click) = click {
         ui.colored_label(ACCENT, click);
     }
-    if shown.hands.is_marked(spot) {
-        let again = RichText::new("Ещё раз – выбросить на пол");
-        ui.label(again.family(bold()).color(WARNING));
-        let gone = format!("Исчезнет с пола через {}", time(rules.drop_life));
-        ui.colored_label(WARNING, gone);
-        // As `sim` puts it down.
-        if matches!(kind, Some(ItemKind::Gear { tier, .. }) if *tier == Tier::Unique) {
-            ui.colored_label(WARNING, "Увидите её только вы");
-        }
-    } else if matches!(spot, Spot::Backpack(_)) {
-        ui.colored_label(DIM, "Правая кнопка дважды – выбросить на пол");
+    // What lies on the floor is there already.
+    if !matches!(spot, Spot::Bag(_)) {
+        ui.colored_label(DIM, "Потяните на поле – выбросить");
     }
 }
 

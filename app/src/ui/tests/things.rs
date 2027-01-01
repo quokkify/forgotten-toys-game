@@ -117,19 +117,6 @@ fn hint(stage: &Stage, picture: &str) -> (Painted, Vec<String>) {
     (painted, said)
 }
 
-/// The first click of the right button on what is there in the backpack.
-fn mark(stage: &Stage, place: u8) {
-    let things = Things {
-        you: stage.you,
-        character: &stage.character,
-        bag: None,
-        content: &stage.bundle.content,
-    };
-    let press = Press::Right(Backpack(place));
-    let pressed = stage.hands.borrow_mut().press(press, things);
-    assert_eq!(pressed, None);
-}
-
 /// What a thing adds to the stats of whoever wears it.
 fn bonus(stage: &Stage, id: &str) -> StatBonus {
     match &stage.bundle.content.items[&ItemDefId(id.to_owned())].kind {
@@ -335,7 +322,7 @@ fn a_click_tells_which_place_it_was() {
         let down = stage.pass(vec![button(pos, PointerButton::Secondary, true)]);
         assert_eq!(down.press, None);
         let up = stage.pass(vec![button(pos, PointerButton::Secondary, false)]);
-        assert_eq!(up.press, Some(Press::Right(spot)), "{picture}");
+        assert_eq!(up.press, None, "{picture}");
         assert!(stage.covers(pos));
     }
     // Nothing takes more than one of them: what is said of the bag is no button.
@@ -367,10 +354,7 @@ fn a_click_is_for_what_was_there_when_the_button_went_down() {
     let mut stage = stage();
     let place = stage.settled().picture("armor_t4") / viewport(stage.window).scale;
     let pos = place.center();
-    for (which, press) in [
-        (PointerButton::Primary, Press::Left(Backpack(2))),
-        (PointerButton::Secondary, Press::Right(Backpack(2))),
-    ] {
+    for (which, press) in [(PointerButton::Primary, Press::Left(Backpack(2)))] {
         let button = |pressed| Event::PointerButton {
             pos,
             button: which,
@@ -401,6 +385,12 @@ fn a_click_is_for_what_was_there_when_the_button_went_down() {
         stage.wait();
         let at_once = stage.pass(vec![button(true), button(false)]);
         assert_eq!(at_once.press, Some(press), "{which:?}");
+        assert_eq!(at_once.presses, 1);
+        // A quick hand clicks twice between two pictures.
+        stage.wait();
+        let twice = [true, false, true, false].map(button);
+        let at_once = stage.pass(twice.to_vec());
+        assert_eq!((at_once.press, at_once.presses), (Some(press), 2));
     }
     // Nothing was there when the button went down.
     stage.character = rich();
@@ -445,8 +435,9 @@ fn a_click_counts_whatever_else_comes_to_the_panel_meanwhile() {
 fn each_button_remembers_for_itself_what_it_was_for() {
     use PointerButton::{Primary, Secondary};
     for (first, second, press) in [
-        (Primary, Secondary, Press::Left(Backpack(2))),
-        (Secondary, Primary, Press::Right(Backpack(2))),
+        (Primary, Secondary, Some(Press::Left(Backpack(2)))),
+        // The right one is for nothing here.
+        (Secondary, Primary, None),
     ] {
         for changes in [false, true] {
             let mut stage = stage();
@@ -465,7 +456,7 @@ fn each_button_remembers_for_itself_what_it_was_for() {
             }
             stage.pass(vec![button(second, true)]);
             let up = stage.pass(vec![button(first, false)]);
-            assert_eq!(up.press, (!changes).then_some(press), "{first:?} {changes}");
+            assert_eq!(up.press, press.filter(|_| !changes), "{first:?} {changes}");
         }
     }
 }
@@ -492,7 +483,7 @@ fn what_a_press_was_for_is_forgotten_once_the_button_is_up() {
             let end = if lets_go_outside { field } else { thing };
             stage.pass(vec![Event::PointerMoved(end)]);
             let up = stage.pass(vec![button(end, other, false)]);
-            assert_eq!(up.press.is_some(), !lets_go_outside);
+            assert_eq!(up.press.is_some(), other == Primary && !lets_go_outside);
             stage.wait();
 
             stage.pass(vec![Event::PointerMoved(thing)]);
@@ -527,6 +518,7 @@ fn a_click_that_ends_as_the_next_one_begins_is_for_its_own_press() {
         }
         let both = stage.pass(vec![button(false), button(true)]);
         assert_eq!(both.press, expected.filter(|_| !changes), "{changes}");
+        assert_eq!(both.presses, usize::from(!changes));
         // The second one is for what is there now.
         assert_eq!(stage.pass(vec![button(false)]).press, expected);
     }
@@ -791,7 +783,7 @@ fn an_unknown_item_has_a_name() {
     assert_eq!(places.len(), 3);
     for (place, click) in places.iter().zip([
         "Двойной щелчок – снять",
-        "Правая кнопка дважды – выбросить на пол",
+        "Потяните на поле – выбросить",
         "Двойной щелчок – взять",
     ]) {
         stage.pass(vec![Event::PointerMoved(place.center())]);
@@ -845,69 +837,6 @@ fn a_hint_belongs_to_the_mouse() {
     stage.open = settings(Place::Town, None).open;
     let painted = stage.point_at("armor_t4");
     assert!(!painted.text().contains("Парадный мундир"));
-}
-
-#[test]
-fn the_right_button_marks_a_thing_before_it_is_dropped() {
-    let mut stage = stage();
-    let (painted, _) = hint(&stage, "armor_t4");
-    let calm = painted.rects.len();
-    painted.find("Правая кнопка дважды – выбросить на пол");
-    mark(&stage, 2);
-    let painted = stage.settled();
-    let more = "Ещё раз – выбросить на пол";
-    assert_eq!(painted.colour(more), WARNING);
-    // It is marked itself, too.
-    assert!(painted.rects.len() > calm);
-    // Nothing worn or lying on the rug can be dropped this way.
-    stage.view.loot = vec![heap(stage.view.me.pos)];
-    for picture in ["armor_t2", "musket_t4"] {
-        let (_, said) = hint(&stage, picture);
-        assert!(
-            !said.iter().any(|said| said.contains("выбросить")),
-            "{said:?}"
-        );
-    }
-}
-
-/// Whoever drops a thing for a friend has to know of both before the second click.
-#[test]
-fn what_will_happen_on_the_floor_is_told_before_the_drop() {
-    let mut stage = stage();
-    let alone = "Увидите её только вы";
-    for (life, time) in [
-        (60.0, "1 мин"),
-        (180.0, "3 мин"),
-        (90.0, "90 с"),
-        (2.5, "2,5 с"),
-    ] {
-        stage.bundle.content.rules.player.drop_life = life;
-        let gone = format!("Исчезнет с пола через {time}");
-        for (place, picture, unique) in [
-            (0, "musket_spring", true),
-            (1, "king_pillow", true),
-            (2, "armor_t4", false),
-            (4, "pot_wis", false),
-        ] {
-            let (_, said) = hint(&stage, picture);
-            let told = |said: &[String], text: &str| said.iter().any(|said| said == text);
-            assert!(!told(&said, &gone) && !told(&said, alone), "{said:?}");
-            mark(&stage, place);
-            let painted = stage.settled();
-            assert_eq!(painted.colour(&gone), WARNING);
-            let said = card_of(&stage, &painted);
-            assert_eq!(told(&said, alone), unique, "{said:?}");
-        }
-    }
-    // Whatever it is.
-    let unknown = stage.settled().find("?").center();
-    stage.pass(vec![Event::PointerMoved(unknown)]);
-    mark(&stage, 6);
-    let said = card(&stage);
-    assert!(
-        said.contains(&"Исчезнет с пола через 2,5 с".to_owned()),
-        "{said:?}"
-    );
 }
 
 /// What the player sees while the answer is on its way.
@@ -1069,15 +998,9 @@ fn every_thing_has_a_hint_that_fits() {
                 stage.character.gear[slot as usize] = item(52, id);
                 places.push(slot as usize);
             }
-            // Once more with what is told before it is dropped.
-            let places = places.into_iter().map(|place| (place, false));
-            for (place, marked) in places.chain([(4, true)]) {
+            for place in places {
                 stage.pass(vec![Event::PointerMoved(slots[place].center())]);
-                if marked {
-                    mark(&stage, 0);
-                }
                 let painted = stage.pass(Vec::new());
-                assert_eq!(painted.text().contains("Ещё раз"), marked);
                 let name = &stage.bundle.content.items[&ItemDefId(id.clone())].name;
                 // The other one is the message, which is too long for the line.
                 let [message, card] = stage.cards(&painted)[..] else {
@@ -1090,6 +1013,13 @@ fn every_thing_has_a_hint_that_fits() {
                 assert_eq!(&said[0], name);
                 assert!(said.len() > 3, "{said:?}");
             }
+            // And what is told before it is dropped.
+            let field = stage.field().center();
+            let painted = carry(&stage, slots[4].center(), field);
+            assert!(painted.text().contains("Исчезнет с пола"), "{id}");
+            assert_tidy(&stage, &painted);
+            stage.pass(vec![left(field, false)]);
+            stage.wait();
             (stage.character.gear, stage.character.bag) = (gear, bag);
         }
     }
@@ -1162,5 +1092,551 @@ fn the_corner_always_fits() {
             assert!(corner.height() > 100.0);
             assert!(corner.height() <= 360.0, "{kind:?}, {report}: {corner}");
         }
+    }
+}
+
+// --- Dragging --------------------------------------------------------------------------------------
+
+/// Where the slots are, in points: what is worn, the backpack, and the bag if there is one.
+fn places(stage: &Stage) -> Vec<Rect> {
+    let scale = viewport(stage.window).scale;
+    let painted = stage.settled();
+    let slots = painted.quads.iter();
+    let slots = slots.filter(|quad| matches!(&*quad.texture, "slot" | "slot.hover"));
+    slots.map(|quad| quad.to / scale).collect()
+}
+
+fn left(pos: Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+/// The left button goes down at `from`, and the mouse goes to `to` with it. Returns what is painted
+/// then.
+fn carry(stage: &Stage, from: Pos2, to: Pos2) -> Painted {
+    stage.pass(vec![Event::PointerMoved(from)]);
+    let pressed = stage.pass(vec![left(from, true)]);
+    assert_eq!((pressed.press, pressed.drag), (None, None));
+    for pos in [from + (to - from) / 2.0, to] {
+        let moved = stage.pass(vec![Event::PointerMoved(pos)]);
+        assert_eq!((moved.press, moved.drag), (None, None));
+    }
+    stage.pass(Vec::new())
+}
+
+/// What the panel tells of a thing that is taken at `from` and let go at `to`.
+fn dragged(stage: &Stage, from: Pos2, to: Pos2) -> Option<(Dragged, Target)> {
+    carry(stage, from, to);
+    let released = stage.pass(vec![left(to, false)]);
+    assert_eq!(released.press, None);
+    assert_eq!((released.asked, released.change), (None, None));
+    // Once.
+    assert_eq!(stage.pass(Vec::new()).drag, None);
+    stage.wait();
+    released.drag
+}
+
+fn of(from: Spot, uid: u64) -> Dragged {
+    Dragged { from, uid }
+}
+
+#[test]
+fn a_thing_is_dragged_to_another_slot() {
+    let mut stage = stage();
+    stage.view.loot = vec![heap(stage.view.me.pos)];
+    stage.character.bag[5] = None;
+    stage.character.gear[3] = None;
+    let at: Vec<Pos2> = places(&stage).iter().map(Rect::center).collect();
+    let (worn, backpack, bag) = (&at[..4], &at[4..12], &at[12..]);
+    let to = |spot| Target::Spot(spot);
+    for (from, what, place, target) in [
+        (
+            backpack[0],
+            of(Backpack(0), 10),
+            worn[0],
+            to(Worn(Slot::Weapon)),
+        ),
+        (
+            worn[0],
+            of(Worn(Slot::Weapon), 1),
+            backpack[0],
+            to(Backpack(0)),
+        ),
+        (
+            backpack[2],
+            of(Backpack(2), 12),
+            backpack[3],
+            to(Backpack(3)),
+        ),
+        // A place with nothing in it is one, too.
+        (
+            worn[1],
+            of(Worn(Slot::Ability), 2),
+            backpack[5],
+            to(Backpack(5)),
+        ),
+        (
+            backpack[3],
+            of(Backpack(3), 13),
+            worn[3],
+            to(Worn(Slot::Ring)),
+        ),
+        (bag[0], of(Bag(0), 100), backpack[5], to(Backpack(5))),
+        // Whether it may be done is not for the panel to say.
+        (
+            backpack[0],
+            of(Backpack(0), 10),
+            worn[2],
+            to(Worn(Slot::Armor)),
+        ),
+        // The place in the bag, wherever it is shown.
+        (bag[1], of(Bag(8), 108), worn[0], to(Worn(Slot::Weapon))),
+    ] {
+        assert_eq!(dragged(&stage, from, place), Some((what, target)));
+    }
+    // Nothing follows the mouse any more.
+    let painted = stage.settled();
+    let muskets = painted.quads.iter();
+    assert_eq!(
+        muskets
+            .filter(|quad| quad.texture == "musket_spring")
+            .count(),
+        1
+    );
+}
+
+/// On the field, and on the bag that lies there.
+#[test]
+fn a_thing_let_go_over_the_field_is_for_the_floor() {
+    let mut stage = stage();
+    stage.view.loot = vec![heap(stage.view.me.pos)];
+    let at: Vec<Pos2> = places(&stage).iter().map(Rect::center).collect();
+    let field = stage.field();
+    for (from, what, to) in [
+        (at[4], of(Backpack(0), 10), field.center()),
+        (
+            at[4],
+            of(Backpack(0), 10),
+            field.left_top() + egui::vec2(3.0, 3.0),
+        ),
+        (
+            at[4],
+            of(Backpack(0), 10),
+            field.right_bottom() - egui::vec2(1.0, 1.0),
+        ),
+        (at[0], of(Worn(Slot::Weapon), 1), field.center()),
+        (at[6], of(Backpack(2), 12), at[12]),
+        (at[6], of(Backpack(2), 12), at[19]),
+        (at[12], of(Bag(0), 100), field.center()),
+        (at[12], of(Bag(0), 100), at[13]),
+    ] {
+        assert_eq!(dragged(&stage, from, to), Some((what, Target::Floor)));
+    }
+}
+
+#[test]
+fn a_thing_let_go_elsewhere_stays() {
+    let mut stage = stage();
+    let at: Vec<Pos2> = places(&stage).iter().map(Rect::center).collect();
+    let panel = stage.panel();
+    // The map, the name, the gap between two slots, and the edge of the panel by the field.
+    for to in [
+        panel.min + egui::vec2(80.0, 60.0),
+        panel.min + egui::vec2(80.0, 158.0),
+        at[4] + egui::vec2(14.0, 0.0),
+        egui::pos2(panel.left() + 0.5, at[4].y),
+    ] {
+        assert_eq!(dragged(&stage, at[4], to), None, "{to}");
+    }
+    // Nor where the stats are, with no bag in reach.
+    let lowest = at[8] + egui::vec2(0.0, 60.0);
+    assert_eq!(dragged(&stage, at[4], lowest), None);
+
+    // The settings have come over it meanwhile.
+    carry(&stage, at[4], at[5]);
+    stage.open = settings(Place::Town, None).open;
+    assert_eq!(stage.pass(vec![left(at[5], false)]).drag, None);
+    stage.open = None;
+    stage.wait();
+    // The player has been out of the world and is back, with the button held all the while.
+    carry(&stage, at[4], at[5]);
+    stage.view.screen = Screen::Connecting;
+    stage.pass(Vec::new());
+    stage.view.screen = Screen::World;
+    assert_eq!(stage.pass(vec![left(at[5], false)]).drag, None);
+    stage.wait();
+    // A thing that waits for the server is not taken.
+    let things = Things {
+        you: stage.you,
+        character: &stage.character,
+        bag: None,
+        content: &stage.bundle.content,
+    };
+    for _ in 0..2 {
+        let press = Press::Left(Backpack(2));
+        stage.hands.borrow_mut().press(press, things);
+    }
+    carry(&stage, at[6], at[5]);
+    assert_eq!(stage.pass(vec![left(at[5], false)]).drag, None);
+}
+
+/// The hand is not still between the two clicks.
+#[test]
+fn a_shaky_double_click_is_no_drag() {
+    let stage = stage();
+    let at = places(&stage)[6].center();
+    for _ in 0..2 {
+        stage.pass(vec![Event::PointerMoved(at)]);
+        stage.pass(vec![left(at, true)]);
+        let near = at + egui::vec2(3.0, 2.0);
+        let moved = stage.pass(vec![Event::PointerMoved(near)]);
+        assert_eq!((moved.press, moved.drag), (None, None));
+        let released = stage.pass(vec![left(near, false)]);
+        assert_eq!(released.press, Some(Press::Left(Backpack(2))));
+        assert_eq!(released.drag, None);
+    }
+}
+
+#[test]
+fn the_card_stays_shut_while_a_thing_is_dragged() {
+    let stage = stage();
+    let at: Vec<Pos2> = places(&stage).iter().map(Rect::center).collect();
+    stage.pass(vec![Event::PointerMoved(at[6])]);
+    assert_eq!(card(&stage)[0], "Парадный мундир");
+    // Neither its own nor the one of the thing it is over.
+    for to in [at[6] + egui::vec2(8.0, 0.0), at[7], at[0]] {
+        let painted = carry(&stage, at[6], to);
+        assert_eq!(stage.cards(&painted), [], "{to}");
+        stage.pass(vec![left(to, false)]);
+        stage.wait();
+    }
+    stage.pass(vec![Event::PointerMoved(at[7])]);
+    assert_eq!(
+        card(&stage)[0],
+        item_name(&item(13, "ring_t3").unwrap(), Some(&stage.bundle))
+    );
+}
+
+/// How many lines are drawn around that place.
+fn frames(painted: &Painted, place: Rect) -> usize {
+    let near = |a: Pos2, b: Pos2| (a - b).abs().max_elem() < 0.75;
+    let rects = painted.rects.iter();
+    let around = rects.filter(|rect| near(rect.min, place.min) && near(rect.max, place.max));
+    around.count()
+}
+
+#[test]
+fn a_slot_that_takes_the_thing_is_framed() {
+    let mut stage = stage();
+    stage.character.bag[5] = None;
+    stage.view.loot = vec![heap(stage.view.me.pos)];
+    let places = places(&stage);
+    let calm = stage.settled();
+    let framed = |from: usize, to: usize| {
+        let painted = carry(&stage, places[from].center(), places[to].center());
+        let more = frames(&painted, places[to]) - frames(&calm, places[to]);
+        stage.pass(vec![left(places[to].center(), false)]);
+        stage.wait();
+        more
+    };
+    // The musket from the backpack: on the weapon, on another thing, on an empty place.
+    for to in [0, 6, 9] {
+        assert_eq!(framed(4, to), 1, "{to}");
+    }
+    // It is no armour, and it is where it is already.
+    for to in [2, 4] {
+        assert_eq!(framed(4, to), 0, "{to}");
+    }
+    // From the bag, only to a place that is free.
+    assert_eq!(framed(12, 9), 1);
+    for to in [4, 0, 13] {
+        assert_eq!(framed(12, to), 0, "{to}");
+    }
+    // The bag is the floor: the thing is framed as well, and it is as large as the slot.
+    assert_eq!(framed(4, 12), 2);
+    // Nothing is framed for a mouse that carries nothing.
+    let idle = stage.pass(vec![Event::PointerMoved(places[9].center())]);
+    assert_eq!(frames(&idle, places[9]), frames(&calm, places[9]));
+}
+
+/// Whoever drops a thing for a friend has to know of both before it is let go.
+#[test]
+fn the_floor_tells_what_is_lost() {
+    let mut stage = stage();
+    stage.view.loot = vec![heap(stage.view.me.pos)];
+    let places = places(&stage);
+    let alone = "Увидите её только вы";
+    let field = stage.field();
+    for (life, time) in [
+        (60.0, "1 мин"),
+        (180.0, "3 мин"),
+        (90.0, "90 с"),
+        (2.5, "2,5 с"),
+    ] {
+        stage.bundle.content.rules.player.drop_life = life;
+        let gone = format!("Исчезнет с пола через {time}");
+        let told =
+            |painted: &Painted, text: &str| painted.texts.iter().any(|(said, _)| said == text);
+        // The last but one is a thing that the game does not know.
+        let things = [
+            (4, true),
+            (5, true),
+            (6, false),
+            (8, false),
+            (10, false),
+            (0, false),
+        ];
+        for (from, unique) in things {
+            let from = places[from].center();
+            for to in [
+                field.center(),
+                field.left_top() + egui::vec2(2.0, 2.0),
+                field.right_bottom() - egui::vec2(2.0, 2.0),
+                places[12].center(),
+            ] {
+                let painted = carry(&stage, from, to);
+                assert_eq!(painted.colour(&gone), WARNING);
+                assert_eq!(told(&painted, alone), unique);
+                let screen = stage.screen();
+                // The thing itself is where the mouse is, and a nameless one is a text.
+                for (text, place) in painted.texts.iter().filter(|(text, _)| text != "?") {
+                    assert!(screen.contains_rect(*place), "{text:?} at {place}");
+                }
+                assert_eq!(painted.cut, [""; 0]);
+                stage.pass(vec![left(to, false)]);
+                stage.wait();
+            }
+            // Not yet.
+            let painted = carry(&stage, from, places[9].center());
+            assert!(!told(&painted, &gone) && !told(&painted, alone));
+            stage.pass(vec![left(places[9].center(), false)]);
+            stage.wait();
+        }
+        // What lies on the floor stays there.
+        let painted = carry(&stage, places[12].center(), field.center());
+        assert!(!told(&painted, &gone));
+        stage.pass(vec![left(field.center(), false)]);
+        stage.wait();
+    }
+}
+
+/// Things are dropped by hand alone.
+#[test]
+fn the_right_button_does_nothing_to_a_thing() {
+    let mut stage = stage();
+    stage.view.loot = vec![heap(stage.view.me.pos)];
+    let places = places(&stage);
+    let right = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    // What is worn, carried, and on the floor.
+    for place in [0, 6, 12] {
+        let calm = frames(&stage.settled(), places[place]);
+        let pos = places[place].center();
+        stage.pass(vec![Event::PointerMoved(pos)]);
+        for _ in 0..3 {
+            for pressed in [true, false] {
+                let painted = stage.pass(vec![right(pos, pressed)]);
+                assert_eq!((painted.press, painted.drag), (None, None));
+                assert_eq!(frames(&painted, places[place]), calm);
+            }
+        }
+        // Nor is it carried with that button.
+        stage.pass(vec![right(pos, true)]);
+        let field = stage.field().center();
+        for to in [pos + (field - pos) / 2.0, field] {
+            stage.pass(vec![Event::PointerMoved(to)]);
+        }
+        let painted = stage.pass(vec![right(field, false)]);
+        assert_eq!((painted.press, painted.drag), (None, None));
+        stage.wait();
+    }
+}
+
+#[test]
+fn the_card_tells_how_to_drop() {
+    let mut stage = stage();
+    stage.view.loot = vec![heap(stage.view.me.pos)];
+    let how = "Потяните на поле – выбросить";
+    for (picture, told) in [
+        ("armor_t4", true),
+        ("pot_wis", true),
+        ("armor_t2", true),
+        ("musket_t4", false),
+    ] {
+        let (painted, said) = hint(&stage, picture);
+        assert_eq!(said.iter().any(|said| said == how), told, "{said:?}");
+        assert_eq!(painted.cut, [""; 0]);
+        assert!(!said.iter().any(|said| said.contains("кнопк")), "{said:?}");
+    }
+}
+
+// --- What the final review found -------------------------------------------------------------------
+
+/// Regression guard: only the right edge of the window was known, so a thing that was carried out of
+/// the window to be rid of the drag was thrown on the floor.
+#[test]
+fn a_thing_let_go_outside_the_window_stays() {
+    let stage = stage();
+    let from = places(&stage)[4].center();
+    let screen = stage.screen();
+    for to in [
+        egui::pos2(-20.0, 100.0),
+        egui::pos2(200.0, -20.0),
+        egui::pos2(200.0, screen.bottom() + 20.0),
+        egui::pos2(screen.right() + 20.0, 100.0),
+    ] {
+        assert_eq!(dragged(&stage, from, to), None, "{to}");
+    }
+}
+
+/// Regression guard: egui begins a drag as soon as the mouse leaves the slot, however little it has
+/// moved, and the click that ends there was a drag to the next slot as well.
+#[test]
+fn a_click_that_slips_over_the_edge_is_a_click() {
+    let stage = stage();
+    let at = places(&stage)[4].center() + egui::vec2(11.0, 0.0);
+    let beside = at + egui::vec2(5.0, 0.0);
+    for _ in 0..2 {
+        stage.pass(vec![Event::PointerMoved(at)]);
+        stage.pass(vec![left(at, true)]);
+        let moved = stage.pass(vec![Event::PointerMoved(beside)]);
+        assert_eq!((moved.press, moved.drag), (None, None));
+        let released = stage.pass(vec![left(beside, false)]);
+        assert_eq!(released.press, Some(Press::Left(Backpack(0))));
+        assert_eq!(released.drag, None);
+    }
+}
+
+/// Regression guard: the place was the one of the mouse at the end of the frame.
+#[test]
+fn a_thing_goes_where_the_button_was_let_go() {
+    let stage = stage();
+    let at: Vec<Pos2> = places(&stage).iter().map(Rect::center).collect();
+    let what = of(Backpack(0), 10);
+    let (field, edge) = (stage.field().center(), stage.panel().left());
+    let weapon = Some((what, Target::Spot(Worn(Slot::Weapon))));
+    for (to, then, expected) in [
+        (at[0], field, weapon),
+        (at[0], at[5], weapon),
+        (at[0], at[0] + egui::vec2(14.0, 0.0), weapon),
+        (
+            egui::pos2(edge + 2.0, at[0].y),
+            egui::pos2(edge - 2.0, at[0].y),
+            None,
+        ),
+        (field, at[0], Some((what, Target::Floor))),
+    ] {
+        carry(&stage, at[4], to);
+        let released = stage.pass(vec![left(to, false), Event::PointerMoved(then)]);
+        assert_eq!(released.drag, expected, "{to} {then}");
+        stage.wait();
+    }
+}
+
+/// Regression guard: a release that egui never heard of left the thing in the hand, and the next click
+/// on the field threw it away.
+#[test]
+fn a_new_press_ends_what_was_carried() {
+    let stage = stage();
+    let from = places(&stage)[4].center();
+    let field = stage.field().center();
+    carry(&stage, from, field);
+    stage.pass(vec![Event::PointerGone]);
+    stage.pass(vec![Event::PointerMoved(field)]);
+    let pressed = stage.pass(vec![left(field, true)]);
+    assert_eq!(pressed.drag, None);
+    assert_eq!(stage.pass(vec![left(field, false)]).drag, None);
+}
+
+/// Regression guard: egui looks for what is pressed at the last place of the frame.
+#[test]
+fn the_thing_that_is_taken_is_the_one_that_was_pressed() {
+    let stage = stage();
+    let places = places(&stage);
+    let at = places[4].center() + egui::vec2(10.0, 0.0);
+    stage.pass(vec![Event::PointerMoved(at)]);
+    stage.pass(vec![
+        left(at, true),
+        Event::PointerMoved(places[5].center()),
+    ]);
+    let field = stage.field().center();
+    stage.pass(vec![Event::PointerMoved(field)]);
+    let released = stage.pass(vec![left(field, false)]);
+    assert_ne!(released.drag.map(|(what, _)| what.uid), Some(11));
+}
+
+/// Regression guard: a thing that senses drags is hovered wherever the mouse goes with a button down.
+#[test]
+fn a_card_closes_when_the_mouse_has_left_with_a_button_down() {
+    let stage = stage();
+    let at = places(&stage)[6].center();
+    let right = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    stage.pass(vec![Event::PointerMoved(at)]);
+    stage.pass(vec![right(at, true)]);
+    let field = stage.field().center();
+    stage.pass(vec![Event::PointerMoved(field)]);
+    let painted = stage.pass(Vec::new());
+    assert_eq!(stage.cards(&painted), []);
+    stage.pass(vec![right(field, false)]);
+}
+
+#[test]
+fn escape_puts_the_thing_back() {
+    let stage = stage();
+    let from = places(&stage)[4].center();
+    let field = stage.field().center();
+    carry(&stage, from, field);
+    for pressed in [true, false] {
+        stage.pass(vec![key(Key::Escape, pressed)]);
+    }
+    let painted = stage.pass(Vec::new());
+    let muskets = painted.quads.iter();
+    assert_eq!(
+        muskets
+            .filter(|quad| quad.texture == "musket_spring")
+            .count(),
+        1
+    );
+    assert_eq!(stage.pass(vec![left(field, false)]).drag, None);
+}
+
+#[test]
+fn the_thing_follows_the_mouse() {
+    let stage = stage();
+    let places = places(&stage);
+    let scale = viewport(stage.window).scale;
+    let field = stage.field();
+    for to in [
+        field.center(),
+        field.left_top() + egui::vec2(40.0, 40.0),
+        places[9].center(),
+    ] {
+        let painted = carry(&stage, places[4].center(), to);
+        let muskets = painted.quads.iter();
+        let muskets: Vec<&Quad> = muskets
+            .filter(|quad| quad.texture == "musket_spring")
+            .collect();
+        let [_, carried] = muskets[..] else {
+            panic!("{} pictures of it", muskets.len());
+        };
+        let middle = (carried.to / scale).center();
+        assert!((middle - to).abs().max_elem() < 1.0, "{middle} {to}");
+        // All of it, also where the panel is not.
+        assert!(carried.clip.contains_rect(carried.to), "{to}");
+        stage.pass(vec![left(to, false)]);
+        stage.wait();
     }
 }

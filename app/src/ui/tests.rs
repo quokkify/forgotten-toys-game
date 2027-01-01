@@ -27,7 +27,7 @@ use super::skin::{ALL_ICONS, BACKGROUNDS, LARGEST_ICON, PIECES, Skin, TEA, cut, 
 use super::*;
 use crate::fit::{Fit, REST, Steady};
 use crate::game::UNSAVED;
-use crate::hands::{Spot, UNKNOWN};
+use crate::hands::{Dragged, Spot, Target, UNKNOWN};
 use crate::settings::{Binding, Command, MapView, MouseKey, Turning, Volume};
 
 /// As on the screen of the owner's Mac.
@@ -108,7 +108,10 @@ struct Painted {
     loaded: Vec<String>,
     asked: Option<ClientMsg>,
     change: Option<Change>,
+    /// The first click on a thing, and how many there were.
     press: Option<Press>,
+    presses: usize,
+    drag: Option<(Dragged, Target)>,
     cursor: egui::CursorIcon,
     /// The size of the picture that is the cursor.
     cursor_size: Option<[u16; 2]>,
@@ -275,7 +278,8 @@ impl Stage {
             aim: self.aim,
             now: self.now,
         };
-        let (mut asked, mut change, mut press) = (None, None, None);
+        let (mut asked, mut change, mut press, mut drag) = (None, None, None, None);
+        let mut presses = 0;
         // It may be laid out twice.
         let output = self.ctx.run_ui(input, |ui| {
             let answer = show(ui, viewport(self.window), &shown);
@@ -285,8 +289,13 @@ impl Stage {
             if let Some(answer) = answer.change {
                 assert_eq!(change.replace(answer), None, "changed twice");
             }
-            if let Some(answer) = answer.press {
-                assert_eq!(press.replace(answer), None, "pressed twice");
+            if let Some(&first) = answer.presses.first() {
+                assert_eq!(press.replace(first), None, "pressed twice");
+                assert!(answer.presses.iter().all(|press| *press == first));
+                presses = answer.presses.len();
+            }
+            if let Some(answer) = answer.drag {
+                assert_eq!(drag.replace(answer), None, "dragged twice");
             }
         });
         self.background.follow(&self.ctx);
@@ -301,6 +310,8 @@ impl Stage {
             asked,
             change,
             press,
+            presses,
+            drag,
             cursor: output.platform_output.cursor_icon,
             cursor_size: output
                 .platform_output
