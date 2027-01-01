@@ -186,10 +186,7 @@ impl World {
             }
             tell_apart(&mut seat.character, &had, &mut self.random);
         }
-        let pace = seat.state.stats.spd;
         seat.refresh(&self.content);
-        // Until the client knows of it, the player is not where its screen shows it.
-        seat.diverged |= seat.state.stats.spd != pace;
         let dropped = dropped.and_then(|item| self.put_down(item, who, here));
         Ok(Done { dropped })
     }

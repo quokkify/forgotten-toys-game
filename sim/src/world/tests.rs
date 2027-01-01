@@ -2531,6 +2531,31 @@ fn a_player_without_health_learns_nothing() {
     assert_eq!(out.dirty, [ME]);
 }
 
+#[test]
+fn a_player_due_in_town_learns_nothing() {
+    let mut w = arena();
+    silence(&mut w, 60);
+    w.join(OTHER, testkit::soldier()).unwrap();
+    let moody = appear(&mut w, "moody", Vec2::new(3.0, 0.0), 1.0);
+    let out = slay(&mut w, moody);
+    // Still in the world, and with all its health.
+    assert!(out.to_town.contains(&ME));
+    assert!(me(&w).hp > 0.0);
+    assert_eq!((xp(&w, ME), xp(&w, OTHER)), ((1, 0), (1, 24)));
+    assert_eq!(out.dirty, [OTHER]);
+}
+
+#[test]
+fn a_player_of_the_last_level_has_nothing_to_learn() {
+    let mut w = arena_with(Character {
+        level: 20,
+        ..testkit::soldier()
+    });
+    let moody = appear(&mut w, "moody", Vec2::new(3.0, 0.0), 1.0);
+    let out = slay(&mut w, moody);
+    assert_eq!((xp(&w, ME), out.dirty), ((20, 0), vec![]));
+}
+
 /// The kill is judged while the players are being stepped: the shot of one tick, the death of its
 /// owner on the same.
 #[test]

@@ -123,7 +123,8 @@ impl World {
 
     /// Every player who is alive and near enough gets the whole of each of the beaten, in the arena
     /// however far away. In ascending order of ids, because of the dice. Not at once in `hurt`: while
-    /// the players are being stepped, the world does not hold them.
+    /// the players are being stepped, the world does not hold them. Who lives, and where, is judged
+    /// as at the end of the step, not as on the tick of the kill.
     pub(super) fn hand_out_xp(&mut self) {
         for slain in mem::take(&mut self.slain) {
             let radius = self.content.rules.levels.xp_radius;

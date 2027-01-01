@@ -308,12 +308,9 @@ impl World {
         let Some(level) = gained else {
             return;
         };
-        let pace = seat.state.stats.spd;
         seat.refresh(&self.content);
         seat.state.hp = seat.state.stats.hp as f32;
         seat.state.mp = seat.state.stats.mp as f32;
-        // Until the client knows of it, the player is not where its screen shows it.
-        seat.diverged |= seat.state.stats.spd != pace;
         self.announce(CombatEvent::LevelUp {
             who: id,
             level,
