@@ -37,8 +37,8 @@ fn actions(bag: BagId) -> [InvAction; 8] {
         InvAction::Use(0),
         InvAction::Equip(0),
         InvAction::Unequip(Slot::Weapon),
-        InvAction::Discard(0),
-        InvAction::Discard(u64::MAX),
+        InvAction::Drop(0),
+        InvAction::Drop(u64::MAX),
     ]
 }
 
@@ -198,8 +198,8 @@ async fn a_bag_is_only_for_its_owner(owner: &mut Player, bag: BagId, thief: &mut
     undisturbed(owner, forge).await;
 }
 
-/// Neither what it wears, nor what still lies on the rug, nor what `victim` has, nor what is nowhere.
-async fn only_what_is_carried_can_be_thrown_away(
+/// Neither what still lies on the rug, nor what `victim` has, nor what is nowhere.
+async fn only_what_one_has_can_be_dropped(
     cheater: &mut Player,
     bag: &Bag,
     victim: &mut Player,
@@ -216,12 +216,12 @@ async fn only_what_is_carried_can_be_thrown_away(
     }
     let before = things(cheater).await;
     let lying = bag.items.iter().flatten();
-    let named = before.iter().chain(lying).chain(innocent.items());
+    let named = lying.chain(innocent.items());
     let named: Vec<_> = named.map(|item| item.uid).chain([0, u64::MAX]).collect();
-    assert!(named.len() > 6, "{named:?}");
+    assert!(named.len() > 4, "{named:?}");
     let throw = async {
         for uid in named {
-            cheater.handle(InvAction::Discard(uid));
+            cheater.handle(InvAction::Drop(uid));
             let refused = outcome(cheater).await;
             assert_eq!(refused, Err(InvReject::Nothing), "{uid}");
         }
@@ -403,7 +403,7 @@ async fn try_everything() {
     thief.enter_arena().await;
     let bag = shots_keep_their_pace(&mut cheater, &mut thief).await;
     a_bag_is_only_for_its_owner(&mut cheater, bag.id, &mut thief).await;
-    only_what_is_carried_can_be_thrown_away(&mut cheater, &bag, &mut thief, &honest).await;
+    only_what_one_has_can_be_dropped(&mut cheater, &bag, &mut thief, &honest).await;
     a_bag_has_to_be_in_reach(&mut cheater, &bag).await;
     check(&mut bystander).await;
 

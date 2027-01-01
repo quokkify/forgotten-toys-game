@@ -15,14 +15,14 @@ const LONGEST_LOCK: f64 = 1.0;
 const LONGEST_TRIP: f64 = 5.0;
 /// Of two presses on the same place, the second one is by mistake if it comes so soon, in seconds.
 const DOUBLE_CLICK: f64 = 0.4;
-/// A worn button gives two clicks for one. None that throws away comes sooner after the first.
+/// A worn button gives two clicks for one. None that drops something comes sooner after the first.
 const BOUNCE: f64 = 0.15;
 /// How many seconds there are to press again.
 const MARK_TIME: f64 = 2.0;
 /// As long as one of the server.
 const NOTICE_TIME: f64 = 5.0;
 const LEFT_OVER: &str = "В мешке ещё есть вещи";
-const UNKNOWN: &str = "Игра не знает эту вещь. Её можно только хранить или выбросить";
+const UNKNOWN: &str = "Игра не знает эту вещь. Её можно только хранить или выбросить на пол";
 
 /// Where a thing can be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,7 +37,7 @@ pub(crate) enum Spot {
 pub(crate) enum Press {
     /// Takes, wears, drinks or takes off what is there.
     Left(Spot),
-    /// Twice, it throws away what is there.
+    /// Twice, it drops what is there on the floor.
     Right(Spot),
     TakeAll,
 }
@@ -80,7 +80,7 @@ struct Wanted {
     since: f64,
 }
 
-/// What will be thrown away if it is pressed once more.
+/// What will be dropped if it is pressed once more.
 struct Marked {
     spot: Spot,
     item: Item,
@@ -211,7 +211,7 @@ impl Hands {
                     self.marked = Some(marked);
                     return None;
                 }
-                (InvAction::Discard(item.uid), vec![spot])
+                (InvAction::Drop(item.uid), vec![spot])
             }
         };
         self.waiting.push(Waiting {
@@ -237,7 +237,7 @@ impl Hands {
             || matches!(spot, Spot::Bag(place) if settling(place))
     }
 
-    /// Whether one more press throws away what is there.
+    /// Whether one more press drops what is there.
     pub fn is_marked(&self, spot: Spot) -> bool {
         let marked = self.marked.as_ref();
         marked.is_some_and(|marked| marked.spot == spot)
@@ -382,7 +382,7 @@ pub(crate) mod tests {
             self.bag = self.bag.take().filter(sim::loot::Bag::has_any);
             self.go_on(now);
             match done {
-                Ok(()) => self.character = character,
+                Ok(_) => self.character = character,
                 Err(reject) => {
                     let notice = protocol::Notice::Inv(reject).text();
                     self.view.notice = Some(notice.to_owned());
@@ -434,7 +434,7 @@ pub(crate) mod tests {
         let mut world = World::rich();
         assert_eq!(world.press(1.0, Press::Left(Backpack(2))), None);
         let notice = world.hands.notice().expect("nothing is said");
-        assert!(notice.contains("выбросить"), "{notice}");
+        assert!(notice.contains("выбросить на пол"), "{notice}");
         world.go_on(5.9);
         assert_eq!(world.hands.notice(), Some(notice));
         world.go_on(6.1);
@@ -611,23 +611,23 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn only_a_second_press_throws_away() {
+    fn only_a_second_press_drops() {
         let right = |place| Press::Right(Backpack(place));
         let mut world = World::rich();
         assert_eq!(world.press(1.0, right(0)), None);
         assert!(world.hands.is_marked(Backpack(0)));
         assert!(!world.hands.is_marked(Backpack(1)));
-        assert_eq!(world.press(2.9, right(0)), Some(InvAction::Discard(10)));
+        assert_eq!(world.press(2.9, right(0)), Some(InvAction::Drop(10)));
         assert!(!world.hands.is_marked(Backpack(0)));
         // The third one is on its way after the second.
         assert_eq!(world.press(3.0, right(0)), None);
         assert!(!world.hands.is_marked(Backpack(0)));
-        world.answer(3.1, InvAction::Discard(10));
+        world.answer(3.1, InvAction::Drop(10));
         assert_eq!(world.press(3.2, right(0)), None);
 
         // Even a thing that nobody knows.
         assert_eq!(world.press(4.0, right(2)), None);
-        assert_eq!(world.press(4.2, right(2)), Some(InvAction::Discard(12)));
+        assert_eq!(world.press(4.2, right(2)), Some(InvAction::Drop(12)));
 
         // Too late, it is the first one again.
         let mut world = World::rich();
@@ -635,7 +635,7 @@ pub(crate) mod tests {
         world.go_on(3.1);
         assert!(!world.hands.is_marked(Backpack(0)));
         assert_eq!(world.press(3.1, right(0)), None);
-        assert_eq!(world.press(3.3, right(0)), Some(InvAction::Discard(10)));
+        assert_eq!(world.press(3.3, right(0)), Some(InvAction::Drop(10)));
 
         // Another thing in between, or anything else that is done.
         for between in [
@@ -673,7 +673,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_bouncing_button_throws_nothing_away() {
+    fn a_bouncing_button_drops_nothing() {
         let right = Press::Right(Backpack(0));
         let mut world = World::rich();
         for now in [1.0, 1.001, 1.05, 1.14] {
@@ -681,7 +681,7 @@ pub(crate) mod tests {
             assert!(world.hands.is_marked(Backpack(0)), "at {now}");
         }
         // Counted from the click that has marked it, not from the last bounce.
-        assert_eq!(world.press(1.16, right), Some(InvAction::Discard(10)));
+        assert_eq!(world.press(1.16, right), Some(InvAction::Drop(10)));
     }
 
     /// After a portal or an escape, the player stands elsewhere.

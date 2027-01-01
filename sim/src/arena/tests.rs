@@ -11,7 +11,7 @@ use super::*;
 use crate::bullets::Emission;
 use crate::character::Character;
 use crate::defs::{Action, Aim, LootId, PatternId, Target};
-use crate::inventory::{InvAction, InvReject};
+use crate::inventory::{Done, InvAction, InvReject};
 use crate::loot::Bag;
 use crate::math::Angle;
 use crate::player::{HEAL, InputFrame, SHOOT};
@@ -1026,7 +1026,10 @@ fn unclaimed_loot_disappears() {
 
         rug.play(PAUSE / 2, stand);
         // The bosses come close, so the bag is in reach.
-        assert_eq!(rug.w.inventory(ME, InvAction::Take(bag.id, 0)), Ok(()));
+        assert_eq!(
+            rug.w.inventory(ME, InvAction::Take(bag.id, 0)),
+            Ok(Done::default())
+        );
         rug.play(PAUSE - PAUSE / 2 - 1, stand);
         let left = bag_of(&rug.w, ME).unwrap();
         assert_eq!((left.id, &left.items[1..]), (bag.id, &bag.items[1..]));

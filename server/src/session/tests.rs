@@ -259,7 +259,7 @@ async fn actions_that_are_too_fast_or_have_no_place_do_nothing() {
     session.start(profile, id).await.unwrap();
     let action = ClientMsg::Inv {
         you: session.stay.as_ref().unwrap().id,
-        action: InvAction::Discard(0),
+        action: InvAction::Drop(0),
     };
 
     // The disk is far behind.

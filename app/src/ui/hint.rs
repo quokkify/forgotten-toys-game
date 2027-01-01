@@ -150,10 +150,10 @@ pub(super) fn thing(ui: &mut Ui, shown: &Shown, spot: Spot) {
         ui.colored_label(ACCENT, click);
     }
     if shown.hands.is_marked(spot) {
-        let again = RichText::new("Ещё раз – выбросить насовсем");
+        let again = RichText::new("Ещё раз – выбросить на пол");
         ui.label(again.family(bold()).color(WARNING));
     } else if matches!(spot, Spot::Backpack(_)) {
-        ui.colored_label(DIM, "Правая кнопка дважды – выбросить");
+        ui.colored_label(DIM, "Правая кнопка дважды – выбросить на пол");
     }
 }
 

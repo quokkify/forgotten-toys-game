@@ -273,7 +273,9 @@ impl Notice {
             Self::Inv(InvReject::BagFull) => {
                 "Больше не помещается. Используйте или выбросьте лишнее"
             }
-            Self::Inv(InvReject::StatAtCap) => "Выше уже не поднять. Этот пузырёк можно выбросить",
+            Self::Inv(InvReject::StatAtCap) => {
+                "Выше уже не поднять. Этот пузырёк можно выбросить на пол"
+            }
             Self::Inv(InvReject::WrongSlot) => "Так не получится: вещи надевают, а зелья пьют",
             Self::Inv(InvReject::Nothing) => "Здесь уже пусто. Выберите другую вещь",
             Self::Inv(InvReject::TooFar) => "Подойдите ближе к мешку",
@@ -621,6 +623,7 @@ mod tests {
                     hits_per_volley: 2,
                     pot_points: 1,
                     pot_vitals: 5,
+                    drop_life: 60.0,
                 },
                 arena: ArenaRules {
                     rounds: vec![EnemyDefId("mouse".to_owned())],
@@ -774,7 +777,11 @@ mod tests {
             you: EntityId(5),
             action: InvAction::TakeAll(BagId(70_003)),
         };
-        for message in [inputs(1), take, take_all] {
+        let drop = ClientMsg::Inv {
+            you: EntityId(5),
+            action: InvAction::Drop(u64::MAX - 7),
+        };
+        for message in [inputs(1), take, take_all, drop] {
             assert_eq!(decode(&encode(&message)), Ok(message));
         }
     }
@@ -809,9 +816,12 @@ mod tests {
             .unwrap();
         assert_eq!(told(&world), (Some([None, None, None, None]), None));
         assert_eq!(told(&world), (None, None));
-        // What is in the backpack is none of its business.
+        // Of the backpack it tells nothing, but of what lies on the floor.
         let musket = musket().unwrap().uid;
-        world.inventory(me, InvAction::Discard(musket)).unwrap();
+        world.inventory(me, InvAction::Drop(musket)).unwrap();
+        let bags = world.bags_for(me);
+        assert_eq!(bags.len(), 1);
+        assert_eq!(told(&world), (None, Some(ServerMsg::Loot(bags))));
         assert_eq!(told(&world), (None, None));
     }
 
@@ -831,6 +841,7 @@ mod tests {
             assert!(text.chars().count() <= 60, "{text}");
             assert!(!texts[..i].contains(text), "{text}");
         }
+        assert!(texts[1].ends_with("можно выбросить на пол"), "{}", texts[1]);
     }
 
     #[test]

@@ -28,8 +28,9 @@ pub struct Bag {
     /// When it disappears. `None` for what a boss has left: that stays until the next countdown, or
     /// until its owner goes.
     pub until: Option<Tick>,
-    /// The `Item::uid` of everything that is not on disk yet, and who has put it down. Until it is,
-    /// nobody else hears of it.
+    /// The `Item::uid` of everything that was put down by someone who is not on disk without it yet,
+    /// and who that is. Until then, nobody else hears of it. Whoever takes it back leaves the number
+    /// here: it is still to be settled, and that must not be for the next thing.
     pub pending: Vec<(u64, CharacterId)>,
 }
 
@@ -101,17 +102,24 @@ pub fn roll(
 
     let mut items: Vec<Item> = Vec::new();
     for def in found {
-        let uid = loop {
-            let uid = random.random();
+        let uid = new_uid(random, |uid| {
             let mut known = owner.items().chain(&items);
-            if uid != 0 && known.all(|item| item.uid != uid) {
-                break uid;
-            }
-        };
+            known.any(|item| item.uid == uid)
+        });
         let def = def.clone();
         items.push(Item { uid, def });
     }
     items
+}
+
+/// An `Item::uid` that is not `known`.
+pub(crate) fn new_uid(random: &mut Pcg32, known: impl Fn(u64) -> bool) -> u64 {
+    loop {
+        let uid = random.random();
+        if uid != 0 && !known(uid) {
+            return uid;
+        }
+    }
 }
 
 /// Any of the items that `fits` takes, each as likely as the others.

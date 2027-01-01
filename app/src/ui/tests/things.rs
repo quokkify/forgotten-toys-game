@@ -734,7 +734,7 @@ fn an_unknown_item_has_a_name() {
     assert_eq!(places.len(), 3);
     for (place, click) in places.iter().zip([
         "Щелчок – снять",
-        "Правая кнопка дважды – выбросить",
+        "Правая кнопка дважды – выбросить на пол",
         "Щелчок – взять",
     ]) {
         stage.pass(vec![Event::PointerMoved(place.center())]);
@@ -800,11 +800,11 @@ fn a_hint_belongs_to_the_mouse() {
 }
 
 #[test]
-fn the_right_button_marks_a_thing_before_it_is_gone() {
+fn the_right_button_marks_a_thing_before_it_is_dropped() {
     let mut stage = stage();
     let (painted, _) = hint(&stage, "armor_t4");
     let calm = painted.rects.len();
-    painted.find("Правая кнопка дважды – выбросить");
+    painted.find("Правая кнопка дважды – выбросить на пол");
     let things = Things {
         you: stage.you,
         character: &stage.character,
@@ -817,11 +817,11 @@ fn the_right_button_marks_a_thing_before_it_is_gone() {
         .press(Press::Right(Backpack(2)), things);
     assert_eq!(pressed, None);
     let painted = stage.settled();
-    let more = "Ещё раз – выбросить насовсем";
+    let more = "Ещё раз – выбросить на пол";
     assert_eq!(painted.colour(more), WARNING);
     // It is marked itself, too.
     assert!(painted.rects.len() > calm);
-    // Nothing worn or lying on the rug can be thrown away.
+    // Nothing worn or lying on the rug can be dropped this way.
     stage.view.loot = vec![heap(stage.view.me.pos)];
     for picture in ["armor_t2", "musket_t4"] {
         let (_, said) = hint(&stage, picture);

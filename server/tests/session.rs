@@ -1838,12 +1838,11 @@ async fn every_action_is_saved_once() {
         (InvAction::Equip(1), Ok(())),
         (InvAction::Use(0), Ok(())),
         (InvAction::Use(0), Err(InvReject::Nothing)),
-        (InvAction::Discard(weapon), Err(InvReject::Nothing)),
         (InvAction::Unequip(Slot::Weapon), Ok(())),
         (InvAction::Unequip(Slot::Weapon), Err(InvReject::Nothing)),
-        (InvAction::Discard(0), Err(InvReject::Nothing)),
-        (InvAction::Discard(weapon), Ok(())),
-        (InvAction::Discard(weapon), Err(InvReject::Nothing)),
+        (InvAction::Drop(0), Err(InvReject::Nothing)),
+        (InvAction::Drop(weapon), Ok(())),
+        (InvAction::Drop(weapon), Err(InvReject::Nothing)),
     ] {
         client.handle(action).await;
         let outcome = client.outcome().await;

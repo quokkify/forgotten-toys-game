@@ -110,6 +110,7 @@ impl Check<'_> {
             ("player.min_damage_share", player.min_damage_share),
             ("player.heal_cooldown", player.heal_cooldown),
             ("player.ability_cooldown", player.ability_cooldown),
+            ("player.drop_life", player.drop_life),
             ("arena.countdown", arena.countdown),
             ("arena.boss_distance", arena.boss_distance),
             ("arena.loot_pause", arena.loot_pause),
@@ -151,6 +152,12 @@ impl Check<'_> {
                 "must be at least 1, or a potion does nothing",
             );
         }
+        self.require(
+            secs(player.drop_life) > 0,
+            FILE,
+            "player.drop_life",
+            "must be more than 0, or what is dropped is gone at once",
+        );
         self.require(
             !arena.rounds.is_empty(),
             FILE,

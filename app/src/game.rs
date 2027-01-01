@@ -1837,7 +1837,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn throwing_away_takes_two_clicks() {
+    fn dropping_takes_two_clicks() {
         let (mut game, line) = in_town();
         let page = Page::new();
         give(&mut game, &line, |character| {
@@ -1849,7 +1849,7 @@ pub(crate) mod tests {
             page.click_at(game, place, MouseButton::Right);
             let texts = page.draw(game, Vec::new());
             game.frame(game.now + wait);
-            let more = "Ещё раз – выбросить насовсем";
+            let more = "Ещё раз – выбросить на пол";
             (asked(&line), texts.iter().any(|(text, _)| text == more))
         };
         assert_eq!(right(&mut game, "musket_t3", 2.1), (vec![], true));
@@ -1858,7 +1858,7 @@ pub(crate) mod tests {
         // Another thing.
         assert_eq!(right(&mut game, "pot_def", 0.5), (vec![], true));
         assert_eq!(right(&mut game, "musket_t3", 1.5), (vec![], true));
-        let gone = (vec![InvAction::Discard(11)], false);
+        let gone = (vec![InvAction::Drop(11)], false);
         assert_eq!(right(&mut game, "musket_t3", 0.5), gone);
         // The key of the mouse may have a command, but not here.
         game.change(Change::Bind(

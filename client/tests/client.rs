@@ -1007,7 +1007,9 @@ fn shots_are_those_of_what_was_worn_on_their_tick() {
             })
         })
     };
-    let put_on: fn(&mut World) = |world| world.inventory(ME, InvAction::Equip(0)).unwrap();
+    let put_on: fn(&mut World) = |world| {
+        world.inventory(ME, InvAction::Equip(0)).unwrap();
+    };
     let drink: fn(&mut World) = |world| {
         // Until the stat is at its limit.
         let mut places = 0..8;

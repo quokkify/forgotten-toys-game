@@ -9,7 +9,7 @@ use crate::defs::{Content, ItemKind, Slot, Stat, Tier};
 use crate::loot::{Bag, BagId};
 
 /// The numbers are places: in the bag on the rug for `Take`, in the backpack for `Use` and `Equip`.
-/// Only `Discard` has the `Item::uid` of a thing.
+/// Only `Drop` has the `Item::uid` of a thing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InvAction {
     /// Tea goes to the tea, everything else into the backpack.
@@ -21,9 +21,17 @@ pub enum InvAction {
     /// What was worn before goes to the same place of the backpack.
     Equip(u8),
     Unequip(Slot),
-    /// For good, and only out of the backpack. By the time this arrives, something else may be in the
-    /// place where the player saw the thing, so it does not go by the place.
-    Discard(u64),
+    /// Onto the floor, whether it was worn or carried. By the time this arrives, something else may be
+    /// in the place where the player saw the thing, so it does not go by the place.
+    Drop(u64),
+}
+
+/// What the world has done for a player.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Done {
+    /// The bag for everyone in which something lies now, and its `Item::uid` there. Nobody else hears
+    /// of it until `World::settle` is told that the player is on disk without it.
+    pub dropped: Option<(BagId, u64)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,15 +46,16 @@ pub enum InvReject {
     TooFar,
 }
 
-/// `loot` is the bag that `action` names, if there is one in reach.
+/// `loot` is the bag that `action` names, if there is one in reach. What `Drop` takes from the player
+/// is returned, and whoever calls this has to put it somewhere.
 pub fn apply(
     c: &mut Character,
     loot: Option<&mut Bag>,
     action: InvAction,
     content: &Content,
-) -> Result<(), InvReject> {
+) -> Result<Option<Item>, InvReject> {
     let items = loot.map_or(&mut [][..], |bag| &mut bag.items);
-    match action {
+    let done = match action {
         InvAction::Take(_, place) => {
             let from = items.get_mut(usize::from(place));
             take(c, from.ok_or(InvReject::Nothing)?, content)
@@ -78,13 +87,14 @@ pub fn apply(
             Ok(())
         }
         InvAction::Unequip(slot) => stow(&mut c.bag, &mut c.gear[slot as usize]),
-        InvAction::Discard(uid) => {
-            let wanted = |item: &Item| item.uid == uid;
-            let place = c.bag.iter_mut().find(|p| p.as_ref().is_some_and(wanted));
-            *place.ok_or(InvReject::Nothing)? = None;
-            Ok(())
+        InvAction::Drop(uid) => {
+            let wanted = |item: &mut Item| item.uid == uid;
+            let mut places = c.gear.iter_mut().chain(&mut c.bag);
+            let item = places.find_map(|place| place.take_if(wanted));
+            return item.map(Some).ok_or(InvReject::Nothing);
         }
-    }
+    };
+    done.map(|()| None)
 }
 
 /// Whether `Take` would put it away, to the tea or into the backpack.
@@ -212,17 +222,20 @@ mod tests {
         c
     }
 
-    /// What comes of it. A refused action must not have changed anything.
+    /// What comes of it. A refused action must not have changed anything, and only what is dropped is
+    /// given back.
     #[track_caller]
     fn act(c: &mut Character, loot: &mut Bag, action: InvAction) -> Result<(), InvReject> {
         let before = (c.clone(), loot.clone());
         let result = apply(c, Some(loot), action, &testkit::content());
-        if result.is_err() {
+        let Ok(dropped) = &result else {
             assert_eq!((&*c, &*loot), (&before.0, &before.1), "{action:?}");
-        } else {
-            assert_ne!((&*c, &*loot), (&before.0, &before.1), "{action:?}");
-        }
-        result
+            return result.map(drop);
+        };
+        assert_ne!((&*c, &*loot), (&before.0, &before.1), "{action:?}");
+        let wanted = |item: &&Item| action == InvAction::Drop(item.uid);
+        assert_eq!(dropped.as_ref(), before.0.items().find(wanted));
+        result.map(drop)
     }
 
     #[test]
@@ -245,7 +258,7 @@ mod tests {
         assert_eq!(act(&mut c, &mut loot, InvAction::TakeAll(BAG)), full);
 
         // One place is enough for one of them, and the other one stays.
-        assert_eq!(act(&mut c, &mut loot, InvAction::Discard(15)), Ok(()));
+        assert_eq!(act(&mut c, &mut loot, InvAction::Drop(15)), Ok(()));
         assert_eq!(act(&mut c, &mut loot, InvAction::TakeAll(BAG)), Ok(()));
         assert_eq!(c.bag[5], thing(100, "locket"));
         assert_eq!(loot.items, [None, None, thing(102, "cannon")]);
@@ -330,53 +343,49 @@ mod tests {
         assert_eq!(act(&mut c, &mut loot, armor), nothing);
         assert_eq!(act(&mut c, &mut bag(&[]), InvAction::TakeAll(BAG)), nothing);
         for action in [InvAction::Take(BAG, 0), InvAction::TakeAll(BAG)] {
-            assert_eq!(apply(&mut c, None, action, &testkit::content()), nothing);
+            let without = apply(&mut c, None, action, &testkit::content());
+            assert_eq!(without.map(drop), nothing);
         }
 
         let wrong = Err(InvReject::WrongSlot);
         assert_eq!(act(&mut c, &mut loot, InvAction::Equip(0)), wrong);
         assert_eq!(act(&mut c, &mut loot, InvAction::Use(1)), wrong);
-        // What the content has forgotten can only be moved and thrown away.
+        // What the content has forgotten can only be moved and dropped.
         assert_eq!(act(&mut c, &mut loot, InvAction::Equip(2)), wrong);
         assert_eq!(act(&mut c, &mut loot, InvAction::Use(2)), wrong);
         assert_eq!(act(&mut c, &mut loot, InvAction::Take(BAG, 0)), Ok(()));
         assert_eq!(c.bag[3], thing(100, "of the past"));
-        assert_eq!(act(&mut c, &mut loot, InvAction::Discard(100)), Ok(()));
+        assert_eq!(act(&mut c, &mut loot, InvAction::Drop(100)), Ok(()));
         c.gear[3] = thing(9, "of the past");
         assert_eq!(act(&mut c, &mut loot, InvAction::Equip(1)), Ok(()));
         assert_eq!(c.bag[1], thing(9, "of the past"));
     }
 
-    /// The one that is named, wherever in the backpack it is by now, or none.
+    /// The one that is named, wherever the player has it by now, or none.
     #[test]
-    fn only_the_thing_that_is_named_is_thrown_away() {
+    fn only_the_thing_that_is_named_is_dropped() {
         let mut c = carrier(&["skates", "cannon", "pot_atk"]);
         let mut loot = bag(&["locket"]);
-        // What is worn, what lies on the rug, what is nowhere, and what are places.
-        for uid in [1, 2, 100, 13, 0, u64::MAX] {
-            let refused = act(&mut c, &mut loot, InvAction::Discard(uid));
+        // What lies on the rug, what is nowhere, and what are places.
+        for uid in [100, 13, 0, u64::MAX] {
+            let refused = act(&mut c, &mut loot, InvAction::Drop(uid));
             assert_eq!(refused, Err(InvReject::Nothing), "{uid}");
         }
-        // The old weapon has come to the place of the new one.
+        // The old weapon has come to the place of the new one, and the new one is worn.
         assert_eq!(act(&mut c, &mut loot, InvAction::Equip(1)), Ok(()));
-        let refused = act(&mut c, &mut loot, InvAction::Discard(11));
-        assert_eq!(refused, Err(InvReject::Nothing));
-        assert_eq!(c.bag[1], thing(1, "musket"));
-        // And back again, two places further.
-        assert_eq!(
-            act(&mut c, &mut loot, InvAction::Unequip(Slot::Weapon)),
-            Ok(())
-        );
-        assert_eq!(c.bag[3], thing(11, "cannon"));
-        assert_eq!(act(&mut c, &mut loot, InvAction::Discard(11)), Ok(()));
+        assert_eq!(act(&mut c, &mut loot, InvAction::Drop(11)), Ok(()));
         let left = [
             thing(10, "skates"),
             thing(1, "musket"),
             thing(12, "pot_atk"),
         ];
-        assert_eq!((&c.bag[..3], &c.bag[3]), (&left[..], &None));
-        let again = act(&mut c, &mut loot, InvAction::Discard(11));
+        assert_eq!((&c.gear[0], &c.bag[..3]), (&None, &left[..]));
+        let again = act(&mut c, &mut loot, InvAction::Drop(11));
         assert_eq!(again, Err(InvReject::Nothing));
+        assert_eq!(act(&mut c, &mut loot, InvAction::Drop(1)), Ok(()));
+        assert_eq!(act(&mut c, &mut loot, InvAction::Drop(2)), Ok(()));
+        assert_eq!((&c.gear[1], &c.bag[1]), (&None, &None));
+        assert_eq!((&c.bag[0], &c.bag[2]), (&left[0], &left[2]));
     }
 
     #[test]
@@ -390,7 +399,7 @@ mod tests {
             *tier = wanted;
         }
         let take_all = |c: &mut Character, loot: &mut Bag| {
-            apply(c, Some(loot), InvAction::TakeAll(BAG), &content)
+            apply(c, Some(loot), InvAction::TakeAll(BAG), &content).map(drop)
         };
         let carried = |c: &Character| c.bag.clone().map(|p| p.map(|item| item.def.0));
 
@@ -502,7 +511,7 @@ mod tests {
             let uids = c.items().chain(loot.items.iter().flatten());
             let uids: Vec<_> = uids.map(|item| item.uid).chain([0]).collect();
             let uid = uids[dice(uids.len())];
-            let carried = c.bag.iter().flatten().any(|item| item.uid == uid);
+            let had = c.items().any(|item| item.uid == uid);
             let slots = [Slot::Weapon, Slot::Ability, Slot::Armor, Slot::Ring];
             let action = match dice(12) {
                 0..=3 => InvAction::Take(BAG, place),
@@ -510,7 +519,7 @@ mod tests {
                 5 | 6 => InvAction::Use(place),
                 7 | 8 => InvAction::Equip(place),
                 9 | 10 => InvAction::Unequip(slots[dice(4)]),
-                _ => InvAction::Discard(uid),
+                _ => InvAction::Drop(uid),
             };
             let all = |c: &Character, loot: &Bag| {
                 let items = c.items().chain(loot.items.iter().flatten());
@@ -542,9 +551,9 @@ mod tests {
                     assert_eq!(gone[0].0, target.unwrap().uid);
                     assert_eq!(teas + usize::from(c.base.hp > hp), 1);
                 }
-                InvAction::Discard(uid) => {
+                InvAction::Drop(uid) => {
                     assert_eq!(gone.len(), 1);
-                    assert!(gone[0].0 == uid && carried);
+                    assert!(gone[0].0 == uid && had);
                 }
                 InvAction::Equip(_) | InvAction::Unequip(_) => assert_eq!(gone.len(), 0),
             }

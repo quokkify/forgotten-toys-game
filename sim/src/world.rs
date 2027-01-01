@@ -204,6 +204,7 @@ impl World {
     pub fn step(&mut self) -> StepOutput {
         self.tick += 1;
         self.log.forget_before(self.tick);
+        self.clear_dropped();
         // The slowest clock of a player is `FREEZE_AFTER` behind the world's.
         let now = self.tick;
         self.retain_emissions(|last| now <= last + FREEZE_AFTER);

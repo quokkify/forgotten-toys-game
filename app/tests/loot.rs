@@ -65,7 +65,7 @@ impl Server {
             ClientMsg::Inv { you, action } => {
                 assert_eq!(you, ME);
                 let answer = match self.world.inventory(ME, action) {
-                    Ok(()) => ServerMsg::Character(self.world.character(ME).unwrap().clone()),
+                    Ok(_) => ServerMsg::Character(self.world.character(ME).unwrap().clone()),
                     Err(reject) => ServerMsg::Notice(Notice::Inv(reject)),
                 };
                 self.say(answer);
