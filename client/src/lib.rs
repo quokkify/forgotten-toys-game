@@ -4,6 +4,8 @@
 
 mod camera;
 mod clock;
+#[cfg(feature = "dev")]
+mod dev;
 mod driver;
 mod numbers;
 mod others;
@@ -24,7 +26,9 @@ use sim::character::{Character, CharacterSummary};
 use sim::defs::Bundle;
 use sim::inventory::InvAction;
 use sim::map::Map;
-use sim::player::Hit;
+use sim::player::{Hit, PlayerShot};
+#[cfg(feature = "dev")]
+use sim::world::{DevCommand, Switches};
 use sim::{EntityId, Tick};
 
 pub use camera::{Camera, HALF, PANEL_WIDTH, Sight, TILE};
@@ -36,7 +40,7 @@ pub use view::{
 };
 
 use ping::Pings;
-use stay::{Entry, Stay};
+use stay::{Entry, News, Stay};
 
 /// How many seconds a notice is shown.
 const NOTICE_TIME: f64 = 5.0;
@@ -98,12 +102,14 @@ pub struct Client {
     early_list: Option<Vec<CharacterSummary>>,
     pings: Pings,
     stay: Option<Stay>,
-    hits: Vec<(Tick, Hit)>,
+    news: News,
     /// When the player has asked for a character or for the list of them. `None` once the server has
     /// answered, however late.
     asked_at: Option<f64>,
     notice_until: f64,
     view: ViewState,
+    #[cfg(feature = "dev")]
+    wishes: dev::Wishes,
 }
 
 impl Client {
@@ -117,10 +123,12 @@ impl Client {
             early_list: None,
             pings: Pings::default(),
             stay: None,
-            hits: Vec::new(),
+            news: News::default(),
             asked_at: None,
             notice_until: 0.0,
             view: ViewState::default(),
+            #[cfg(feature = "dev")]
+            wishes: dev::Wishes::default(),
         }
     }
 
@@ -131,6 +139,8 @@ impl Client {
         self.up_to_date = false;
         self.early_list = None;
         self.pings = Pings::default();
+        #[cfg(feature = "dev")]
+        self.wishes.on_open();
         self.turn_to(self.link.screen());
         vec![ClientMsg::Hello {
             version: PROTOCOL_VERSION,
@@ -152,8 +162,13 @@ impl Client {
         // connection is over.
         if self.link == Link::Open {
             // Everything else was about what is over now.
-            let lasts = Notice::SaveFailed.text();
-            self.view.notice.take_if(|notice| notice != lasts);
+            let lasts = [
+                Notice::SaveFailed.text(),
+                #[cfg(feature = "dev")]
+                Refusal::NoDev.text(),
+            ];
+            let notice = &mut self.view.notice;
+            notice.take_if(|notice| !lasts.contains(&notice.as_str()));
         }
         if !self.has_given_up() {
             self.link = link;
@@ -176,6 +191,8 @@ impl Client {
             }
             return false;
         }
+        #[cfg(feature = "dev")]
+        self.wishes.take_note(message);
         match message {
             ClientMsg::Create { .. } | ClientMsg::Play { .. } | ClientMsg::ToMenu => {
                 let goes = !self.is_waiting(now);
@@ -225,6 +242,8 @@ impl Client {
             }
             ServerMsg::Refused(Refusal::Version { .. }) => self.end(Link::WrongVersion),
             ServerMsg::Refused(refusal) => {
+                #[cfg(feature = "dev")]
+                let refusal = self.wishes.explain(refusal);
                 self.asked_at = None;
                 self.notify(now, refusal.text());
             }
@@ -250,6 +269,8 @@ impl Client {
                     seen_event,
                 };
                 self.stay = Some(Stay::new(now, entry, self.pings.middle()));
+                #[cfg(feature = "dev")]
+                self.wishes.on_enter();
                 self.view.notice = None;
                 self.turn_to(Screen::World);
                 self.show(now, &Intent::NOTHING);
@@ -290,7 +311,7 @@ impl Client {
     /// Makes up for the time since the last call and shows the world as it is now. Returns what has
     /// to be sent.
     pub fn frame(&mut self, now: f64, intent: &Intent) -> Vec<ClientMsg> {
-        self.hits.clear();
+        self.news.clear();
         let mut messages = Vec::new();
         if self.link == Link::Open {
             messages.extend(self.pings.due(now).map(ClientMsg::Ping));
@@ -300,7 +321,12 @@ impl Client {
             if !self.parts.is_underway() {
                 stay.confirm_events();
             }
-            let frames = stay.frame(now, intent, bundle, &mut self.hits);
+            #[cfg(feature = "dev")]
+            {
+                messages.extend(self.wishes.renew(stay.you()));
+                stay.set_safe(self.wishes.switches.safe);
+            }
+            let frames = stay.frame(now, intent, bundle, &mut self.news);
             if !frames.is_empty() {
                 let you = stay.you();
                 messages.push(ClientMsg::Inputs { you, frames });
@@ -384,9 +410,46 @@ impl Client {
         Some(ClientMsg::Inv { you, action })
     }
 
+    /// The request of the developer panel to do this in the world that the character is in now.
+    #[cfg(feature = "dev")]
+    pub fn develop(&self, command: DevCommand) -> Option<ClientMsg> {
+        let you = self.you()?;
+        Some(ClientMsg::Dev { you, command })
+    }
+
+    #[cfg(feature = "dev")]
+    pub fn switches(&self) -> Switches {
+        self.wishes.switches
+    }
+
     /// What the last frame has predicted to hit the player, and on which tick. Every tick is
     /// predicted here once, before the server has said anything about it.
     pub fn hits(&self) -> &[(Tick, Hit)] {
-        &self.hits
+        &self.news.hits
+    }
+
+    /// What the player has fired in the last frame, every bullet of it. It is not told again when the
+    /// server confirms or corrects it.
+    pub fn shots(&self) -> &[PlayerShot] {
+        &self.news.shots
+    }
+
+    /// How many times the player has hit an enemy, as the server has told since the frame before the
+    /// last one.
+    pub fn dealt(&self) -> usize {
+        self.news.dealt
+    }
+
+    /// How many cups of tea the player has drunk in the last frame, as first predicted. Each is told once.
+    /// One that only a correction by the server has made possible is not told.
+    pub fn teas(&self) -> usize {
+        self.news.teas
+    }
+
+    /// How many attacks have begun in the last frame whose bullets fly as far as the player, wherever they
+    /// are aimed. Each is told once. One that comes that near only shortly before its first shot is not
+    /// told at all.
+    pub fn warnings(&self) -> usize {
+        self.news.warnings
     }
 }

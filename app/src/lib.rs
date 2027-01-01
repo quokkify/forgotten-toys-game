@@ -16,6 +16,7 @@ mod hands;
 mod input;
 mod metronome;
 mod settings;
+mod sound;
 mod ui;
 #[cfg(target_arch = "wasm32")]
 mod web;

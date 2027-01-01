@@ -17,8 +17,8 @@ use protocol::{
 };
 use rusqlite::Connection;
 use server::{
-    FIXED, RunningServer, ServerConfig, StopReason, TestHooks, copy_content, drop_pictures,
-    edit_content,
+    FIXED, RunningServer, SHIPPED, ServerConfig, StopReason, TestHooks, copy_content,
+    drop_pictures, edit_content,
 };
 use sim::arena::ArenaPhase;
 use sim::bullets::Emission;
@@ -28,7 +28,7 @@ use sim::inventory::{InvAction, InvReject};
 use sim::loot::{Bag, BagId};
 use sim::math::Angle;
 use sim::player::{HEAL, InputFrame, PlayerState, SHOOT};
-use sim::world::{CombatEvent, WorldKind};
+use sim::world::{CombatEvent, DevCommand, DevReject, Switches, WorldKind};
 use sim::{EntityId, Tick};
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -698,6 +698,10 @@ fn inputs(you: EntityId, frames: impl IntoIterator<Item = InputFrame>) -> Client
     }
 }
 
+fn develop(you: EntityId, command: DevCommand) -> ClientMsg {
+    ClientMsg::Dev { you, command }
+}
+
 /// A step to the north in each of `ticks`.
 fn walk(ticks: impl IntoIterator<Item = Tick>) -> impl Iterator<Item = InputFrame> {
     ticks.into_iter().map(|tick| InputFrame {
@@ -1144,9 +1148,13 @@ async fn garbage_closes_only_that_connection() {
     let (mut bystander, _) = Client::newcomer(server.addr, "bystander").await;
 
     let long_name = "x".repeat(33);
+    // The next one after the last that there is, from a game that can do more than the server.
+    let mut unknown = encode(&develop(EntityId(1), DevCommand::OwnHealth(50)));
+    unknown[0] += 1;
     let malformed = [
         Message::binary(vec![0xff; 100]),
         Message::binary(Vec::new()),
+        Message::binary(unknown.clone()),
         Message::text("hello"),
         // Nothing may come before `Hello`, and `Hello` names a proper profile.
         Message::binary(encode(&ClientMsg::Escape)),
@@ -1176,6 +1184,12 @@ async fn garbage_closes_only_that_connection() {
     client.play_as(id).await;
     let too_many = walk(1..=MAX_FRAMES as Tick + 1);
     client.send(&inputs(client.you, too_many)).await;
+    assert_eq!(client.refusal().await, Refusal::Malformed);
+    client.assert_closed().await;
+
+    let (mut client, _) = Client::hello(server.addr, "owner").await;
+    client.play_as(id).await;
+    client.send_raw(Message::binary(unknown)).await;
     assert_eq!(client.refusal().await, Refusal::Malformed);
     client.assert_closed().await;
 
@@ -2574,4 +2588,267 @@ async fn nobody_reaches_the_bench_without_its_flag() {
         stop(server).await;
     }
     assert_eq!(fs::read_dir(web.path()).unwrap().count(), 0);
+}
+
+// --- The developer panel -------------------------------------------------------------------------
+
+/// A server as `./play dev` starts it.
+async fn launch_dev(content_dir: &Path) -> (TempDir, RunningServer) {
+    let data = TempDir::new().unwrap();
+    let cfg = ServerConfig {
+        dev: true,
+        ..ServerConfig::for_test(data.path(), content_dir)
+    };
+    let server = start(cfg).await.unwrap();
+    (data, server)
+}
+
+impl Client {
+    async fn develop(&mut self, command: DevCommand) {
+        self.send(&develop(self.you, command)).await;
+    }
+
+    /// Calls `boss` and plays until the fight is on. Returns in which world that was, how long it has
+    /// taken by the clock of that world, and which share of its health the boss has.
+    async fn call(&mut self, boss: &EnemyDefId, phase: usize) -> (Option<WorldKind>, Tick, f32) {
+        let (boss, phase) = (boss.clone(), phase as u8);
+        let called = boss.clone();
+        self.develop(DevCommand::Fight { boss, phase }).await;
+        let (mut entered, mut since, mut share, mut fighting) = (None, None, None, None);
+        in_time("the fight", async {
+            loop {
+                let snapshot = match self.recv().await.expect("closed without a fight") {
+                    ServerMsg::Snapshot(snapshot) => snapshot,
+                    ServerMsg::Enter {
+                        world,
+                        you,
+                        tick,
+                        seen_event,
+                        ..
+                    } => {
+                        (self.you, self.sent, self.seen) = (you, tick, seen_event);
+                        (entered, since) = (Some(world), None);
+                        continue;
+                    }
+                    ServerMsg::Character(_) => continue,
+                    other => panic!("{other:?} instead of a fight"),
+                };
+                self.answer(&snapshot, None, 0).await;
+                let since = *since.get_or_insert(snapshot.tick);
+                for (_, event) in &snapshot.events {
+                    match event {
+                        CombatEvent::Spawn {
+                            enemy,
+                            def,
+                            hp,
+                            max_hp,
+                            ..
+                        } if *def == called => share = Some((*enemy, *hp as f32 / *max_hp as f32)),
+                        CombatEvent::Arena { phase, .. } => {
+                            fighting = match phase {
+                                ArenaPhase::Fight { boss, .. } => Some(*boss),
+                                _ => None,
+                            };
+                        }
+                        _ => {}
+                    }
+                }
+                if let (Some((enemy, share)), Some(boss)) = (share, fighting)
+                    && enemy == boss
+                {
+                    return (entered, snapshot.tick - since, share);
+                }
+            }
+        })
+        .await
+    }
+}
+
+/// Which phase a boss with this share of its health is in is up to `sim`, where it is checked that
+/// it does begin.
+#[tokio::test]
+async fn every_boss_comes_in_every_phase_from_town_and_from_a_fight() {
+    let content = TempDir::new().unwrap();
+    copy_content(SHIPPED, content.path(), &[]).unwrap();
+    drop_pictures(content.path(), &[]).unwrap();
+    let (_data, server) = launch_dev(content.path()).await;
+    let (mut client, _) = Client::hello(server.addr, "owner").await;
+    let enemies = client.content().await.content.enemies;
+    let id = client.create().await;
+    client.play_as(id).await;
+    let bosses = enemies.iter().filter(|(_, def)| def.loot.is_some());
+    for (boss, def) in bosses {
+        let mut above = 1.0;
+        for (phase, limits) in def.phases.iter().enumerate() {
+            for world in [Some(WorldKind::Arena), None] {
+                let (entered, ticks, share) = client.call(boss, phase).await;
+                assert_eq!(entered, world);
+                assert!(ticks < 5 * 60, "{boss:?} {phase}: {ticks}");
+                assert!(
+                    share > limits.until_hp && share <= above,
+                    "{boss:?} {phase}: {share}"
+                );
+                assert!(above - share < 0.01, "{boss:?} {phase}: {share}");
+            }
+            above = limits.until_hp;
+            client.send(&ClientMsg::Escape).await;
+            assert_eq!(client.entered().await.world, WorldKind::Town);
+        }
+    }
+    stop(server).await;
+}
+
+#[tokio::test]
+async fn without_its_flag_the_server_refuses_a_developer() {
+    let (data, server) = launch(Path::new(DATA)).await;
+    let (mut client, _) = Client::newcomer(server.addr, "owner").await;
+    let before = client.play(None, 0, |s| !s.frozen).await;
+    remember_writes(&data);
+    let boss = EnemyDefId("windup_mouse".to_owned());
+    let switches = Switches {
+        safe: true,
+        still: true,
+    };
+    let mut aside = before.me.pos;
+    aside.x += 1.0;
+    for command in [
+        DevCommand::Fight { boss, phase: 0 },
+        DevCommand::OwnHealth(50),
+        DevCommand::BossHealth(50),
+        DevCommand::Give(ItemDefId("tea".to_owned())),
+        DevCommand::Switches(switches),
+        DevCommand::Move(aside),
+    ] {
+        client.develop(command).await;
+        assert_eq!(client.refusal().await, Refusal::NoDev);
+    }
+    // The same stay, place and things.
+    let after = client.play(None, 0, |s| s.tick > before.tick + 10).await;
+    assert_eq!((after.me.pos, after.me.hp), (before.me.pos, before.me.hp));
+    assert_eq!(written(&data, &[]), []);
+    stop(server).await;
+}
+
+#[tokio::test]
+async fn a_developer_changes_nothing_on_disk_but_the_things() {
+    let (data, server) = launch_dev(Path::new(DATA)).await;
+    let (mut client, id) = Client::newcomer(server.addr, "owner").await;
+    let town = client.play(None, 0, |s| !s.frozen).await;
+    let before = living(&data).remove(0);
+    remember_writes(&data);
+    let (mut there, mut wall) = (town.me.pos, town.me.pos);
+    there.x += 3.0;
+    wall.x = 0.0;
+    client.develop(DevCommand::Move(there)).await;
+    client.play(None, 0, |s| s.me.pos == there).await;
+    client.develop(DevCommand::OwnHealth(50)).await;
+    let half = town.me.stats.hp as f32 / 2.0;
+    client.play(None, 0, |s| (s.me.hp - half).abs() < 5.0).await;
+    for (command, reject) in [
+        (DevCommand::BossHealth(50), DevReject::NoBoss),
+        (DevCommand::Move(wall), DevReject::Blocked),
+        (
+            DevCommand::Give(ItemDefId("nothing".to_owned())),
+            DevReject::Unknown,
+        ),
+    ] {
+        client.develop(command).await;
+        assert_eq!(client.notice().await, Notice::Dev(reject));
+    }
+    // As if it had been on its way when the character changed worlds.
+    client
+        .send(&develop(EntityId(99), DevCommand::OwnHealth(1)))
+        .await;
+    assert_eq!(written(&data, &[]), []);
+
+    let mut things = Vec::new();
+    for _ in 0..8 {
+        client
+            .develop(DevCommand::Give(ItemDefId("tea".to_owned())))
+            .await;
+        let saved = client.outcome().await.unwrap();
+        things.push(saved.bag.iter().flatten().last().unwrap().clone());
+    }
+    client
+        .develop(DevCommand::Give(ItemDefId("tea".to_owned())))
+        .await;
+    assert_eq!(client.notice().await, Notice::Dev(DevReject::BagFull));
+    assert_eq!(client.snapshot().await.me.pos, there);
+    let writes = written(&data, &things);
+    assert_eq!(writes.len(), 8);
+
+    // It is there the next time, and nothing else has changed.
+    client.send(&ClientMsg::ToMenu).await;
+    client.welcome().await;
+    let after = client.play_as(id).await.character;
+    assert_eq!(after.bag.iter().flatten().count(), 8);
+    let (id, bag) = (before.id, before.bag.clone());
+    assert_eq!(Character { id, bag, ..after }, before);
+    stop(server).await;
+}
+
+/// Whoever has left others in the arena waits in town, but not if it is there to see a fight.
+#[tokio::test]
+async fn a_developer_is_let_into_any_fight() {
+    let content = content_at_the_portal(&[HARMLESS]);
+    let (_data, server) = launch_dev(content.path()).await;
+    let (mut other, _) = Client::newcomer(server.addr, "other").await;
+    other.enter_arena().await;
+    let (_enough, _other) = other.keep_playing();
+    let (mut client, _) = Client::newcomer(server.addr, "owner").await;
+    client.enter_arena().await;
+    client.play(None, 0, |s| !s.frozen).await;
+    client.send(&ClientMsg::Escape).await;
+    client.entered().await;
+    client.send(&ClientMsg::EnterPortal).await;
+    assert_eq!(client.refusal().await, Refusal::ArenaLocked);
+    let mouse = EnemyDefId("windup_mouse".to_owned());
+    let (entered, ..) = client.call(&mouse, 1).await;
+    assert_eq!(entered, Some(WorldKind::Arena));
+    stop(server).await;
+}
+
+/// The panel shows it as switched on, and the player trusts in that.
+#[tokio::test]
+async fn a_switch_works_even_after_too_many_wishes() {
+    let content = content_at_the_portal(&[DEADLY]);
+    let (_data, server) = launch_dev(content.path()).await;
+    let (mut client, _) = Client::newcomer(server.addr, "owner").await;
+    client.enter_arena().await;
+    client.play(None, 0, |s| !s.frozen).await;
+    let health = develop(client.you, DevCommand::OwnHealth(100));
+    let switches = Switches {
+        safe: true,
+        still: false,
+    };
+    let mut wishes = vec![health; 200];
+    wishes.push(develop(client.you, DevCommand::Switches(switches)));
+    client.send_together(wishes).await;
+    assert_eq!(client.notice().await, Notice::TooFast);
+    let target = client.play(None, 0, |s| !s.frozen).await;
+    shoot(&server, &target);
+    // Long after it has hit.
+    client.play(None, 0, |s| s.tick > target.tick + 120).await;
+    stop(server).await;
+}
+
+#[tokio::test]
+async fn a_flood_of_wishes_of_a_developer_is_held_back() {
+    let (data, server) = launch_dev(Path::new(DATA)).await;
+    let (mut client, _) = Client::newcomer(server.addr, "owner").await;
+    client.play(None, 0, |s| !s.frozen).await;
+    let boss = EnemyDefId("windup_mouse".to_owned());
+    let fight = develop(client.you, DevCommand::Fight { boss, phase: 0 });
+    let health = develop(client.you, DevCommand::OwnHealth(50));
+    remember_writes(&data);
+    client.send_together(vec![health; 200]).await;
+    assert_eq!(client.notice().await, Notice::TooFast);
+    client.ping(1).await;
+    // The first takes the character away, and the others are for a stay that is over.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    client.send_together(vec![fight; 200]).await;
+    assert_eq!(client.entered().await.world, WorldKind::Arena);
+    client.ping(2).await;
+    assert_eq!(written(&data, &[]).len(), 1);
+    stop(server).await;
 }

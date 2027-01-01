@@ -9,6 +9,8 @@ use protocol::ClientMsg;
 use protocol::bench::SCENE;
 use render::{DrawItem, Field, Viewport, build_scene};
 use sim::defs::Bundle;
+#[cfg(feature = "dev")]
+use sim::world::DevCommand;
 use sim::world::WorldKind;
 use sim::{EntityId, Tick};
 use winit::event::MouseButton;
@@ -20,6 +22,7 @@ use crate::frames::FrameTimes;
 use crate::hands::{Hands, Press, Things};
 use crate::input::InputState;
 use crate::settings::{Binding, Command, MouseKey, Settings, Turning};
+use crate::sound::{self, Mixer, Played};
 use crate::ui::settings::{Change, Choosing, Open, Page, Place};
 use crate::ui::{self, Shown};
 
@@ -72,6 +75,10 @@ pub struct Game {
     ask_at: f64,
     /// Who has switched the shooting on. Nobody else shoots on its own.
     auto_for: Option<EntityId>,
+    mixer: Mixer,
+    heard: Vec<Played>,
+    #[cfg(feature = "dev")]
+    dev: ui::dev::Panel,
 }
 
 impl Game {
@@ -103,6 +110,10 @@ impl Game {
             columns: [0.0; 2],
             ask_at: 0.0,
             auto_for: None,
+            mixer: Mixer::default(),
+            heard: Vec::new(),
+            #[cfg(feature = "dev")]
+            dev: ui::dev::Panel::default(),
         }
     }
 
@@ -127,18 +138,50 @@ impl Game {
 
     /// Without the repetitions of a key that is held.
     pub fn key(&mut self, key: KeyCode, down: bool) {
+        #[cfg(feature = "dev")]
+        if key == ui::dev::KEY && self.can_develop() {
+            self.dev.open ^= down;
+            self.dev.placing = false;
+            return;
+        }
         self.press(key.into(), down);
     }
 
     /// `on_panel` if something of the interface is under the mouse: what begins there is not for
     /// the game.
     pub fn mouse_button(&mut self, button: MouseButton, down: bool, on_panel: bool) {
+        #[cfg(feature = "dev")]
+        if button == MouseButton::Left
+            && down
+            && !on_panel
+            && self.dev.placing
+            && self.can_develop()
+        {
+            self.dev.placing = false;
+            self.develop(DevCommand::Move(
+                self.camera().to_world(self.input.cursor()),
+            ));
+            return;
+        }
         match Binding::of_mouse(button) {
             // There, any place is right to choose a button, except for the left one.
             Some(binding) if self.open.is_some() => self.press(binding, down),
             Some(binding) => self.press(binding, down && !on_panel),
             None if down => self.refuse(),
             None => {}
+        }
+    }
+
+    /// Whether the developer panel is there when it is open.
+    #[cfg(feature = "dev")]
+    fn can_develop(&self) -> bool {
+        self.open.is_none() && !self.stale && self.view().screen == Screen::World
+    }
+
+    #[cfg(feature = "dev")]
+    fn develop(&mut self, command: DevCommand) {
+        if let Some(request) = self.driver.client.develop(command) {
+            self.driver.send(request);
         }
     }
 
@@ -240,6 +283,7 @@ impl Game {
             Change::Bars(bars) => settings.bars = bars,
             Change::Sight(sight) => settings.sight = sight,
             Change::Turning(turning) => settings.turning = turning,
+            Change::Volume(volume) => settings.volume = volume,
         }
         if settings == *self.input.settings() {
             return;
@@ -346,6 +390,8 @@ impl Game {
         self.camerawork.follow(view.me.pos);
         let client = &self.driver.client;
         self.hands.go_on(now, things(client), client.view());
+        let volume = self.input.settings().volume;
+        self.heard = self.mixer.mix(&sound::of(client), volume, now);
         // It was for the one who was on the screen then, and in that world.
         if self.input.auto() && things(client).map(|things| things.you) != self.auto_for {
             self.input.stop_auto();
@@ -433,6 +479,11 @@ impl Game {
         self.driver.client.view()
     }
 
+    /// What begins with the last frame. Nobody hears it a second time.
+    pub(crate) fn heard(&self) -> &[Played] {
+        &self.heard
+    }
+
     pub fn camera(&self) -> &Camera {
         self.camerawork.camera()
     }
@@ -470,6 +521,8 @@ impl Game {
     pub fn ui(&mut self, ui: &mut egui::Ui, viewport: Viewport) {
         let answer = ui::show(ui, ui::field(viewport), &self.shown());
         self.columns = answer.columns;
+        #[cfg(feature = "dev")]
+        let wish = self.show_dev(ui, ui::field(viewport));
         if std::mem::take(&mut self.stale) {
             // Or a button of the mouse that is down by now would click as soon as it is let go.
             ui.input_mut(|input| input.pointer = egui::PointerState::default());
@@ -484,6 +537,23 @@ impl Game {
         if let Some(press) = answer.press {
             self.handle(press);
         }
+        #[cfg(feature = "dev")]
+        if let Some(command) = wish {
+            self.develop(command);
+        }
+    }
+
+    #[cfg(feature = "dev")]
+    fn show_dev(&mut self, ui: &egui::Ui, field: egui::Rect) -> Option<DevCommand> {
+        if !self.dev.open || !self.can_develop() {
+            return None;
+        }
+        let mut panel = std::mem::take(&mut self.dev);
+        let (switches, beneath) = (self.driver.client.switches(), self.columns[1]);
+        let (wish, height) = ui::dev::show(ui, field, &self.shown(), switches, &mut panel, beneath);
+        self.dev = panel;
+        self.columns[1] = height;
+        wish
     }
 
     fn handle(&mut self, press: Press) {
@@ -532,20 +602,23 @@ pub(crate) mod tests {
     use egui::{Event, Modifiers, PointerButton, Pos2, Rect, Shape};
     use glam::vec2;
     use protocol::bench::{BULLETS, Display, ENEMIES};
-    use protocol::{ContentPart, ServerMsg, Snapshot, decode, encode};
+    use protocol::{ContentPart, Notice, Refusal, ServerMsg, Snapshot, decode, encode};
     use sim::EntityId;
+    use sim::bullets::Emission;
     use sim::character::{Character, CharacterSummary, Item};
-    use sim::defs::{EnemyDefId, Slot};
+    use sim::defs::{EnemyDefId, ItemDefId, PatternId, Slot};
     use sim::inventory::InvAction;
     use sim::loot::{Bag, BagId};
     use sim::math::Angle;
     use sim::player::{ABILITY, HEAL, InputFrame, PlayerState, SHOOT};
+    use sim::world::{CombatEvent, DevReject, Switches};
 
     use super::*;
     use crate::bench::{Bench, Frame};
     use crate::hands::tests::{BAG, bag};
-    use crate::settings::USUAL_PROFILE;
     use crate::settings::tests::{FORBIDDEN, kept};
+    use crate::settings::{USUAL_PROFILE, Volume};
+    use crate::sound::Sound;
     use crate::ui::settings;
 
     const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../data");
@@ -2146,6 +2219,15 @@ pub(crate) mod tests {
             let pos = self.place_of(game, text);
             self.click_at(game, pos, MouseButton::Left);
         }
+
+        /// The same if the text is there several times.
+        fn click_last(&self, game: &mut Game, text: &str) {
+            self.draw(game, Vec::new());
+            let mut texts = self.draw(game, Vec::new());
+            texts.retain(|(found, _)| found == text);
+            let (_, place) = texts.last().unwrap_or_else(|| panic!("no {text:?}"));
+            self.click_at(game, place.center(), MouseButton::Left);
+        }
     }
 
     fn press(game: &mut Game, key: KeyCode) {
@@ -2424,6 +2506,238 @@ pub(crate) mod tests {
         assert!(texts.iter().all(|(text, _)| text != "Настройки"));
     }
 
+    /// How often something is heard within a second, with `key` held all the time.
+    fn heard_within_a_second(game: &mut Game, key: KeyCode) -> usize {
+        game.key(key, true);
+        let start = game.now;
+        let mut count = 0;
+        for frame in 1..=60 {
+            game.frame(start + f64::from(frame) / 60.0);
+            assert!(game.heard().len() <= 1, "{:?}", game.heard());
+            count += game.heard().len();
+        }
+        game.key(key, false);
+        count
+    }
+
+    /// With the right hand on the keys: the left button has to be pressed on the field.
+    fn armed_with(weapon: &str) -> (Game, Rc<RefCell<Line>>) {
+        let mut bundle = content::load(DATA.as_ref()).unwrap();
+        for class in bundle.content.classes.values_mut() {
+            class.gear[0] = Some(ItemDefId(weapon.to_owned()));
+        }
+        let (mut game, line) = in_world_of(bundle, WorldKind::Town, "town");
+        game.change(Change::Bind(Command::Shoot, KeyCode::KeyJ.into()));
+        (game, line)
+    }
+
+    #[test]
+    fn every_shot_is_heard_once() {
+        // The second one fires three bullets at a time.
+        for weapon in ["musket_t1", "musket_spring"] {
+            let (mut game, _line) = armed_with(weapon);
+            assert_eq!(game.heard(), []);
+            let count = heard_within_a_second(&mut game, KeyCode::KeyJ);
+            assert!((3..=4).contains(&count), "{weapon}: {count}");
+            // And never again.
+            let now = game.now;
+            game.frame(now);
+            assert_eq!(game.heard(), []);
+        }
+    }
+
+    /// The server tells of `events` now. Nothing protects the player any more.
+    fn happen(game: &Game, line: &RefCell<Line>, events: Vec<CombatEvent>) {
+        let tick = game.view().tick as Tick;
+        let bundle = game.bundle().unwrap();
+        let spawn = bundle.maps["arena"].spawn;
+        let mut me = PlayerState::enter(&newcomer(bundle), &bundle.content, spawn, tick);
+        me.resumed_event = 0;
+        let snapshot = Snapshot {
+            tick,
+            me,
+            frozen: false,
+            slack: 2,
+            gear: None,
+            others: Vec::new(),
+            events: (1..).zip(events).collect(),
+        };
+        say(line, ServerMsg::Snapshot(snapshot));
+    }
+
+    /// How many bullets hit the player within `frames` of a sixtieth of a second, and what is heard.
+    fn hits_and_sounds(game: &mut Game, frames: u32) -> (usize, Vec<Played>) {
+        let start = game.now;
+        let (mut hits, mut heard) = (0, Vec::new());
+        for frame in 1..=frames {
+            game.frame(start + f64::from(frame) / 60.0);
+            hits += game.driver.client.hits().len();
+            heard.extend_from_slice(game.heard());
+        }
+        (hits, heard)
+    }
+
+    /// A ring that starts where the player stands hits with two bullets at once.
+    #[test]
+    fn every_blow_is_heard_once() {
+        let (mut game, line) = in_world(WorldKind::Arena, "arena");
+        let (tick, origin) = (game.view().tick as Tick, game.view().me.pos);
+        let ring = |seq, tick| {
+            CombatEvent::Fire(Emission {
+                seq,
+                enemy: EntityId(900),
+                tick,
+                origin,
+                angle: Angle(0),
+                pattern: PatternId("mouse_ring".to_owned()),
+                speed_mul: 1.0,
+            })
+        };
+        happen(&game, &line, vec![ring(1, tick + 5), ring(2, tick + 25)]);
+        let (hits, heard) = hits_and_sounds(&mut game, 40);
+        assert_eq!((hits, heard.len()), (4, 2), "{heard:?}");
+        let hurt = |played: &Played| Sound::Hurt.takes().contains(&played.file);
+        assert!(heard.iter().all(hurt), "{heard:?}");
+    }
+
+    #[test]
+    fn a_cup_of_tea_is_heard_when_it_heals() {
+        let (mut game, line) = in_world(WorldKind::Arena, "arena");
+        let key = KeyCode::KeyF;
+        assert_eq!(heard_within_a_second(&mut game, key), 0, "nobody is hurt");
+
+        let tick = game.view().tick as Tick;
+        let bundle = game.bundle().unwrap();
+        let spawn = bundle.maps["arena"].spawn;
+        let mut me = PlayerState::enter(&newcomer(bundle), &bundle.content, spawn, tick);
+        me.hp = 10.0;
+        say(
+            &line,
+            ServerMsg::Snapshot(Snapshot {
+                tick,
+                me,
+                frozen: false,
+                slack: 2,
+                gear: None,
+                others: Vec::new(),
+                events: Vec::new(),
+            }),
+        );
+        game.key(key, true);
+        let (_, heard) = hits_and_sounds(&mut game, 20);
+        let [Played { file, .. }] = heard[..] else {
+            panic!("one sound expected, got {heard:?}");
+        };
+        assert!(Sound::Tea.takes().contains(&file));
+    }
+
+    #[test]
+    fn a_warning_is_heard_once() {
+        let (mut game, line) = in_world(WorldKind::Arena, "arena");
+        let (tick, pos) = (game.view().tick as Tick, game.view().me.pos);
+        let enemy = |number| {
+            let spawn = CombatEvent::Spawn {
+                enemy: EntityId(number),
+                def: EnemyDefId("windup_mouse".to_owned()),
+                tick: 1,
+                pos,
+                hp: 100,
+                max_hp: 100,
+            };
+            let warning = CombatEvent::Telegraph {
+                enemy: EntityId(number),
+                from_tick: tick + 5,
+                to_tick: tick + 35,
+                pattern: PatternId("mouse_ring".to_owned()),
+                angle: Angle(0),
+            };
+            [spawn, warning]
+        };
+        // Two at a time are one sound.
+        happen(&game, &line, [enemy(900), enemy(901)].concat());
+        let (_, heard) = hits_and_sounds(&mut game, 60);
+        let [Played { file, .. }] = heard[..] else {
+            panic!("one sound expected, got {heard:?}");
+        };
+        assert!(Sound::Warning.takes().contains(&file));
+    }
+
+    /// Of a volley, several bullets get there at a time.
+    #[test]
+    fn a_hit_on_an_enemy_is_heard_once() {
+        let (mut game, line) = in_world(WorldKind::Arena, "arena");
+        let hit = CombatEvent::EnemyHit {
+            enemy: EntityId(900),
+            by: EntityId(1),
+            damage: 13,
+            tick: 100,
+        };
+        happen(&game, &line, vec![hit; 3]);
+        let (_, heard) = hits_and_sounds(&mut game, 40);
+        let [Played { file, .. }] = heard[..] else {
+            panic!("one sound expected, got {heard:?}");
+        };
+        assert!(Sound::Hit.takes().contains(&file));
+    }
+
+    /// Seven bullets are one sound, and not that of the musket.
+    #[test]
+    fn every_volley_is_heard_once() {
+        let (mut game, _line) = armed_with("musket_t1");
+        game.key(KeyCode::Space, true);
+        let start = game.now;
+        let mut heard = Vec::new();
+        for frame in 1..=60 {
+            game.frame(start + f64::from(frame) / 60.0);
+            heard.extend(game.heard().iter().map(|played| played.file));
+        }
+        // It takes half a second until the next one.
+        let [first, second] = heard[..] else {
+            panic!("two sounds expected, got {heard:?}");
+        };
+        let takes = Sound::Volley.takes();
+        assert!(
+            takes.contains(&first) && takes.contains(&second),
+            "{heard:?}"
+        );
+    }
+
+    #[test]
+    fn a_volley_and_a_shot_at_the_same_time_are_both_heard() {
+        let (mut game, _line) = armed_with("musket_t1");
+        game.key(KeyCode::Space, true);
+        game.key(KeyCode::KeyJ, true);
+        let now = game.now;
+        game.frame(now + 0.05);
+        let [volley, shot] = game.heard() else {
+            panic!("two sounds expected, got {:?}", game.heard());
+        };
+        assert!(Sound::Volley.takes().contains(&volley.file));
+        assert!(Sound::Shot.takes().contains(&shot.file));
+    }
+
+    #[test]
+    fn the_volume_is_kept_and_counts_at_once() {
+        let (mut game, _line) = armed_with("musket_t1");
+        let quiet = Volume {
+            all: 50,
+            ..Volume::default()
+        };
+        game.change(Change::Volume(quiet));
+        assert_eq!(game.input.settings().volume, quiet);
+        game.key(KeyCode::KeyJ, true);
+        let now = game.now;
+        game.frame(now + 0.05);
+        let [played] = game.heard() else {
+            panic!("no shot is heard");
+        };
+        assert!(played.gain < 0.5, "{played:?}");
+
+        game.change(Change::Volume(Volume { all: 0, ..quiet }));
+        assert_eq!(heard_within_a_second(&mut game, KeyCode::KeyJ), 0);
+        assert!(!game.view().bullets.is_empty());
+    }
+
     #[test]
     fn the_hints_can_be_hidden_everywhere_while_playing() {
         for (world, map) in [(WorldKind::Town, "town"), (WorldKind::Arena, "arena")] {
@@ -2587,6 +2901,219 @@ pub(crate) mod tests {
             game.mouse_button(MouseButton::Right, false, true);
             let inputs = play(&mut game, &line, 60, 0.1);
             assert!(!inputs.iter().flatten().any(does_something));
+        }
+    }
+
+    // --- The developer panel -----------------------------------------------------------------------
+
+    /// With the panel open.
+    fn developing(kind: WorldKind, map: &str) -> (Game, Rc<RefCell<Line>>, Page) {
+        let (mut game, line) = in_world(kind, map);
+        press(&mut game, KeyCode::F1);
+        (game, line, Page::new())
+    }
+
+    /// What the panel has asked for since the last time.
+    fn wishes(line: &RefCell<Line>) -> Vec<DevCommand> {
+        let sent = std::mem::take(&mut line.borrow_mut().sent);
+        let wishes = sent.into_iter().filter_map(|message| match message {
+            ClientMsg::Dev { you, command } => {
+                assert_eq!(you, EntityId(1));
+                Some(command)
+            }
+            ClientMsg::Inputs { .. } | ClientMsg::Ping(_) => None,
+            other => panic!("{other:?}"),
+        });
+        wishes.collect()
+    }
+
+    fn says(page: &Page, game: &mut Game, text: &str) -> bool {
+        page.draw(game, Vec::new());
+        let texts = page.draw(game, Vec::new());
+        texts.iter().any(|(found, _)| found == text)
+    }
+
+    const PANEL: &str = "Панель разработчика";
+
+    #[test]
+    fn f1_opens_the_panel_in_the_world_alone() {
+        let (mut game, line) = in_town();
+        let page = Page::new();
+        assert!(!says(&page, &mut game, PANEL));
+        press(&mut game, KeyCode::F1);
+        assert!(says(&page, &mut game, PANEL));
+        press(&mut game, KeyCode::F1);
+        assert!(!says(&page, &mut game, PANEL));
+        assert_eq!(line.borrow().sent, []);
+
+        // The settings are over everything, and there it is a key like any other.
+        press(&mut game, KeyCode::F1);
+        page.click(&mut game, "Настройки");
+        assert!(!says(&page, &mut game, PANEL));
+        choose(&mut game, Command::Hints);
+        press(&mut game, KeyCode::F1);
+        let hints = game.input.settings().hints;
+        assert_eq!(
+            game.input.settings().keys[&Command::Hints],
+            KeyCode::F1.into()
+        );
+        page.click(&mut game, "Готово");
+        assert!(says(&page, &mut game, PANEL));
+        press(&mut game, KeyCode::F1);
+        assert!(!says(&page, &mut game, PANEL));
+        assert_eq!(game.input.settings().hints, hints);
+
+        let (mut game, _line) = at_the_list();
+        press(&mut game, KeyCode::F1);
+        assert!(!says(&page, &mut game, PANEL));
+    }
+
+    #[test]
+    fn any_boss_is_called_in_any_phase() {
+        for (kind, map) in [(WorldKind::Town, "town"), (WorldKind::Arena, "arena")] {
+            let (mut game, line, page) = developing(kind, map);
+            let fight = |boss: &str, phase| DevCommand::Fight {
+                boss: EnemyDefId(boss.to_owned()),
+                phase,
+            };
+            page.click(&mut game, "Начать");
+            assert_eq!(wishes(&line), [fight("windup_mouse", 0)]);
+
+            let enemies = game.bundle().unwrap().content.enemies.clone();
+            let mut before = enemies[&EnemyDefId("windup_mouse".to_owned())].name.clone();
+            for (id, def) in enemies {
+                page.click(&mut game, &before);
+                // The names stand below the one that is chosen.
+                page.click_last(&mut game, &def.name);
+                for phase in 0..def.phases.len() {
+                    page.click(&mut game, &(phase + 1).to_string());
+                    page.click(&mut game, "Начать");
+                    assert_eq!(wishes(&line), [fight(&id.0, phase as u8)]);
+                }
+                assert!(!says(&page, &mut game, &(def.phases.len() + 1).to_string()));
+                before = def.name;
+            }
+        }
+    }
+
+    #[test]
+    fn everything_else_is_one_click_away() {
+        let (mut game, line, page) = developing(WorldKind::Town, "town");
+        for (percent, text) in [(100, "100%"), (50, "50%"), (25, "25%"), (1, "1%")] {
+            page.click(&mut game, text);
+            page.click_last(&mut game, text);
+            let health = [
+                DevCommand::OwnHealth(percent),
+                DevCommand::BossHealth(percent),
+            ];
+            assert_eq!(wishes(&line), health);
+        }
+        for (text, safe, still) in [
+            ("Меня не ранят", true, false),
+            ("Заморозить врага", true, true),
+            ("Меня не ранят", false, true),
+            ("Заморозить врага", false, false),
+        ] {
+            page.click(&mut game, text);
+            let switches = Switches { safe, still };
+            assert_eq!(wishes(&line), [DevCommand::Switches(switches)]);
+            assert_eq!(game.driver.client.switches(), switches);
+        }
+
+        let items = game.bundle().unwrap().content.items.clone();
+        let (first, def) = items.first_key_value().unwrap();
+        page.click(&mut game, "Взять");
+        assert_eq!(wishes(&line), [DevCommand::Give(first.clone())]);
+        page.click(&mut game, &def.name);
+        let (second, def) = items.iter().nth(1).unwrap();
+        page.click_last(&mut game, &def.name);
+        page.click(&mut game, "Взять");
+        assert_eq!(wishes(&line), [DevCommand::Give(second.clone())]);
+
+        let door = game.driver.client.map().unwrap().portal.unwrap().0;
+        page.click(&mut game, "К порталу");
+        assert_eq!(wishes(&line), [DevCommand::Move(door)]);
+        // There is none on the rug.
+        let (mut game, line, page) = developing(WorldKind::Arena, "arena");
+        page.click(&mut game, "К порталу");
+        assert_eq!(wishes(&line), []);
+    }
+
+    #[test]
+    fn the_next_click_on_the_floor_is_where_the_player_goes() {
+        let (mut game, line, page) = developing(WorldKind::Arena, "arena");
+        let floor = ui::field(page.viewport).center() + egui::vec2(60.0, 48.0);
+        let shoots = |game: &mut Game, line: &Rc<RefCell<Line>>| {
+            page.mouse(game, floor, MouseButton::Left, true);
+            let inputs = play(game, line, 60, 0.05);
+            page.mouse(game, floor, MouseButton::Left, false);
+            play(game, line, 60, 0.05);
+            inputs.iter().flatten().any(|input| input.buttons == SHOOT)
+        };
+        assert!(shoots(&mut game, &line));
+
+        page.click(&mut game, "По щелчку");
+        // That was not it, and neither is a click on something else of the panel.
+        page.click(&mut game, "50%");
+        assert_eq!(wishes(&line), [DevCommand::OwnHealth(50)]);
+        let there = game.camera().to_world(glam::vec2(60.0, 48.0));
+        page.mouse(&mut game, floor, MouseButton::Left, true);
+        assert_eq!(wishes(&line), [DevCommand::Move(there)]);
+        let inputs = play(&mut game, &line, 60, 0.05);
+        assert!(!inputs.iter().flatten().any(does_something));
+        page.mouse(&mut game, floor, MouseButton::Left, false);
+        // One click, one way.
+        assert!(shoots(&mut game, &line));
+
+        // The player has thought better of it.
+        for change_of_mind in [
+            (&|game: &mut Game| page.click(game, "По щелчку")) as &dyn Fn(&mut Game),
+            &|game| press(game, KeyCode::F1),
+        ] {
+            page.click(&mut game, "По щелчку");
+            change_of_mind(&mut game);
+            assert!(shoots(&mut game, &line));
+        }
+    }
+
+    /// Where the right column ends, and no lower than the field, whatever it has to say.
+    #[test]
+    fn the_panel_hides_neither_the_fight_nor_what_the_server_says() {
+        for (kind, map) in [(WorldKind::Town, "town"), (WorldKind::Arena, "arena")] {
+            let (mut game, line, page) = developing(kind, map);
+            let king = "Плюшевый король";
+            page.click(&mut game, "Заводная мышь");
+            page.click_last(&mut game, king);
+            let reject = Notice::Dev(DevReject::Blocked);
+            for message in [
+                ServerMsg::Notice(reject),
+                ServerMsg::Refused(Refusal::NoDev),
+            ] {
+                let text = match &message {
+                    ServerMsg::Notice(notice) => notice.text(),
+                    _ => Refusal::NoDev.text(),
+                };
+                say(&line, message);
+                game.frame(game.now + 0.01);
+                page.draw(&mut game, Vec::new());
+                let texts = page.draw(&mut game, Vec::new());
+                let field = ui::field(page.viewport);
+                let column = field.with_min_x(field.right() - 130.0);
+                let begin = texts.iter().position(|(text, _)| text == PANEL).unwrap();
+                let mut panel = texts[begin..].iter();
+                assert!(panel.clone().any(|(found, _)| found == king));
+                assert!(panel.clone().any(|(found, _)| found == text), "{texts:?}");
+                let cut = panel.find(|(_, place)| !column.contains_rect(*place));
+                assert_eq!(cut, None);
+                // What lies beneath it does not stick out.
+                let beneath = &texts[..begin];
+                let lowest = beneath
+                    .iter()
+                    .filter(|(_, place)| column.intersects(*place));
+                let lowest = lowest.fold(0.0f32, |low, (_, place)| low.max(place.bottom()));
+                assert!(game.columns[1] <= field.height(), "{:?}", game.columns);
+                assert!(game.columns[1] > lowest, "{:?} {lowest}", game.columns);
+            }
         }
     }
 }

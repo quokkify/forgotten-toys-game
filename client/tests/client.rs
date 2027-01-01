@@ -22,8 +22,8 @@ use sim::defs::{
 use sim::inventory::InvAction;
 use sim::loot::{BAG_REACH, Bag, BagId};
 use sim::math::{Angle, secs};
-use sim::player::{InputFrame, PlayerShot, PlayerState, SHOOT, shot_def, shot_pos};
-use sim::world::{CombatEvent, FREEZE_AFTER, World, WorldKind};
+use sim::player::{HEAL, InputFrame, PlayerShot, PlayerState, SHOOT, shot_def, shot_pos};
+use sim::world::{CombatEvent, DevCommand, FREEZE_AFTER, Switches, World, WorldKind};
 use sim::{EntityId, Tick};
 
 const ME: EntityId = EntityId(1);
@@ -966,6 +966,80 @@ fn own_shots_appear_at_once_and_are_not_doubled() {
     assert!(most >= 2, "never more than {most} shots in the air");
 }
 
+/// Whoever makes a shot heard must not hear of it twice.
+#[test]
+fn a_shot_is_told_once_and_only_as_first_predicted() {
+    let fire = Intent {
+        buttons: SHOOT,
+        ..WALK
+    };
+    let mut game = Game::start(WorldKind::Arena);
+    game.frames(5, &STILL);
+    assert_eq!(game.client.shots(), []);
+    let mut told = Vec::new();
+    let mut waiting = VecDeque::new();
+    for _ in 0..120 {
+        waiting.extend(game.frame(TICK, &fire));
+        let news = game.client.shots().to_vec();
+        // The world answers eight ticks later: shots come back and are played again and again.
+        if waiting.len() > 8 {
+            let input = waiting.pop_front().unwrap();
+            game.play(&[input]);
+            game.update();
+        }
+        assert_eq!(game.client.shots(), news);
+        told.extend(news);
+    }
+    let rest: Vec<InputFrame> = waiting.into();
+    game.play(&rest);
+
+    let events = game.world.events_since(0).iter();
+    let fired = events.filter_map(|(_, event)| match event {
+        CombatEvent::PlayerFired(shot) => Some(shot.clone()),
+        _ => None,
+    });
+    assert!(told.len() > 4, "{told:?}");
+    assert_eq!(told, Vec::from_iter(fired));
+}
+
+#[test]
+fn neither_a_correction_nor_another_player_makes_a_new_shot() {
+    let fire = Intent {
+        buttons: SHOOT,
+        ..STILL
+    };
+    let mut game = Game::start(WorldKind::Arena);
+    let inputs = game.frames(5, &STILL);
+    game.play(&inputs);
+    game.frames(10, &fire);
+    assert_eq!(game.bullets(false).len(), 1);
+
+    // The server knew of another weapon all the time, so the shot is taken back and fired again.
+    let mut snapshot = game.snapshot();
+    let mut gear = game.gear.clone();
+    gear[0].as_mut().unwrap().def = ItemDefId("musket_spring".to_owned());
+    snapshot.gear = Some(gear);
+    let other = PlayerShot {
+        seq: 0,
+        owner: OTHER,
+        tick: game.client.view().tick as Tick,
+        origin: game.me().pos,
+        angle: Angle(0),
+        item: musket(),
+        index: 0,
+    };
+    snapshot.events = vec![(99, CombatEvent::PlayerFired(other))];
+    game.tell(ServerMsg::Snapshot(snapshot));
+    assert_eq!(game.client.shots(), []);
+    game.frame(0.0, &STILL);
+    assert_eq!(game.client.shots(), []);
+    assert_eq!(
+        game.bullets(false).len(),
+        4,
+        "three of the new one and one of the other"
+    );
+}
+
 impl Game {
     /// The own bullets that are in the air for the world at the moment that the client shows, with
     /// their pictures.
@@ -1556,6 +1630,194 @@ fn a_warning_of_an_unknown_attack_is_at_its_height_with_the_last_shot() {
     let passed = (game.client.view().tick - f64::from(from_tick)) as f32;
     let warning = game.client.view().enemies[0].warning.unwrap();
     assert!((warning - passed / 90.0).abs() < 1e-3, "{warning}");
+}
+
+#[test]
+fn a_cup_of_tea_is_told_once_when_it_is_drunk() {
+    let thirsty = Intent {
+        buttons: HEAL,
+        ..STILL
+    };
+    let mut game = Game::start(WorldKind::Arena);
+    for _ in 0..5 {
+        game.frame(TICK, &thirsty);
+        assert_eq!(game.client.teas(), 0, "nothing is to be healed");
+    }
+    game.frame(TICK, &STILL);
+    let mut hurt = game.snapshot();
+    hurt.tick = game.client.view().tick as Tick;
+    hurt.me.tick = hurt.tick;
+    hurt.me.hp = 10.0;
+    game.tell(ServerMsg::Snapshot(hurt.clone()));
+    let mut told = Vec::new();
+    for frame in 1..=45 {
+        game.frame(TICK, &thirsty);
+        told.extend(vec![frame; game.client.teas()]);
+        if frame == 5 {
+            // For the server, the first two inputs came too late. The client drinks the cup again on
+            // the third tick, but that has been told.
+            hurt.tick += 2;
+            hurt.me.tick += 2;
+            game.tell(ServerMsg::Snapshot(hurt.clone()));
+        }
+    }
+    // The next cup has to wait for half a second.
+    assert_eq!(told, [1, 33]);
+}
+
+/// The attack of `ENEMY` that lasts from `from_tick` for half a second and comes `lump_range` far.
+fn warning(from_tick: Tick) -> CombatEvent {
+    CombatEvent::Telegraph {
+        enemy: ENEMY,
+        from_tick,
+        to_tick: from_tick + 30,
+        pattern: PatternId("lump_ring".to_owned()),
+        angle: Angle(0),
+    }
+}
+
+impl Game {
+    fn lump_range(&self) -> f32 {
+        let content = &self.bundle.content;
+        let pattern = &content.patterns[&PatternId("lump_ring".to_owned())];
+        pattern.speed * pattern.life + pattern.radius + content.rules.player.radius
+    }
+
+    /// The numbers of the frames, out of the next 60, that tell of a warning.
+    fn warned_on(&mut self) -> Vec<usize> {
+        let mut told = Vec::new();
+        for frame in 1..=60 {
+            let inputs = self.frame(TICK, &STILL);
+            told.extend(vec![frame; self.client.warnings()]);
+            if !inputs.is_empty() {
+                self.play(&inputs);
+                self.update();
+            }
+        }
+        told
+    }
+}
+
+#[test]
+fn a_warning_is_told_once_when_it_begins() {
+    let mut game = Game::start(WorldKind::Arena);
+    let (now, me) = (game.client.view().tick as Tick, game.pos());
+    game.spawn(ENEMY, 1, me + vec2(1.0, 0.0));
+    // The server tells of it a little sooner.
+    game.announce(warning(now + 10));
+    assert_eq!(game.warned_on(), [10]);
+    // The next attack is another one.
+    let now = game.client.view().tick as Tick;
+    game.announce(warning(now + 5));
+    assert_eq!(game.warned_on(), [5]);
+}
+
+/// Of a salvo cut short, the warning is still under way.
+#[test]
+fn a_warning_that_replaces_another_is_told_too() {
+    let mut game = Game::start(WorldKind::Arena);
+    let (now, me) = (game.client.view().tick as Tick, game.pos());
+    game.spawn(ENEMY, 1, me + vec2(1.0, 0.0));
+    game.announce(warning(now + 5));
+    game.announce(warning(now + 15));
+    assert_eq!(game.warned_on(), [5, 15]);
+}
+
+/// Later than that, its sound would go on after the first shot.
+#[test]
+fn a_warning_that_comes_to_reach_the_player_is_told_in_its_first_half() {
+    for (after, expected) in [(None, None), (Some(10), Some(11)), (Some(20), None)] {
+        let mut game = Game::start(WorldKind::Arena);
+        let (now, me) = (game.client.view().tick as Tick, game.pos());
+        let far = me + vec2(game.lump_range() + 0.1, 0.0);
+        game.spawn(ENEMY, 1, far);
+        game.announce(warning(now + 1));
+        if let Some(after) = after {
+            game.announce(CombatEvent::Move {
+                enemy: ENEMY,
+                from_tick: now + 1 + after,
+                to_tick: now + 1 + after,
+                from: far,
+                to: me + vec2(1.0, 0.0),
+            });
+        }
+        assert_eq!(game.warned_on(), Vec::from_iter(expected), "{after:?}");
+    }
+}
+
+/// Or a newcomer would hear everything at once.
+#[test]
+fn of_the_warnings_before_the_player_came_only_those_to_come_are_told() {
+    // How long after the player has come they begin.
+    for (after, expected) in [(-5, 0), (20, 1)] {
+        let mut game = Game::start(WorldKind::Arena);
+        let (now, me) = (game.client.view().tick as Tick, game.me().clone());
+        let spawn = CombatEvent::Spawn {
+            enemy: ENEMY,
+            def: mouse(),
+            tick: 1,
+            pos: me.pos + vec2(1.0, 0.0),
+            hp: 100,
+            max_hp: 100,
+        };
+        game.tell(ServerMsg::Enter {
+            world: WorldKind::Arena,
+            map: map_of(WorldKind::Arena).to_owned(),
+            tick: game.world.tick(),
+            you: ME,
+            state: me,
+            character: starter(&game.bundle),
+            events: vec![spawn, warning(now.saturating_add_signed(after))],
+            seen_event: game.told,
+        });
+        let mut shown = 0;
+        let mut told = 0;
+        for _ in 0..30 {
+            game.frame(TICK, &STILL);
+            shown += usize::from(game.client.view().enemies[0].warning.is_some());
+            told += game.client.warnings();
+        }
+        assert!(shown > 5, "{after}: {shown}");
+        assert_eq!(told, expected, "{after}");
+    }
+}
+
+#[test]
+fn a_hit_on_an_enemy_is_told_once_and_only_to_whoever_has_dealt_it() {
+    let mut game = Game::start(WorldKind::Arena);
+    let inputs = game.frames(5, &STILL);
+    game.play(&inputs);
+    let hit = |by| CombatEvent::EnemyHit {
+        enemy: ENEMY,
+        by,
+        damage: 13,
+        tick: inputs[4].tick,
+    };
+    game.announce(hit(OTHER));
+    game.frame(TICK, &STILL);
+    assert_eq!(game.client.dealt(), 0);
+
+    // In two messages before the same frame.
+    game.announce(hit(ME));
+    game.announce(hit(ME));
+    game.frame(TICK, &STILL);
+    assert_eq!(game.client.dealt(), 2);
+    game.frame(0.0, &STILL);
+    assert_eq!(game.client.dealt(), 0);
+
+    // Whoever comes back is told what has happened before. That is no news.
+    game.tell(ServerMsg::Enter {
+        world: WorldKind::Arena,
+        map: map_of(WorldKind::Arena).to_owned(),
+        tick: game.world.tick(),
+        you: ME,
+        state: game.me().clone(),
+        character: starter(&game.bundle),
+        events: vec![hit(ME)],
+        seen_event: 57,
+    });
+    game.frame(TICK, &STILL);
+    assert_eq!(game.client.dealt(), 0);
 }
 
 #[test]
@@ -2347,4 +2609,154 @@ fn content_in_one_message_ends_the_connection_in_the_same_way() {
     for bytes in [small, large, Vec::new()] {
         assert_eq!(end(bytes), unclear);
     }
+}
+
+// --- The developer panel -------------------------------------------------------------------------
+
+/// Both sides agree at once on the place, the health and the shots in the air, and nothing looks like
+/// a bad link.
+#[test]
+fn whoever_is_moved_goes_on_from_there() {
+    let fire = Intent {
+        buttons: SHOOT,
+        ..WALK
+    };
+    let mut game = Game::start(WorldKind::Arena);
+    let inputs = game.frames(10, &fire);
+    game.play(&inputs);
+    game.update();
+    // The next shot is due in the middle of these, and the client fires it from where it is.
+    let inputs = game.frames(20, &fire);
+    game.play(&inputs[..4]);
+    let to = game.me().pos + vec2(-3.0, -6.0);
+    game.world.dev(ME, &DevCommand::Move(to)).unwrap();
+    game.world.dev(ME, &DevCommand::OwnHealth(50)).unwrap();
+    game.play(&inputs[4..6]);
+    game.update();
+    assert_near(game.me().pos, to + vec2(2.0 * STRIDE, 0.0));
+
+    // The rest of what the player was doing is done from there, a moment later also on the screen.
+    let more = game.frames(6, &fire);
+    assert_near(game.whole_steps(), to + vec2(22.0 * STRIDE, 0.0));
+    game.play(&[&inputs[6..], &more].concat());
+    assert_near(game.whole_steps(), game.me().pos);
+    assert_eq!(game.shown(), game.fired());
+    assert!(!game.shown().is_empty());
+    for _ in 0..30 {
+        game.update();
+        let inputs = game.frames(4, &fire);
+        game.play(&inputs);
+        assert_near(game.whole_steps(), game.me().pos);
+        assert_eq!(game.client.view().me.hp, game.me().hp);
+        assert_eq!(game.shown(), game.fired());
+        assert!(!game.client.view().bad_link);
+    }
+    assert!(game.me().hp < 110.0, "{}", game.me().hp);
+}
+
+impl Game {
+    /// What the client asks for of its own accord right before the next inputs.
+    fn wishes(&mut self) -> Vec<DevCommand> {
+        self.now += 1.5 * TICK;
+        let mut sent = self.client.frame(self.now, &STILL);
+        sent.retain(|message| !matches!(message, ClientMsg::Ping(_)));
+        let inputs = matches!(sent.pop(), Some(ClientMsg::Inputs { .. }));
+        assert!(inputs, "{sent:?}");
+        let wishes = sent.into_iter().map(|message| match message {
+            ClientMsg::Dev { you, command } => {
+                assert_eq!(you, ME);
+                command
+            }
+            other => panic!("{other:?}"),
+        });
+        wishes.collect()
+    }
+
+    fn switch(&mut self, switches: Switches) {
+        let message = self.client.develop(DevCommand::Switches(switches)).unwrap();
+        assert!(self.client.on_ask(self.now, &message));
+    }
+}
+
+const SAFE: Switches = Switches {
+    safe: true,
+    still: false,
+};
+
+/// Nothing hurts the player on the screen either, or its health would jump back all the time.
+#[test]
+fn a_switch_holds_from_one_stay_to_the_next() {
+    let mut game = Game::start(WorldKind::Arena);
+    let hurt = |game: &mut Game| {
+        let inputs = game.frames(4, &STILL);
+        game.play(&inputs);
+        game.update();
+        let (tick, pos) = (inputs[3].tick + 2, game.me().pos);
+        game.fire("mine", tick, pos);
+        let before = game.client.view().me.hp;
+        let inputs = game.frames(4, &STILL);
+        let hurt = game.client.view().me.hp < before;
+        game.play(&inputs);
+        hurt
+    };
+    assert!(hurt(&mut game));
+    game.switch(SAFE);
+    assert_eq!(game.client.switches(), SAFE);
+    assert!(!hurt(&mut game));
+
+    // The world of the next stay does not know of it, so it is told once, before anything is played.
+    for lost in [false, true] {
+        game.world.leave(ME);
+        if lost {
+            game.client.on_close();
+            game.client.on_open();
+            for part in parts(&game.bundle) {
+                game.tell(part);
+            }
+        }
+        game.enter();
+        assert_eq!(game.wishes(), [DevCommand::Switches(SAFE)], "{lost}");
+        assert_eq!(game.wishes(), []);
+        assert!(!hurt(&mut game));
+    }
+
+    game.switch(Switches::default());
+    assert!(hurt(&mut game));
+    game.world.leave(ME);
+    game.enter();
+    assert_eq!(game.wishes(), []);
+}
+
+/// One that is not started for developers says so and plays on. One that is built for players does
+/// not understand and closes the connection, again and again if it were asked again and again.
+#[test]
+fn a_server_for_players_is_asked_only_once() {
+    for (refusal, closes) in [(Refusal::NoDev, false), (Refusal::Malformed, true)] {
+        let mut game = Game::start(WorldKind::Arena);
+        game.switch(SAFE);
+        game.tell(ServerMsg::Refused(refusal));
+        assert_eq!(game.client.switches(), Switches::default());
+        if closes {
+            game.client.on_close();
+            game.client.on_open();
+            for part in parts(&game.bundle) {
+                game.tell(part);
+            }
+            game.tell(ServerMsg::Welcome {
+                characters: Vec::new(),
+            });
+        }
+        game.frame(1.0, &STILL);
+        let notice = game.client.view().notice.as_deref();
+        assert_eq!(notice, Some(Refusal::NoDev.text()));
+        game.world.leave(ME);
+        game.enter();
+        assert_eq!(game.wishes(), []);
+    }
+
+    // Nobody has asked for anything of the kind.
+    let mut game = Game::start(WorldKind::Arena);
+    game.tell(ServerMsg::Refused(Refusal::Malformed));
+    let notice = game.client.view().notice.as_deref();
+    assert_eq!(notice, Some(Refusal::Malformed.text()));
 }

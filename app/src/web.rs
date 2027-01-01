@@ -1,6 +1,6 @@
 //! The game in a page of a browser. The page itself is `app/index.html`.
 
-mod page;
+pub(crate) mod page;
 #[cfg(feature = "e2e")]
 mod toys;
 
@@ -30,6 +30,7 @@ use crate::flags::Flags;
 use crate::game::Game;
 use crate::metronome::{Metronome, Pulse};
 use crate::settings::{Settings, USUAL_PROFILE};
+use crate::sound::Speaker;
 
 /// How often the game goes on while the page is hidden. The browser stretches it as it likes.
 const UNSEEN_FRAME: Duration = Duration::from_millis(50);
@@ -79,6 +80,7 @@ pub fn run() {
     event_loop.set_control_flow(ControlFlow::Wait);
     let app = App {
         game: Game::new(USUAL_PROFILE.to_owned(), settings, save, connect),
+        speaker: Speaker::new(),
         start: Instant::now(),
         metronome: Metronome::default(),
         pulse: Pulse::default(),
@@ -108,6 +110,7 @@ fn selftest() -> String {
 
 struct App {
     game: Game,
+    speaker: Speaker,
     start: Instant,
     metronome: Metronome,
     pulse: Pulse,
@@ -189,6 +192,7 @@ impl App {
             self.game.play_scene();
         }
         self.game.frame(self.metronome.beat(start, period));
+        self.speaker.play(self.game.heard());
         if let Err(error) = canvas.draw(&mut self.game, event_loop) {
             log::error!("{error:#}");
             return self.end(event_loop, LOST_GRAPHICS);
@@ -208,8 +212,11 @@ impl App {
             page::clear();
         }
         #[cfg(feature = "e2e")]
-        self.toys
-            .show(self.probe.frame(start, &self.game, canvas.picture()));
+        {
+            let (picture, sounds) = (canvas.picture(), self.speaker.count());
+            let state = self.probe.frame(start, &self.game, picture, sounds);
+            self.toys.show(state);
+        }
         let work = self.start.elapsed().as_secs_f64() - start;
         self.game.count_frame(work);
         if let Some(bench) = &mut self.bench

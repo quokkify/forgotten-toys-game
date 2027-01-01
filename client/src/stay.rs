@@ -1,6 +1,8 @@
 //! The character's stay in a world, from one `Enter` to the next: ties the clock, the prediction
 //! and everything else that is shown together.
 
+use std::mem;
+
 use glam::Vec2;
 use protocol::{MAX_FRAMES, Snapshot};
 use sim::arena::ArenaPhase;
@@ -11,7 +13,7 @@ use sim::loot::Bag;
 use sim::map::Map;
 use sim::math::{Angle, secs};
 use sim::player::{Hit, InputFrame, PlayerShot, PlayerState, shot_def, shot_pos};
-use sim::timeline::{Timeline, Warning};
+use sim::timeline::{Sighting, Timeline, Warning};
 use sim::world::{CombatEvent, WorldKind};
 use sim::{EntityId, Tick};
 
@@ -60,10 +62,40 @@ pub(crate) struct Stay {
     /// How far the character is still drawn from where it is, and since when that fades.
     offset: (Vec2, f64),
     heard_at: f64,
+    /// Hits of this player on enemies that the next frame will tell of.
+    dealt: usize,
+    /// The attacks that are on their way and have been told of: by whom, and since when.
+    warned: Vec<(EntityId, Tick)>,
     /// From the last snapshot.
     slack: i16,
     confirmed: Option<(Tick, Vec2)>,
 }
+
+/// What is new since the frame before the last one: what the last one has predicted, every tick once,
+/// and what the server has told.
+#[derive(Default)]
+pub(crate) struct News {
+    pub hits: Vec<(Tick, Hit)>,
+    pub shots: Vec<PlayerShot>,
+    /// Only the server knows of these.
+    pub dealt: usize,
+    pub warnings: usize,
+    pub teas: usize,
+}
+
+impl News {
+    pub fn clear(&mut self) {
+        self.hits.clear();
+        self.shots.clear();
+        self.dealt = 0;
+        self.warnings = 0;
+        self.teas = 0;
+    }
+}
+
+/// How near the first shot of an attack may be, as in `EnemyView::warning`, when the player is told that
+/// it reaches them.
+const LAST_CALL: f32 = 0.5;
 
 /// What `ServerMsg::Enter` tells.
 pub(crate) struct Entry {
@@ -102,12 +134,19 @@ impl Stay {
             confirmed_event: entry.seen_event,
             offset: (Vec2::ZERO, now),
             heard_at: now,
+            dealt: 0,
+            warned: Vec::new(),
             slack: 0,
             confirmed: None,
         };
         for event in entry.events {
             stay.hear_event(now, event);
         }
+        // These go on already, and a newcomer would hear all of them at once.
+        let underway = stay.underway();
+        stay.warned = underway
+            .map(|(enemy, warning)| (enemy.id, warning.from_tick))
+            .collect();
         stay
     }
 
@@ -136,6 +175,12 @@ impl Stay {
         self.confirmed_event = self.seen_event;
     }
 
+    /// Whether nothing hurts the player, although this may not be the town.
+    #[cfg(feature = "dev")]
+    pub fn set_safe(&mut self, safe: bool) {
+        self.prediction.safe = safe || self.world == WorldKind::Town;
+    }
+
     pub fn hear_character(&mut self, character: Character) {
         self.character = character;
     }
@@ -159,6 +204,10 @@ impl Stay {
         self.others.hear(snapshot.tick, snapshot.others);
         let old = &self.prediction.state.stats;
         let guessed_wrong = snapshot.gear.is_some() || snapshot.me.stats != *old;
+        // Someone who is moved has not fired from where the client has guessed either.
+        #[cfg(feature = "dev")]
+        let guessed_wrong =
+            guessed_wrong || snapshot.me.resumed_event != self.prediction.state.resumed_event;
         if guessed_wrong {
             self.take_back_shots(&snapshot.events);
         }
@@ -168,6 +217,10 @@ impl Stay {
         self.settled = snapshot.me.tick;
         for (number, event) in snapshot.events {
             self.seen_event = number;
+            // Not so in `new`: what is told there is over.
+            if matches!(event, CombatEvent::EnemyHit { by, .. } if by == self.you()) {
+                self.dealt += 1;
+            }
             self.hear_event(now, event);
         }
         if let Some(map) = self.map(bundle) {
@@ -220,15 +273,16 @@ impl Stay {
         }
     }
 
-    /// The inputs for the ticks that have passed since the last frame. `hits` gets what they do to
-    /// the player.
+    /// The inputs for the ticks that have passed since the last frame. `news` gets what they do
+    /// to the player, and what the player fires.
     pub fn frame(
         &mut self,
         now: f64,
         intent: &Intent,
         bundle: &Bundle,
-        hits: &mut Vec<(Tick, Hit)>,
+        news: &mut News,
     ) -> Vec<InputFrame> {
+        news.dealt = mem::take(&mut self.dealt);
         self.others.advance(now);
         self.clock.advance(now);
         if now - self.heard_at > MAX_BREAK {
@@ -252,13 +306,16 @@ impl Stay {
                 aim: Angle::from_radians(intent.aim),
                 buttons: intent.buttons,
             };
+            let cups = self.prediction.state.heals;
             let step = self
                 .prediction
                 .play(input, &self.timeline, map, &bundle.content);
+            news.teas += usize::from(cups.saturating_sub(self.prediction.state.heals));
             for hit in step.hits {
                 self.numbers.add(now, None, hit.damage);
-                hits.push((tick, hit));
+                news.hits.push((tick, hit));
             }
+            news.shots.extend_from_slice(&step.shots);
             self.shots.extend(step.shots);
             inputs.push(input);
         }
@@ -266,6 +323,7 @@ impl Stay {
             let def = shot_def(&shot.item, &bundle.content);
             def.is_some_and(|def| tick <= shot.tick + secs(def.life))
         });
+        news.warnings = self.warn(&bundle.content);
         inputs
     }
 
@@ -358,6 +416,30 @@ impl Stay {
                 .warning
                 .is_some_and(|warning| enemy.pos.distance(me) <= self.range(warning, content)),
         })
+    }
+
+    /// The attacks that are on their way now.
+    fn underway(&self) -> impl Iterator<Item = (Sighting<'_>, &Warning)> {
+        let enemies = self.timeline.enemies(self.clock.tick());
+        enemies.filter_map(|enemy| Some((enemy, enemy.warning?)))
+    }
+
+    /// How many attacks the player has to be told of now. Forgets those that are over.
+    fn warn(&mut self, content: &Content) -> usize {
+        let (tick, me) = (self.clock.tick(), self.prediction.state.pos);
+        let mut news = 0;
+        let warned = self.underway().filter_map(|(enemy, warning)| {
+            let attack = (enemy.id, warning.from_tick);
+            if self.warned.contains(&attack) {
+                return Some(attack);
+            }
+            let new = enemy.pos.distance(me) <= self.range(warning, content)
+                && progress(warning, tick, enemy.def, content) <= LAST_CALL;
+            news += usize::from(new);
+            new.then_some(attack)
+        });
+        self.warned = warned.collect();
+        news
     }
 
     /// How far from the enemy its shots can touch a player. Without the pattern there is no telling,

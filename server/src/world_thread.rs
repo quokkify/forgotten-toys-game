@@ -19,6 +19,8 @@ use sim::defs::EnemyDefId;
 use sim::inventory::InvAction;
 use sim::loot::BagId;
 use sim::player::InputFrame;
+#[cfg(feature = "dev")]
+use sim::world::DevCommand;
 use sim::world::{Death, World, WorldKind};
 use sim::{EntityId, TICK_RATE, Tick};
 use tokio::sync::OwnedSemaphorePermit;
@@ -56,6 +58,12 @@ pub(crate) enum Command {
     Inv(EntityId, InvAction, OwnedSemaphorePermit),
     /// What `WorldEvent::Changed` has told of as `dropped`: that change is on disk.
     Settled(BagId, u64),
+    /// What the developer panel asks for. The place is as in `Inv`, and a switch needs none.
+    #[cfg(feature = "dev")]
+    Dev(EntityId, DevCommand, Option<OwnedSemaphorePermit>),
+    /// Everyone who has left others here may come back, not only whoever asks for a boss.
+    #[cfg(feature = "dev")]
+    Unlock,
     SetContent(Arc<LiveContent>),
     Stop,
     /// From now on, the world is that of a measurement: it keeps in mind how long its ticks take, and
@@ -285,6 +293,10 @@ impl Host {
             Command::Inputs(id, inputs) => self.take_inputs(id, inputs),
             Command::Inv(id, action, place) => self.handle(id, action, place),
             Command::Settled(bag, uid) => self.world.settle(bag, uid),
+            #[cfg(feature = "dev")]
+            Command::Dev(id, command, place) => self.develop(id, &command, place),
+            #[cfg(feature = "dev")]
+            Command::Unlock => self.world.unlock(),
             Command::SetContent(content) => {
                 let map = content.map(self.kind).clone();
                 self.world.set_content(map, content.rules.clone());
@@ -378,11 +390,38 @@ impl Host {
                 return;
             }
         };
-        if let Some(character) = self.world.character(id) {
+        self.save(id, Some(place), done.dropped);
+    }
+
+    /// Only things are ever saved.
+    #[cfg(feature = "dev")]
+    fn develop(&mut self, id: EntityId, command: &DevCommand, place: Option<OwnedSemaphorePermit>) {
+        let Some(guest) = self.guests.get(&id) else {
+            return;
+        };
+        if let Err(reject) = self.world.dev(id, command) {
+            let notice = ServerMsg::Notice(Notice::Dev(reject));
+            guest.link.client.send(&notice);
+            return;
+        }
+        if let DevCommand::Give(_) = command {
+            self.save(id, place, None);
+        }
+    }
+
+    /// What an action with things has made of the character. The place is that of the action, and
+    /// `dropped` is what `World::inventory` has told of.
+    fn save(
+        &self,
+        id: EntityId,
+        place: Option<OwnedSemaphorePermit>,
+        dropped: Option<(BagId, u64)>,
+    ) {
+        if let (Some(guest), Some(character)) = (self.guests.get(&id), self.world.character(id)) {
             let _ = guest.link.events.send(WorldEvent::Changed {
                 character: character.clone(),
-                place: Some(place),
-                dropped: done.dropped,
+                place,
+                dropped,
             });
         }
     }
@@ -440,7 +479,7 @@ impl Host {
 mod tests {
     use protocol::{ContentParts, Snapshot, decode};
     use sim::character::Item;
-    use sim::defs::{EnemyDefId, PatternId, Slot};
+    use sim::defs::{EnemyDefId, ItemDefId, PatternId, Slot};
     use sim::inventory::InvReject;
     use sim::loot::Bag;
     use sim::math::Angle;
@@ -881,6 +920,48 @@ mod tests {
         handle(&mut host, &places, ME, InvAction::Equip(0));
         assert_eq!(places.available_permits(), 2);
         assert!(events.try_recv().is_err() && messages.try_recv().is_err());
+    }
+
+    /// One that does not fit is none. What was dropped before waits for its own.
+    #[test]
+    fn a_given_thing_is_one_change_to_save() {
+        let (mut host, content) = host(WorldKind::Town);
+        let (_messages, mut events) = join(&mut host, &content, ME);
+        let places = Arc::new(Semaphore::new(1));
+        let musket = host.world.character(ME).unwrap().gear[0].clone().unwrap();
+        handle(&mut host, &places, ME, InvAction::Drop(musket.uid));
+        let dropped = events.try_recv();
+        assert!(matches!(
+            dropped,
+            Ok(WorldEvent::Changed {
+                dropped: Some(_),
+                ..
+            })
+        ));
+        drop(dropped);
+
+        let mut give = |host: &mut Host| {
+            let place = places.clone().try_acquire_owned().unwrap();
+            let tea = DevCommand::Give(ItemDefId("tea".to_owned()));
+            host.obey(Command::Dev(ME, tea, Some(place)));
+            host.step();
+            let change = events.try_recv().ok();
+            assert!(events.try_recv().is_err());
+            change
+        };
+        for number in 1..=8 {
+            let change = give(&mut host);
+            let Some(WorldEvent::Changed {
+                character,
+                place: Some(_),
+                dropped: None,
+            }) = change
+            else {
+                panic!("not one change to save");
+            };
+            assert_eq!(character.bag.iter().flatten().count(), number);
+        }
+        assert!(give(&mut host).is_none());
     }
 
     /// Whoever took it any earlier could have it together with the character that is on disk.

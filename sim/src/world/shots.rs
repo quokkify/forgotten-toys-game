@@ -76,7 +76,7 @@ impl World {
     }
 
     /// What the enemy loses is put down to `by` in `Enemy::damage`.
-    fn hurt(&mut self, id: EntityId, by: EntityId, damage: u32, tick: Tick) {
+    pub(super) fn hurt(&mut self, id: EntityId, by: EntityId, damage: u32, tick: Tick) {
         let Some(enemy) = self.enemies.get_mut(&id) else {
             return;
         };
