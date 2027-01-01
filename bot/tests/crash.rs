@@ -30,6 +30,9 @@ use tokio::time::{sleep, timeout};
 
 const ROUNDS: usize = 30;
 const SEED: u64 = 16;
+/// One of the rounds to die in. In it, the server lives until the player has heard of its death, however
+/// slow the disk is. In the others, it may be gone before.
+const HEARD: usize = 2;
 /// With the folder of the server in it, this test is the server.
 const SERVER_IN: &str = "FORGOTTEN_TOYS_TEST_SERVER_IN";
 
@@ -179,9 +182,10 @@ impl Witness {
     }
 }
 
-/// Brings a new character to the point where it does what `act` says, and kills the server at some
-/// moment of that.
-async fn play_and_kill(mut server: Server, act: Act, name: String, random: &mut Pcg32) -> Witness {
+/// Brings a new character to the point where it does what this round is about, and kills the server at
+/// some moment of that.
+async fn play_and_kill(mut server: Server, round: usize, random: &mut Pcg32) -> Witness {
+    let (act, name) = (Act::of(round), name_of(round));
     let (mut player, character) = Player::newcomer(server.addr, &name).await;
     let mut witness = Witness {
         act,
@@ -217,8 +221,8 @@ async fn play_and_kill(mut server: Server, act: Act, name: String, random: &mut 
         }
     };
 
-    let delay = random.random_range(0..act.lasts() * 1000);
-    let end = Instant::now() + Duration::from_micros(delay);
+    let delay = Duration::from_micros(random.random_range(0..act.lasts() * 1000));
+    let end = Instant::now() + if round == HEARD { PATIENCE } else { delay };
     // A death is over once it is told, and there is no better moment to see whether it is on disk.
     while Instant::now() < end && !witness.told_dead {
         if witness.pending.is_none()
@@ -236,6 +240,8 @@ async fn play_and_kill(mut server: Server, act: Act, name: String, random: &mut 
         }
         sleep(Duration::from_millis(1)).await;
     }
+    let heard = round != HEARD || witness.told_dead;
+    assert!(heard, "{} waits too long for its death", witness.name);
     server.kill().await;
     // What was on its way still arrives.
     while let Some(message) = player.recv().await {
@@ -331,8 +337,7 @@ async fn killed_server_keeps_items_consistent() {
             server.kill().await;
             break;
         }
-        let act = Act::of(round);
-        let witness = play_and_kill(server, act, name_of(round), &mut random).await;
+        let witness = play_and_kill(server, round, &mut random).await;
 
         let store = Store::open(&dir.path().join("data")).unwrap();
         let found = on_disk(&store, &witness.name);
@@ -361,7 +366,6 @@ async fn killed_server_keeps_items_consistent() {
         "always too late"
     );
     // Or the rounds of that kind have shown nothing.
-    assert!(told > 0, "nobody has learned of their death");
     assert!(taken > 0, "nobody has asked to pick anything up");
     assert!(equipped > 0, "nobody has asked to put anything on");
 }
