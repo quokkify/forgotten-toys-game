@@ -1477,3 +1477,166 @@ fn the_card_tells_how_to_drop() {
         assert!(!said.iter().any(|said| said.contains("кнопк")), "{said:?}");
     }
 }
+
+// --- What the final review found -------------------------------------------------------------------
+
+/// Regression guard: only the right edge of the window was known, so a thing that was carried out of
+/// the window to be rid of the drag was thrown on the floor.
+#[test]
+fn a_thing_let_go_outside_the_window_stays() {
+    let stage = stage();
+    let from = places(&stage)[4].center();
+    let screen = stage.screen();
+    for to in [
+        egui::pos2(-20.0, 100.0),
+        egui::pos2(200.0, -20.0),
+        egui::pos2(200.0, screen.bottom() + 20.0),
+        egui::pos2(screen.right() + 20.0, 100.0),
+    ] {
+        assert_eq!(dragged(&stage, from, to), None, "{to}");
+    }
+}
+
+/// Regression guard: egui begins a drag as soon as the mouse leaves the slot, however little it has
+/// moved, and the click that ends there was a drag to the next slot as well.
+#[test]
+fn a_click_that_slips_over_the_edge_is_a_click() {
+    let stage = stage();
+    let at = places(&stage)[4].center() + egui::vec2(11.0, 0.0);
+    let beside = at + egui::vec2(5.0, 0.0);
+    for _ in 0..2 {
+        stage.pass(vec![Event::PointerMoved(at)]);
+        stage.pass(vec![left(at, true)]);
+        let moved = stage.pass(vec![Event::PointerMoved(beside)]);
+        assert_eq!((moved.press, moved.drag), (None, None));
+        let released = stage.pass(vec![left(beside, false)]);
+        assert_eq!(released.press, Some(Press::Left(Backpack(0))));
+        assert_eq!(released.drag, None);
+    }
+}
+
+/// Regression guard: the place was the one of the mouse at the end of the frame.
+#[test]
+fn a_thing_goes_where_the_button_was_let_go() {
+    let stage = stage();
+    let at: Vec<Pos2> = places(&stage).iter().map(Rect::center).collect();
+    let what = of(Backpack(0), 10);
+    let (field, edge) = (stage.field().center(), stage.panel().left());
+    let weapon = Some((what, Target::Spot(Worn(Slot::Weapon))));
+    for (to, then, expected) in [
+        (at[0], field, weapon),
+        (at[0], at[5], weapon),
+        (at[0], at[0] + egui::vec2(14.0, 0.0), weapon),
+        (
+            egui::pos2(edge + 2.0, at[0].y),
+            egui::pos2(edge - 2.0, at[0].y),
+            None,
+        ),
+        (field, at[0], Some((what, Target::Floor))),
+    ] {
+        carry(&stage, at[4], to);
+        let released = stage.pass(vec![left(to, false), Event::PointerMoved(then)]);
+        assert_eq!(released.drag, expected, "{to} {then}");
+        stage.wait();
+    }
+}
+
+/// Regression guard: a release that egui never heard of left the thing in the hand, and the next click
+/// on the field threw it away.
+#[test]
+fn a_new_press_ends_what_was_carried() {
+    let stage = stage();
+    let from = places(&stage)[4].center();
+    let field = stage.field().center();
+    carry(&stage, from, field);
+    stage.pass(vec![Event::PointerGone]);
+    stage.pass(vec![Event::PointerMoved(field)]);
+    let pressed = stage.pass(vec![left(field, true)]);
+    assert_eq!(pressed.drag, None);
+    assert_eq!(stage.pass(vec![left(field, false)]).drag, None);
+}
+
+/// Regression guard: egui looks for what is pressed at the last place of the frame.
+#[test]
+fn the_thing_that_is_taken_is_the_one_that_was_pressed() {
+    let stage = stage();
+    let places = places(&stage);
+    let at = places[4].center() + egui::vec2(10.0, 0.0);
+    stage.pass(vec![Event::PointerMoved(at)]);
+    stage.pass(vec![
+        left(at, true),
+        Event::PointerMoved(places[5].center()),
+    ]);
+    let field = stage.field().center();
+    stage.pass(vec![Event::PointerMoved(field)]);
+    let released = stage.pass(vec![left(field, false)]);
+    assert_ne!(released.drag.map(|(what, _)| what.uid), Some(11));
+}
+
+/// Regression guard: a thing that senses drags is hovered wherever the mouse goes with a button down.
+#[test]
+fn a_card_closes_when_the_mouse_has_left_with_a_button_down() {
+    let stage = stage();
+    let at = places(&stage)[6].center();
+    let right = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    stage.pass(vec![Event::PointerMoved(at)]);
+    stage.pass(vec![right(at, true)]);
+    let field = stage.field().center();
+    stage.pass(vec![Event::PointerMoved(field)]);
+    let painted = stage.pass(Vec::new());
+    assert_eq!(stage.cards(&painted), []);
+    stage.pass(vec![right(field, false)]);
+}
+
+#[test]
+fn escape_puts_the_thing_back() {
+    let stage = stage();
+    let from = places(&stage)[4].center();
+    let field = stage.field().center();
+    carry(&stage, from, field);
+    for pressed in [true, false] {
+        stage.pass(vec![key(Key::Escape, pressed)]);
+    }
+    let painted = stage.pass(Vec::new());
+    let muskets = painted.quads.iter();
+    assert_eq!(
+        muskets
+            .filter(|quad| quad.texture == "musket_spring")
+            .count(),
+        1
+    );
+    assert_eq!(stage.pass(vec![left(field, false)]).drag, None);
+}
+
+#[test]
+fn the_thing_follows_the_mouse() {
+    let stage = stage();
+    let places = places(&stage);
+    let scale = viewport(stage.window).scale;
+    let field = stage.field();
+    for to in [
+        field.center(),
+        field.left_top() + egui::vec2(40.0, 40.0),
+        places[9].center(),
+    ] {
+        let painted = carry(&stage, places[4].center(), to);
+        let muskets = painted.quads.iter();
+        let muskets: Vec<&Quad> = muskets
+            .filter(|quad| quad.texture == "musket_spring")
+            .collect();
+        let [_, carried] = muskets[..] else {
+            panic!("{} pictures of it", muskets.len());
+        };
+        let middle = (carried.to / scale).center();
+        assert!((middle - to).abs().max_elem() < 1.0, "{middle} {to}");
+        // All of it, also where the panel is not.
+        assert!(carried.clip.contains_rect(carried.to), "{to}");
+        stage.pass(vec![left(to, false)]);
+        stage.wait();
+    }
+}

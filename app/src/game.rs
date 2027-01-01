@@ -2421,24 +2421,31 @@ pub(crate) mod tests {
         let asked = sent.iter();
         let asked = asked.filter(|message| matches!(message, ClientMsg::Inv { .. }));
         assert_eq!(asked.count(), 0, "{sent:?}");
+    }
 
-        // Out of the world and back, with the button held all the while.
+    /// Regression guard: the release that ended a drag was counted with the clicks of its frame, and a
+    /// button that bounced there drank the potion the thing was put on.
+    #[test]
+    fn a_button_that_bounces_at_the_end_of_a_drag_clicks_nothing() {
+        use sim::inventory::Place::Backpack;
         let (mut game, line) = with_things();
-        page.carry(&mut game, from, page.middle());
-        die(&line);
+        let page = Page::new();
+        let from = page.find(&mut game, "musket_t3");
+        let to = page.find(&mut game, "pot_def");
+        page.carry(&mut game, from, to);
+        let button = |pressed| Event::PointerButton {
+            pos: to,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        for pressed in [false, true, false] {
+            game.mouse_button(MouseButton::Left, pressed, true);
+        }
+        page.draw(&mut game, [false, true, false].map(button).to_vec());
         game.frame(game.now + 1.0 / 60.0);
-        page.draw(&mut game, Vec::new());
-        say(&line, enter(&bundle, WorldKind::Town, "town"));
-        game.frame(game.now + 1.0 / 60.0);
-        give(&mut game, &line, |character| {
-            character.bag[0] = item(11, "musket_t3");
-        });
-        page.draw(&mut game, Vec::new());
-        page.mouse(&mut game, page.middle(), MouseButton::Left, false);
-        let sent = line.borrow().sent.clone();
-        let asked = sent.iter();
-        let asked = asked.filter(|message| matches!(message, ClientMsg::Inv { .. }));
-        assert_eq!(asked.count(), 0, "{sent:?}");
+        let (from, to) = (Backpack(0), Backpack(4));
+        assert_eq!(asked(&line), [InvAction::Move { from, to }]);
     }
 
     /// Regression guard: two whole clicks between two pictures came as one, and nothing was done.

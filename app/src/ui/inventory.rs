@@ -1,7 +1,7 @@
 //! The things of the player on the panel: what it wears, what it carries, and what lies on the rug
 //! before it.
 
-use egui::{Event, Id, PointerButton, Rect, Response, Sense, Ui, UiBuilder, Vec2, vec2};
+use egui::{Event, Id, Key, PointerButton, Pos2, Rect, Response, Sense, Ui, UiBuilder, Vec2, vec2};
 use sim::EntityId;
 use sim::character::Item;
 use sim::defs::Slot;
@@ -59,24 +59,37 @@ pub(super) fn carry(
     let Some(held) = ui.data(|data| data.get_temp::<Held>(held_id())) else {
         return false;
     };
-    let (down, released, pos) = ui.input(|input| {
+    let (down, released, given_up, window) = ui.input(|input| {
         let pointer = &input.pointer;
-        let down = pointer.primary_down();
-        (down, pointer.primary_released(), pointer.latest_pos())
+        // The button goes down anew: its release was lost, and this press is for something else.
+        let pressed_first = left_button(&input.events).next() == Some(true);
+        let given_up = pressed_first || input.key_pressed(Key::Escape);
+        let released = pointer.primary_released();
+        (
+            pointer.primary_down(),
+            released,
+            given_up,
+            input.viewport_rect(),
+        )
     });
+    let pos = hand(ui);
     // As it was when it was taken, or it is not the one that follows the mouse.
     let what = held.what;
     let item = things.at(what.from).filter(|item| item.uid == what.uid);
     let lasts = held.you == things.you && shown.open.is_none() && (down || released);
-    let Some(item) = item.filter(|_| lasts) else {
+    let Some(item) = item.filter(|_| lasts && !given_up) else {
         forget(ui);
         return false;
     };
-    let on_field = pos.is_some_and(|pos| pos.x < panel.left());
+    // Whoever carries a thing out of the window wants to be rid of the drag, not of the thing.
+    let on_field = pos.is_some_and(|pos| pos.x < panel.left() && window.contains(pos));
     let target = touched.over.or(on_field.then_some(Target::Floor));
     if released {
         forget(ui);
-        touched.drag = target.map(|target| (what, target));
+        // egui begins a drag as soon as the mouse leaves the slot, and the same release may still be
+        // a click there: then it is one.
+        let clicked = touched.presses.contains(&Press::Left(what.from));
+        touched.drag = target.filter(|_| !clicked).map(|target| (what, target));
         return true;
     }
     if let Some(pos) = pos {
@@ -88,6 +101,35 @@ pub(super) fn carry(
         }
     }
     true
+}
+
+/// Whether the left button went down or up, for each time in this frame, in order.
+fn left_button(events: &[Event]) -> impl Iterator<Item = bool> {
+    events.iter().filter_map(|event| match event {
+        Event::PointerButton {
+            button: PointerButton::Primary,
+            pressed,
+            ..
+        } => Some(*pressed),
+        _ => None,
+    })
+}
+
+/// Where the hand is with what it carries: where the left button was let go in this frame, or else
+/// where the mouse is. The mouse may have gone on within the frame.
+fn hand(ui: &Ui) -> Option<Pos2> {
+    ui.input(|input| {
+        let let_go = input.events.iter().find_map(|event| match event {
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: false,
+                ..
+            } => Some(*pos),
+            _ => None,
+        });
+        let_go.or(input.pointer.latest_pos())
+    })
 }
 
 /// What the player wants to know more of, and where on the panel it begins.
@@ -230,13 +272,12 @@ fn thing(ui: &mut Ui, shown: &Shown, place: &Place, held: Option<Dragged>, touch
     let left = PointerButton::Primary;
     let pressed_for = pressed_for(ui, &slot, below);
     let clicks = match slot.clicked_by(left) && pressed_for {
-        true => clicks_on(ui, slot.rect),
+        // Letting go of what was carried is none of them.
+        true => (clicks_on(ui, slot.rect) - usize::from(held.is_some())).max(1),
         false => 0,
     };
     if let Some(what) = held
-        && ui
-            .input(|input| input.pointer.latest_pos())
-            .is_some_and(|pos| slot.rect.contains(pos))
+        && hand(ui).is_some_and(|pos| slot.rect.contains(pos))
     {
         touched.over = Some(place.target);
         let fits = |things| shown.hands.can_drag(what, place.target, things);
@@ -248,15 +289,21 @@ fn thing(ui: &mut Ui, shown: &Shown, place: &Place, held: Option<Dragged>, touch
     let Some((spot, _)) = place.thing else {
         return;
     };
+    // egui looks for what is pressed at the last place of the frame, which may be the next slot.
+    let pressed_here = ui.input(|input| input.pointer.press_origin());
+    let pressed_here =
+        pressed_here.is_some_and(|pos| slot.rect.expand(SLOT_GAP / 2.0).contains(pos));
     if slot.drag_started_by(PointerButton::Primary)
         && pressed_for
+        && pressed_here
         && !waits
         && let Some(you) = you
     {
         let what = place.thing.map(taken);
         ui.data_mut(|data| what.map(|what| data.insert_temp(held_id(), Held { what, you })));
     }
-    if slot.hovered() {
+    // With a button down, it is hovered wherever the mouse has gone.
+    if slot.hovered() && slot.contains_pointer() {
         touched.pointed = Some(Pointed {
             what: What::Thing(spot),
             top: slot.rect.top(),
