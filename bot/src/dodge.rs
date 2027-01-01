@@ -39,7 +39,7 @@ const MARGIN: f32 = 0.15;
 /// between the bullets to open. With the boss right behind the player, that is where the screen ends
 /// for whoever sees further ahead; to any other side it is well in sight.
 const DISTANCE: f32 = 5.0;
-/// The same while the boss warns of an attack.
+/// The same while the frame of its portrait warns of an attack.
 const WARY_DISTANCE: f32 = 6.5;
 /// It does not like to have less room than that behind it, in tiles.
 const ROOM: f32 = 3.0;
@@ -98,7 +98,7 @@ struct Bullet {
 /// The boss, or the mark where it will appear.
 #[derive(Clone, Copy)]
 struct Boss {
-    /// Off the screen there is only an arrow, so this is the right way and a guess how far.
+    /// Off the screen there is only a portrait, so this is the right way and a guess how far.
     pos: Vec2,
     there: bool,
     warning: bool,
@@ -160,7 +160,7 @@ impl<'a> DodgeBrain<'a> {
         }
 
         let boss = v.enemies.iter().find(|enemy| enemy.boss);
-        let boss = boss.map(|boss| (boss.pos, true, boss.warning.is_some()));
+        let boss = boss.map(|boss| (boss.pos, true, boss.warning));
         let boss = boss.or(v.mark().map(|mark| (mark, false, false)));
         let boss = boss.map(|(pos, there, warning)| Boss {
             pos: if sees(pos) {
@@ -172,7 +172,8 @@ impl<'a> DodgeBrain<'a> {
                 places.find(|place| !sees(*place)).unwrap_or(pos)
             },
             there,
-            warning,
+            // On the screen, nothing tells of it.
+            warning: warning && !sees(pos),
         });
         self.boss.push_back((v.tick, boss));
         let noticed = v.tick - REACTION;
@@ -449,13 +450,13 @@ mod tests {
 
     fn boss(pos: Vec2) -> EnemyView {
         EnemyView {
+            id: EntityId(900),
             kind: EnemyDefId("windup_mouse".to_owned()),
             pos,
             pose: String::new(),
             hp: 1.0,
             boss: true,
-            warning: None,
-            reaches: false,
+            warning: false,
         }
     }
 
@@ -485,6 +486,32 @@ mod tests {
         brain.think(&view);
         let (_, seen) = brain.boss.back().unwrap();
         assert_eq!(seen.unwrap().pos, vec2(20.0, 24.9));
+    }
+
+    /// Regression guard for the judge: on the screen, nothing tells a person of an attack. Off the
+    /// screen, the frame of the portrait does.
+    #[test]
+    fn an_attack_is_announced_only_by_a_boss_off_the_screen() {
+        for (way, told) in [
+            (vec2(0.0, -9.9), false),
+            (vec2(0.0, -10.1), true),
+            (vec2(0.0, 4.9), false),
+            (vec2(0.0, 5.1), true),
+            // Under the panel in the corner.
+            (vec2(-9.0, -7.0), true),
+        ] {
+            for warning in [false, true] {
+                let mut brain = brain();
+                let mut view = view(0, &[]);
+                view.enemies = vec![EnemyView {
+                    warning,
+                    ..boss(view.me.pos + way)
+                }];
+                brain.think(&view);
+                let (_, seen) = brain.boss.back().unwrap();
+                assert_eq!(seen.unwrap().warning, warning && told, "{way}");
+            }
+        }
     }
 
     #[test]

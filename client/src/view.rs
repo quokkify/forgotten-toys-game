@@ -69,6 +69,7 @@ pub struct OtherView {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct EnemyView {
+    pub id: EntityId,
     pub kind: EnemyDefId,
     pub pos: Vec2,
     /// What its picture is called after the dot. Empty for the usual one.
@@ -77,10 +78,9 @@ pub struct EnemyView {
     pub hp: f32,
     /// Whether it is the one that this round is about.
     pub boss: bool,
-    /// While it warns of an attack: from 0 to 1, when the first shot comes, and 1 up to the last.
-    pub warning: Option<f32>,
-    /// Whether the shots of that attack come as far as the player.
-    pub reaches: bool,
+    /// Whether an attack is on its way, up to its last shot. Players are told of it only by the portrait
+    /// of a boss that they do not see.
+    pub warning: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

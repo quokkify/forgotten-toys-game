@@ -45,7 +45,7 @@ fn crowd(pos: Vec2) -> ViewState {
             other(3, pos - vec2(0.3, 0.2)),
         ],
         enemies: vec![EnemyView {
-            warning: Some(0.5),
+            warning: true,
             ..mouse(pos + vec2(0.4, 1.0))
         }],
         bullets: vec![

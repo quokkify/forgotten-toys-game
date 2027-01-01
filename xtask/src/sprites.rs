@@ -27,7 +27,6 @@ pub fn all() -> Vec<(String, RgbaImage)> {
         ("shot_player", shot(6.0, 0x1f5a9a, 0x9be8ff)),
         ("shot_volley", shot(7.0, 0x1f6a5a, 0x8ad8cc)),
         ("bullet_enemy", bullet_enemy()),
-        ("telegraph", telegraph()),
         ("boss_mark", boss_mark()),
         (
             "loot_bag",
@@ -70,7 +69,6 @@ pub fn all() -> Vec<(String, RgbaImage)> {
         ("pot_wis", pot(0x6a40b0)),
         ("heal", heal()),
         ("shadow", shadow()),
-        ("arrow", arrow()),
         ("white", white()),
     ]
     .map(|(name, pen)| (name.to_owned(), pen))
@@ -413,16 +411,6 @@ fn bullet_enemy() -> Pen {
     p
 }
 
-fn telegraph() -> Pen {
-    let mut p = Pen::new(28, 28);
-    p.disc(hex(0xe05a4a), 13.0, 13.0, 12.0);
-    p.disc(hex(0xffd23f), 13.0, 13.0, 10.0);
-    p.rect(hex(0x6a0f1a), 12.0, 6.0, 3.0, 10.0);
-    p.rect(hex(0x6a0f1a), 12.0, 18.0, 3.0, 3.0);
-    p.outline();
-    p
-}
-
 /// Chalk on the rug, so it has no outline.
 fn boss_mark() -> Pen {
     let chalk = hex(0xe8f0fa);
@@ -551,25 +539,7 @@ fn shadow() -> Pen {
     p
 }
 
-/// Points up; the client turns it towards the boss.
-fn arrow() -> Pen {
-    let mut p = Pen::new(19, 21);
-    for row in 0..9 {
-        p.rect(
-            hex(0xe05a4a),
-            9.0 - row as f32,
-            1.0 + row as f32,
-            row as f32 * 2.0 + 1.0,
-            1.0,
-        );
-    }
-    p.rect(hex(0xe05a4a), 6.0, 10.0, 7.0, 10.0);
-    p.rect(hex(0xffd23f), 8.0, 5.0, 3.0, 13.0);
-    p.outline();
-    p
-}
-
-/// Bars are drawn with it, stretched and in any colour.
+/// Bars and the portrait of a boss are drawn with it, stretched and in any colour.
 fn white() -> Pen {
     let mut p = Pen::new(4, 4);
     p.rect(hex(0xffffff), 0.0, 0.0, 4.0, 4.0);

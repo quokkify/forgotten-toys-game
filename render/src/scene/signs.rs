@@ -1,11 +1,15 @@
-//! What tells the player how the fight stands: bars, warnings, numbers, the mark and the arrow.
+//! What tells the player how the fight stands: bars, numbers, the mark and the portrait of the boss.
 
-use std::mem;
+use std::f64::consts::TAU;
+use std::iter;
 
 use client::{EnemyView, NumberView, TILE, ViewState};
 use glam::{Vec2, vec2};
-use sim::defs::{ClassId, OwnSprite};
+use sim::TICK_RATE;
+use sim::arena::ArenaPhase;
+use sim::defs::{Action, ClassId, OwnSprite};
 
+use super::name::Name;
 use super::{ENEMY_FOOT, Layer, PLAIN, PLAYER_FOOT, Scene, Shape, square};
 use crate::viewport::Viewport;
 
@@ -20,11 +24,34 @@ pub(super) const HEALTH: [u8; 4] = [0x5f, 0xd0, 0x68, 255];
 pub(super) const MANA: [u8; 4] = [0x58, 0xa8, 0xff, 255];
 const ENEMY_HEALTH: [u8; 4] = [0xe0, 0x5a, 0x4a, 255];
 
-/// Between a sign or an arrow and the edge of the field, and between the two of them.
+/// Between what is written or a portrait and the edge of the field, and between the two of them.
 const GAP: f32 = 3.0;
-/// How many times its size the arrow is, and while the boss warns of an attack.
-const ARROW: f32 = 1.25;
-const ARROW_WARNING: f32 = 1.75;
+
+/// The square with the figure of a boss that is off the screen.
+struct Look {
+    side: f32,
+    frame: [u8; 3],
+}
+
+const CALM: Look = Look {
+    side: 40.0,
+    frame: [0x8a, 0x5a, 0x34],
+};
+/// While it prepares an attack.
+const WARNING: Look = Look {
+    side: 46.0,
+    frame: [0xe2, 0x3a, 0x30],
+};
+const GROUND: [u8; 3] = [0x1b, 0x0f, 0x11];
+const FRAME: f32 = 2.0;
+/// Between the frame and the figure.
+const MARGIN: f32 = 4.0;
+/// Seconds from one moment of full strength to the next, whatever the boss does: with a second rhythm, the
+/// jumps between the two would add up to more than three flashes a second, which is dangerous with
+/// photosensitive epilepsy.
+const BLINK: f64 = 0.8;
+/// How much covers what is behind at the faintest moment.
+const FAINTEST: f64 = 0.35;
 
 const DIGITS: [OwnSprite; 10] = [
     OwnSprite::DIGIT_0,
@@ -55,58 +82,26 @@ impl<'a> Scene<'a> {
         }
     }
 
-    /// `size` is that of its picture.
-    pub(super) fn enemy_signs(&mut self, enemy: &EnemyView, size: Vec2) {
+    pub(super) fn enemy_bar(&mut self, enemy: &EnemyView) {
         let (pos, colour) = (enemy.pos, ENEMY_HEALTH);
         let sort = self.depth(pos);
         self.bar(pos, ENEMY_BARS, ENEMY_BAR_WIDTH, sort, enemy.hp, colour);
-        let at = self.cam.to_view(pos);
-        let head = at.y + ENEMY_FOOT - size.y;
-        let sign = self.size(OwnSprite::TELEGRAPH);
-        if self.in_sight(at.with_y(head + size.y / 2.0)) {
-            if let Some(warning) = enemy.warning {
-                let top = GAP + sign.y - self.half.y;
-                self.warning(at.with_y(head.max(top)), warning, sort);
-            }
-        } else if enemy.boss {
-            let beside = self.arrow(at, enemy.warning.is_some());
-            if let Some(warning) = enemy.warning {
-                self.warning(beside + vec2(0.0, sign.y / 2.0), warning, sort);
-            }
-        } else if let Some(warning) = enemy.warning.filter(|_| enemy.reaches) {
-            self.unseen.push((warning, pos));
-        }
     }
 
-    /// The signs of `unseen`, once all others stand. One that would cover another is left out:
-    /// several who are in the same direction say the same.
-    pub(super) fn edge_signs(&mut self) {
-        let mut unseen = mem::take(&mut self.unseen);
-        // The attack that is furthest into its wind-up, even if the shot of another one comes sooner.
-        // Of two alike, always the same one, or they would flicker: the enemies come in ascending order
-        // of ids.
-        unseen.sort_by(|(a, _), (b, _)| b.total_cmp(a));
-        let sign = self.size(OwnSprite::TELEGRAPH);
-        for (warning, pos) in unseen {
-            let at = self.beyond(self.cam.to_view(pos)) + vec2(0.0, sign.y / 2.0);
-            let covers = |other: &Vec2| (at - other).abs().cmplt(sign).all();
-            if !self.warnings.iter().any(covers) {
-                self.warning(at, warning, self.depth(pos));
-            }
-        }
-    }
-
-    /// The middle of the sign of something at `to` that has no arrow: at the edge of the field, or
-    /// before the arrow to the boss if that is there.
-    fn beyond(&self, to: Vec2) -> Vec2 {
-        let way = (to - self.cam.player).normalize();
-        let sign = self.size(OwnSprite::TELEGRAPH).max_element();
-        let at = self.edge(way, sign / 2.0 + GAP);
-        match self.arrow {
-            Some((arrow, size)) if at.distance(arrow) < (sign + size.max_element()) / 2.0 => {
-                self.before_arrow(arrow, size, way)
-            }
-            _ => at,
+    /// The portrait of the nearest boss, if that one is off the screen. There is never more than one,
+    /// and of two that are equally near it is always the same, or it would flicker.
+    pub(super) fn lead(&mut self, v: &'a ViewState) {
+        let way = |boss: &EnemyView| boss.pos.distance_squared(v.me.pos);
+        let bosses = v.enemies.iter().filter(|enemy| enemy.boss);
+        let nearest = bosses.min_by(|a, b| way(a).total_cmp(&way(b)).then(a.id.cmp(&b.id)));
+        let Some(boss) = nearest else {
+            return;
+        };
+        let figure = self.picture(boss);
+        let at = self.cam.to_view(boss.pos);
+        let middle = at.y + ENEMY_FOOT - self.size(figure).y / 2.0;
+        if !self.in_sight(at.with_y(middle)) {
+            self.portrait(at, figure, if boss.warning { &WARNING } else { &CALM });
         }
     }
 
@@ -124,45 +119,84 @@ impl<'a> Scene<'a> {
         rect(back + 1.0, filled, colour);
     }
 
-    /// Clear from the start, and still clearer up to the first shot, when it is time to be gone.
-    fn warning(&mut self, foot: Vec2, progress: f32, sort: f32) {
-        let alpha = 155.0 + 100.0 * progress.clamp(0.0, 1.0);
-        let tint = [255, 255, 255, alpha as u8];
-        let sign = Shape::Upright(foot);
-        self.push(Layer::Overlay, sort, OwnSprite::TELEGRAPH, sign, tint);
-        self.warnings.push(foot);
-    }
-
-    /// At the edge of the field on the way to `to`. Returns the middle of the place beside it for
-    /// what there is to say.
-    fn arrow(&mut self, to: Vec2, warning: bool) -> Vec2 {
-        let scale = if warning { ARROW_WARNING } else { ARROW };
-        let size = self.size(OwnSprite::ARROW) * scale;
+    /// A square with `figure` at the edge of the field on the way to `to`. Returns its middle.
+    fn portrait(&mut self, to: Vec2, figure: Name<'a>, look: &Look) -> Vec2 {
         let way = (to - self.cam.player).normalize();
-        let at = self.edge(way, size.max_element() / 2.0 + GAP);
-        let quad = square(at, way.perp() * size.x, -way * size.y);
-        self.push(Layer::Overlay, f32::MAX, OwnSprite::ARROW, quad, PLAIN);
-        self.arrow = Some((at, size));
-        self.before_arrow(at, size, way)
+        let at = self.edge(way, look.side / 2.0 + GAP);
+        let phase = self.tick / f64::from(TICK_RATE) / BLINK;
+        let bright = 0.5 + 0.5 * (phase * TAU).cos();
+        let alpha = (255.0 * (FAINTEST + (1.0 - FAINTEST) * bright)).round() as u8;
+        let (outer, inner) = (look.side / 2.0, look.side / 2.0 - FRAME);
+        let size = self.size(figure);
+        let size = size * (2.0 * (inner - MARGIN) / size).min_element();
+        let mut rect = |sprite: Name<'a>, from: Vec2, to: Vec2, [r, g, b]: [u8; 3]| {
+            let level = Shape::Level { at, from, to };
+            let tint = [r, g, b, alpha];
+            self.push(Layer::Overlay, f32::MAX, sprite, level, tint);
+        };
+        let white = Name::from(OwnSprite::WHITE);
+        // Only around the ground: whatever is below it would shine through.
+        for (from, to) in [
+            (vec2(-outer, -outer), vec2(outer, -inner)),
+            (vec2(-outer, inner), vec2(outer, outer)),
+            (vec2(-outer, -inner), vec2(-inner, inner)),
+            (vec2(inner, -inner), vec2(outer, inner)),
+        ] {
+            rect(white, from, to, look.frame);
+        }
+        rect(white, Vec2::splat(-inner), Vec2::splat(inner), GROUND);
+        rect(figure, -size / 2.0, size / 2.0, [255; 3]);
+        at
     }
 
-    /// The middle of the place for a sign on this side of an arrow of `size` points at `at`.
-    fn before_arrow(&self, at: Vec2, size: Vec2, way: Vec2) -> Vec2 {
-        let sign = self.size(OwnSprite::TELEGRAPH);
-        let beside = at - way * (size.y / 2.0 + GAP + sign.y / 2.0);
-        if beside.x.abs() + sign.x / 2.0 <= self.half.x - Viewport::PANEL_WIDTH {
+    /// The middle of the place for a text of `size` points on this side of a calm portrait at `at`.
+    fn beside(&self, at: Vec2, size: Vec2) -> Vec2 {
+        let way = (at - self.cam.player).normalize();
+        let apart = (size + CALM.side) / 2.0 + GAP;
+        let beside = at - way * (apart / way.abs()).min_element();
+        if beside.x.abs() + size.x / 2.0 <= self.half.x - Viewport::PANEL_WIDTH {
             return beside;
         }
-        // Below a column, it may be higher than the arrow.
-        let top = self.below_column(beside) + GAP + sign.y / 2.0;
-        beside.with_y(beside.y.max(top))
+        // Below a column, it may be higher than the portrait.
+        if beside.y < self.below_column(beside) + GAP + size.y / 2.0 {
+            return at - Vec2::X * apart.x.copysign(at.x);
+        }
+        beside
+    }
+
+    /// The figure of the boss of `round`, who has not appeared yet: in the first look that is painted
+    /// and not only a stub.
+    fn coming(&self, round: u8) -> Name<'a> {
+        let content = &self.bundle.content;
+        let index = usize::from(round).checked_sub(1);
+        let kind = index.and_then(|index| content.rules.arena.rounds.get(index));
+        let Some(def) = kind.and_then(|kind| content.enemies.get(kind)) else {
+            return OwnSprite::BOSS_MARK.into();
+        };
+        let usual = Name::from(&def.sprite);
+        let actions = def.phases.iter().flat_map(|phase| &phase.actions);
+        let poses = actions.filter_map(|action| match action {
+            Action::Pose(pose) => Some(self.variant(usual, pose)),
+            _ => None,
+        });
+        let painted = |look: &Name| {
+            let sprite = self.bundle.sprites.get(look.get());
+            sprite.is_some_and(|sprite| sprite.density > 1)
+        };
+        iter::once(usual)
+            .chain(poses)
+            .find(painted)
+            .unwrap_or(usual)
     }
 
     /// Where the boss will appear, and in how many seconds.
     pub(super) fn mark(&mut self, v: &ViewState) {
-        let (Some(pos), Some(seconds)) = (v.mark(), v.countdown()) else {
+        let (Some(pos), Some(seconds), ArenaPhase::Countdown { round, .. }) =
+            (v.mark(), v.countdown(), v.phase)
+        else {
             return;
         };
+        let text = seconds.to_string();
         let size = self.size(OwnSprite::BOSS_MARK) / TILE;
         // Chalk on the rug, so it turns with it.
         let mark = self.lying(pos, size);
@@ -173,11 +207,16 @@ impl<'a> Scene<'a> {
             let top = GAP + height / 2.0 - self.half.y;
             let above = at.y - (size.y * TILE + height) / 2.0 - GAP;
             at.with_y(above.max(top))
+        } else if v.enemies.iter().any(|enemy| enemy.boss) {
+            // There is one already, and it has the portrait if that is needed.
+            return;
         } else {
-            self.arrow(at, false)
+            let square = self.portrait(at, self.coming(round), &CALM);
+            let width = DIGIT.x * COUNTDOWN * text.len() as f32;
+            self.beside(square, vec2(width, height))
         };
         let foot = middle + vec2(0.0, height / 2.0);
-        self.digits(&seconds.to_string(), foot, COUNTDOWN, PLAIN);
+        self.digits(&text, foot, COUNTDOWN, PLAIN);
     }
 
     /// `me` is the class of the player.
@@ -192,23 +231,17 @@ impl<'a> Scene<'a> {
         // Up to the edge, so that none is cut off.
         let top = NUMBER_RISE + DIGIT.y - self.half.y;
         let at = at.with_y(at.y.max(top) - NUMBER_SPEED * number.age);
-        let (aside, tint) = match number.enemy {
-            // The place above the head belongs to the warning.
-            Some(_) => {
-                let width = DIGIT.x * number.text.len() as f32;
-                (
-                    (self.size(OwnSprite::TELEGRAPH).x + width) / 2.0 + GAP,
-                    PLAIN,
-                )
-            }
-            None => (0.0, HURT),
-        };
-        self.digits(&number.text, at + vec2(aside, 0.0), 1.0, tint);
+        let tint = if number.enemy.is_some() { PLAIN } else { HURT };
+        self.digits(&number.text, at, 1.0, tint);
     }
 
-    /// `foot` is the middle of the lower edge. Above the bars and signs of everyone.
+    /// `foot` is the middle of the lower edge, but nothing is cut off at the sides of the field. Above
+    /// the bars of everyone.
     fn digits(&mut self, text: &str, foot: Vec2, scale: f32, tint: [u8; 4]) {
-        let last = text.chars().count() as f32 - 1.0;
+        let count = text.chars().count() as f32;
+        let most = self.half.x - GAP - count * DIGIT.x * scale / 2.0;
+        let foot = foot.with_x(foot.x.clamp(-most, most));
+        let last = count - 1.0;
         for (i, digit) in text.chars().enumerate() {
             let Some(digit) = digit.to_digit(10) else {
                 continue;

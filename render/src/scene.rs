@@ -87,9 +87,7 @@ pub fn build_scene<'a>(
         half,
         columns,
         down: Vec2::from_angle(cam.angle).perp(),
-        arrow: None,
-        warnings: Vec::new(),
-        unseen: Vec::new(),
+        tick: v.tick,
         bullet: ("", Vec2::ZERO),
     };
     let me = &v.me;
@@ -99,7 +97,7 @@ pub fn build_scene<'a>(
     for enemy in &v.enemies {
         scene.enemy(enemy);
     }
-    scene.edge_signs();
+    scene.lead(v);
     for other in &v.others {
         scene.player(&other.class, other.pos);
         let sort = scene.depth(other.pos);
@@ -139,12 +137,8 @@ struct Scene<'a> {
     columns: [f32; 2],
     /// The way down the screen in the world.
     down: Vec2,
-    /// The middle and the size of the arrow, if there is one.
-    arrow: Option<(Vec2, Vec2)>,
-    /// Where the signs of all warnings so far stand.
-    warnings: Vec<Vec2>,
-    /// Who warns from out of sight without an arrow: how near the attack is, and where in the world.
-    unseen: Vec<(f32, Vec2)>,
+    /// As in `ViewState`.
+    tick: f64,
     /// The sprite of the last bullet and its size. Most others have the same.
     bullet: (&'a str, Vec2),
 }
@@ -287,11 +281,15 @@ impl<'a> Scene<'a> {
     }
 
     fn enemy(&mut self, enemy: &'a EnemyView) {
+        self.figure(self.picture(enemy), enemy.pos, ENEMY_FOOT);
+        self.enemy_bar(enemy);
+    }
+
+    /// The sprite of `enemy` in its pose.
+    fn picture(&self, enemy: &'a EnemyView) -> Name<'a> {
         let def = self.bundle.content.enemies.get(&enemy.kind);
         let sprite = def.map_or(&enemy.kind.0, |def| &def.sprite);
-        let sprite = self.variant(sprite.into(), &enemy.pose);
-        self.figure(sprite, enemy.pos, ENEMY_FOOT);
-        self.enemy_signs(enemy, self.size(sprite));
+        self.variant(sprite.into(), &enemy.pose)
     }
 
     fn bullet(&mut self, bullet: &'a BulletView) {

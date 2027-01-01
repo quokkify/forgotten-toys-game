@@ -12,6 +12,7 @@ use client::{Camera, EnemyView, MeView, Screen, Sight, ViewState};
 use glam::{UVec2, Vec2, uvec2, vec2};
 use image::{ImageFormat, Rgba, RgbaImage, imageops};
 use render::{DrawItem, Layer, Shape, Viewport};
+use sim::EntityId;
 use sim::defs::{Bundle, ClassId, EnemyDefId, Page, STRIP, Sprite};
 use sim::map::Map;
 use tempfile::TempDir;
@@ -182,13 +183,13 @@ pub fn alone(pos: Vec2) -> ViewState {
 
 pub fn mouse(pos: Vec2) -> EnemyView {
     EnemyView {
+        id: EntityId(900),
         kind: EnemyDefId("windup_mouse".to_owned()),
         pos,
         pose: String::new(),
         hp: 0.25,
         boss: true,
-        warning: None,
-        reaches: true,
+        warning: false,
     }
 }
 
