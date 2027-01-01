@@ -204,8 +204,10 @@ bench() {
             web_processes | note_processes
         elif [ -s "$run/client.json" ]; then
             # Without it, one player was missing at the end of what the server has counted.
-            kill -0 "$app" 2>/dev/null ||
+            kill -0 "$app" 2>/dev/null || {
+                wait "$app" || fail "Игра закрылась с ошибкой, она выше."
                 fail "Окно игры закрыли слишком рано, сразу после замера. Повторите и дайте ему закрыться самому."
+            }
             curl --silent --fail --noproxy '*' --data-binary @"$run/client.json" \
                 "http://$address/bench-report" || fail "Сервер не принял отчёт о замере."
             continue
@@ -317,6 +319,13 @@ elif [ -n "$DEV" ] && find_server; then
 fi
 # Whoever has started it.
 if ! find_server; then
+    program=$(ps -ww -o comm= -p "$pid" 2>/dev/null) || program=
+    folder=${program%/target/release/server}
+    if [ "$folder" != "$program" ] && [ -x "$folder/play" ]; then
+        fail "На порту $PORT уже работает сервер этой игры из другой папки: $folder
+Остановите его там: cd '$folder' && PORT=$PORT ./play stop
+Или возьмите другой порт, например PORT=$((PORT + 1))"
+    fi
     fail "Порт $PORT занят другой программой. Закройте её или возьмите другой порт: PORT=7778 ./play"
 fi
 check_saves
