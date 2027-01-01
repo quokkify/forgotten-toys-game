@@ -214,9 +214,10 @@ pub(crate) fn show(ui: &mut Ui, viewport: Viewport, shown: &Shown) -> Answer {
     }
 }
 
-/// Whether the mouse is for the interface. That is settled when the first button goes down and lasts
-/// until all are up: a shot goes on over the panel, and a press of the panel never looks like one. If
-/// the first button goes down again, its release was lost, and that counts as a new press.
+/// Whether the mouse is for the interface, and so is not a crosshair. With no button down, that goes
+/// by what it is over. The first button to go down settles it until all are up: whoever shoots may
+/// pass over the panel, and whoever has pressed the panel may leave it. If the first button goes down
+/// again, its release was lost, and that counts as a new press.
 fn has_mouse(ui: &Ui, viewport: Viewport) -> bool {
     let id = Id::unique("first press");
     let first = ui.data(|data| data.get_temp::<(PointerButton, bool)>(id));

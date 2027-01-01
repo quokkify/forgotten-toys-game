@@ -165,7 +165,7 @@ pub fn map(size: UVec2, floor: &str, walls: &[UVec2]) -> Map {
     }
 }
 
-/// With the player in the middle of the screen, so that places are easy to tell.
+/// With the player in the middle of the field, so that places are easy to tell.
 pub fn camera(center: Vec2, degrees: f32) -> Camera {
     camera_of(Sight::Centered, center, degrees)
 }

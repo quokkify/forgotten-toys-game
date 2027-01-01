@@ -1,6 +1,7 @@
-//! Which key does what, how far the player sees and how the view turns, and what is shown beside the
-//! fight and under the figure. The player changes it in the game, or in the file, or in what the
-//! browser keeps under the same name.
+//! What every player chooses for themselves: the keys, how the view turns and where in it the figure
+//! stands, whether the keys are listed on the field, the bars under the figure and how loud it all is.
+//! The player changes it in the game, or in the file, or in what the browser keeps under the same
+//! name.
 
 use std::collections::BTreeMap;
 
@@ -33,7 +34,7 @@ pub enum Command {
     Shoot,
     /// Hides the list of the keys where the player is, or shows it there.
     Hints,
-    /// Puts the player in the middle of the screen, or below it again.
+    /// Puts the player in the middle of the field, or below it again.
     Sight,
     /// Shoots on its own until it is pressed again.
     AutoFire,
@@ -221,26 +222,26 @@ pub struct Settings {
 }
 
 /// A command that only older games have had. Their files still name it, and are not broken for that.
-#[derive(PartialEq, Eq, PartialOrd, Ord, Deserialize)]
-enum Gone {
-    TakeAll,
-}
+const GONE: &str = "TakeAll";
 
 fn without_gone<'de, D: Deserializer<'de>>(
     keys: D,
 ) -> Result<BTreeMap<Command, Binding>, D::Error> {
+    use serde::de::Error;
+
     #[derive(PartialEq, Eq, PartialOrd, Ord, Deserialize)]
     #[serde(untagged)]
     enum Name {
         Known(Command),
-        Gone(Gone),
+        Other(String),
     }
     let keys = BTreeMap::<Name, Binding>::deserialize(keys)?.into_iter();
     let known = keys.filter_map(|(name, key)| match name {
-        Name::Known(command) => Some((command, key)),
-        Name::Gone(Gone::TakeAll) => None,
+        Name::Known(command) => Some(Ok((command, key))),
+        Name::Other(name) if name == GONE => None,
+        Name::Other(name) => Some(Err(Error::custom(format!("there is no command {name}")))),
     });
-    Ok(known.collect())
+    known.collect()
 }
 
 impl Default for Settings {
@@ -718,8 +719,12 @@ pub(crate) mod tests {
             expected.keys.insert(Command::Heal, Key(KeyCode::KeyG));
             assert_eq!(settings, expected, "{text}");
         }
-        // Another word is still a mistake.
-        assert!(load("(keys: {TakeNone: KeyG})").1.is_some());
+        // Another word is still a mistake, and the log tells which one.
+        let wrong = "(keys: {Up: ArrowUp, TakeNone: KeyG})";
+        assert!(load(wrong).1.is_some());
+        let error = parse("settings.ron", wrong.as_bytes()).unwrap_err();
+        let error = format!("{error:#}");
+        assert!(error.contains("no command TakeNone"), "{error}");
     }
 
     /// `None` if the player has forbidden the page to keep anything.

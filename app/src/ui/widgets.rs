@@ -67,22 +67,24 @@ pub(super) fn panel_at<R>(
     width: f32,
     content: impl FnOnce(&mut Ui) -> R,
 ) -> R {
-    area_at(ui, name, side, pos, |ui| panel(ui, width, content))
+    area_at(ui, name, side, pos, true, |ui| panel(ui, width, content))
 }
 
-/// The same without the panel.
+/// The same without the panel. Unless it takes the mouse, that is for what lies below.
 pub(super) fn area_at<R>(
     ui: &Ui,
     name: &str,
     side: Align2,
     pos: Pos2,
+    takes_mouse: bool,
     content: impl FnOnce(&mut Ui) -> R,
 ) -> R {
     let id = Id::unique(name);
     let size = || ui.memory(|memory| memory.area_rect(id).map(|rect| rect.size()));
     let before = size();
     let area = Area::new(id).pivot(side).fixed_pos(pos);
-    let area = area.movable(false).constrain(false).fade_in(false);
+    let area = area.movable(false).interactable(takes_mouse);
+    let area = area.constrain(false).fade_in(false);
     let shown = area.show(ui.ctx(), content).inner;
     if size() != before {
         // It has been put where its last size belongs.

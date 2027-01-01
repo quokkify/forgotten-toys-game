@@ -8,7 +8,7 @@ use sim::inventory::{can_take, growth, has_room_for_tea};
 use sim::player::damage_to_enemy;
 
 use super::inventory::{Pointed, What};
-use super::widgets::{height_of, icon, panel_at, row};
+use super::widgets::{self, area_at, height_of, icon, panel_at, row};
 use super::{ACCENT, DIM, GOOD, Shown, TEXT, TITLE, WARNING, bold, item_name};
 use crate::hands::{Spot, Things};
 
@@ -97,12 +97,12 @@ pub(super) fn card(ui: &Ui, panel: Rect, shown: &Shown, pointed: Pointed) {
     });
 }
 
-/// At the upper edge, which the player is never near to.
+/// At the upper edge, which the player is never near to. Shots go through it.
 pub(super) fn message(ui: &Ui, panel: Rect, text: &str) {
     let (side, corner) = (Align2::RIGHT_TOP, panel.left_top());
     let text = RichText::new(text).small().family(bold()).color(ACCENT);
-    panel_at(ui, "message", side, corner, MESSAGE_WIDTH, |ui| {
-        ui.label(text)
+    area_at(ui, "message", side, corner, false, |ui| {
+        widgets::panel(ui, MESSAGE_WIDTH, |ui| ui.label(text))
     });
 }
 

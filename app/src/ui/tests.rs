@@ -942,10 +942,11 @@ fn in_the_town_the_buttons_take_the_place_of_the_boss() {
 /// So much of the field around the player is free of everything but the fight, in points.
 const FIGHT: f32 = 180.0;
 
-/// Everything that the player can be told in the world.
+/// Everything that the player can be told in the world, also what only developers ask for.
 fn messages() -> Vec<&'static str> {
-    use protocol::Notice;
+    use protocol::{Notice, Refusal};
     use sim::inventory::InvReject::*;
+    use sim::world::DevReject;
     let things = [BagFull, StatAtCap, WrongSlot, WrongPlace, Nothing, TooFar];
     let things = things.map(Notice::Inv);
     let others = [
@@ -954,9 +955,17 @@ fn messages() -> Vec<&'static str> {
         Notice::SaveFailed,
         Notice::TooFast,
     ];
-    let notices = things.into_iter().chain(others).map(Notice::text);
-    let own = [UNKNOWN, UNSAVED];
-    notices.chain(own).collect()
+    let developers = [
+        DevReject::Unknown,
+        DevReject::NoBoss,
+        DevReject::BagFull,
+        DevReject::Blocked,
+        DevReject::Leaving,
+    ];
+    let developers = developers.map(Notice::Dev);
+    let notices = things.into_iter().chain(others).chain(developers);
+    let own = [Refusal::ArenaLocked.text(), UNKNOWN, UNSAVED];
+    notices.map(Notice::text).chain(own).collect()
 }
 
 /// As it is for everyone who has not asked for anything.
@@ -1307,6 +1316,13 @@ fn phases() -> Vec<(ViewState, Vec<&'static str>)> {
             None,
             vec!["Ковёр, круг 1", "Заводная мышь через 4 с", "домой"],
         ),
+        // The longest of the names.
+        (
+            countdown(2),
+            0,
+            None,
+            vec!["Ковёр, круг 2", "Чёртик из табакерки через 4 с", "домой"],
+        ),
         // The boss is there a little sooner than the news of the fight.
         (
             countdown(1),
@@ -1531,6 +1547,46 @@ fn a_message_that_is_too_long_gets_a_card() {
             in_line
         });
         assert_eq!(in_line[0], in_line[1], "{message}");
+    }
+}
+
+/// Regression guard: it stands on the field for seconds, and a shot that began there did not go off.
+#[test]
+fn a_shot_goes_through_the_card_of_a_message() {
+    let mut stage = fighting();
+    stage.view.notice = Some(protocol::Notice::SaveFailed.text().to_owned());
+    let painted = stage.settled();
+    let [card] = stage.cards(&painted)[..] else {
+        panic!("one card expected");
+    };
+    let pos = card.center();
+    assert!(!stage.covers(pos), "{card}");
+    let trigger = |pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    for event in [Event::PointerMoved(pos), trigger(true), trigger(false)] {
+        stage.pass(vec![event]);
+        let cursor = stage.pass(Vec::new()).cursor;
+        assert_eq!(cursor, egui::CursorIcon::Crosshair);
+    }
+}
+
+/// Regression guard: with the settings open, a message without room in the line was told nowhere.
+#[test]
+fn a_message_that_is_too_long_is_shortened_beside_the_settings() {
+    let mut stage = settings(Place::Town, None);
+    for message in messages() {
+        stage.view.notice = Some(message.to_owned());
+        for window in WINDOWS {
+            stage.window = window;
+            let painted = stage.settled();
+            assert_eq!(stage.line(&painted), [message], "{window}");
+            let width = painted.find(message).width();
+            assert!(width < 110.5, "{message} is {width} wide in {window}");
+        }
     }
 }
 

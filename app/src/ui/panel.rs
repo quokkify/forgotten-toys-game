@@ -86,7 +86,7 @@ const fn place(x: f32, y: f32, width: f32, height: f32) -> Rect {
 
 /// Fills `at`, with a card beside it for what it has no room for.
 pub(super) fn show(ui: &Ui, at: Rect, shown: &Shown) -> Answer {
-    let (answer, pointed, message) = area_at(ui, "panel", Align2::LEFT_TOP, at.min, |ui| {
+    let (answer, pointed, message) = area_at(ui, "panel", Align2::LEFT_TOP, at.min, true, |ui| {
         ui.allocate_rect(at, Sense::hover());
         ui.painter().add(back_of_panel(ui, at));
         let to = |place: Rect| place.translate(at.min.to_vec2());
@@ -114,12 +114,6 @@ pub(super) fn show(ui: &Ui, at: Rect, shown: &Shown) -> Answer {
         numbers(ui, shown, to(NUMBERS));
         let mut asked = asks_at(ui, name);
 
-        let mut room = to(LINE);
-        if shown.view.bad_link {
-            let sign = piece_sized(ui, "icon_link", SIGN);
-            draw_at(ui, &sign, Align2::LEFT_CENTER, room);
-            room.min.x += size_of(ui, &sign).x + GAP;
-        }
         let mut in_bag = None;
         let mut touched = Touched::default();
         if let Some(things) = shown.things {
@@ -140,7 +134,7 @@ pub(super) fn show(ui: &Ui, at: Rect, shown: &Shown) -> Answer {
                 asked = asked.or(asks_at(ui, to(LOWEST)));
             }
         }
-        let message = line(ui, shown, in_bag.as_deref(), room);
+        let message = line(ui, shown, in_bag.as_deref(), to(LINE));
         let answer = Answer {
             request,
             change,
@@ -295,15 +289,21 @@ fn numbers(ui: &Ui, shown: &Shown, at: Rect) {
     }
 }
 
-/// What matters most, or how to get on from here. Returns a message that has no room there.
-fn line<'a>(ui: &mut Ui, shown: &Shown<'a>, in_bag: Option<&str>, at: Rect) -> Option<&'a str> {
+/// The sign of a bad link, and beside it what matters most, or how to get on from here. Returns a
+/// message that has no room there. Below the settings, no card can tell it, so it is cut instead.
+fn line<'a>(ui: &mut Ui, shown: &Shown<'a>, in_bag: Option<&str>, mut at: Rect) -> Option<&'a str> {
     let view = shown.view;
+    if view.bad_link {
+        let sign = piece_sized(ui, "icon_link", SIGN);
+        draw_at(ui, &sign, Align2::LEFT_CENTER, at);
+        at.min.x += size_of(ui, &sign).x + GAP;
+    }
     // That of the hands is younger than the one of the server if both are there, and either is gone
     // sooner than the one of the settings.
     let message = shown.hands.notice().or(view.notice.as_deref());
     if let Some(message) = message.or(shown.unsaved) {
         let text = line_of(ui, message, at.width(), ACCENT, bold());
-        if text.elided {
+        if text.elided && shown.open.is_none() {
             return Some(message);
         }
         galley_at(ui, at, Align2::LEFT_CENTER, text);
