@@ -177,6 +177,36 @@ pub enum Turning {
     Off,
 }
 
+/// In percent. Nothing is louder than `LOUDEST`, whatever the file says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Volume {
+    /// Of everything.
+    pub all: u8,
+    /// Of what is heard for a moment.
+    pub effects: u8,
+}
+
+pub const LOUDEST: u8 = 100;
+
+impl Default for Volume {
+    fn default() -> Self {
+        Self {
+            all: LOUDEST,
+            effects: LOUDEST,
+        }
+    }
+}
+
+impl Volume {
+    /// What the samples of an effect are multiplied by.
+    pub fn of_effects(self) -> f32 {
+        // Half of it should also seem half as loud, and for the ear the square comes closer to that.
+        let share = |percent: u8| (f32::from(percent.min(LOUDEST)) / f32::from(LOUDEST)).powi(2);
+        share(self.all) * share(self.effects)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -188,6 +218,7 @@ pub struct Settings {
     pub hints: bool,
     pub bars: Bars,
     pub sight: Sight,
+    pub volume: Volume,
 }
 
 impl Default for Settings {
@@ -199,6 +230,7 @@ impl Default for Settings {
             hints: true,
             bars: Bars::default(),
             sight: Sight::default(),
+            volume: Volume::default(),
         }
     }
 }
@@ -833,6 +865,10 @@ pub(crate) mod tests {
             bars: Bars::Health,
             sight: Sight::Centered,
             turning: Turning::Off,
+            volume: Volume {
+                all: 75,
+                effects: 0,
+            },
             ..Settings::default()
         };
         let keys = KEYS.map(|(command, _)| command).into_iter();
@@ -857,6 +893,8 @@ pub(crate) mod tests {
             "bars: Health,",
             "sight: Centered,",
             "turning: Off,",
+            "all: 75,",
+            "effects: 0,",
         ] {
             assert!(text.contains(line), "no {line} in {text}");
         }

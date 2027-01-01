@@ -24,7 +24,7 @@ use sim::character::{Character, CharacterSummary};
 use sim::defs::Bundle;
 use sim::inventory::InvAction;
 use sim::map::Map;
-use sim::player::Hit;
+use sim::player::{Hit, PlayerShot};
 use sim::{EntityId, Tick};
 
 pub use camera::{Camera, HALF, PANEL_WIDTH, Sight, TILE};
@@ -34,7 +34,7 @@ pub use socket::{FakeLag, LagQueue, Socket, SocketEvent, connect};
 pub use view::{BulletView, EnemyView, MeView, NumberView, OtherView, Screen, ViewState};
 
 use ping::Pings;
-use stay::{Entry, Stay};
+use stay::{Entry, News, Stay};
 
 /// How many seconds a notice is shown.
 const NOTICE_TIME: f64 = 5.0;
@@ -96,7 +96,7 @@ pub struct Client {
     early_list: Option<Vec<CharacterSummary>>,
     pings: Pings,
     stay: Option<Stay>,
-    hits: Vec<(Tick, Hit)>,
+    news: News,
     /// When the player has asked for a character or for the list of them. `None` once the server has
     /// answered, however late.
     asked_at: Option<f64>,
@@ -115,7 +115,7 @@ impl Client {
             early_list: None,
             pings: Pings::default(),
             stay: None,
-            hits: Vec::new(),
+            news: News::default(),
             asked_at: None,
             notice_until: 0.0,
             view: ViewState::default(),
@@ -288,7 +288,7 @@ impl Client {
     /// Makes up for the time since the last call and shows the world as it is now. Returns what has
     /// to be sent.
     pub fn frame(&mut self, now: f64, intent: &Intent) -> Vec<ClientMsg> {
-        self.hits.clear();
+        self.news.clear();
         let mut messages = Vec::new();
         if self.link == Link::Open {
             messages.extend(self.pings.due(now).map(ClientMsg::Ping));
@@ -298,7 +298,7 @@ impl Client {
             if !self.parts.is_underway() {
                 stay.confirm_events();
             }
-            let frames = stay.frame(now, intent, bundle, &mut self.hits);
+            let frames = stay.frame(now, intent, bundle, &mut self.news);
             if !frames.is_empty() {
                 let you = stay.you();
                 messages.push(ClientMsg::Inputs { you, frames });
@@ -385,6 +385,12 @@ impl Client {
     /// What the last frame has predicted to hit the player, and on which tick. Every tick is
     /// predicted here once, before the server has said anything about it.
     pub fn hits(&self) -> &[(Tick, Hit)] {
-        &self.hits
+        &self.news.hits
+    }
+
+    /// What the player has fired in the last frame, every bullet of it. It is not told again when the
+    /// server confirms or corrects it.
+    pub fn shots(&self) -> &[PlayerShot] {
+        &self.news.shots
     }
 }

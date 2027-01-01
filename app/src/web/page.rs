@@ -177,6 +177,14 @@ pub fn leave_shortcuts_to_the_browser(then: impl Fn() + 'static) {
     });
 }
 
+/// Calls `then` with everything that counts for a browser as a wish of the player.
+pub fn on_press(then: impl Fn() + Clone + 'static) {
+    for event in ["keydown", "mousedown", "pointerup", "touchend"] {
+        let then = then.clone();
+        listen(&window(), event, move |_: Event| then());
+    }
+}
+
 /// Any button of the mouse may be one of the game. So those on the side do not lead to another page
 /// here, and the middle one does not scroll. That the right one opens no menu, `winit` sees to.
 pub fn keep_the_mouse_from_the_browser(canvas: &HtmlCanvasElement) {

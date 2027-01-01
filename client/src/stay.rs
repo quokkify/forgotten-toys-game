@@ -65,6 +65,20 @@ pub(crate) struct Stay {
     confirmed: Option<(Tick, Vec2)>,
 }
 
+/// What the last frame has predicted. Every tick is predicted here once.
+#[derive(Default)]
+pub(crate) struct News {
+    pub hits: Vec<(Tick, Hit)>,
+    pub shots: Vec<PlayerShot>,
+}
+
+impl News {
+    pub fn clear(&mut self) {
+        self.hits.clear();
+        self.shots.clear();
+    }
+}
+
 /// What `ServerMsg::Enter` tells.
 pub(crate) struct Entry {
     pub world: WorldKind,
@@ -220,14 +234,14 @@ impl Stay {
         }
     }
 
-    /// The inputs for the ticks that have passed since the last frame. `hits` gets what they do to
-    /// the player.
+    /// The inputs for the ticks that have passed since the last frame. `news` gets what they do
+    /// to the player, and what the player fires.
     pub fn frame(
         &mut self,
         now: f64,
         intent: &Intent,
         bundle: &Bundle,
-        hits: &mut Vec<(Tick, Hit)>,
+        news: &mut News,
     ) -> Vec<InputFrame> {
         self.others.advance(now);
         self.clock.advance(now);
@@ -257,8 +271,9 @@ impl Stay {
                 .play(input, &self.timeline, map, &bundle.content);
             for hit in step.hits {
                 self.numbers.add(now, None, hit.damage);
-                hits.push((tick, hit));
+                news.hits.push((tick, hit));
             }
+            news.shots.extend_from_slice(&step.shots);
             self.shots.extend(step.shots);
             inputs.push(input);
         }

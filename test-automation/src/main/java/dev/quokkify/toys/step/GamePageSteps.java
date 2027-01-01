@@ -27,6 +27,8 @@ public class GamePageSteps extends PageSteps<GamePageSteps, GamePageVerification
 
   private static final int TICKS_TO_STAND = 5;
   private static final String RIGHT = "d";
+  /** Switches the shooting on and off. */
+  private static final String AUTO_FIRE = "i";
 
   private GameState before;
   private GameState after;
@@ -95,6 +97,19 @@ public class GamePageSteps extends PageSteps<GamePageSteps, GamePageVerification
     });
     Pace pace = Pace.between(before, after);
     Evidence.save("pace.txt", "text/plain", pace + ", " + page.graphics() + System.lineSeparator());
+    return this;
+  }
+
+  /** The key that lets the browser play sounds has been pressed long ago, in the list of characters. */
+  @Step("Стрелять, пока не прозвучат выстрелы: {shots}")
+  public GamePageSteps shootUntilHeard(int shots) {
+    int silent = awaitInWorld("Герой в мире", GameState::ready).sounds();
+    page.tap(AUTO_FIRE);
+    try {
+      awaitInWorld("Прозвучали выстрелы: " + shots, state -> state.sounds() >= silent + shots);
+    } finally {
+      page.tap(AUTO_FIRE);
+    }
     return this;
   }
 

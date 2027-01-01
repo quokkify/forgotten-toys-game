@@ -4,6 +4,8 @@
 
 Задачи описаны в [плане](superpowers/plans/2026-12-30-engine-and-arena.md).
 
+Звук собирается в ветке `agent/audio-vertical-slice`: [что одобрено и что дальше](audio/README.md).
+
 Задания для художника: [интерфейс](art-tasks/02-interface.md), [вещи и второй босс](art-tasks/03-items-and-enemies.md), [кукольный дом и чердак](art-tasks/04-house-and-attic.md) (готово), [боссы чердака](art-tasks/05-attic-bosses.md) (готово), [город](art-tasks/06-town.md) (готово), [герои](art-tasks/07-heroes.md) (готово). [Чердак целиком](art-tasks/09-attic-world.md) и [панель справа с картой](art-tasks/10-right-panel.md) тоже нарисованы.
 
 | № | Задача | Состояние | Результат |

@@ -18,6 +18,7 @@ use crate::canvas::Canvas;
 use crate::game::Game;
 use crate::metronome::{Metronome, Spare, USUAL_PERIOD};
 use crate::settings::Settings;
+use crate::sound::Speaker;
 
 const TITLE: &str = "Забытые игрушки";
 const SIZE: LogicalSize<u32> = LogicalSize::new(1280, 720);
@@ -43,6 +44,7 @@ pub fn run(url: String, opts: AppOptions) -> anyhow::Result<()> {
     let connect = Box::new(move || connect(&url, None));
     let mut app = App {
         game: Game::new(opts.profile, settings, save, connect),
+        speaker: Speaker::new(),
         start: Instant::now(),
         metronome: Metronome::default(),
         spare: Spare::default(),
@@ -67,6 +69,7 @@ fn title(build: Option<&str>) -> String {
 
 struct App {
     game: Game,
+    speaker: Speaker,
     start: Instant,
     metronome: Metronome,
     spare: Spare,
@@ -105,6 +108,8 @@ impl App {
         if !self.game.frame(self.metronome.beat(now, self.period)) {
             return Ok(());
         }
+        // Before the picture, which may wait for the screen.
+        self.speaker.play(self.game.heard());
         if let Err(error) = canvas.draw(&mut self.game, event_loop) {
             log::warn!("starting the graphics again: {error:#}");
             let window = canvas.window.clone();

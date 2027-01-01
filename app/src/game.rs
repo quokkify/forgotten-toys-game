@@ -20,6 +20,7 @@ use crate::frames::FrameTimes;
 use crate::hands::{Hands, Press, Things};
 use crate::input::InputState;
 use crate::settings::{Binding, Command, MouseKey, Settings, Turning};
+use crate::sound::{self, Mixer, Played};
 use crate::ui::settings::{Change, Choosing, Open, Page, Place};
 use crate::ui::{self, Shown};
 
@@ -72,6 +73,8 @@ pub struct Game {
     ask_at: f64,
     /// Who has switched the shooting on. Nobody else shoots on its own.
     auto_for: Option<EntityId>,
+    mixer: Mixer,
+    heard: Vec<Played>,
 }
 
 impl Game {
@@ -103,6 +106,8 @@ impl Game {
             columns: [0.0; 2],
             ask_at: 0.0,
             auto_for: None,
+            mixer: Mixer::default(),
+            heard: Vec::new(),
         }
     }
 
@@ -240,6 +245,7 @@ impl Game {
             Change::Bars(bars) => settings.bars = bars,
             Change::Sight(sight) => settings.sight = sight,
             Change::Turning(turning) => settings.turning = turning,
+            Change::Volume(volume) => settings.volume = volume,
         }
         if settings == *self.input.settings() {
             return;
@@ -346,6 +352,8 @@ impl Game {
         self.camerawork.follow(view.me.pos);
         let client = &self.driver.client;
         self.hands.go_on(now, things(client), client.view());
+        let volume = self.input.settings().volume;
+        self.heard = self.mixer.mix(&sound::of(client), volume);
         // It was for the one who was on the screen then, and in that world.
         if self.input.auto() && things(client).map(|things| things.you) != self.auto_for {
             self.input.stop_auto();
@@ -431,6 +439,11 @@ impl Game {
 
     pub fn view(&self) -> &ViewState {
         self.driver.client.view()
+    }
+
+    /// What begins with the last frame. Nobody hears it a second time.
+    pub(crate) fn heard(&self) -> &[Played] {
+        &self.heard
     }
 
     pub fn camera(&self) -> &Camera {
@@ -534,7 +547,7 @@ pub(crate) mod tests {
     use protocol::{ContentPart, ServerMsg, Snapshot, decode, encode};
     use sim::EntityId;
     use sim::character::{Character, CharacterSummary, Item};
-    use sim::defs::{EnemyDefId, Slot};
+    use sim::defs::{EnemyDefId, ItemDefId, Slot};
     use sim::inventory::InvAction;
     use sim::loot::LootBag;
     use sim::math::Angle;
@@ -542,8 +555,8 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::bench::{Bench, Frame};
-    use crate::settings::USUAL_PROFILE;
     use crate::settings::tests::{FORBIDDEN, kept};
+    use crate::settings::{USUAL_PROFILE, Volume};
     use crate::ui::settings;
 
     const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../data");
@@ -2366,6 +2379,76 @@ pub(crate) mod tests {
         assert_eq!(game.open, None);
         let texts = Page::new().draw(&mut game, Vec::new());
         assert!(texts.iter().all(|(text, _)| text != "Настройки"));
+    }
+
+    /// How often something is heard within a second, with `key` held all the time.
+    fn heard_within_a_second(game: &mut Game, key: KeyCode) -> usize {
+        game.key(key, true);
+        let start = game.now;
+        let mut count = 0;
+        for frame in 1..=60 {
+            game.frame(start + f64::from(frame) / 60.0);
+            assert!(game.heard().len() <= 1, "{:?}", game.heard());
+            count += game.heard().len();
+        }
+        game.key(key, false);
+        count
+    }
+
+    /// With the right hand on the keys: the left button has to be pressed on the field.
+    fn armed_with(weapon: &str) -> (Game, Rc<RefCell<Line>>) {
+        let mut bundle = content::load(DATA.as_ref()).unwrap();
+        for class in bundle.content.classes.values_mut() {
+            class.gear[0] = Some(ItemDefId(weapon.to_owned()));
+        }
+        let (mut game, line) = in_world_of(bundle, WorldKind::Town, "town");
+        game.change(Change::Bind(Command::Shoot, KeyCode::KeyJ.into()));
+        (game, line)
+    }
+
+    #[test]
+    fn every_shot_is_heard_once() {
+        // The second one fires three bullets at a time.
+        for weapon in ["musket_t1", "musket_spring"] {
+            let (mut game, _line) = armed_with(weapon);
+            assert_eq!(game.heard(), []);
+            let count = heard_within_a_second(&mut game, KeyCode::KeyJ);
+            assert!((3..=4).contains(&count), "{weapon}: {count}");
+            // And never again.
+            let now = game.now;
+            game.frame(now);
+            assert_eq!(game.heard(), []);
+        }
+    }
+
+    /// Until there is a sound for it that the owner has approved.
+    #[test]
+    fn the_volley_is_not_heard_as_a_shot() {
+        let (mut game, _line) = armed_with("musket_t1");
+        assert_eq!(heard_within_a_second(&mut game, KeyCode::Space), 0);
+        assert!(game.view().bullets.len() > 6, "there was no volley");
+    }
+
+    #[test]
+    fn the_volume_is_kept_and_counts_at_once() {
+        let (mut game, _line) = armed_with("musket_t1");
+        let quiet = Volume {
+            all: 50,
+            ..Volume::default()
+        };
+        game.change(Change::Volume(quiet));
+        assert_eq!(game.input.settings().volume, quiet);
+        game.key(KeyCode::KeyJ, true);
+        let now = game.now;
+        game.frame(now + 0.05);
+        let [played] = game.heard() else {
+            panic!("no shot is heard");
+        };
+        assert!(played.gain < 0.5, "{played:?}");
+
+        game.change(Change::Volume(Volume { all: 0, ..quiet }));
+        assert_eq!(heard_within_a_second(&mut game, KeyCode::KeyJ), 0);
+        assert!(!game.view().bullets.is_empty());
     }
 
     #[test]
