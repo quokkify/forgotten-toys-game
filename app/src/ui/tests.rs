@@ -712,6 +712,21 @@ fn nothing_on_the_panel_overlaps() {
                 stage.settings.keys.insert(command, key.into());
             }
             assert_panel_is_tidy(&stage, &stage.settled());
+            // The most that the numbers and the level between them take.
+            stage.character.level = stage.bundle.content.rules.levels.max;
+            (stage.view.me.hp, stage.view.me.max_hp) = (999.0, 999.0);
+            (stage.view.me.mp, stage.view.me.max_mp) = (999.0, 999.0);
+            for (auto, window) in [
+                (true, uvec2(1280, 720)),
+                (true, uvec2(1003, 1400)),
+                (false, uvec2(1280, 720)),
+                (false, uvec2(1003, 1400)),
+            ] {
+                (stage.auto, stage.window) = (auto, window);
+                let painted = stage.settled();
+                assert_panel_is_tidy(&stage, &painted);
+                assert_level_between_the_numbers(&stage, &painted, "20");
+            }
         }
     }
 }
@@ -1342,6 +1357,49 @@ fn experienced(level: u8, xp: u32) -> Stage {
 /// The bar of experience, in points from the corner of the panel.
 const EXPERIENCE: egui::Vec2 = egui::vec2(86.0, 181.5);
 
+/// In its own place in the row of the numbers, apart from everything else in it.
+#[track_caller]
+fn assert_level_between_the_numbers(stage: &Stage, painted: &Painted, level: &str) {
+    let corner = stage.panel().min.to_vec2();
+    let place = painted.find(level).translate(-corner);
+    assert!((place.right() - 103.0).abs() < 1.0, "{place}");
+    assert!(place.left() >= 90.5, "{place}");
+    assert!((place.center().y - 174.0).abs() < 2.0, "{place}");
+    let place = place.translate(corner);
+    let others = painted.texts.iter().filter(|(text, _)| text != level);
+    for (text, other) in others {
+        assert!(!place.expand(1.0).intersects(*other), "{text:?} at {other}");
+    }
+}
+
+#[test]
+fn the_level_stands_between_the_numbers_whether_auto_fire_is_on() {
+    let mut stage = experienced(7, 180);
+    let before = stage.settled().find("7");
+    assert_level_between_the_numbers(&stage, &stage.settled(), "7");
+    assert_eq!(stage.settled().colour("7"), TEXT);
+    stage.auto = true;
+    let painted = stage.settled();
+    assert_eq!(painted.find("7"), before);
+    assert!(painted.find("авто").right() + 1.0 < before.left());
+}
+
+#[test]
+fn the_number_of_the_level_tells_of_the_experience_too() {
+    let max = bundle().content.rules.levels.max;
+    for (level, xp, told) in [
+        (7, 180, "Уровень 7 · Опыт: 180/540"),
+        (max, 0, "Уровень 20"),
+    ] {
+        let stage = experienced(level, xp);
+        let place = stage.settled().find(&level.to_string());
+        stage.pass(vec![Event::PointerMoved(place.center())]);
+        stage.settled().find(told);
+        stage.pass(vec![Event::PointerMoved(stage.field().center())]);
+        assert!(!stage.settled().text().contains("Уровень"));
+    }
+}
+
 #[test]
 fn the_panel_tells_of_the_experience() {
     let stage = experienced(7, 180);
@@ -1369,6 +1427,20 @@ fn on_the_last_level_the_bar_is_full_and_there_are_no_numbers() {
     let painted = stage.settled();
     painted.find("Ур. 20");
     assert!(!painted.text().contains("Опыт"), "{}", painted.text());
+}
+
+/// No potion raises it any more, which is news even for the main one.
+#[test]
+fn a_main_stat_at_its_cap_looks_capped() {
+    let mut stage = fighting();
+    let cap = stage.bundle.content.classes[&stage.character.class].cap;
+    stage.character.base.dex = cap.dex;
+    let painted = stage.settled();
+    let sign = *stage.on_panel(&painted, "stat_dex").last().unwrap();
+    let beside = sign.right_center() + stage.panel().min.to_vec2() + egui::vec2(8.0, 0.0);
+    let mut texts = painted.texts.iter().zip(&painted.colours);
+    let found = texts.find(|((_, rect), _)| rect.expand(2.0).contains(beside));
+    assert_eq!(found.map(|(_, colour)| *colour), Some(GOOD));
 }
 
 /// How the arena looks in every phase, with the texts that belong to it.

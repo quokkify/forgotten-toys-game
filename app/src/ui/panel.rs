@@ -45,6 +45,8 @@ const BOSS: Rect = place(31.0, 127.0, 110.0, 9.0);
 const BOSS_BAR: Rect = place(31.0, 136.0, 110.0, 12.0);
 const CHARACTER: Rect = place(31.0, 150.0, 110.0, 16.0);
 const NUMBERS: Rect = place(31.0, 169.0, 110.0, 10.0);
+/// In the middle of the numbers, at its right end: «авто» has what is left of it.
+const LEVEL: Rect = place(91.0, 169.0, 12.0, 10.0);
 const XP: Rect = place(31.0, 180.0, 110.0, 3.0);
 const WORN: Rect = place(31.0, 184.0, 110.0, 26.0);
 const BACKPACK: Rect = place(31.0, 217.0, 110.0, 54.0);
@@ -120,10 +122,12 @@ pub(super) fn show(ui: &Ui, at: Rect, shown: &Shown) -> Answer {
         };
         let name = character(ui, shown, to(CHARACTER));
         let experience = experience(ui, shown, to(XP));
-        numbers(ui, shown, to(NUMBERS));
+        let level = numbers(ui, shown, to(NUMBERS), to(LEVEL));
         let mut asked = asks_at(ui, name, What::Stats);
-        if let Some(place) = experience {
-            asked = asked.or(asks_at(ui, place, What::Experience));
+        for (place, what) in [(experience, What::Experience), (level, What::Level)] {
+            if let Some(place) = place {
+                asked = asked.or(asks_at(ui, place, what));
+            }
         }
 
         let mut in_bag = None;
@@ -287,7 +291,8 @@ fn character(ui: &mut Ui, shown: &Shown, at: Rect) -> Rect {
 }
 
 /// The last bit of health is not nothing, but mana is only worth what it can pay for.
-fn numbers(ui: &Ui, shown: &Shown, at: Rect) {
+/// Between them is the level. Returns where it can be pointed at.
+fn numbers(ui: &Ui, shown: &Shown, at: Rect, level_at: Rect) -> Option<Rect> {
     let me = &shown.view.me;
     let health = format!("{}/{}", me.hp.ceil(), me.max_hp);
     let mana = format!("{}/{}", me.mp.floor(), me.max_mp);
@@ -300,16 +305,24 @@ fn numbers(ui: &Ui, shown: &Shown, at: Rect) {
         let number = ui.painter().layout_no_wrap(number, font, colour);
         galley_at(ui, at, side, number)
     });
+    let level = shown.things.map(|things| {
+        let font = FontId::new(NUMBER_FONT, bold());
+        let level = things.character.level.to_string();
+        let level = ui.painter().layout_no_wrap(level, font, TEXT);
+        galley_at(ui, level_at, Align2::RIGHT_CENTER, level)
+    });
     if shown.auto {
         let font = FontId::new(TextStyle::Body.resolve(ui.style()).size, bold());
         let auto = ui.painter().layout_no_wrap("авто".to_owned(), font, ACCENT);
         // In the middle, unless the numbers need the room.
-        let room = Rect::from_x_y_ranges(health.right()..=mana.left(), at.y_range());
+        let right = level.map_or(mana.left(), |level| level.left().min(mana.left()));
+        let room = Rect::from_x_y_ranges(health.right()..=right, at.y_range());
         let free = (room.width() - auto.size().x - 2.0 * GAP).max(0.0) / 2.0;
         let middle = at.center().x - room.center().x;
         let room = room.translate(vec2(middle.clamp(-free, free), 0.0));
         galley_at(ui, room, Align2::CENTER_CENTER, auto);
     }
+    level.map(|_| level_at)
 }
 
 /// The sign of a bad link, and beside it what matters most, or how to get on from here. Returns a
@@ -403,9 +416,9 @@ fn stats(ui: &Ui, things: Things, at: Rect) {
         );
         // No potion raises it any more.
         let full = cap.is_some_and(|cap| base.get(stat) >= cap.get(stat));
-        let colour = match (main == Some(stat), full) {
-            (true, _) => MAIN_STAT,
-            (false, true) => GOOD,
+        let colour = match (full, main == Some(stat)) {
+            (true, _) => GOOD,
+            (false, true) => MAIN_STAT,
             (false, false) => TEXT,
         };
         let beside = sign.right_center() + vec2(STAT_GAP, 0.0);

@@ -83,6 +83,7 @@ pub(super) fn card(ui: &Ui, panel: Rect, shown: &Shown, pointed: Pointed) {
     panel_at(ui, NAME, side, corner, WIDTH, |ui| match pointed.what {
         What::Stats => stats(ui, shown),
         What::Experience => experience(ui, shown),
+        What::Level => level(ui, shown),
         What::Thing(spot) => thing(ui, shown, spot),
     });
 }
@@ -304,6 +305,18 @@ fn experience(ui: &mut Ui, shown: &Shown) {
     ui.label(match xp_to_leave(*level, &things.content.rules.levels) {
         Some(all) => format!("Опыт: {xp}/{all}"),
         None => format!("Ур. {level}"),
+    });
+}
+
+/// The same for whoever points at the number of the level, which has to say what it is.
+fn level(ui: &mut Ui, shown: &Shown) {
+    let Some(things) = shown.things else {
+        return;
+    };
+    let Character { level, xp, .. } = things.character;
+    ui.label(match xp_to_leave(*level, &things.content.rules.levels) {
+        Some(all) => format!("Уровень {level} · Опыт: {xp}/{all}"),
+        None => format!("Уровень {level}"),
     });
 }
 

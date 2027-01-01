@@ -37,6 +37,7 @@ pub(super) struct Pointed {
 pub(super) enum What {
     Stats,
     Experience,
+    Level,
     Thing(Spot),
 }
 
