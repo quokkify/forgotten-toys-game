@@ -209,7 +209,7 @@ impl Host {
 
     fn run(&mut self, commands: &mut UnboundedReceiver<Queued>) {
         let mut pacer = Pacer::new(Instant::now());
-        while !commands.is_closed() {
+        'open: while !commands.is_closed() {
             thread::sleep(pacer.next().saturating_duration_since(Instant::now()));
             let now = Instant::now();
             let ticks = pacer.due(now);
@@ -218,13 +218,15 @@ impl Host {
                 // Before every step, so that an escape counts on the very tick it comes.
                 for (command, _place) in waiting(commands) {
                     if let Command::Stop = command {
-                        return;
+                        break 'open;
                     }
                     self.obey(command);
                 }
                 self.step();
             }
         }
+        // There is no next time for what the log does not know of yet.
+        self.tell_of(&pacer.skipped);
     }
 
     fn tell_of(&self, pauses: &[Duration]) {

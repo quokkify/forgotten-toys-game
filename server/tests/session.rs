@@ -2038,6 +2038,34 @@ async fn a_world_that_was_held_up_says_so_once() {
     }
 }
 
+/// Regression guard: the second pause was kept for a line that never came.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_pause_right_before_the_end_is_told_too() {
+    const PAUSE: Duration = Duration::from_millis(500);
+    let data = TempDir::new().unwrap();
+    let mut program = launch_program(&data, "info").await;
+    for _ in 0..2 {
+        signal(&program, "-STOP").await;
+        tokio::time::sleep(PAUSE).await;
+        signal(&program, "-CONT").await;
+        tokio::time::sleep(PAUSE).await;
+    }
+    signal(&program, "-TERM").await;
+    let mut log = Vec::new();
+    in_time("the server to stop", async {
+        while let Some(line) = program.log.recv().await {
+            log.push(line);
+        }
+    })
+    .await;
+    for world in ["town", "arena"] {
+        let name = format!("world=\"{world}\"");
+        let told = log.iter().filter(|line| line.contains(&name)).count();
+        assert_eq!(told, 2, "about the {world}: {log:#?}");
+    }
+}
+
 #[tokio::test]
 async fn shutdown_saves_everyone_and_frees_the_port() {
     let (data, mut server) = launch(Path::new(DATA)).await;
