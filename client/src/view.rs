@@ -7,7 +7,7 @@ use sim::character::CharacterSummary;
 use sim::defs::{ClassId, EnemyDefId};
 use sim::loot::{BAG_REACH, Bag};
 use sim::world::WorldKind;
-use sim::{EntityId, TICK_RATE};
+use sim::{EntityId, TICK_RATE, Tick};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Screen {
@@ -137,8 +137,13 @@ impl ViewState {
         else {
             return None;
         };
-        let left = (f64::from(until) - self.tick) / f64::from(TICK_RATE);
-        Some(left.ceil().max(0.0) as u32)
+        Some(self.seconds_until(until))
+    }
+
+    /// Whole seconds, the one that is running included.
+    pub fn seconds_until(&self, tick: Tick) -> u32 {
+        let left = (f64::from(tick) - self.tick) / f64::from(TICK_RATE);
+        left.ceil().max(0.0) as u32
     }
 }
 

@@ -31,7 +31,7 @@ pub enum Command {
     ResetView,
     Debug,
     Shoot,
-    /// Hides the list of the keys, or shows it again.
+    /// Hides the list of the keys where the player is, or shows it there.
     Hints,
     /// Puts the player in the middle of the screen, or below it again.
     Sight,
@@ -214,8 +214,10 @@ pub struct Settings {
     pub turning: Turning,
     /// If it turns smoothly.
     pub rotate_deg_per_s: f32,
-    /// Whether the list of the keys is shown.
+    /// Whether the list of the keys is shown in the town.
     pub hints: bool,
+    /// The same on the rug, where it stands over the fight.
+    pub hints_in_fight: bool,
     pub bars: Bars,
     pub sight: Sight,
     pub volume: Volume,
@@ -228,6 +230,7 @@ impl Default for Settings {
             turning: Turning::default(),
             rotate_deg_per_s: ROTATE_DEG_PER_S,
             hints: true,
+            hints_in_fight: false,
             bars: Bars::default(),
             sight: Sight::default(),
             volume: Volume::default(),
@@ -638,6 +641,23 @@ pub(crate) mod tests {
         assert_eq!(load("()"), Settings::default());
     }
 
+    /// Whoever has hidden the list had it out of the fight, too.
+    #[test]
+    fn an_old_file_keeps_the_keys_hidden() {
+        for (text, expected) in [
+            ("(hints: false)", (false, false)),
+            ("(hints: true)", (true, false)),
+            ("()", (true, false)),
+            ("(hints: false, hints_in_fight: true)", (false, true)),
+        ] {
+            let (settings, trouble) =
+                Settings::load_from(&kept(&[("settings.ron", text)]), USUAL_PROFILE);
+            assert_eq!(trouble, None);
+            let read = (settings.hints, settings.hints_in_fight);
+            assert_eq!(read, expected, "{text}");
+        }
+    }
+
     /// `None` if the player has forbidden the page to keep anything.
     pub(crate) struct Kept(Option<RefCell<BTreeMap<String, String>>>);
 
@@ -862,6 +882,7 @@ pub(crate) mod tests {
         let dir = tempdir().unwrap();
         let mut settings = Settings {
             hints: false,
+            hints_in_fight: true,
             bars: Bars::Health,
             sight: Sight::Centered,
             turning: Turning::Off,
@@ -890,6 +911,7 @@ pub(crate) mod tests {
             "Sight: KeyC,",
             "TakeAll: KeyG,",
             "hints: false,",
+            "hints_in_fight: true,",
             "bars: Health,",
             "sight: Centered,",
             "turning: Off,",

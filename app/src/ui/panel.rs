@@ -12,16 +12,16 @@ use sim::character::{Character, effective_stats};
 use sim::defs::EnemyDefId;
 use sim::world::WorldKind;
 
-use super::hint::{STATS, picture_of};
-use super::inventory::{self, Pointed, Touched};
-use super::keys::{OVER, key_of, small_key_of};
+use super::hint::{self, STATS, picture_of};
+use super::inventory::{self, Pointed, Touched, What};
+use super::keys::{HOME, OVER, TO_THE_RUG, key_of, small_key_of};
 use super::settings::Change;
 use super::skin::{Skin, TEA};
 use super::widgets::{
-    area_at, back_of_panel, bar, draw_at, fitted, galley_at, map_frame, picture, piece,
-    small_button, text_at, tube,
+    area_at, back_of_panel, bar, draw_at, fitted, galley_at, line_of, map_frame, picture, piece,
+    piece_sized, size_of, small_button, text_at, tube,
 };
-use super::{ACCENT, Answer, DIM, GOOD, Shown, TEXT, TITLE, bold, class_name, ornate};
+use super::{ACCENT, Answer, DIM, GOOD, Shown, TEXT, TITLE, WARNING, bold, class_name, ornate};
 use crate::hands::Things;
 use crate::settings::Command;
 
@@ -37,6 +37,7 @@ const MAP_FRAME: Rect = place(27.0, 7.0, 118.0, 118.0);
 pub(super) const MAP: Rect = place(31.0, 11.0, 110.0, 110.0);
 /// The name of the map and the round, on the map.
 const WHERE: Rect = place(31.0, 110.6, 110.0, 11.0);
+/// The name of the boss, or when it comes.
 const BOSS: Rect = place(31.0, 127.0, 110.0, 9.0);
 const BOSS_BAR: Rect = place(31.0, 136.0, 110.0, 12.0);
 const CHARACTER: Rect = place(31.0, 150.0, 110.0, 16.0);
@@ -76,14 +77,16 @@ const STAT_COLUMNS: [f32; 2] = [10.0, 61.0];
 const STAT_LINE: f32 = 14.0;
 const STAT_SIGN: f32 = 12.0;
 const STAT_GAP: f32 = 4.0;
+/// Of the whole sign of a bad link, which is higher than the line.
+const SIGN: f32 = 0.8;
 
 const fn place(x: f32, y: f32, width: f32, height: f32) -> Rect {
     Rect::from_min_max(pos2(x, y), pos2(x + width, y + height))
 }
 
-/// Fills `at`. Also returns what the player wants to know more of.
-pub(super) fn show(ui: &Ui, at: Rect, shown: &Shown) -> (Answer, Option<Pointed>) {
-    area_at(ui, "panel", Align2::LEFT_TOP, at.min, |ui| {
+/// Fills `at`, with a card beside it for what it has no room for.
+pub(super) fn show(ui: &Ui, at: Rect, shown: &Shown) -> Answer {
+    let (answer, pointed, message) = area_at(ui, "panel", Align2::LEFT_TOP, at.min, |ui| {
         ui.allocate_rect(at, Sense::hover());
         ui.painter().add(back_of_panel(ui, at));
         let to = |place: Rect| place.translate(at.min.to_vec2());
@@ -109,10 +112,16 @@ pub(super) fn show(ui: &Ui, at: Rect, shown: &Shown) -> (Answer, Option<Pointed>
         };
         let name = character(ui, shown, to(CHARACTER));
         numbers(ui, shown, to(NUMBERS));
-        let mut asks = asks_at(ui, name);
+        let mut asked = asks_at(ui, name);
 
+        let mut room = to(LINE);
+        if shown.view.bad_link {
+            let sign = piece_sized(ui, "icon_link", SIGN);
+            draw_at(ui, &sign, Align2::LEFT_CENTER, room);
+            room.min.x += size_of(ui, &sign).x + GAP;
+        }
+        let mut in_bag = None;
         let mut touched = Touched::default();
-        let bag = shown.things.and_then(|things| things.bag);
         if let Some(things) = shown.things {
             ui.scope_builder(UiBuilder::new().max_rect(at), |ui| {
                 if shown.open.is_some() {
@@ -121,32 +130,45 @@ pub(super) fn show(ui: &Ui, at: Rect, shown: &Shown) -> (Answer, Option<Pointed>
                 }
                 inventory::worn(ui, shown, things, to(WORN), &mut touched);
                 inventory::backpack(ui, shown, things, to(BACKPACK), &mut touched);
-                if let Some(bag) = bag {
-                    inventory::bag(ui, shown, things, bag, to(LINE), to(LOWEST), &mut touched);
+                if let Some(bag) = things.bag {
+                    let lowest = to(LOWEST);
+                    let what = inventory::bag(ui, shown, things, bag, room, lowest, &mut touched);
+                    (in_bag, room) = (Some(what.0), what.1);
                 }
             });
-        }
-        if bag.is_none() {
-            line(ui, shown, to(LINE));
-            if let Some(things) = shown.things {
+            if things.bag.is_none() {
                 stats(ui, things, to(LOWEST));
-                asks |= asks_at(ui, to(LOWEST));
+                asked = asked.or(asks_at(ui, to(LOWEST)));
             }
         }
-        let pointed = touched.pointed.or(asks.then_some(Pointed::Stats));
+        let message = line(ui, shown, in_bag.as_deref(), room);
         let answer = Answer {
             request,
             change,
             press: touched.press,
         };
-        (answer, pointed)
-    })
+        (answer, touched.pointed.or(asked), message)
+    });
+    // The settings have the field to themselves.
+    if shown.open.is_none() {
+        if let Some(pointed) = pointed {
+            hint::card(ui, at, shown, pointed);
+        }
+        if let Some(message) = message {
+            hint::message(ui, at, message);
+        }
+    }
+    answer
 }
 
-/// Whether the player wants to know more of what is at `place`. Whoever holds a button may be
+/// The stats if the player wants to know more of them at `place`. Whoever holds a button may be
 /// shooting and only passes it.
-fn asks_at(ui: &Ui, place: Rect) -> bool {
-    ui.rect_contains_pointer(place) && !ui.input(|input| input.pointer.any_down())
+fn asks_at(ui: &Ui, place: Rect) -> Option<Pointed> {
+    let held = ui.input(|input| input.pointer.any_down());
+    (ui.rect_contains_pointer(place) && !held).then_some(Pointed {
+        what: What::Stats,
+        top: place.top(),
+    })
 }
 
 fn map(ui: &Ui, shown: &Shown, window: Rect, name: Rect, frame: Rect) {
@@ -182,16 +204,22 @@ fn place_name(shown: &Shown) -> String {
     }
 }
 
-fn enemy_name<'a>(shown: &Shown<'a>, kind: &EnemyDefId) -> &'a str {
-    let def = shown.bundle.and_then(|b| b.content.enemies.get(kind));
+/// The content may not have it any more.
+fn boss_name<'a>(shown: &Shown<'a>, kind: Option<&EnemyDefId>) -> &'a str {
+    let def = kind.and_then(|kind| shown.bundle?.content.enemies.get(kind));
     def.map_or("Босс", |def| &def.name)
 }
 
+/// What a countdown is for stands in the place of the name. The boss is there a little sooner than the
+/// news of the fight.
 fn boss(ui: &Ui, shown: &Shown, name: Rect, health: Rect) {
     if let Some(boss) = shown.view.enemies.iter().find(|enemy| enemy.boss) {
-        let kind = enemy_name(shown, &boss.kind);
+        let kind = boss_name(shown, Some(&boss.kind));
         text_at(ui, name, Align2::LEFT_CENTER, kind, TEXT, bold());
         bar(ui, "bar_boss", boss.hp, health);
+    } else if let Some(next) = next(shown) {
+        let family = FontFamily::Proportional;
+        text_at(ui, name, Align2::LEFT_CENTER, &next, ACCENT, family);
     }
 }
 
@@ -268,27 +296,42 @@ fn numbers(ui: &Ui, shown: &Shown, at: Rect) {
     }
 }
 
-/// What comes next, or how to get on from here.
-fn line(ui: &mut Ui, shown: &Shown, at: Rect) {
-    if let Some(next) = next(shown) {
-        let family = FontFamily::Proportional;
-        text_at(ui, at, Align2::LEFT_CENTER, &next, ACCENT, family);
-        return;
-    }
-    let (command, what) = match shown.view.world {
-        WorldKind::Arena => (Command::Escape, "домой"),
-        WorldKind::Town => {
-            let portal = shown.map.and_then(|map| map.portal);
-            let me = shown.view.me.pos;
-            if !portal.is_some_and(|(pos, radius)| me.distance(pos) <= radius) {
-                let what = "Дверца ведёт на ковёр";
-                let family = FontFamily::Proportional;
-                text_at(ui, at, Align2::LEFT_CENTER, what, DIM, family);
-                return;
-            }
-            (Command::Portal, "на ковёр")
+/// What matters most, or how to get on from here. Returns a message that has no room there.
+fn line<'a>(ui: &mut Ui, shown: &Shown<'a>, in_bag: Option<&str>, at: Rect) -> Option<&'a str> {
+    let view = shown.view;
+    // That of the hands is younger than the one of the server if both are there, and either is gone
+    // sooner than the one of the settings.
+    let message = shown.hands.notice().or(view.notice.as_deref());
+    if let Some(message) = message.or(shown.unsaved) {
+        let text = line_of(ui, message, at.width(), ACCENT, bold());
+        if text.elided {
+            return Some(message);
         }
-    };
+        galley_at(ui, at, Align2::LEFT_CENTER, text);
+        return None;
+    }
+    let portal = shown.map.and_then(|map| map.portal);
+    let at_portal = portal.is_some_and(|(pos, radius)| view.me.pos.distance(pos) <= radius);
+    match (in_bag, view.world) {
+        (Some(what), _) => text_at(ui, at, Align2::LEFT_CENTER, what, ACCENT, bold()),
+        _ if view.bad_link => {
+            let (what, family) = ("Плохая связь", FontFamily::Proportional);
+            text_at(ui, at, Align2::LEFT_CENTER, what, WARNING, family);
+        }
+        (None, WorldKind::Arena) => way(ui, shown, Command::Escape, HOME, at),
+        (None, WorldKind::Town) if at_portal => {
+            way(ui, shown, Command::Portal, TO_THE_RUG, at);
+        }
+        (None, WorldKind::Town) => {
+            let (what, family) = ("Дверца ведёт на ковёр", FontFamily::Proportional);
+            text_at(ui, at, Align2::LEFT_CENTER, what, DIM, family);
+        }
+    }
+    None
+}
+
+/// What to press, and where that leads.
+fn way(ui: &mut Ui, shown: &Shown, command: Command, what: &str, at: Rect) {
     let builder = UiBuilder::new()
         .max_rect(at.expand2(OVER))
         .layout(Layout::left_to_right(Align::Center));
@@ -299,13 +342,9 @@ fn line(ui: &mut Ui, shown: &Shown, at: Rect) {
     });
 }
 
-/// What a countdown on the rug is for.
+/// What a countdown is for.
 fn next(shown: &Shown) -> Option<String> {
     let view = shown.view;
-    // The boss is there a little sooner than the news of the fight.
-    if view.world != WorldKind::Arena || view.enemies.iter().any(|enemy| enemy.boss) {
-        return None;
-    }
     let seconds = view.countdown()?;
     // The round may be one that new content does not have any more.
     let content = shown.bundle.map(|bundle| &bundle.content);
@@ -313,8 +352,7 @@ fn next(shown: &Shown) -> Option<String> {
     let what = match view.phase {
         ArenaPhase::Countdown { round, .. } => {
             let boss = usize::from(round).checked_sub(1);
-            let boss = boss.and_then(|index| rounds.get(index));
-            boss.map_or("Босс", |boss| enemy_name(shown, boss))
+            boss_name(shown, boss.and_then(|index| rounds.get(index)))
         }
         ArenaPhase::Loot { round, .. } if usize::from(round) < rounds.len() => "Следующий",
         _ => "Новый заход",

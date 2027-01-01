@@ -57,7 +57,10 @@ pub(crate) enum Change {
     Cancel,
     Bind(Command, Binding),
     ResetKeys,
+    /// The list of the keys in the town.
     Hints(bool),
+    /// The same on the rug.
+    HintsInFight(bool),
     Bars(Bars),
     Sight(Sight),
     Turning(Turning),
@@ -232,7 +235,7 @@ fn view(ui: &mut Ui, shown: &Shown) -> Option<Change> {
         ("Плавно", Turning::Smooth),
         ("Не вращать", Turning::Off),
     ];
-    let hints = one_of(ui, "Подсказки справа", hints, settings.hints);
+    let hints = one_of(ui, "Список клавиш", hints, settings.hints);
     let bars = one_of(ui, "Полоски под своей фигуркой", bars, settings.bars);
     let sight = one_of(ui, "Обзор", sights, settings.sight);
     let turning = one_of(ui, "Поворот вида", turnings, settings.turning);

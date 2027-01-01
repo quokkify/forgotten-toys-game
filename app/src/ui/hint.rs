@@ -1,16 +1,22 @@
-//! What stands in the place of the list of the keys while the mouse is on a thing or on the name of
-//! the player.
+//! The cards beside the panel: what the thing or the stats under the mouse are good for, and what the
+//! line of text has no room for.
 
-use egui::{Align, Layout, RichText, Ui, vec2};
+use egui::{Align, Align2, Layout, Rect, RichText, Ui, pos2, vec2};
 use sim::character::{Character, Item, effective_stats};
 use sim::defs::{Content, ItemKind, ShotDef, Slot, Stat, StatBonus, Tier};
 use sim::inventory::{can_take, growth, has_room_for_tea};
 use sim::player::damage_to_enemy;
 
-use super::widgets::{icon, row};
+use super::inventory::{Pointed, What};
+use super::widgets::{height_of, icon, panel_at, row};
 use super::{ACCENT, DIM, GOOD, Shown, TEXT, TITLE, WARNING, bold, item_name};
 use crate::hands::{Spot, Things};
 
+/// In points.
+const WIDTH: f32 = 130.0;
+/// Of a message. In a fight, a wider one would come too near to the player, and so would the longest
+/// text in letters of the usual size.
+const MESSAGE_WIDTH: f32 = 110.0;
 /// Of a line with a number.
 const LINE: f32 = 10.0;
 /// Of a line with a small picture.
@@ -79,7 +85,28 @@ impl Fact {
     }
 }
 
-pub(super) fn thing(ui: &mut Ui, shown: &Shown, spot: Spot) {
+/// As high as what it tells of, but all of it on the screen.
+pub(super) fn card(ui: &Ui, panel: Rect, shown: &Shown, pointed: Pointed) {
+    const NAME: &str = "hint";
+    let lowest = panel.bottom() - height_of(ui, NAME);
+    let top = pointed.top.min(lowest).max(panel.top());
+    let (side, corner) = (Align2::RIGHT_TOP, pos2(panel.left(), top));
+    panel_at(ui, NAME, side, corner, WIDTH, |ui| match pointed.what {
+        What::Stats => stats(ui, shown),
+        What::Thing(spot) => thing(ui, shown, spot),
+    });
+}
+
+/// At the upper edge, which the player is never near to.
+pub(super) fn message(ui: &Ui, panel: Rect, text: &str) {
+    let (side, corner) = (Align2::RIGHT_TOP, panel.left_top());
+    let text = RichText::new(text).small().family(bold()).color(ACCENT);
+    panel_at(ui, "message", side, corner, MESSAGE_WIDTH, |ui| {
+        ui.label(text)
+    });
+}
+
+fn thing(ui: &mut Ui, shown: &Shown, spot: Spot) {
     let Some((things, item)) = shown.things.and_then(|t| Some((t, t.at(spot)?))) else {
         return;
     };
@@ -277,7 +304,7 @@ fn lines(ui: &mut Ui, height: f32, lines: Vec<Line>) {
 }
 
 /// What the class can reach by potions, what of it is there, and what the gear adds.
-pub(super) fn stats(ui: &mut Ui, shown: &Shown) {
+fn stats(ui: &mut Ui, shown: &Shown) {
     let Some(things) = shown.things else {
         return;
     };

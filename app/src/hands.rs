@@ -22,8 +22,9 @@ const BOUNCE: f64 = 0.15;
 const MARK_TIME: f64 = 2.0;
 /// As long as one of the server.
 const NOTICE_TIME: f64 = 5.0;
-const LEFT_OVER: &str = "В мешке ещё есть вещи";
-const UNKNOWN: &str = "Игра не знает эту вещь. Её можно только хранить или выбросить на пол";
+pub(crate) const LEFT_OVER: &str = "В мешке ещё есть вещи";
+pub(crate) const UNKNOWN: &str =
+    "Игра не знает эту вещь. Её можно только хранить или выбросить на пол";
 
 /// Where a thing can be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

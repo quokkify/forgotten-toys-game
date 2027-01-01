@@ -17,8 +17,8 @@ use std::sync::Arc;
 
 use client::{Screen, ViewState};
 use egui::{
-    Color32, CursorIcon, FontData, FontDefinitions, FontFamily, FontId, Id, Order, Pos2, Rect,
-    RichText, TextStyle, Ui, vec2,
+    Color32, CursorIcon, FontData, FontDefinitions, FontFamily, FontId, Id, Order, PointerButton,
+    Pos2, Rect, RichText, TextStyle, Ui, vec2,
 };
 use epaint_default_fonts::HACK_REGULAR;
 use protocol::ClientMsg;
@@ -45,6 +45,14 @@ const WARNING: Color32 = Color32::from_rgb(0xff, 0x9a, 0x86);
 const GOOD: Color32 = Color32::from_rgb(0xa9, 0xd6, 0x8c);
 
 const ARROWS: &str = "Hack";
+/// Of a mouse, as egui knows them.
+const BUTTONS: [PointerButton; 5] = [
+    PointerButton::Primary,
+    PointerButton::Secondary,
+    PointerButton::Middle,
+    PointerButton::Extra1,
+    PointerButton::Extra2,
+];
 
 /// What the panels and menus tell of.
 pub(crate) struct Shown<'a> {
@@ -180,11 +188,11 @@ pub(crate) fn show(ui: &mut Ui, viewport: Viewport, shown: &Shown) -> Answer {
         skin.forget_background();
         let field = field(viewport);
         let beside = screen.with_min_x(field.right());
-        let (mut answer, pointed) = panel::show(ui, beside, shown);
+        let mut answer = panel::show(ui, beside, shown);
         if let Some(open) = &shown.open {
             answer.change = settings::show(ui, field, shown, open);
         } else if !shown.developing {
-            corner::show(ui, field, shown, pointed);
+            corner::show(ui, field, shown);
         }
         cursor(ui, &skin, shown.open.is_none() && !has_mouse);
         return answer;
@@ -206,25 +214,28 @@ pub(crate) fn show(ui: &mut Ui, viewport: Viewport, shown: &Shown) -> Answer {
     }
 }
 
-/// Whether the mouse is for the interface. That is settled when the first button goes down, as it
-/// is for the shots, and lasts until all are up: a shot goes on over the panel, and a press of the
-/// panel never becomes one.
+/// Whether the mouse is for the interface. That is settled when the first button goes down and lasts
+/// until all are up: a shot goes on over the panel, and a press of the panel never looks like one. If
+/// the first button goes down again, its release was lost, and that counts as a new press.
 fn has_mouse(ui: &Ui, viewport: Viewport) -> bool {
     let id = Id::unique("first press");
-    let (held, pos) = ui.input(|input| {
+    let first = ui.data(|data| data.get_temp::<(PointerButton, bool)>(id));
+    let (first, pressed, pos) = ui.input(|input| {
         let pointer = &input.pointer;
+        let lasts = |(button, _): &_| pointer.any_down() && !pointer.button_pressed(*button);
+        let pressed = BUTTONS.into_iter().find(|b| pointer.button_pressed(*b));
         let pos = pointer.press_origin().or(pointer.latest_pos());
-        (pointer.any_down(), pos)
+        (first.filter(lasts), pressed, pos)
     });
-    let first = ui.data(|data| data.get_temp(id)).filter(|_| held);
-    let now = || pos.is_some_and(|pos| is_interface(ui.ctx(), viewport, pos));
-    let taken = first.unwrap_or_else(now);
-    ui.data_mut(|data| {
-        if held {
-            data.insert_temp(id, taken);
-        } else {
-            data.remove::<bool>(id);
+    if let Some((_, taken)) = first {
+        return taken;
+    }
+    let taken = pos.is_some_and(|pos| is_interface(ui.ctx(), viewport, pos));
+    ui.data_mut(|data| match pressed {
+        Some(button) => {
+            data.insert_temp(id, (button, taken));
         }
+        None => data.remove::<(PointerButton, bool)>(id),
     });
     taken
 }

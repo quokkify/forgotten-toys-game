@@ -79,13 +79,15 @@ fn slots(painted: &Painted) -> Vec<Vec<&str>> {
     slots
 }
 
-/// Every text is in the corner or on the panel, and none is written over another.
+/// Every text is in a frame, and none is written over another.
 #[track_caller]
 fn assert_tidy(stage: &Stage, painted: &Painted) {
     assert_panel_is_tidy(stage, painted);
-    let corner = stage.corner(painted).shrink2(egui::vec2(9.0, 0.0));
+    let frames = stage.on_field(painted).into_iter();
+    let frames = frames.map(|frame| frame.shrink2(egui::vec2(9.0, 0.0)));
+    let frames: Vec<Rect> = frames.chain([stage.panel()]).collect();
     for (number, (text, rect)) in painted.texts.iter().enumerate() {
-        let inside = corner.contains_rect(*rect) || stage.panel().contains_rect(*rect);
+        let inside = frames.iter().any(|frame| frame.contains_rect(*rect));
         assert!(inside, "{text:?} at {rect} leaves its place");
         for (other, place) in &painted.texts[..number] {
             let shared = rect.shrink(1.0).intersect(place.shrink(1.0));
@@ -94,10 +96,25 @@ fn assert_tidy(stage: &Stage, painted: &Painted) {
     }
 }
 
-/// What the corner says while the mouse is on the last picture of that name.
+/// What the lowest card says, from top to bottom.
+fn card_of(stage: &Stage, painted: &Painted) -> Vec<String> {
+    let Some(card) = stage.cards(painted).pop() else {
+        return Vec::new();
+    };
+    let texts = painted.texts.iter();
+    let texts = texts.filter(|(_, rect)| card.contains_rect(*rect));
+    texts.map(|(text, _)| text.clone()).collect()
+}
+
+fn card(stage: &Stage) -> Vec<String> {
+    card_of(stage, &stage.settled())
+}
+
+/// What the card says while the mouse is on the last picture of that name.
 fn hint(stage: &Stage, picture: &str) -> (Painted, Vec<String>) {
     let painted = stage.point_at(picture);
-    (painted, corner(stage))
+    let said = card_of(stage, &painted);
+    (painted, said)
 }
 
 /// The first click of the right button on what is there in the backpack.
@@ -642,8 +659,10 @@ fn the_hint_compares_with_what_is_worn() {
 
     // So its numbers need no room beside them.
     let edge = |painted: &Painted, number: String| {
-        let place = painted.texts.iter().rfind(|(text, _)| *text == number);
-        stage.corner(painted).right() - place.unwrap().1.right()
+        let card = stage.cards(painted).pop().unwrap();
+        let mut texts = painted.texts.iter();
+        let place = texts.rfind(|(text, rect)| *text == number && card.contains_rect(*rect));
+        card.right() - place.unwrap().1.right()
     };
     let (alone, _) = hint(&stage, "musket_t2");
     assert!(edge(&alone, real("musket_t2").to_string()) < 12.0);
@@ -795,7 +814,7 @@ fn an_unknown_item_has_a_name() {
         "Щелчок – взять",
     ]) {
         stage.pass(vec![Event::PointerMoved(place.center())]);
-        let said = corner(&stage);
+        let said = card(&stage);
         assert_eq!(said[0], "Неизвестная вещь");
         assert!(said.iter().any(|said| said == click), "{said:?}");
         // It can be neither worn nor drunk.
@@ -815,27 +834,19 @@ fn an_unknown_item_has_a_name() {
 fn a_hint_belongs_to_the_mouse() {
     for kind in [WorldKind::Town, WorldKind::Arena] {
         for hints in [true, false] {
-            let mut stage = Stage::new(world(kind, vec2(20.0, 20.0)));
+            let mut stage = with_hints(kind, hints);
             stage.character = rich();
-            stage.settings.hints = hints;
-            stage.view.notice = Some("Подойдите ближе к мешку".to_owned());
-            stage.view.bad_link = true;
-            let before = corner(&stage);
-            let trouble = ["Подойдите ближе к мешку", "Плохая связь"];
-            assert!(before.ends_with(&trouble.map(str::to_owned)));
+            let calm = stage.settled();
+            let (before, list) = (corner(&stage), stage.corner(&calm));
+            assert!(stage.cards(&calm).is_empty());
 
-            // At once, in the place of the list, and trouble is still told of.
-            let place = stage.settled().picture("armor_t4") / viewport(stage.window).scale;
+            // At once, and the list stays where it is.
+            let place = calm.picture("armor_t4") / viewport(stage.window).scale;
             let painted = stage.pass(vec![Event::PointerMoved(place.center())]);
-            let name = painted.find("Парадный мундир");
-            assert!(name.right() < 130.0 && name.top() < 40.0, "{name}");
-            let said = corner(&stage);
-            assert!(said.ends_with(&trouble.map(str::to_owned)), "{said:?}");
-            assert!(
-                !said
-                    .iter()
-                    .any(|said| ["ходить", "подсказки"].contains(&&**said))
-            );
+            let said = card_of(&stage, &painted);
+            assert_eq!(said[0], "Парадный мундир");
+            assert_eq!(stage.cards(&painted).len(), 1);
+            assert_eq!(stage.corner(&painted), list);
 
             // An empty place has nothing to tell.
             stage.character.bag[7] = None;
@@ -843,7 +854,7 @@ fn a_hint_belongs_to_the_mouse() {
             stage.pass(vec![Event::PointerMoved(last)]);
             assert_eq!(corner(&stage), before);
             stage.pass(vec![Event::PointerMoved(place.center())]);
-            assert_eq!(corner(&stage), said);
+            assert_eq!(card(&stage), said);
             stage.pass(vec![Event::PointerGone]);
             assert_eq!(corner(&stage), before);
         }
@@ -903,7 +914,7 @@ fn what_will_happen_on_the_floor_is_told_before_the_drop() {
             mark(&stage, place);
             let painted = stage.settled();
             assert_eq!(painted.colour(&gone), WARNING);
-            let said = corner(&stage);
+            let said = card_of(&stage, &painted);
             assert_eq!(told(&said, alone), unique, "{said:?}");
         }
     }
@@ -911,7 +922,7 @@ fn what_will_happen_on_the_floor_is_told_before_the_drop() {
     let unknown = stage.settled().find("?").center();
     stage.pass(vec![Event::PointerMoved(unknown)]);
     mark(&stage, 6);
-    let said = corner(&stage);
+    let said = card(&stage);
     assert!(
         said.contains(&"Исчезнет с пола через 2,5 с".to_owned()),
         "{said:?}"
@@ -996,7 +1007,7 @@ fn the_name_and_the_signs_tell_of_the_stats() {
         assert!(!stage.settled().text().contains("Ловкость"));
         stage.pass(vec![Event::PointerMoved(place.center())]);
         let painted = stage.settled();
-        let said = corner(&stage);
+        let said = card_of(&stage, &painted);
         for (name, stat) in [
             ("Здоровье", Stat::Hp),
             ("Мана", Stat::Mp),
@@ -1014,8 +1025,9 @@ fn the_name_and_the_signs_tell_of_the_stats() {
             let number = format!("{}/{}", stage.character.base.get(stat), cap.get(stat));
             assert!(said.contains(&number), "no {number} in {said:?}");
         }
+        let card = stage.cards(&painted)[0];
         for icon in ["stat_hp", "stat_wis"] {
-            assert!(painted.picture(icon).left() < 130.0 * scale);
+            assert!(card.contains_rect(painted.picture(icon) / scale));
         }
         // Only one is as high as it can be. The clothes come on top of that.
         assert_eq!(painted.colour(&full), ACCENT);
@@ -1082,10 +1094,14 @@ fn every_thing_has_a_hint_that_fits() {
                 let painted = stage.pass(Vec::new());
                 assert_eq!(painted.text().contains("Ещё раз"), marked);
                 let name = &stage.bundle.content.items[&ItemDefId(id.clone())].name;
-                let height = stage.corner(&painted).height();
-                assert!(height <= 360.0, "{id} is {height} high");
+                // The other one is the message, which is too long for the line.
+                let [message, card] = stage.cards(&painted)[..] else {
+                    panic!("two cards expected, {id}");
+                };
+                assert!(message.bottom() <= card.top() + 0.5, "{message} {card}");
+                assert_card_is_in_its_place(&stage, card, slots[place].top());
                 assert_tidy(&stage, &painted);
-                let said = corner_of(&stage, painted);
+                let said = card_of(&stage, &painted);
                 assert_eq!(&said[0], name);
                 assert!(said.len() > 3, "{said:?}");
             }
@@ -1094,25 +1110,72 @@ fn every_thing_has_a_hint_that_fits() {
     }
 }
 
-/// In the smallest field there is, whatever goes wrong. Only the debug numbers may hang over.
+/// Beside the panel, as high as what it is about, unless it would leave the screen there.
+#[track_caller]
+fn assert_card_is_in_its_place(stage: &Stage, card: Rect, top: f32) {
+    let (field, window) = (stage.field(), stage.window);
+    assert!(
+        (card.right() - field.right()).abs() < 0.5,
+        "{card}, {window}"
+    );
+    assert!((card.width() - 130.0).abs() < 1.0, "{card}, {window}");
+    assert!(field.expand(0.5).contains_rect(card), "{card}, {window}");
+    let top = top.min(field.bottom() - card.height());
+    assert!((card.top() - top).abs() < 1.0, "{card} {top}, {window}");
+}
+
+#[test]
+fn a_card_stays_on_the_screen() {
+    for window in WINDOWS {
+        let mut stage = stage();
+        stage.window = window;
+        let potions = ["pot_atk", "pot_def", "pot_spd", "pot_dex"];
+        let gear = ["musket_t4", "volley_t4", "armor_t3", "ring_t4"];
+        at_the_feet(&mut stage, &[potions, gear].concat());
+        let scale = viewport(window).scale;
+        // In the lower row of the bag, and in the first one of all.
+        for (picture, pushed) in [("musket_t4", true), ("ring_t4", true), ("ring_t2", false)] {
+            stage.settled();
+            let painted = stage.point_at(picture);
+            let [card] = stage.cards(&painted)[..] else {
+                panic!("one card expected for {picture} in {window}");
+            };
+            let slot = painted.picture("slot.hover") / scale;
+            assert_card_is_in_its_place(&stage, card, slot.top());
+            if window == uvec2(1280, 720) {
+                assert_eq!(card.top() < slot.top() - 1.0, pushed, "{picture}: {card}");
+            }
+        }
+        // The stats have theirs where the mouse is, too.
+        stage.view.loot.clear();
+        let painted = stage.settled();
+        for place in [
+            painted.find("Солдатик"),
+            painted.picture("stat_wis") / scale,
+        ] {
+            stage.pass(vec![Event::PointerMoved(place.center())]);
+            let painted = stage.settled();
+            let [card] = stage.cards(&painted)[..] else {
+                panic!("one card expected at {place} in {window}");
+            };
+            assert!((card.right() - stage.panel().left()).abs() < 0.5, "{card}");
+            assert!(stage.field().expand(0.5).contains_rect(card), "{card}");
+            assert!(card.y_range().expand(1.0).contains(place.center().y));
+        }
+    }
+}
+
+/// In the smallest field there is, with all that there can be.
 #[test]
 fn the_corner_always_fits() {
-    let measure = |what: &str, mut stage: Stage| {
-        stage.character = rich();
-        stage.view.notice = Some(protocol::Notice::SaveFailed.text().to_owned());
-        stage.view.bad_link = true;
-        let corner = stage.corner(&stage.settled());
-        assert!(corner.height() <= 360.0, "{what}: {corner}");
-    };
-    for bag in [false, true] {
-        for (what, pos) in [("town", vec2(20.0, 15.0)), ("portal", vec2(23.9, 11.75))] {
-            let mut view = world(WorldKind::Town, pos);
-            view.loot = bag.then(|| heap(pos)).into_iter().collect();
-            measure(&format!("{what}, bag {bag}"), Stage::new(view));
-        }
-        for (mut view, texts) in phases() {
-            view.loot = bag.then(|| heap(view.me.pos)).into_iter().collect();
-            measure(&format!("{texts:?}, bag {bag}"), Stage::new(view));
+    for kind in [WorldKind::Town, WorldKind::Arena] {
+        for report in [false, true] {
+            let mut stage = full(kind);
+            stage.settings.hints_in_fight = true;
+            stage.report = stage.report.filter(|_| report);
+            let corner = stage.corner(&stage.settled());
+            assert!(corner.height() > 100.0);
+            assert!(corner.height() <= 360.0, "{kind:?}, {report}: {corner}");
         }
     }
 }

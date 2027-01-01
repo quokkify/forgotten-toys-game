@@ -35,7 +35,7 @@ const LONGEST_ABSENCE: f64 = 60.0;
 const UNSAVED_TIME: f64 = 10.0;
 /// How often the game asks to get into the scene for measurements, in seconds.
 const ASK_EVERY: f64 = 1.0;
-const UNSAVED: &str = "Не удалось сохранить настройки. После выхода вернутся прежние";
+pub(crate) const UNSAVED: &str = "Не удалось сохранить настройки. После выхода вернутся прежние";
 
 /// Keeps the settings for the next time.
 pub type Save = Box<dyn FnMut(&Settings) -> anyhow::Result<()>>;
@@ -216,8 +216,12 @@ impl Game {
                 Command::TurnRight if playing && steps => self.camerawork.step(1),
                 Command::ResetView if playing => self.camerawork.straighten(),
                 Command::Debug => self.debug = !self.debug,
-                Command::Hints if playing => {
+                Command::Hints if in_town => {
                     self.change(Change::Hints(!self.input.settings().hints));
+                }
+                Command::Hints if playing => {
+                    let shown = self.input.settings().hints_in_fight;
+                    self.change(Change::HintsInFight(!shown));
                 }
                 Command::TakeAll if playing => self.handle(Press::TakeAll),
                 Command::AutoFire if playing => {
@@ -277,6 +281,7 @@ impl Game {
             Change::Bind(command, binding) => settings.bind(command, binding),
             Change::ResetKeys => settings.reset_keys(),
             Change::Hints(hints) => settings.hints = hints,
+            Change::HintsInFight(hints) => settings.hints_in_fight = hints,
             Change::Bars(bars) => settings.bars = bars,
             Change::Sight(sight) => settings.sight = sight,
             Change::Turning(turning) => settings.turning = turning,
@@ -2114,6 +2119,8 @@ pub(crate) mod tests {
             let ctx = egui::Context::default();
             ui::set_style(&ctx);
             let viewport = render::viewport(glam::uvec2(1280, 720));
+            // Every line of text is a whole number of pixels high.
+            ctx.set_pixels_per_point(viewport.scale);
             Self { ctx, viewport }
         }
 
@@ -2661,18 +2668,41 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_hints_can_be_hidden_everywhere_while_playing() {
-        for (world, map) in [(WorldKind::Town, "town"), (WorldKind::Arena, "arena")] {
-            let (mut game, line) = in_world(world, map);
-            press(&mut game, KeyCode::KeyH);
-            assert!(!game.shown().settings.hints);
-            press(&mut game, KeyCode::KeyH);
-            assert!(game.shown().settings.hints);
-            assert_eq!(line.borrow().sent, []);
-        }
+    fn the_keys_are_open_in_the_town_and_not_on_the_rug() {
+        let (mut game, line) = in_town();
+        let page = Page::new();
+        let bundle = game.bundle().unwrap().clone();
+        let go = |game: &mut Game, world, map| {
+            say(&line, enter(&bundle, world, map));
+            game.frame(game.now + 0.01);
+            assert_eq!(game.view().world, world);
+        };
+        let list = "ходить";
+        assert!(says(&page, &mut game, list));
+        go(&mut game, WorldKind::Arena, "arena");
+        assert!(!says(&page, &mut game, list));
+        assert!(!says(&page, &mut game, "подсказки"));
+
+        // Each place has its own, and the other one stays as it is.
+        press(&mut game, KeyCode::KeyH);
+        assert!(says(&page, &mut game, list));
+        go(&mut game, WorldKind::Town, "town");
+        press(&mut game, KeyCode::KeyH);
+        assert!(!says(&page, &mut game, list));
+        assert!(says(&page, &mut game, "H") && says(&page, &mut game, "подсказки"));
+        go(&mut game, WorldKind::Arena, "arena");
+        assert!(says(&page, &mut game, list));
+        press(&mut game, KeyCode::KeyH);
+        assert!(!says(&page, &mut game, list));
+        go(&mut game, WorldKind::Town, "town");
+        assert!(!says(&page, &mut game, list));
+        press(&mut game, KeyCode::KeyH);
+        assert!(says(&page, &mut game, list));
+        assert_eq!(*game.input.settings(), Settings::default());
+
         let (mut game, _line) = at_the_list();
         press(&mut game, KeyCode::KeyH);
-        assert!(game.shown().settings.hints, "nobody would see it");
+        assert_eq!(*game.input.settings(), Settings::default());
     }
 
     #[test]
@@ -3002,12 +3032,14 @@ pub(crate) mod tests {
         }
     }
 
-    /// It has the corner of the field for itself and ends no lower than the field, whatever it has to
-    /// say.
+    /// It has the corner of the field for itself, with the debug numbers, and ends no lower than the
+    /// field. What the server says is told beside it.
     #[test]
-    fn the_developer_panel_keeps_to_its_corner_and_says_what_the_server_says() {
+    fn the_developer_panel_keeps_to_its_corner() {
         for (kind, map) in [(WorldKind::Town, "town"), (WorldKind::Arena, "arena")] {
             let (mut game, line, page) = developing(kind, map);
+            press(&mut game, KeyCode::F3);
+            page.click(&mut game, "По щелчку");
             let king = "Плюшевый король";
             page.click(&mut game, "Заводная мышь");
             page.click_last(&mut game, king);
@@ -3030,12 +3062,18 @@ pub(crate) mod tests {
                 assert_eq!(panel.min, field.min);
                 assert!(field.contains_rect(panel), "{panel}");
                 // Nothing of the list of the keys is beneath or below it.
-                let own = texts.iter().filter(|(_, place)| field.intersects(*place));
-                let own: Vec<_> = own.collect();
+                let all = texts.iter().filter(|(_, place)| field.intersects(*place));
+                let (own, others): (Vec<_>, Vec<_>) =
+                    all.partition(|(_, place)| panel.contains_rect(*place));
                 assert_eq!(own[0].0, PANEL);
-                assert!(own.iter().all(|(_, place)| panel.contains_rect(*place)));
                 assert!(own.iter().any(|(found, _)| found == king));
-                assert!(own.iter().any(|(found, _)| found == text), "{texts:?}");
+                let numbers = own.last().unwrap();
+                assert!(numbers.0.starts_with("Пуль: "), "{numbers:?}");
+                let [(found, place)] = others[..] else {
+                    panic!("{others:?}");
+                };
+                assert_eq!(found, text);
+                assert!(!panel.intersects(*place), "{place}");
             }
         }
     }

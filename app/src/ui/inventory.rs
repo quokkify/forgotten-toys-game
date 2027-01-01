@@ -2,7 +2,7 @@
 //! before it.
 
 use egui::{
-    Align, Align2, Layout, PointerButton, Rect, Response, Sense, Ui, UiBuilder, Vec2, vec2,
+    Align, FontFamily, Layout, PointerButton, Rect, Response, Sense, Ui, UiBuilder, Vec2, vec2,
 };
 use sim::EntityId;
 use sim::character::Item;
@@ -10,7 +10,7 @@ use sim::defs::Slot;
 use sim::loot::Bag;
 
 use super::keys::{OVER, small_key_of};
-use super::widgets::{SLOT_SIZE, frame_around, slot, text_at};
+use super::widgets::{SLOT_SIZE, frame_around, line_of, slot};
 use super::{ACCENT, DIM, Shown, TEXT, WARNING, bold};
 use crate::hands::{Press, Spot, Things};
 use crate::settings::Command;
@@ -34,9 +34,15 @@ pub(super) struct Touched {
     pub pointed: Option<Pointed>,
 }
 
-/// What the player wants to know more of.
+/// What the player wants to know more of, and where on the panel it begins.
 #[derive(Clone, Copy)]
-pub(super) enum Pointed {
+pub(super) struct Pointed {
+    pub what: What,
+    pub top: f32,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum What {
     Stats,
     Thing(Spot),
 }
@@ -62,7 +68,8 @@ pub(super) fn backpack(
     slots(ui, shown, "backpack", backpack, at, touched);
 }
 
-/// The one on the rug: in `line`, how much more there is than the slots show, and how to take all.
+/// The one on the rug, with how to take all of it at the right end of `line`. Returns what else the
+/// line may tell of it, and the room that is left there.
 pub(super) fn bag(
     ui: &mut Ui,
     shown: &Shown,
@@ -71,25 +78,29 @@ pub(super) fn bag(
     line: Rect,
     at: Rect,
     touched: &mut Touched,
-) {
+) -> (String, Rect) {
     let cells = &shown.hands.cells;
-    let take_all = take_all(ui, shown, line);
+    let mut what = "Мешок".to_owned();
+    // More than the slots show.
+    if cells.hidden() > 0 {
+        what += &format!(" +{}", cells.hidden());
+    }
+    if let Some(until) = bag.until {
+        what += &format!(", {} с", shown.view.seconds_until(until));
+    }
+    let take_all = take_all(ui, shown, line, &what);
     // Whoever holds it while the bag goes, or through a portal, stands before another one.
     if clicked(ui, &take_all, PointerButton::Primary, (things.you, bag.id)) {
         touched.press = Some(Press::TakeAll);
     }
-    let what = match cells.hidden() {
-        0 => "Мешок".to_owned(),
-        more => format!("Мешок +{more}"),
-    };
-    let line = line.with_max_x(take_all.rect.left() - GAP);
-    text_at(ui, line, Align2::LEFT_CENTER, &what, ACCENT, bold());
     let places = places(things, cells.places(), Spot::Bag);
     slots(ui, shown, "bag", places, at, touched);
+    (what, line.with_max_x(take_all.rect.left() - GAP))
 }
 
-/// At the right end of `line`. It takes no focus, or the key of the volley would press it.
-fn take_all(ui: &mut Ui, shown: &Shown, line: Rect) -> Response {
+/// At the right end of `line`. If the key has a name so long that `what` would be cut beside it, only
+/// the key is there. It takes no focus, or the key of the volley would press it.
+fn take_all(ui: &mut Ui, shown: &Shown, line: Rect, what: &str) -> Response {
     let line = line.expand2(OVER);
     let builder = UiBuilder::new()
         .scope_id(ui.scope_id().with("take all"))
@@ -102,7 +113,12 @@ fn take_all(ui: &mut Ui, shown: &Shown, line: Rect) -> Response {
             small_key_of(ui, shown, Command::TakeAll);
         });
         let colour = if ui.response().hovered() { TEXT } else { DIM };
-        ui.colored_label(colour, "взять всё");
+        let room = ui.available_width();
+        let words = line_of(ui, "взять всё", room, colour, FontFamily::Proportional);
+        let beside = room - words.size().x - GAP;
+        if !line_of(ui, what, beside, ACCENT, bold()).elided {
+            ui.label(words);
+        }
     });
     inside.response
 }
@@ -175,7 +191,10 @@ fn thing(ui: &mut Ui, shown: &Shown, place: &Place, touched: &mut Touched) {
         frame_around(ui, slot.rect, WARNING);
     }
     if slot.hovered() {
-        touched.pointed = Some(Pointed::Thing(spot));
+        touched.pointed = Some(Pointed {
+            what: What::Thing(spot),
+            top: slot.rect.top(),
+        });
     }
     if left {
         touched.press = Some(Press::Left(spot));

@@ -29,7 +29,7 @@ const BUTTON_ENDS: Vec2 = vec2(10.0, 0.0);
 const BUTTON_HEIGHT: f32 = 20.0;
 const BUTTON_MIN_WIDTH: f32 = 66.0;
 const BUTTON_MARGIN: f32 = 19.0;
-const SMALL_BUTTON_FONT: f32 = 7.0;
+const SMALL_BUTTON_FONT: f32 = 6.5;
 const BAR_ENDS: Vec2 = vec2(6.0, 0.0);
 const BAR_EDGE: f32 = 3.0;
 const BAR_BACK: Color32 = Color32::from_rgb(0x12, 0x0a, 0x08);
@@ -263,7 +263,19 @@ pub(super) fn fitted(
     ui.painter().layout_job(text)
 }
 
-/// A line of text at that side of `rect`, in smaller letters if there is no room.
+/// A line of text of at most `width` points, in smaller letters if there is no room.
+pub(super) fn line_of(
+    ui: &Ui,
+    text: &str,
+    width: f32,
+    colour: Color32,
+    family: FontFamily,
+) -> Arc<Galley> {
+    let size = TextStyle::Body.resolve(ui.style()).size;
+    fitted(ui, text, FontId::new(size, family), LEAST, width, colour)
+}
+
+/// The same at that side of `rect`.
 pub(super) fn text_at(
     ui: &Ui,
     rect: Rect,
@@ -272,9 +284,7 @@ pub(super) fn text_at(
     colour: Color32,
     family: FontFamily,
 ) {
-    let size = TextStyle::Body.resolve(ui.style()).size;
-    let font = FontId::new(size, family);
-    let text = fitted(ui, text, font, LEAST, rect.width(), colour);
+    let text = line_of(ui, text, rect.width(), colour, family);
     galley_at(ui, rect, side, text);
 }
 

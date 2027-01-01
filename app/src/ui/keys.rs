@@ -9,6 +9,9 @@ use crate::settings::{Binding, Command, MouseKey};
 
 /// Of a whole key.
 const SMALL: f32 = 0.8;
+/// What the two ways between the places are called wherever their keys are told.
+pub(super) const HOME: &str = "домой";
+pub(super) const TO_THE_RUG: &str = "на ковёр";
 /// How far a small key reaches over a line of text, above and below.
 pub(super) const OVER: Vec2 = vec2(0.0, 1.5);
 

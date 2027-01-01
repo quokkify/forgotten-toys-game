@@ -7,8 +7,9 @@ use sim::defs::{Content, EnemyDefId, ItemDefId};
 use sim::world::{DevCommand, Switches};
 use winit::keyboard::KeyCode;
 
+use super::corner::debug;
 use super::widgets::{divider, panel_at};
-use super::{ACCENT, DIM, Shown, WARNING, bold};
+use super::{ACCENT, DIM, Shown, bold};
 
 /// Opens and closes it. It is no command of the settings, or it would be in the file of the player.
 pub(crate) const KEY: KeyCode = KeyCode::F1;
@@ -40,7 +41,7 @@ pub(crate) fn show(
 ) -> Option<DevCommand> {
     let width = Viewport::PANEL_WIDTH;
     panel_at(ui, NAME, Align2::LEFT_TOP, field.min, width, |ui| {
-        // All of it has to fit into the lowest window.
+        // All of it has to fit into the lowest window, with the debug numbers.
         let spacing = ui.spacing_mut();
         (spacing.button_padding.x, spacing.interact_size.y) = (2.0, LINE);
         ui.label(RichText::new("Панель разработчика").family(bold()));
@@ -53,11 +54,9 @@ pub(crate) fn show(
             content.and_then(|content| thing(ui, content, panel)),
             way(ui, shown, panel),
         ];
-        if panel.placing {
-            ui.colored_label(ACCENT, "Щёлкните по полу, куда перенестись");
-        } else if let Some(notice) = shown.hands.notice().or(shown.view.notice.as_deref()) {
-            // What usually stands in this corner would tell it.
-            ui.colored_label(WARNING, notice);
+        if let Some(pace) = &shown.pace {
+            divider(ui);
+            debug(ui, shown, pace);
         }
         asked.into_iter().flatten().next()
     })
@@ -133,14 +132,21 @@ fn thing(ui: &mut Ui, content: &Content, panel: &mut Panel) -> Option<DevCommand
             }
         }
     });
-    let take = clicked(ui.button("Взять"));
-    ui.colored_label(DIM, "Вещи остаются у персонажа");
-    take.then(|| DevCommand::Give(item.clone()))
+    let take = ui.horizontal(|ui| {
+        let take = clicked(ui.button("Взять"));
+        let stays = RichText::new("Вещи остаются у персонажа");
+        ui.label(stays.small().color(DIM));
+        take
+    });
+    take.inner.then(|| DevCommand::Give(item.clone()))
 }
 
 fn way(ui: &mut Ui, shown: &Shown, panel: &mut Panel) -> Option<DevCommand> {
     divider(ui);
-    ui.label("Перенестись");
+    match panel.placing {
+        true => ui.colored_label(ACCENT, "Перенестись: щёлкните по полу"),
+        false => ui.label("Перенестись"),
+    };
     let portal = shown.map.and_then(|map| map.portal);
     let goes = ui.horizontal(|ui| {
         let by_click = Button::new("По щелчку").selected(panel.placing);
