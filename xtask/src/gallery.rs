@@ -7,7 +7,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use sim::defs::Sprite;
+use sim::defs::{Action, Bundle, ItemKind, OwnSprite, Sprite};
 
 pub struct File {
     /// With the extension, as it is in the folder.
@@ -72,6 +72,94 @@ pub fn scan(dir: &Path) -> io::Result<Vec<Entry>> {
         .collect())
 }
 
+/// In the order of the sections of the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Group {
+    Class,
+    Enemy,
+    Item,
+    Bullet,
+    Map,
+    Code,
+}
+
+impl Group {
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Class => "Классы",
+            Self::Enemy => "Враги",
+            Self::Item => "Вещи",
+            Self::Bullet => "Пули",
+            Self::Map => "Карты",
+            Self::Code => "Рисует код",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Use {
+    pub group: Group,
+    /// Whose it is, for the caption: the name of a class, an enemy or an item as the player
+    /// reads it, the id of a pattern, the name of a map. Empty for `Code`.
+    pub what: String,
+}
+
+/// By the name of the sprite. Every list is sorted and has nothing twice.
+pub type Uses = BTreeMap<String, Vec<Use>>;
+
+/// Where the game that loads this content draws every sprite.
+pub fn uses(bundle: &Bundle) -> Uses {
+    let mut uses = Uses::new();
+    let mut add = |sprite: &str, group: Group, what: &str| {
+        let what = what.to_owned();
+        uses.entry(sprite.to_owned())
+            .or_default()
+            .push(Use { group, what });
+    };
+    let content = &bundle.content;
+    for class in content.classes.values() {
+        add(&class.sprite, Group::Class, &class.name);
+    }
+    for enemy in content.enemies.values() {
+        add(&enemy.sprite, Group::Enemy, &enemy.name);
+        for action in enemy.phases.iter().flat_map(|phase| &phase.actions) {
+            // As `content` names the sprite of a pose. An empty one is the usual look.
+            if let Action::Pose(pose) = action
+                && !pose.is_empty()
+            {
+                let sprite = format!("{}.{pose}", enemy.sprite);
+                add(&sprite, Group::Enemy, &enemy.name);
+            }
+        }
+    }
+    for item in content.items.values() {
+        add(&item.sprite, Group::Item, &item.name);
+        if let ItemKind::Gear {
+            shot: Some(shot), ..
+        } = &item.kind
+        {
+            add(&shot.sprite, Group::Item, &item.name);
+        }
+    }
+    for (id, pattern) in &content.patterns {
+        add(&pattern.sprite, Group::Bullet, &id.0);
+    }
+    for (name, map) in &bundle.maps {
+        // With the tops of its walls, also of those that have none.
+        for sprite in map.sprites() {
+            add(&sprite, Group::Map, name);
+        }
+    }
+    for sprite in OwnSprite::ALL {
+        add(sprite.name(), Group::Code, "");
+    }
+    for list in uses.values_mut() {
+        list.sort();
+        list.dedup();
+    }
+    uses
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -126,5 +214,32 @@ mod tests {
         assert!(entries[1].placeholder.is_none());
         assert_eq!(entries[1].ready[0].0, 8);
         assert_eq!(entries[2].odd[0].file, "toy@3x.png");
+    }
+
+    fn bundle() -> Bundle {
+        content::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../data")).unwrap()
+    }
+
+    #[test]
+    fn the_game_says_where_a_sprite_is_used() {
+        let bundle = bundle();
+        let uses = uses(&bundle);
+        let groups = |name: &str| {
+            let mut groups: Vec<_> = uses[name].iter().map(|u| u.group).collect();
+            groups.dedup();
+            groups
+        };
+        assert_eq!(uses["shot_player"].len(), 5, "every musket fires it");
+        assert_eq!(groups("toy_soldier"), [Group::Class]);
+        assert_eq!(groups("windup_mouse.still"), [Group::Enemy]);
+        assert_eq!(groups("shot_player"), [Group::Item]);
+        assert_eq!(groups("bullet_enemy"), [Group::Bullet]);
+        assert_eq!(groups("shadow"), [Group::Code]);
+        assert!(groups("floor_wood").contains(&Group::Map));
+        assert!(uses["floor_wood"].iter().any(|u| u.what == "arena"));
+        // Every sprite of the game is used somewhere: nothing is loaded for nothing.
+        for name in bundle.sprites.keys() {
+            assert!(uses.contains_key(name), "{name}");
+        }
     }
 }
