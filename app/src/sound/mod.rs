@@ -20,7 +20,12 @@ pub(crate) use native::Speaker;
 pub(crate) use web::Speaker;
 
 /// Only what the owner has approved: `docs/audio/README.md` has the list.
-const FILES: [&[u8]; 12] = [
+const FILES: [&[u8]; 29] = [
+    include_bytes!("../../sounds/bag_1.ogg"),
+    include_bytes!("../../sounds/bag_2.ogg"),
+    include_bytes!("../../sounds/bag_3.ogg"),
+    include_bytes!("../../sounds/bag_4.ogg"),
+    include_bytes!("../../sounds/death.ogg"),
     include_bytes!("../../sounds/hit_1.ogg"),
     include_bytes!("../../sounds/hit_2.ogg"),
     include_bytes!("../../sounds/hit_3.ogg"),
@@ -33,12 +38,37 @@ const FILES: [&[u8]; 12] = [
     include_bytes!("../../sounds/shot_2.ogg"),
     include_bytes!("../../sounds/shot_3.ogg"),
     include_bytes!("../../sounds/shot_4.ogg"),
+    include_bytes!("../../sounds/tea_1.ogg"),
+    include_bytes!("../../sounds/tea_2.ogg"),
+    include_bytes!("../../sounds/tea_3.ogg"),
+    include_bytes!("../../sounds/tea_4.ogg"),
+    include_bytes!("../../sounds/volley_1.ogg"),
+    include_bytes!("../../sounds/volley_2.ogg"),
+    include_bytes!("../../sounds/volley_3.ogg"),
+    include_bytes!("../../sounds/volley_4.ogg"),
+    include_bytes!("../../sounds/warning_1.ogg"),
+    include_bytes!("../../sounds/warning_2.ogg"),
+    include_bytes!("../../sounds/warning_3.ogg"),
+    include_bytes!("../../sounds/warning_4.ogg"),
 ];
+
+/// In so many seconds, the rest falls silent for a sound that is heard alone. At once, it would click.
+const HUSH: f32 = 0.03;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Sound {
+    /// The character is lost.
+    Death,
     /// Something has hit the player.
     Hurt,
+    /// An attack that reaches as far as the player is half a second away.
+    Warning,
+    /// The player has drunk a cup of tea and is better.
+    Tea,
+    /// What a beaten boss has left for the player has fallen on the rug.
+    Bag,
+    /// The player has used the volley.
+    Volley,
     /// Of the weapon, whatever number of bullets it fires at a time.
     Shot,
     /// The player has hit an enemy.
@@ -49,9 +79,14 @@ impl Sound {
     /// Places in `FILES`.
     pub fn takes(self) -> Range<usize> {
         match self {
-            Self::Hit => 0..4,
-            Self::Hurt => 4..8,
-            Self::Shot => 8..12,
+            Self::Bag => 0..4,
+            Self::Death => 4..5,
+            Self::Hit => 5..9,
+            Self::Hurt => 9..13,
+            Self::Shot => 13..17,
+            Self::Tea => 17..21,
+            Self::Volley => 21..25,
+            Self::Warning => 25..29,
         }
     }
 
@@ -62,8 +97,11 @@ impl Sound {
             Self::Hurt => 0.12,
             // As long as it is, so that the bullets of a volley do not pile up.
             Self::Hit => 0.09,
-            // The weapon itself sees to it.
-            Self::Shot => 0.0,
+            // Half a second lies between two attacks of an enemy, and those of a swarm come anyhow.
+            Self::Warning => 0.3,
+            // The weapon, the volley and the tea see to it themselves. Nobody dies twice, and a boss
+            // leaves one bag.
+            Self::Shot | Self::Volley | Self::Tea | Self::Death | Self::Bag => 0.0,
         }
     }
 }
@@ -74,21 +112,24 @@ pub(crate) fn of(client: &Client) -> Vec<Sound> {
         return Vec::new();
     };
     let items = &bundle.content.items;
-    let by_weapon = client.shots().iter().any(|shot| {
-        let kind = items.get(&shot.item).map(|item| &item.kind);
-        matches!(
-            kind,
-            Some(ItemKind::Gear {
-                slot: Slot::Weapon,
-                ..
-            })
-        )
-    });
-    let hurt = !client.hits().is_empty();
+    let fired = |from: Slot| {
+        client.shots().iter().any(|shot| {
+            let kind = items.get(&shot.item).map(|item| &item.kind);
+            matches!(kind, Some(ItemKind::Gear { slot, .. }) if *slot == from)
+        })
+    };
+    let hurt = client.hurt();
     let hit = client.dealt() > 0;
+    let warned = client.warnings() > 0;
+    let better = client.teas() > 0;
     let sounds = [
+        (client.died(), Sound::Death),
         (hurt, Sound::Hurt),
-        (by_weapon, Sound::Shot),
+        (warned, Sound::Warning),
+        (better, Sound::Tea),
+        (client.bags() > 0, Sound::Bag),
+        (fired(Slot::Ability), Sound::Volley),
+        (fired(Slot::Weapon), Sound::Shot),
         (hit, Sound::Hit),
     ];
     let sounds = sounds.into_iter().filter(|(heard, _)| *heard);
@@ -102,6 +143,8 @@ pub(crate) struct Played {
     pub file: usize,
     /// What its samples are multiplied by.
     pub gain: f32,
+    /// Whether everything else that is still heard has to stop for it.
+    pub alone: bool,
 }
 
 #[derive(Default)]
@@ -118,6 +161,8 @@ impl Mixer {
         if gain == 0.0 {
             return Vec::new();
         }
+        let alone = sounds.contains(&Sound::Death);
+        let sounds = if alone { &[Sound::Death] } else { sounds };
         let played = sounds.iter().filter_map(|&sound| {
             let last = self.last.get(&sound).copied();
             if last.is_some_and(|(_, began)| now - began < sound.rest()) {
@@ -125,7 +170,7 @@ impl Mixer {
             }
             let file = self.take(sound, last.map(|(file, _)| file));
             self.last.insert(sound, (file, now));
-            Some(Played { file, gain })
+            Some(Played { file, gain, alone })
         });
         played.collect()
     }
@@ -169,21 +214,31 @@ mod tests {
     #[test]
     fn a_sound_never_has_the_same_take_twice_in_a_row() {
         let mut all = BTreeSet::new();
-        for sound in [Sound::Hurt, Sound::Shot, Sound::Hit] {
+        for sound in [
+            Sound::Death,
+            Sound::Hurt,
+            Sound::Warning,
+            Sound::Tea,
+            Sound::Bag,
+            Sound::Volley,
+            Sound::Shot,
+            Sound::Hit,
+        ] {
             let mut mixer = Mixer::default();
             let mut last = None;
             let mut heard = BTreeSet::new();
             for second in 0..200 {
                 let played = mixer.mix(&[sound], LOUD, f64::from(second));
-                let [Played { file, gain }] = played[..] else {
+                let [Played { file, gain, alone }] = played[..] else {
                     panic!("one sound expected, got {played:?}");
                 };
                 assert_eq!(gain, 1.0, "as loud as it was approved");
-                assert_ne!(Some(file), last);
+                assert_eq!(alone, sound == Sound::Death);
+                assert!(sound.takes().len() == 1 || Some(file) != last);
                 last = Some(file);
                 heard.insert(file);
             }
-            assert_eq!(heard.len(), 4, "{sound:?}: {heard:?}");
+            assert_eq!(heard.len(), sound.takes().len(), "{sound:?}: {heard:?}");
             all.extend(heard);
         }
         assert_eq!(
@@ -198,13 +253,15 @@ mod tests {
     fn blows_are_not_heard_again_at_once_but_the_shot_is() {
         let mut mixer = Mixer::default();
         let mut count = |sound, start: u32| {
-            let frames = (start..start + 60).map(|frame| f64::from(frame) / 60.0);
+            // Sixty-fourths are exact, and no time to rest is a whole number of them.
+            let frames = (start..start + 64).map(|frame| f64::from(frame) / 64.0);
             let heard = frames.map(|now| mixer.mix(&[sound], LOUD, now).len());
             heard.sum::<usize>()
         };
         assert_eq!(count(Sound::Hurt, 0), 8);
-        assert_eq!(count(Sound::Hit, 60), 10);
-        assert_eq!(count(Sound::Shot, 120), 60);
+        assert_eq!(count(Sound::Hit, 64), 11);
+        assert_eq!(count(Sound::Shot, 128), 64);
+        assert_eq!(count(Sound::Warning, 192), 4);
 
         // One does not silence the other.
         let both = [Sound::Hurt, Sound::Shot];
@@ -213,6 +270,17 @@ mod tests {
             panic!("only the shot is heard");
         };
         assert!(Sound::Shot.takes().contains(&shot.file));
+    }
+
+    /// The emptiness around it belongs to the sound.
+    #[test]
+    fn nothing_begins_together_with_a_death() {
+        let all = [Sound::Hurt, Sound::Death, Sound::Shot, Sound::Hit];
+        let played = Mixer::default().mix(&all, LOUD, 0.0);
+        let [Played { file, alone, .. }] = played[..] else {
+            panic!("one sound expected, got {played:?}");
+        };
+        assert!(Sound::Death.takes().contains(&file) && alone);
     }
 
     #[test]

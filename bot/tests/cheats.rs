@@ -13,7 +13,7 @@ use server::{FIXED, RunningServer, TestHooks};
 use sim::TICK_RATE;
 use sim::character::{Character, CharacterId, Item};
 use sim::defs::Slot;
-use sim::inventory::{InvAction, InvReject};
+use sim::inventory::{InvAction, InvReject, Place};
 use sim::loot::{BAG_REACH, Bag, BagId};
 use sim::math::Angle;
 use sim::player::SHOOT;
@@ -38,7 +38,7 @@ const KEEPSAKE: (&str, &str, &str) = (
 const RACES: usize = 6;
 
 /// Everything there is to do with things and with this bag.
-fn actions(bag: BagId) -> [InvAction; 8] {
+fn actions(bag: BagId) -> [InvAction; 10] {
     [
         InvAction::Take(bag, 0),
         InvAction::Take(bag, u8::MAX),
@@ -48,6 +48,11 @@ fn actions(bag: BagId) -> [InvAction; 8] {
         InvAction::Unequip(Slot::Weapon),
         InvAction::Drop(0),
         InvAction::Drop(u64::MAX),
+        InvAction::Move {
+            from: Place::Worn(Slot::Weapon),
+            to: Place::Backpack(7),
+        },
+        InvAction::TakeTo(bag, 0, 7),
     ]
 }
 
@@ -479,6 +484,56 @@ async fn what_lies_there_is_for_one(server: &RunningServer, disk: &Connection) {
     assert!(character.items().any(|item| item == keepsake));
 }
 
+/// Naming a place does not help: neither one that is not there, nor one that is not for this thing,
+/// nor a way into a bag that is not seen.
+async fn a_thing_goes_only_where_it_may(server: &RunningServer) {
+    let (mut mover, character) = Player::newcomer(server.addr, "mover").await;
+    let (mut peeker, peeking) = Player::newcomer(server.addr, "peeker").await;
+    let Some(keepsake) = &character.gear[1] else {
+        panic!("{character:?}");
+    };
+    // The weapon goes into the first place of the backpack, and the keepsake onto the floor.
+    mover.handle(InvAction::Unequip(Slot::Weapon));
+    outcome(&mut mover).await.unwrap();
+    let bag = puts_down(&mut mover, keepsake.uid).await;
+    mover.handle(InvAction::Move {
+        from: Place::Backpack(0),
+        to: Place::Backpack(1),
+    });
+    let before = outcome(&mut mover).await.unwrap();
+
+    let held = Place::Backpack(1);
+    let moved = |from, to| InvAction::Move { from, to };
+    for (action, reason) in [
+        (moved(held, Place::Backpack(8)), InvReject::Nothing),
+        (moved(held, Place::Backpack(u8::MAX)), InvReject::Nothing),
+        (
+            moved(Place::Backpack(u8::MAX), Place::Backpack(0)),
+            InvReject::Nothing,
+        ),
+        (
+            moved(held, Place::Worn(Slot::Ability)),
+            InvReject::WrongPlace,
+        ),
+        (moved(held, Place::Worn(Slot::Ring)), InvReject::WrongPlace),
+        (InvAction::TakeTo(bag.id, 0, 1), InvReject::WrongPlace),
+        (InvAction::TakeTo(bag.id, 0, u8::MAX), InvReject::Nothing),
+    ] {
+        mover.handle(action);
+        assert_eq!(outcome(&mut mover).await, Err(reason), "{action:?}");
+    }
+    peeker.handle(InvAction::TakeTo(bag.id, 0, 0));
+    assert_eq!(outcome(&mut peeker).await, Err(InvReject::Nothing));
+
+    // What is on disk comes back with the next visit.
+    for (player, had) in [(&mut mover, before), (&mut peeker, peeking)] {
+        player.send(&ClientMsg::ToMenu);
+        player.characters().await;
+        player.send(&ClientMsg::Play { id: had.id });
+        assert_eq!(player.entered().await.character, had);
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cheats_are_rejected() {
     let done = timeout(LIMIT, try_everything()).await;
@@ -539,6 +594,9 @@ async fn try_everything() {
 
     let disk = Connection::open(dir.path().join("data/forgotten-toys.sqlite")).unwrap();
     what_lies_there_is_for_one(&server, &disk).await;
+    check(&mut bystander).await;
+
+    a_thing_goes_only_where_it_may(&server).await;
     check(&mut bystander).await;
 
     // Nobody has lost the connection.

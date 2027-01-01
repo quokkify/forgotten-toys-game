@@ -1880,7 +1880,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_click_takes_wears_or_drinks() {
+    fn a_double_click_takes_wears_or_drinks() {
         for (world, map) in [(WorldKind::Town, "town"), (WorldKind::Arena, "arena")] {
             let (mut game, line) = in_world(world, map);
             let page = Page::new();
@@ -1898,6 +1898,9 @@ pub(crate) mod tests {
                 ("musket", InvAction::Unequip(Slot::Weapon)),
             ] {
                 let place = page.find(&mut game, picture);
+                page.click_at(&mut game, place, MouseButton::Left);
+                game.frame(game.now + 1.0 / 60.0);
+                assert_eq!(asked(&line), [], "one click on {picture}");
                 page.click_at(&mut game, place, MouseButton::Left);
                 game.frame(game.now + 1.0 / 60.0);
                 let expected = match picture {
@@ -1939,7 +1942,7 @@ pub(crate) mod tests {
             let more = format!("Мешок +{hidden}");
             assert_eq!(says(&page, &mut game, &more), hidden > 0, "{more}");
             let there = page.find(&mut game, picture);
-            page.click_at(&mut game, there, MouseButton::Left);
+            page.double_click(&mut game, there);
             assert_eq!(asked(&line), [InvAction::Take(BAG, place)], "{picture}");
             let mut bags = game.view().loot.clone();
             bags[0].items[usize::from(place)] = None;
@@ -1958,16 +1961,16 @@ pub(crate) mod tests {
         things[10] = "king_pillow";
         put_down(&mut game, &line, &things);
         let place = page.find(&mut game, "king_pillow");
-        page.click_at(&mut game, place, MouseButton::Left);
+        page.double_click(&mut game, place);
         assert_eq!(asked(&line), [InvAction::Take(BAG, 10)]);
         let mut bags = game.view().loot.clone();
         bags[0].items[10] = None;
         say(&line, ServerMsg::Loot(bags));
         game.frame(game.now + 0.1);
-        page.click_at(&mut game, place, MouseButton::Left);
+        page.double_click(&mut game, place);
         assert_eq!(asked(&line), []);
         game.frame(game.now + 0.5);
-        page.click_at(&mut game, place, MouseButton::Left);
+        page.double_click(&mut game, place);
         assert_eq!(asked(&line), [InvAction::Take(BAG, 7)]);
     }
 
@@ -1992,7 +1995,7 @@ pub(crate) mod tests {
             game.frame(game.now + 1.0);
             asked(&line);
             let there = page.find(&mut game, picture);
-            page.click_at(&mut game, there, MouseButton::Left);
+            page.double_click(&mut game, there);
             assert_eq!(asked(&line), [InvAction::Take(id, place)]);
             bags.pop();
         }
@@ -2010,9 +2013,11 @@ pub(crate) mod tests {
             page.draw(&mut game, Vec::new());
         }
         page.mouse(&mut game, place, MouseButton::Left, false);
-        // Whoever holds it that long has thought better of it.
-        assert_eq!(asked(&line), []);
+        // Whoever holds it that long has thought better of it: it is not the first of two clicks.
         page.click_at(&mut game, place, MouseButton::Left);
+        assert_eq!(asked(&line), []);
+        game.frame(game.now + 0.5);
+        page.double_click(&mut game, place);
         assert_eq!(asked(&line), [InvAction::Take(BAG, 0)]);
     }
 
@@ -2094,7 +2099,12 @@ pub(crate) mod tests {
         page.click(&mut game, "Настройки");
         assert!(game.open.is_some());
         for picture in ["musket_t3", "armor_t2", "volley"] {
-            for button in [MouseButton::Left, MouseButton::Right, MouseButton::Right] {
+            for button in [
+                MouseButton::Left,
+                MouseButton::Left,
+                MouseButton::Right,
+                MouseButton::Right,
+            ] {
                 let place = page.find(&mut game, picture);
                 page.click_at(&mut game, place, button);
             }
@@ -2190,6 +2200,13 @@ pub(crate) mod tests {
         fn click_at(&self, game: &mut Game, pos: Pos2, button: MouseButton) {
             self.mouse(game, pos, button, true);
             self.mouse(game, pos, button, false);
+        }
+
+        /// Two clicks of the left button, a tenth of a second apart by the clock of the game.
+        fn double_click(&self, game: &mut Game, pos: Pos2) {
+            self.click_at(game, pos, MouseButton::Left);
+            game.frame(game.now + 0.1);
+            self.click_at(game, pos, MouseButton::Left);
         }
 
         fn place_of(&self, game: &mut Game, text: &str) -> Pos2 {
@@ -2616,6 +2633,97 @@ pub(crate) mod tests {
         assert!(heard.iter().all(hurt), "{heard:?}");
     }
 
+    #[test]
+    fn a_cup_of_tea_is_heard_when_it_heals() {
+        let (mut game, line) = in_world(WorldKind::Arena, "arena");
+        let key = KeyCode::KeyF;
+        assert_eq!(heard_within_a_second(&mut game, key), 0, "nobody is hurt");
+
+        let tick = game.view().tick as Tick;
+        let bundle = game.bundle().unwrap();
+        let spawn = bundle.maps["arena"].spawn;
+        let mut me = PlayerState::enter(&newcomer(bundle), &bundle.content, spawn, tick);
+        me.hp = 10.0;
+        say(
+            &line,
+            ServerMsg::Snapshot(Snapshot {
+                tick,
+                me,
+                frozen: false,
+                slack: 2,
+                gear: None,
+                others: Vec::new(),
+                events: Vec::new(),
+            }),
+        );
+        game.key(key, true);
+        let (_, heard) = hits_and_sounds(&mut game, 20);
+        let [Played { file, .. }] = heard[..] else {
+            panic!("one sound expected, got {heard:?}");
+        };
+        assert!(Sound::Tea.takes().contains(&file));
+    }
+
+    #[test]
+    fn a_death_is_heard_once_and_alone() {
+        let (mut game, line) = in_world(WorldKind::Arena, "arena");
+        let report = protocol::DeathReport {
+            killer: "Заводная мышь".to_owned(),
+            rounds: 0,
+            gear: Default::default(),
+        };
+        say(&line, ServerMsg::Died(report));
+        let (_, heard) = hits_and_sounds(&mut game, 40);
+        let [Played { file, alone, .. }] = heard[..] else {
+            panic!("one sound expected, got {heard:?}");
+        };
+        assert!(Sound::Death.takes().contains(&file) && alone);
+    }
+
+    #[test]
+    fn a_bag_of_loot_is_heard_once_when_it_falls() {
+        let (mut game, line) = in_world(WorldKind::Arena, "arena");
+        let fallen = bag(game.view().me.pos, vec![item(100, "armor_t2")]);
+        assert_eq!(fallen.until, None, "a boss has left it");
+        say(&line, ServerMsg::Loot(vec![fallen]));
+        let (_, heard) = hits_and_sounds(&mut game, 40);
+        let [Played { file, .. }] = heard[..] else {
+            panic!("one sound expected, got {heard:?}");
+        };
+        assert!(Sound::Bag.takes().contains(&file));
+    }
+
+    #[test]
+    fn a_warning_is_heard_once() {
+        let (mut game, line) = in_world(WorldKind::Arena, "arena");
+        let (tick, pos) = (game.view().tick as Tick, game.view().me.pos);
+        let enemy = |number| {
+            let spawn = CombatEvent::Spawn {
+                enemy: EntityId(number),
+                def: EnemyDefId("windup_mouse".to_owned()),
+                tick: 1,
+                pos,
+                hp: 100,
+                max_hp: 100,
+            };
+            let warning = CombatEvent::Telegraph {
+                enemy: EntityId(number),
+                from_tick: tick + 5,
+                to_tick: tick + 35,
+                pattern: PatternId("mouse_ring".to_owned()),
+                angle: Angle(0),
+            };
+            [spawn, warning]
+        };
+        // Two at a time are one sound.
+        happen(&game, &line, [enemy(900), enemy(901)].concat());
+        let (_, heard) = hits_and_sounds(&mut game, 60);
+        let [Played { file, .. }] = heard[..] else {
+            panic!("one sound expected, got {heard:?}");
+        };
+        assert!(Sound::Warning.takes().contains(&file));
+    }
+
     /// Of a volley, several bullets get there at a time.
     #[test]
     fn a_hit_on_an_enemy_is_heard_once() {
@@ -2634,12 +2742,40 @@ pub(crate) mod tests {
         assert!(Sound::Hit.takes().contains(&file));
     }
 
-    /// Until there is a sound for it that the owner has approved.
+    /// Seven bullets are one sound, and not that of the musket.
     #[test]
-    fn the_volley_is_not_heard_as_a_shot() {
+    fn every_volley_is_heard_once() {
         let (mut game, _line) = armed_with("musket_t1");
-        assert_eq!(heard_within_a_second(&mut game, KeyCode::Space), 0);
-        assert!(game.view().bullets.len() > 6, "there was no volley");
+        game.key(KeyCode::Space, true);
+        let start = game.now;
+        let mut heard = Vec::new();
+        for frame in 1..=60 {
+            game.frame(start + f64::from(frame) / 60.0);
+            heard.extend(game.heard().iter().map(|played| played.file));
+        }
+        // It takes half a second until the next one.
+        let [first, second] = heard[..] else {
+            panic!("two sounds expected, got {heard:?}");
+        };
+        let takes = Sound::Volley.takes();
+        assert!(
+            takes.contains(&first) && takes.contains(&second),
+            "{heard:?}"
+        );
+    }
+
+    #[test]
+    fn a_volley_and_a_shot_at_the_same_time_are_both_heard() {
+        let (mut game, _line) = armed_with("musket_t1");
+        game.key(KeyCode::Space, true);
+        game.key(KeyCode::KeyJ, true);
+        let now = game.now;
+        game.frame(now + 0.05);
+        let [volley, shot] = game.heard() else {
+            panic!("two sounds expected, got {:?}", game.heard());
+        };
+        assert!(Sound::Volley.takes().contains(&volley.file));
+        assert!(Sound::Shot.takes().contains(&shot.file));
     }
 
     #[test]

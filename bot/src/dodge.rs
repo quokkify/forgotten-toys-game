@@ -5,17 +5,17 @@
 //! The numbers here say what a person can do. A fight that is too hard for them needs other numbers
 //! in `data/`, not a better bot.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::f32::consts::TAU;
 use std::mem;
 
-use client::{Camera, HALF, Intent, Screen, Sight, ViewState};
-use glam::Vec2;
+use client::{Camera, ENEMY_FOOT, HALF, Intent, Screen, Sight, ViewState, in_sight};
+use glam::{Vec2, vec2};
 use rand::{RngExt, SeedableRng};
 use rand_pcg::Pcg32;
 use sim::TICK_RATE;
 use sim::character::Character;
-use sim::defs::Content;
+use sim::defs::{Content, OwnSprite, Sprite};
 use sim::map::Map;
 use sim::math::Angle;
 use sim::player::{ABILITY, Env, HEAL, InputFrame, PlayerState, SHOOT, step_player};
@@ -36,10 +36,10 @@ const DIRECTIONS: u16 = 16;
 /// How near it lets a bullet come, in tiles. Nobody dodges to the pixel.
 const MARGIN: f32 = 0.15;
 /// How far from the boss it likes to be, in tiles: in reach of the musket, with room for the gaps
-/// between the bullets to open. With the boss right behind the player, that is where the screen ends
+/// between the bullets to open. With the boss right behind the player, that is where the field ends
 /// for whoever sees further ahead; to any other side it is well in sight.
 const DISTANCE: f32 = 5.0;
-/// The same while the boss warns of an attack.
+/// The same while the frame of its portrait warns of an attack.
 const WARY_DISTANCE: f32 = 6.5;
 /// It does not like to have less room than that behind it, in tiles.
 const ROOM: f32 = 3.0;
@@ -57,6 +57,8 @@ pub fn on_screen(at: Vec2, radius: f32) -> bool {
 /// Keeps its distance from the boss, shoots at it, and goes where no bullet will be.
 pub struct DodgeBrain<'a> {
     content: &'a Content,
+    /// Only to know how large the boss and its mark are on the field.
+    sprites: &'a BTreeMap<String, Sprite>,
     map: &'a Map,
     /// Stands in for the player when it thinks about where a direction leads.
     body: PlayerState,
@@ -88,7 +90,7 @@ struct Bullet {
 /// The boss, or the mark where it will appear.
 #[derive(Clone, Copy)]
 struct Boss {
-    /// Off the screen there is only an arrow, so this is the right way and a guess how far.
+    /// Off the field there is only a portrait, so this is the right way and a guess how far.
     pos: Vec2,
     there: bool,
     warning: bool,
@@ -97,13 +99,20 @@ struct Boss {
 impl<'a> DodgeBrain<'a> {
     /// For someone who plays `character` on `map` and knows by now how fast it walks and how large
     /// the bullets are.
-    pub fn new(character: &Character, content: &'a Content, map: &'a Map, seed: u64) -> Self {
+    pub fn new(
+        character: &Character,
+        content: &'a Content,
+        sprites: &'a BTreeMap<String, Sprite>,
+        map: &'a Map,
+        seed: u64,
+    ) -> Self {
         let patterns = content.patterns.values();
         let radius = patterns.clone().map(|p| p.radius).fold(0.0, f32::max);
         let speed = patterns.map(|p| p.speed).fold(0.0, f32::max);
         let faster = content.rules.arena.bullet_speed_cap.max(1.0);
         Self {
             content,
+            sprites,
             map,
             body: PlayerState::enter(character, content, map.spawn, 0),
             reach: content.rules.player.radius + radius,
@@ -115,6 +124,13 @@ impl<'a> DodgeBrain<'a> {
             decide_at: 0.0,
             intent: Intent::NOTHING,
         }
+    }
+
+    /// Whether the last screen has told it of an attack, which it notices later. A test in `render`
+    /// compares it with what the screen shows.
+    pub fn is_warned(&self) -> bool {
+        let last = self.boss.back().and_then(|(_, boss)| *boss);
+        last.is_some_and(|boss| boss.warning)
     }
 
     fn look(&mut self, v: &ViewState) {
@@ -150,19 +166,34 @@ impl<'a> DodgeBrain<'a> {
         }
 
         let boss = v.enemies.iter().find(|enemy| enemy.boss);
-        let boss = boss.map(|boss| (boss.pos, true, boss.warning.is_some()));
-        let boss = boss.or(v.mark().map(|mark| (mark, false, false)));
-        let boss = boss.map(|(pos, there, warning)| Boss {
-            pos: if sees(pos) {
-                pos
-            } else {
-                // No nearer than where the view ends on that side.
-                let way = (pos - v.me.pos).normalize_or_zero() * STEP;
-                let mut places = (1..).map(|i| v.me.pos + way * i as f32);
-                places.find(|place| !sees(*place)).unwrap_or(pos)
-            },
-            there,
-            warning,
+        // Besides the place: how large the picture is, and how far below the place it ends.
+        let boss = boss.map(|boss| {
+            let size = self.sprites[boss.sprite(self.content, self.sprites)].size();
+            (boss.pos, size, ENEMY_FOOT, true, boss.warning)
+        });
+        let mark = v.mark().map(|mark| {
+            let size = self.sprites[OwnSprite::BOSS_MARK.name()].size();
+            (mark, size, size.y / 2.0, false, false)
+        });
+        let boss = boss.or(mark).map(|(pos, size, foot, there, warning)| {
+            let shows = |pos: Vec2| {
+                let foot = camera.to_view(pos) + vec2(0.0, foot);
+                in_sight(foot, size, HALF)
+            };
+            let seen = shows(pos);
+            Boss {
+                pos: if seen {
+                    pos
+                } else {
+                    // No nearer than where it would be seen on that side.
+                    let way = (pos - v.me.pos).normalize_or_zero() * STEP;
+                    let mut places = (1..).map(|i| v.me.pos + way * i as f32);
+                    places.find(|place| !shows(*place)).unwrap_or(pos)
+                },
+                there,
+                // On the field, nothing tells of it.
+                warning: warning && !seen,
+            }
         });
         self.boss.push_back((v.tick, boss));
         let noticed = v.tick - REACTION;
@@ -323,7 +354,8 @@ mod tests {
         let content = &BUNDLE.content;
         let (class, def) = content.classes.first_key_value().unwrap();
         let character = Character::new(class.clone(), def, || 1);
-        DodgeBrain::new(&character, content, &BUNDLE.maps["arena"], 7)
+        let map = &BUNDLE.maps["arena"];
+        DodgeBrain::new(&character, content, &BUNDLE.sprites, map, 7)
     }
 
     /// In the middle of the rug, with bullets so far from the player.
@@ -436,25 +468,26 @@ mod tests {
 
     fn boss(pos: Vec2) -> EnemyView {
         EnemyView {
+            id: EntityId(900),
             kind: EnemyDefId("windup_mouse".to_owned()),
             pos,
             pose: String::new(),
             hp: 1.0,
             boss: true,
-            warning: None,
-            reaches: false,
+            warning: false,
         }
     }
 
-    /// The view ends 10 tiles ahead of the player and 5 behind.
+    /// The view ends 10 tiles ahead of the player and 5 behind. A boss is off the field once nothing of it
+    /// is seen, so it is further away than that.
     #[test]
     fn a_boss_off_the_screen_is_looked_for_at_the_edge() {
         for (way, edge) in [
-            (vec2(0.0, -14.0), 10.0),
-            (vec2(0.0, 14.0), 5.0),
-            (vec2(14.0, 0.0), 245.0 / 24.0),
-            (vec2(-14.0, 0.0), 245.0 / 24.0),
-            (vec2(-14.0, -7.0), 245.0 / 24.0 * 1.25_f32.sqrt()),
+            (vec2(0.0, -14.0), 10.0 + 10.0 / 24.0),
+            (vec2(0.0, 14.0), 5.0 + (42.0 - 10.0) / 24.0),
+            (vec2(14.0, 0.0), (245.0 + 22.5) / 24.0),
+            (vec2(-14.0, 0.0), (245.0 + 22.5) / 24.0),
+            (vec2(-14.0, -7.0), (245.0 + 22.5) / 24.0 * 1.25_f32.sqrt()),
         ] {
             let mut brain = brain();
             let mut view = view(0, &[]);
@@ -472,6 +505,43 @@ mod tests {
         brain.think(&view);
         let (_, seen) = brain.boss.back().unwrap();
         assert_eq!(seen.unwrap().pos, vec2(20.0, 24.9));
+    }
+
+    /// Regression guard for the judge: on the field, nothing tells a person of an attack. Off the
+    /// field, the frame of the portrait does.
+    #[test]
+    fn an_attack_is_announced_only_by_a_boss_off_the_screen() {
+        for (kind, way, told) in [
+            // The figure is 45 x 42 points large and ends 10 below its point.
+            ("windup_mouse", vec2(0.0, -10.3), false),
+            ("windup_mouse", vec2(0.0, -10.5), true),
+            ("windup_mouse", vec2(0.0, 6.2), false),
+            ("windup_mouse", vec2(0.0, 6.4), true),
+            ("windup_mouse", vec2(11.1, 2.0), false),
+            ("windup_mouse", vec2(11.2, 2.0), true),
+            // This one 63 x 64.
+            ("plush_king", vec2(0.0, -10.3), false),
+            ("plush_king", vec2(0.0, -10.5), true),
+            ("plush_king", vec2(0.0, 7.2), false),
+            ("plush_king", vec2(0.0, 7.3), true),
+            ("plush_king", vec2(11.5, 2.0), false),
+            ("plush_king", vec2(11.6, 2.0), true),
+            ("plush_king", vec2(-11.5, 2.0), false),
+            ("plush_king", vec2(-11.6, 2.0), true),
+        ] {
+            for warning in [false, true] {
+                let mut brain = brain();
+                let mut view = view(0, &[]);
+                view.enemies = vec![EnemyView {
+                    kind: EnemyDefId(kind.to_owned()),
+                    warning,
+                    ..boss(view.me.pos + way)
+                }];
+                brain.think(&view);
+                let (_, seen) = brain.boss.back().unwrap();
+                assert_eq!(seen.unwrap().warning, warning && told, "{kind}: {way}");
+            }
+        }
     }
 
     #[test]

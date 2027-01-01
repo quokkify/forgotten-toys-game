@@ -16,5 +16,5 @@ pub use background::{BACKGROUND_ID, BackgroundChange};
 #[cfg(not(target_arch = "wasm32"))]
 pub use offscreen::draw_offscreen;
 pub use renderer::{Renderer, UiFrame};
-pub use scene::{DrawItem, Layer, Shape, build_scene};
+pub use scene::{DrawItem, Layer, SHOOT_POSE, Shape, build_scene};
 pub use viewport::{Bars, Field, Viewport, viewport};

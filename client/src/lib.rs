@@ -7,6 +7,7 @@ mod clock;
 #[cfg(feature = "dev")]
 mod dev;
 mod driver;
+mod fired;
 mod numbers;
 mod others;
 mod ping;
@@ -15,6 +16,7 @@ mod socket;
 mod stay;
 mod view;
 
+use std::mem;
 use std::sync::Arc;
 
 use glam::Vec2;
@@ -31,7 +33,7 @@ use sim::player::{Hit, PlayerShot};
 use sim::world::{DevCommand, Switches};
 use sim::{EntityId, Tick};
 
-pub use camera::{Camera, HALF, PANEL_WIDTH, Sight, TILE};
+pub use camera::{Camera, ENEMY_FOOT, HALF, PANEL_WIDTH, Sight, TILE, in_sight};
 pub use driver::Driver;
 pub use numbers::BLOW;
 pub use socket::{FakeLag, LagQueue, Socket, SocketEvent, connect};
@@ -103,6 +105,8 @@ pub struct Client {
     pings: Pings,
     stay: Option<Stay>,
     news: News,
+    /// The next frame will tell that the character is dead.
+    died: bool,
     /// When the player has asked for a character or for the list of them. `None` once the server has
     /// answered, however late.
     asked_at: Option<f64>,
@@ -124,6 +128,7 @@ impl Client {
             pings: Pings::default(),
             stay: None,
             news: News::default(),
+            died: false,
             asked_at: None,
             notice_until: 0.0,
             view: ViewState::default(),
@@ -294,6 +299,7 @@ impl Client {
                 self.stay = None;
                 self.view.notice = None;
                 self.turn_to(Screen::Dead(report));
+                self.died = true;
             }
             ServerMsg::Pong(number) => self.pings.hear(now, number),
         }
@@ -312,6 +318,7 @@ impl Client {
     /// to be sent.
     pub fn frame(&mut self, now: f64, intent: &Intent) -> Vec<ClientMsg> {
         self.news.clear();
+        self.news.died = mem::take(&mut self.died);
         let mut messages = Vec::new();
         if self.link == Link::Open {
             messages.extend(self.pings.due(now).map(ClientMsg::Ping));
@@ -428,6 +435,17 @@ impl Client {
         &self.news.hits
     }
 
+    /// Whether something has hit the player in the last frame that was still alive then, as far as the
+    /// client knows. What hits the dead is in `hits` all the same.
+    pub fn hurt(&self) -> bool {
+        self.news.hurt
+    }
+
+    /// Whether the server has told since the frame before the last one that the character is dead.
+    pub fn died(&self) -> bool {
+        self.news.died
+    }
+
     /// What the player has fired in the last frame, every bullet of it. It is not told again when the
     /// server confirms or corrects it.
     pub fn shots(&self) -> &[PlayerShot] {
@@ -438,5 +456,24 @@ impl Client {
     /// last one.
     pub fn dealt(&self) -> usize {
         self.news.dealt
+    }
+
+    /// How many cups of tea the player has drunk in the last frame, as first predicted. Each is told once.
+    /// One that only a correction by the server has made possible is not told.
+    pub fn teas(&self) -> usize {
+        self.news.teas
+    }
+
+    /// How many bags of loot have fallen for the player, as the server has told since the frame before the
+    /// last one. What somebody has put down is not loot.
+    pub fn bags(&self) -> usize {
+        self.news.bags
+    }
+
+    /// How many attacks have begun in the last frame whose bullets fly as far as the player, wherever they
+    /// are aimed. Each is told once. One that comes that near only shortly before its first shot is not
+    /// told at all.
+    pub fn warnings(&self) -> usize {
+        self.news.warnings
     }
 }

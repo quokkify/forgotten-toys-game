@@ -119,6 +119,7 @@ fn staged(center: Vec2, bundle: &Bundle) -> anyhow::Result<ViewState> {
         class: class.clone(),
         pos,
         hp: 0.7,
+        shooting: None,
     });
     let number = |text: &str, enemy, pos, age| NumberView {
         text: text.to_owned(),
@@ -136,16 +137,17 @@ fn staged(center: Vec2, bundle: &Bundle) -> anyhow::Result<ViewState> {
             mp: 80.0,
             max_mp: 100.0,
             heals: 2,
+            shooting: None,
         },
         others: others.collect(),
         enemies: vec![EnemyView {
+            id: EntityId(900),
             kind: enemy.clone(),
             pos: boss,
             pose: String::new(),
             hp: 0.6,
             boss: true,
-            warning: Some(0.7),
-            reaches: true,
+            warning: false,
         }],
         bullets,
         numbers: vec![

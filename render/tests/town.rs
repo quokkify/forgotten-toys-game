@@ -106,6 +106,7 @@ fn nobody_gets_lost_behind_a_prop() {
             class: ClassId("soldier".to_owned()),
             pos: vec2(10.0, 9.0),
             hp: 0.5,
+            shooting: None,
         }],
         ..alone(vec2(5.0, 9.0))
     };

@@ -946,7 +946,8 @@ const FIGHT: f32 = 180.0;
 fn messages() -> Vec<&'static str> {
     use protocol::Notice;
     use sim::inventory::InvReject::*;
-    let things = [BagFull, StatAtCap, WrongSlot, Nothing, TooFar].map(Notice::Inv);
+    let things = [BagFull, StatAtCap, WrongSlot, WrongPlace, Nothing, TooFar];
+    let things = things.map(Notice::Inv);
     let others = [
         Notice::PortalTooFar,
         Notice::NoPortal,
@@ -1281,13 +1282,13 @@ fn the_panel_tells_of_the_stats() {
 /// How the arena looks in every phase, with the texts that belong to it.
 fn phases() -> Vec<(ViewState, Vec<&'static str>)> {
     let boss = |hp| EnemyView {
+        id: EntityId(900),
         kind: EnemyDefId("windup_mouse".to_owned()),
         pos: vec2(20.0, 15.0),
         pose: String::new(),
         hp,
         boss: true,
-        warning: None,
-        reaches: false,
+        warning: false,
     };
     let countdown = |round| ArenaPhase::Countdown {
         round,
@@ -1446,7 +1447,9 @@ fn the_line_tells_what_matters_most() {
             content: &stage.bundle.content,
         };
         let unknown = Press::Left(Spot::Backpack(6));
-        stage.hands.borrow_mut().press(unknown, things);
+        for _ in 0..2 {
+            stage.hands.borrow_mut().press(unknown, things);
+        }
         let painted = stage.settled();
         assert_eq!(stage.line(&painted), [""; 0]);
         assert_eq!(corner_of(&stage, painted).last().unwrap(), UNKNOWN);

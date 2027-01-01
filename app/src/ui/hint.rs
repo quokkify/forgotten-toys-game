@@ -129,12 +129,12 @@ fn thing(ui: &mut Ui, shown: &Shown, spot: Spot) {
                 let worn = item_name(worn, shown.bundle);
                 ui.colored_label(DIM, format!("Надето: {worn}"));
             }
-            Some("Щелчок – надеть")
+            Some("Двойной щелчок – надеть")
         }
         Some(ItemKind::StatPotion(stat)) => {
             ui.colored_label(DIM, "Зелье");
             ui.label(format!("{} – навсегда", purpose_of(*stat)));
-            potion(ui, things, *stat).then_some("Щелчок – выпить")
+            potion(ui, things, *stat).then_some("Двойной щелчок – выпить")
         }
         Some(ItemKind::HealPotion) => {
             ui.colored_label(DIM, "Чай");
@@ -152,7 +152,7 @@ fn thing(ui: &mut Ui, shown: &Shown, spot: Spot) {
             if !room {
                 ui.colored_label(WARNING, "Больше чая не унести");
             }
-            room.then_some("Щелчок – перелить к чаю")
+            room.then_some("Двойной щелчок – перелить к чаю")
         }
         None => {
             ui.label("Игра её больше не знает. Она только занимает место");
@@ -162,9 +162,11 @@ fn thing(ui: &mut Ui, shown: &Shown, spot: Spot) {
     let click = match spot {
         Spot::Worn(_) => {
             let room = can_take(things.character, item, things.content);
-            room.then_some("Щелчок – снять")
+            room.then_some("Двойной щелчок – снять")
         }
-        Spot::Bag(_) if can_take(things.character, item, things.content) => Some("Щелчок – взять"),
+        Spot::Bag(_) if can_take(things.character, item, things.content) => {
+            Some("Двойной щелчок – взять")
+        }
         Spot::Bag(_) => {
             // Why tea cannot be taken is told above.
             if kind != Some(&ItemKind::HealPotion) {

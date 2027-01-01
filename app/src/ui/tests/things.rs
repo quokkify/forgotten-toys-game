@@ -689,7 +689,7 @@ fn a_potion_tells_what_it_does_and_how_far_it_goes() {
         "Мудрость",
         "10 из 20",
         "+1",
-        "Щелчок – выпить",
+        "Двойной щелчок – выпить",
     ] {
         assert!(
             said.iter().any(|said| said == text),
@@ -713,14 +713,18 @@ fn a_potion_tells_what_it_does_and_how_far_it_goes() {
     assert!(said.contains(&"250 из 250".to_owned()), "{said:?}");
     assert!(said.contains(&"Выше уже не поднять".to_owned()), "{said:?}");
     assert!(!said.iter().any(|said| said.starts_with('+')), "{said:?}");
-    assert!(!said.contains(&"Щелчок – выпить".to_owned()), "{said:?}");
+    assert!(
+        !said.contains(&"Двойной щелчок – выпить".to_owned()),
+        "{said:?}"
+    );
 
     // Tea goes to the tea.
     stage.view.loot = vec![bag(stage.view.me.pos, vec![item(5, "tea")])];
     stage.character.heals = 2;
     let (_, said) = hint(&stage, "heal");
     let all = said.join("\n");
-    for text in ["Кукольный чай", "80", "2 из 6", "Щелчок – взять"] {
+    for text in ["Кукольный чай", "80", "2 из 6", "Двойной щелчок – взять"]
+    {
         assert!(all.contains(text), "no {text} in {said:?}");
     }
     // No more than the player can carry.
@@ -730,7 +734,7 @@ fn a_potion_tells_what_it_does_and_how_far_it_goes() {
     for text in ["6 из 6", "Больше чая не унести"] {
         assert!(all.contains(text), "no {text} in {said:?}");
     }
-    assert!(!all.contains("Щелчок"), "{said:?}");
+    assert!(!all.contains("щелчок"), "{said:?}");
 }
 
 /// Nothing promises what the rules would refuse.
@@ -743,23 +747,32 @@ fn a_full_backpack_is_told_of_before_the_click() {
         let (painted, said) = hint(&stage, picture);
         assert!(said.iter().any(|said| said == full), "{said:?}");
         assert_eq!(painted.colour(full), WARNING);
-        assert!(!said.join("\n").contains("Щелчок"), "{said:?}");
+        assert!(!said.join("\n").contains("щелчок"), "{said:?}");
     }
     // Tea needs no place there.
     let (_, said) = hint(&stage, "heal");
-    assert!(said.contains(&"Щелчок – взять".to_owned()), "{said:?}");
+    assert!(
+        said.contains(&"Двойной щелчок – взять".to_owned()),
+        "{said:?}"
+    );
     assert!(!said.iter().any(|said| said == full), "{said:?}");
     // What is taken off goes there, too.
     let (_, said) = hint(&stage, "ring_t2");
     assert_eq!(said[0], "Медное колечко");
-    assert!(!said.join("\n").contains("Щелчок"), "{said:?}");
+    assert!(!said.join("\n").contains("щелчок"), "{said:?}");
 
     stage.character.bag[5] = None;
     let (_, said) = hint(&stage, "ring_t2");
-    assert!(said.contains(&"Щелчок – снять".to_owned()), "{said:?}");
+    assert!(
+        said.contains(&"Двойной щелчок – снять".to_owned()),
+        "{said:?}"
+    );
     for picture in ["armor_t3", "pot_atk"] {
         let (_, said) = hint(&stage, picture);
-        assert!(said.contains(&"Щелчок – взять".to_owned()), "{said:?}");
+        assert!(
+            said.contains(&"Двойной щелчок – взять".to_owned()),
+            "{said:?}"
+        );
         assert!(!said.iter().any(|said| said == full), "{said:?}");
     }
 }
@@ -777,9 +790,9 @@ fn an_unknown_item_has_a_name() {
     // On the finger, in the backpack and in the bag.
     assert_eq!(places.len(), 3);
     for (place, click) in places.iter().zip([
-        "Щелчок – снять",
+        "Двойной щелчок – снять",
         "Правая кнопка дважды – выбросить на пол",
-        "Щелчок – взять",
+        "Двойной щелчок – взять",
     ]) {
         stage.pass(vec![Event::PointerMoved(place.center())]);
         let said = card(&stage);
@@ -946,10 +959,10 @@ fn a_thing_fades_until_the_server_has_answered() {
         bag: None,
         content: &stage.bundle.content,
     };
-    stage
-        .hands
-        .borrow_mut()
-        .press(Press::Left(Backpack(2)), things);
+    for _ in 0..2 {
+        let press = Press::Left(Backpack(2));
+        stage.hands.borrow_mut().press(press, things);
+    }
     assert!(opacity(&stage, "armor_t4") < 160);
     assert_eq!(opacity(&stage, "ring_t3"), 255);
 }

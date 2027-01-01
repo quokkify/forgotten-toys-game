@@ -176,6 +176,11 @@ pub fn uses(bundle: &Bundle) -> Uses {
     let content = &bundle.content;
     for class in content.classes.values() {
         add(&class.sprite, Group::Class, &class.name);
+        // Only a hero that has the pose wears it.
+        let pose = format!("{}.{}", class.sprite, render::SHOOT_POSE);
+        if bundle.sprites.contains_key(&pose) {
+            add(&pose, Group::Class, &class.name);
+        }
     }
     for enemy in content.enemies.values() {
         add(&enemy.sprite, Group::Enemy, &enemy.name);
@@ -609,6 +614,7 @@ mod tests {
         };
         assert_eq!(uses["shot_player"].len(), 5, "every musket fires it");
         assert_eq!(groups("toy_soldier"), [Group::Class]);
+        assert_eq!(groups("toy_soldier.shoot"), [Group::Class]);
         assert_eq!(groups("windup_mouse.still"), [Group::Enemy]);
         assert_eq!(groups("shot_player"), [Group::Item]);
         assert_eq!(groups("bullet_enemy"), [Group::Bullet]);

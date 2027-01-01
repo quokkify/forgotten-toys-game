@@ -5,7 +5,7 @@ use sim::defs::OwnSprite;
 /// Made from an `OwnSprite` or from a `String` of the content. One that is written out in the code
 /// does not compile: `content` would not know of it when it decides which map needs a sprite. It
 /// knows every `OwnSprite`. What the content names, it has to collect in `sprites_of` and
-/// `Map::sprites`, and that includes what `Scene::variant` puts together.
+/// `Map::sprites`, and that includes what `Scene::variant` and `EnemyView::sprite` put together.
 #[derive(Clone, Copy)]
 pub(super) struct Name<'a>(&'a str);
 

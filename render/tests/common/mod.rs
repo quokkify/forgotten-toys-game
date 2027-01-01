@@ -12,6 +12,7 @@ use client::{Camera, EnemyView, MeView, Screen, Sight, ViewState};
 use glam::{UVec2, Vec2, uvec2, vec2};
 use image::{ImageFormat, Rgba, RgbaImage, imageops};
 use render::{DrawItem, Layer, Shape, Viewport, viewport};
+use sim::EntityId;
 use sim::defs::{Bundle, ClassId, EnemyDefId, Page, STRIP, Sprite};
 use sim::map::Map;
 use tempfile::TempDir;
@@ -188,6 +189,7 @@ pub fn alone(pos: Vec2) -> ViewState {
             mp: 50.0,
             max_mp: 100.0,
             heals: 2,
+            shooting: None,
         },
         ..ViewState::default()
     }
@@ -195,13 +197,13 @@ pub fn alone(pos: Vec2) -> ViewState {
 
 pub fn mouse(pos: Vec2) -> EnemyView {
     EnemyView {
+        id: EntityId(900),
         kind: EnemyDefId("windup_mouse".to_owned()),
         pos,
         pose: String::new(),
         hp: 0.25,
         boss: true,
-        warning: None,
-        reaches: true,
+        warning: false,
     }
 }
 
@@ -212,7 +214,7 @@ pub fn quads(scene: &[DrawItem], layer: Layer) -> Vec<([Vec2; 4], [u8; 4])> {
         .filter_map(|item| match item.shape {
             Shape::Quad(corners) | Shape::Part { corners, .. } => Some((corners, item.tint)),
             Shape::Level { at, from, to } => Some((corners(at + from, at + to), item.tint)),
-            Shape::Upright(_) => None,
+            Shape::Upright(_) | Shape::Mirrored(_) => None,
         })
         .collect()
 }
