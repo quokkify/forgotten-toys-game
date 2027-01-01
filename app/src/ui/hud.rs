@@ -1,6 +1,6 @@
 //! The two columns beside the fight. Between them, there are no words while the player plays.
 
-use egui::{Align, Align2, FontId, Layout, Rect, RichText, Ui, vec2};
+use egui::{Align, Align2, FontId, Layout, Rect, RichText, Ui, pos2, vec2};
 use protocol::ClientMsg;
 use render::Viewport;
 use sim::arena::ArenaPhase;
@@ -102,11 +102,21 @@ fn sections<'a>(shown: &Shown<'a>, pointed: Option<Pointed>) -> Vec<Section<'a>>
         .collect()
 }
 
+/// Of the word that tells that the player shoots without holding anything.
+const MARK: f32 = 7.25;
+
 /// Whether the player points at the name or the bars to know more.
 fn character(ui: &mut Ui, shown: &Shown) -> bool {
     let me = &shown.view.me;
     let begin = ui.scope(|ui| {
-        ui.label(title(class_name(shown.bundle, &me.class)));
+        let name = ui.label(title(class_name(shown.bundle, &me.class)));
+        if shown.auto {
+            // Not a row of its own: the column must not grow in a fight.
+            let at = pos2(ui.max_rect().right(), name.rect.center().y);
+            let font = FontId::new(MARK, bold());
+            ui.painter()
+                .text(at, Align2::RIGHT_CENTER, "авто", font, ACCENT);
+        }
         // The last bit of health is not nothing, but mana is only worth what it can pay for.
         let hp = format!("{}/{}", me.hp.ceil(), me.max_hp);
         level(ui, "bar_hp", me.hp / me.max_hp, hp);
@@ -248,7 +258,9 @@ fn keys(ui: &mut Ui, shown: &Shown) {
     use Command::*;
     let rows: [(&[Command], &str); 12] = [
         (&[Up, Left, Down, Right], "ходить"),
-        (&[Shoot], "стрелять"),
+        // The second one is for shooting without holding anything. A row of its own would make the
+        // column too long.
+        (&[Shoot, AutoFire], "стрелять, авто"),
         (&[Ability], "залп"),
         (&[Heal], "лечиться"),
         (&[Portal], "на ковёр"),

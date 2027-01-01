@@ -59,6 +59,7 @@ struct Stage {
     now: f64,
     pace: Option<Pace>,
     report: Option<String>,
+    auto: bool,
     background: Backdrop,
 }
 
@@ -133,6 +134,7 @@ impl Stage {
             view,
             pace: None,
             report: None,
+            auto: false,
             background: Backdrop::default(),
         }
     }
@@ -176,6 +178,7 @@ impl Stage {
             open: self.open,
             pace: self.pace,
             report: self.report.as_deref(),
+            auto: self.auto,
         };
         let (mut asked, mut change, mut press, mut columns) = (None, None, None, [0.0; 2]);
         // It may be laid out twice.
@@ -462,6 +465,7 @@ fn full(kind: WorldKind) -> Stage {
         2345
     ];
     let mut stage = Stage::new(view);
+    stage.auto = true;
     stage.character = things::rich();
     stage.pace = Some(Pace {
         per_second: 119.7,
@@ -1012,7 +1016,9 @@ fn the_bot_knows_how_high_the_columns_are_in_a_fight() {
     let in_fight = |view: &ViewState| matches!(view.phase, ArenaPhase::Fight { .. });
     let mut views = phases().into_iter().map(|(view, _)| view);
     let fight = views.find(in_fight).unwrap();
-    let columns = Stage::new(fight).settled().columns;
+    let mut stage = Stage::new(fight);
+    stage.auto = true;
+    let columns = stage.settled().columns;
     for (side, height) in [-1.0, 1.0].into_iter().zip(columns) {
         let sees = |y: f32| bot::on_screen(vec2(side * (HALF.x - 1.0), y - HALF.y), 0.0);
         let covered = (0..360).take_while(|y| !sees(*y as f32)).count() as f32;
@@ -1133,6 +1139,30 @@ fn the_key_to_the_sight_is_told_in_the_town() {
     };
     assert_eq!(told(WorldKind::Town), 2);
     assert_eq!(told(WorldKind::Arena), 0);
+}
+
+/// Regression guard: a row of its own for it made the left column higher than the bot and the fight
+/// reckon with.
+#[test]
+fn auto_fire_is_told_while_it_is_on() {
+    for kind in [WorldKind::Town, WorldKind::Arena] {
+        let mut stage = Stage::new(world(kind, vec2(20.0, 15.0)));
+        let off = stage.settled();
+        assert!(!off.texts.iter().any(|(text, _)| text == "авто"));
+        stage.auto = true;
+        let on = stage.settled();
+        // Beside the name, in the left column.
+        let name = on.find("Солдатик");
+        let mark = on.find("авто");
+        assert!(mark.left() > name.right() && mark.center().y > name.top());
+        assert!(mark.center().y < name.bottom() && mark.right() < 131.0);
+        assert_eq!(on.columns, off.columns, "{kind:?}");
+    }
+    // Its key is in the list.
+    let town = Stage::new(world(WorldKind::Town, vec2(20.0, 15.0)));
+    let keys = right(&town);
+    let row = keys.iter().position(|text| text == "стрелять, авто");
+    assert_eq!(row.map(|row| keys[row - 1].as_str()), Some("I"), "{keys:?}");
 }
 
 /// Whoever does not turn the view is told of its keys only where they are chosen.
@@ -1274,6 +1304,7 @@ fn every_command_but_the_way_to_the_characters_has_a_row() {
         ("A", Command::Left),
         ("D", Command::Right),
         ("ЛКМ", Command::Shoot),
+        ("I", Command::AutoFire),
         ("Пробел", Command::Ability),
         ("F", Command::Heal),
         ("X", Command::Portal),

@@ -52,6 +52,8 @@ pub struct InputState {
     presses: BTreeMap<Command, Press>,
     /// In points from the middle of the field.
     cursor: Vec2,
+    /// It shoots without the key of `Command::Shoot`.
+    auto: bool,
 }
 
 impl InputState {
@@ -60,6 +62,7 @@ impl InputState {
             settings,
             presses: BTreeMap::new(),
             cursor: Vec2::ZERO,
+            auto: false,
         }
     }
 
@@ -100,6 +103,20 @@ impl InputState {
     /// As if the player had let go of everything.
     pub fn release(&mut self) {
         self.presses.clear();
+        self.auto = false;
+    }
+
+    /// Whether it shoots on its own.
+    pub fn auto(&self) -> bool {
+        self.auto
+    }
+
+    pub fn toggle_auto(&mut self) {
+        self.auto = !self.auto;
+    }
+
+    pub fn stop_auto(&mut self) {
+        self.auto = false;
     }
 
     /// The last intent has made it into a tick, or there is none for it: a tap must not wait for
@@ -132,7 +149,7 @@ impl InputState {
             self.axis(Command::Up, Command::Down),
         );
         let buttons = [
-            (self.counts(Command::Shoot), SHOOT),
+            (self.auto || self.counts(Command::Shoot), SHOOT),
             (self.counts(Command::Ability), ABILITY),
             (self.counts(Command::Heal), HEAL),
         ];
@@ -201,6 +218,29 @@ mod tests {
         let after = input.intent(&STRAIGHT);
         let turn = input.turn(0.01);
         assert_eq!((after.mv, after.buttons, turn), (None, 0, 0.0));
+    }
+
+    #[test]
+    fn auto_fire_shoots_until_it_is_stopped() {
+        let mut input = input();
+        assert!(!input.auto());
+        input.toggle_auto();
+        input.tick_passed();
+        assert_eq!(input.intent(&STRAIGHT).buttons, SHOOT);
+        // The trigger changes nothing, held or let go.
+        input.press(TRIGGER, true);
+        assert_eq!(input.intent(&STRAIGHT).buttons, SHOOT);
+        input.press(TRIGGER, false);
+        input.tick_passed();
+        assert_eq!(input.intent(&STRAIGHT).buttons, SHOOT);
+        input.toggle_auto();
+        assert_eq!(input.intent(&STRAIGHT).buttons, 0);
+        input.toggle_auto();
+        input.release();
+        assert_eq!((input.auto(), input.intent(&STRAIGHT).buttons), (false, 0));
+        input.toggle_auto();
+        input.stop_auto();
+        assert!(!input.auto());
     }
 
     #[test]
