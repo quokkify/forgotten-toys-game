@@ -2254,7 +2254,16 @@ async fn serves_web_build_with_correct_types() {
             page.read_to_string(&mut answer).await.unwrap();
         })
         .await;
-        answer.to_lowercase()
+        // No other site may show the page in a frame of its own.
+        let answer = answer.to_lowercase();
+        for header in [
+            "content-security-policy: frame-ancestors 'none'",
+            "x-frame-options: deny",
+        ] {
+            let header = format!("\r\n{header}\r\n");
+            assert!(answer.contains(&header), "{path}: {answer}");
+        }
+        answer
     };
     let paths = files.map(|(name, kind)| (format!("/{name}"), name, kind));
     for (path, name, kind) in [("/".to_owned(), files[0].0, files[0].1)]
@@ -2284,6 +2293,9 @@ async fn serves_web_build_with_correct_types() {
         assert!(answer.starts_with("http/1.1 404"), "{path}: {answer}");
         assert!(!answer.contains("secret"), "{path}: {answer}");
     }
+    // The door of the game, for someone who does not come in.
+    let answer = get("/ws".to_owned()).await;
+    assert!(answer.starts_with("http/1.1 400"), "{answer}");
     stop(server).await;
 }
 
