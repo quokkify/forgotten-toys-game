@@ -160,7 +160,11 @@ impl Enemy {
     /// out before the next question: the one after it may depend on where it has left the enemy.
     pub fn plan(&mut self, sight: &Sight, random: &mut Pcg32) -> Option<Deed> {
         let at = sight.at;
-        if at < self.settled {
+        let waits = at < self.settled;
+        // A held one waits for the first shot of an attack, but not for the end of its way.
+        #[cfg(any(test, feature = "dev"))]
+        let waits = waits && !(self.held && self.attack.is_none());
+        if waits {
             return None;
         }
         let def = sight.content.enemies.get(&self.def)?;

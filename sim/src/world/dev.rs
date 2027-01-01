@@ -154,7 +154,14 @@ impl World {
             | CombatEvent::Telegraph { enemy, .. } => *enemy == boss,
             _ => false,
         };
-        for event in self.recap().into_iter().filter(of_boss) {
+        let mut news = Vec::new();
+        for event in self.recap() {
+            // Of a warning that has been told again before, it has every copy.
+            if of_boss(&event) && !news.contains(&event) {
+                news.push(event);
+            }
+        }
+        for event in news {
             self.announce(event);
         }
     }

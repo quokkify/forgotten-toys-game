@@ -10,7 +10,7 @@ use crate::defs::{Action, Aim, Content, LootId, PatternId, Target};
 use crate::enemy::Enemy;
 use crate::math::Angle;
 use crate::player::{InputFrame, PlayerState, SHOOT};
-use crate::testkit::{self, attack, drift, enemy};
+use crate::testkit::{self, attack, dash, drift, enemy};
 use crate::timeline::Timeline;
 use crate::world::{PLAN_AHEAD, StepOutput, WorldKind};
 use crate::{TICK_RATE, Tick};
@@ -285,6 +285,51 @@ fn a_boss_goes_on_as_if_its_health_had_always_been_so() {
     assert_eq!(fight(None), fight(Some(50)));
 }
 
+/// The warnings that the boss has announced are told again with its health, but each only once, or
+/// there would be twice as many after every command.
+#[test]
+fn many_commands_bring_no_more_news_than_one() {
+    let mut w = rug();
+    let mut content = content();
+    let quick = |aim| Action::Attack {
+        telegraph: 0.05,
+        pattern: PatternId("ring".to_owned()),
+        aim,
+        times: 1,
+        every: 0.0,
+        spin_deg: 0.0,
+    };
+    let actions = vec![quick(Aim::AtPlayer), quick(Aim::Fixed(90.0))];
+    let quick = enemy(1000, vec![(0.0, actions)]);
+    content.enemies.insert(def("quick"), quick);
+    w.set_content(testkit::rug().into(), content.into());
+    call(&mut w, "quick", 0).unwrap();
+    let mut waiting = 0;
+    for _ in 0..60 {
+        play(&mut w, 1);
+        let news = |w: &mut World| {
+            let before = w.last_event();
+            w.dev(ME, &DevCommand::BossHealth(50)).unwrap();
+            let events = w.events_since(before).iter();
+            events.map(|(_, event)| event.clone()).collect::<Vec<_>>()
+        };
+        let first = news(&mut w);
+        for _ in 0..10 {
+            let again = news(&mut w);
+            assert_eq!(again.len(), first.len());
+            assert_eq!(again, first);
+        }
+        // Warnings of which none has begun yet.
+        let begun = |event: &CombatEvent| matches!(event, CombatEvent::Telegraph { from_tick, .. } if *from_tick <= w.tick());
+        if !first.iter().any(begun) {
+            let warnings = first.iter();
+            let warnings = warnings.filter(|event| matches!(event, CombatEvent::Telegraph { .. }));
+            waiting = waiting.max(warnings.count());
+        }
+    }
+    assert!(waiting > 1);
+}
+
 #[test]
 fn what_was_taken_from_the_boss_counts_for_the_loot() {
     let mut w = rug();
@@ -383,6 +428,31 @@ fn a_held_enemy_ends_its_attack_and_then_does_nothing() {
     switch(&mut w, ME, true, false);
     play(&mut w, 120);
     assert!(fired(&w) > 3);
+    assert_ne!(place(&w, boss, w.tick()), there);
+}
+
+/// Also one that would do nothing else before the end of its way.
+#[test]
+fn a_held_enemy_does_not_finish_its_dash() {
+    let mut w = rug();
+    let mut content = content();
+    let dash = vec![dash(Target::Random { radius: 10.0 }, 3.0)];
+    content
+        .enemies
+        .insert(def("dasher"), enemy(1000, vec![(0.0, dash)]));
+    w.set_content(testkit::rug().into(), content.into());
+    call(&mut w, "dasher", 0).unwrap();
+    play(&mut w, 60);
+    switch(&mut w, ME, false, true);
+    let (boss, stops) = (boss(&w), w.tick() + 1 + PLAN_AHEAD);
+    play(&mut w, 120);
+    let there = place(&w, boss, stops);
+    assert_ne!(there, place(&w, boss, stops - 1));
+    for tick in stops..w.tick() {
+        assert_eq!(place(&w, boss, tick), there, "{tick}");
+    }
+    switch(&mut w, ME, false, false);
+    play(&mut w, 300);
     assert_ne!(place(&w, boss, w.tick()), there);
 }
 
