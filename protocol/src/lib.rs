@@ -283,6 +283,8 @@ impl Notice {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DecodeError {
+    #[error("the message has {0} bytes, and {MAX_SERVER_MESSAGE} is the most")]
+    TooLarge(usize),
     #[error("the message is malformed")]
     Malformed(#[from] postcard::Error),
     #[error("the message goes on after its end")]
@@ -298,7 +300,7 @@ impl DecodeError {
             Self::Part(_) => {
                 "Картинки и правила игры пришли с ошибкой. Игра подключится и загрузит их заново"
             }
-            Self::Malformed(_) | Self::TrailingBytes => {
+            Self::TooLarge(_) | Self::Malformed(_) | Self::TrailingBytes => {
                 "Игра не поняла сообщение сервера и подключится заново"
             }
         }

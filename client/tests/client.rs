@@ -8,8 +8,8 @@ use std::rc::Rc;
 use client::{Camera, Client, Driver, Intent, OtherView, Screen, Socket, SocketEvent};
 use glam::{IVec2, Vec2, ivec2, vec2};
 use protocol::{
-    ClientMsg, ContentPart, DeathReport, Notice, OtherPlayer, PROTOCOL_VERSION, Refusal, ServerMsg,
-    Snapshot, decode, encode,
+    ClientMsg, ContentPart, DeathReport, DecodeError, MAX_SERVER_MESSAGE, Notice, OtherPlayer,
+    PROTOCOL_VERSION, Refusal, ServerMsg, Snapshot, decode, encode,
 };
 use sim::arena::ArenaPhase;
 use sim::bullets::Emission;
@@ -145,7 +145,9 @@ impl Game {
         game.tell(ServerMsg::Welcome {
             characters: Vec::new(),
         });
-        game.tell(ServerMsg::Content(Box::new(game.bundle.clone())));
+        for part in parts(&game.bundle) {
+            game.tell(part);
+        }
         game.answer_ping(trip);
         game.enter();
         // Away from the edge of a tick, so that rounding decides nothing.
@@ -604,7 +606,9 @@ fn new_content_counts_at_once() {
     let novelty = content.content.patterns[&PatternId("mine".to_owned())].clone();
     let patterns = &mut content.content.patterns;
     patterns.insert(PatternId("novelty".to_owned()), novelty);
-    game.tell(ServerMsg::Content(Box::new(content)));
+    for part in parts(&content) {
+        game.tell(part);
+    }
     game.frame(0.0, &STILL);
     assert_eq!(game.bullets(true), [vec2(20.0, 20.0)]);
     let before = game.pos();
@@ -644,6 +648,26 @@ fn new_content_counts_once_all_of_it_is_there() {
     game.tell(last);
     assert_eq!(game.frame(TICK, &STILL)[0].seen_event, game.told);
     assert_eq!(**game.client.bundle().unwrap(), newer);
+}
+
+#[test]
+fn a_message_that_is_too_large_is_not_read() {
+    let died = |name| {
+        encode(&ServerMsg::Died(DeathReport {
+            killer: "x".repeat(name),
+            ..report()
+        }))
+    };
+    let others = died(MAX_SERVER_MESSAGE).len() - MAX_SERVER_MESSAGE;
+    let longest = MAX_SERVER_MESSAGE - others;
+    let mut client = Client::new("owner".to_owned());
+    client.on_open();
+    let refused = client.on_message(0.0, &died(longest + 1));
+    let size = MAX_SERVER_MESSAGE + 1;
+    assert_eq!(refused, Err(DecodeError::TooLarge(size)));
+    assert_eq!(client.view().screen, Screen::Connecting);
+    assert_eq!(client.on_message(0.0, &died(longest)), Ok(()));
+    assert!(matches!(client.view().screen, Screen::Dead(_)));
 }
 
 /// Nobody can play in a world that cannot be shown.
@@ -992,7 +1016,9 @@ fn shots_are_those_of_what_was_worn_on_their_tick() {
         game.bundle.content.rules.player.pot_points = 6;
         let (map, content) = (game.world.map().clone(), game.bundle.content.clone());
         game.world.set_content(map, content.into());
-        game.tell(ServerMsg::Content(Box::new(game.bundle.clone())));
+        for part in parts(&game.bundle) {
+            game.tell(part);
+        }
         let character = Character {
             bag,
             ..starter(&game.bundle)
@@ -1166,8 +1192,9 @@ fn health_bar_follows_the_hits() {
         late.on_message(now, &encode(&message)).unwrap();
     };
     late.on_open();
-    let content = ServerMsg::Content(Box::new(game.bundle.clone()));
-    tell(&mut late, game.now, content);
+    for part in parts(&game.bundle) {
+        tell(&mut late, game.now, part);
+    }
     let character = Character {
         id: 2,
         ..starter(&game.bundle)
@@ -1890,7 +1917,8 @@ fn a_click_before_the_answer_to_the_last_one_asks_for_nothing() {
     // The server answers nothing to someone who is in a world by then.
     let bundle = bundle();
     let enter = enter(&bundle);
-    line.borrow_mut().events = vec![message(ServerMsg::Content(Box::new(bundle))), enter];
+    let content = parts(&bundle).into_iter().map(message);
+    line.borrow_mut().events = content.chain([enter]).collect();
     pump(&mut driver, &mut now, 0.1);
     assert_eq!(driver.client.view().screen, Screen::World);
     for _ in 0..2 {
@@ -1921,7 +1949,8 @@ fn a_connection_that_is_given_up_begins_anew_when_the_player_is_back() {
     pump(&mut driver, &mut now, 0.5);
     let bundle = bundle();
     let enter = enter(&bundle);
-    line.borrow_mut().events = vec![message(ServerMsg::Content(Box::new(bundle))), enter];
+    let content = parts(&bundle).into_iter().map(message);
+    line.borrow_mut().events = content.chain([enter]).collect();
     pump(&mut driver, &mut now, 0.1);
     assert_eq!(driver.client.view().screen, Screen::World);
     let sockets = Rc::strong_count(&line);
@@ -1995,4 +2024,27 @@ fn a_message_that_makes_no_sense_ends_the_connection() {
         notice(&driver).expect("the player is not told why"),
         unclear
     );
+}
+
+/// Nothing is wrong with the content but its size. The socket of the browser leaves such a message
+/// empty.
+#[test]
+fn a_message_that_is_too_large_ends_the_connection_in_the_same_way() {
+    let end = |bytes| {
+        let (mut driver, line) = driver();
+        let mut now = 0.0;
+        pump(&mut driver, &mut now, 0.5);
+        line.borrow_mut().down = true;
+        line.borrow_mut().events = vec![SocketEvent::Message(bytes)];
+        pump(&mut driver, &mut now, TICK);
+        let view = driver.client.view();
+        (view.screen.clone(), view.notice.clone())
+    };
+    let unclear = end(vec![200, 1, 2]);
+    assert!(matches!(unclear, (Screen::ServerDown, Some(_))));
+    let content = encode(&ServerMsg::Content(Box::new(bundle())));
+    assert!(content.len() > MAX_SERVER_MESSAGE);
+    for bytes in [content, Vec::new()] {
+        assert_eq!(end(bytes), unclear);
+    }
 }

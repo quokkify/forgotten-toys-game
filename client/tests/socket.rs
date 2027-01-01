@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use client::{FakeLag, Socket, SocketEvent, connect};
 use futures_util::{SinkExt, StreamExt};
-use protocol::{ContentPart, ContentParts, ServerMsg, decode, encode};
+use protocol::{ContentPart, ContentParts, MAX_CONTENT, ServerMsg, decode, encode};
 use tokio_tungstenite::accept_async;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -101,14 +101,19 @@ fn an_attempt_without_an_answer_is_given_up() {
     assert_eq!(socket.poll(), []);
 }
 
-/// Every library has its own limit for a message, and sprites may weigh more than any of them.
+/// It is far larger than any single message may be.
 #[tokio::test]
-async fn a_bundle_of_40_mb_arrives() {
+async fn the_largest_content_arrives() {
     let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../data");
     let mut bundle = content::load(data.as_ref()).unwrap();
+    let size = encode(&ServerMsg::Content(Box::new(bundle.clone()))).len();
+    // The length of a longer strip takes a few more bytes too.
+    let room = MAX_CONTENT - size - 4;
+    let strip = &mut bundle.pages[0].strips[0];
     // What comes after the end of a WebP file does not make it another picture.
-    bundle.pages[0].strips[0].resize(40 << 20, 7);
+    strip.resize(strip.len() + room, 7);
     let content = encode(&ServerMsg::Content(Box::new(bundle.clone())));
+    assert!((MAX_CONTENT - 4..=MAX_CONTENT).contains(&content.len()));
     let parts: Vec<_> = ContentPart::split(&content).collect();
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

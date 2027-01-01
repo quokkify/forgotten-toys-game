@@ -421,7 +421,7 @@ pub(crate) mod tests {
     use client::SocketEvent;
     use egui::{Event, Modifiers, PointerButton, Pos2, Rect, Shape};
     use glam::vec2;
-    use protocol::{ServerMsg, Snapshot, decode, encode};
+    use protocol::{ContentPart, ServerMsg, Snapshot, decode, encode};
     use sim::EntityId;
     use sim::character::{Character, CharacterSummary, Item};
     use sim::defs::Slot;
@@ -509,9 +509,8 @@ pub(crate) mod tests {
         let list = ServerMsg::Welcome {
             characters: vec![character],
         };
-        for message in [ServerMsg::Content(Box::new(bundle)), list] {
-            say(&line, message);
-        }
+        say_content(&line, bundle);
+        say(&line, list);
         game.frame(1.0);
         assert!(matches!(game.view().screen, Screen::Characters(_)));
         line.borrow_mut().sent.clear();
@@ -522,6 +521,13 @@ pub(crate) mod tests {
     pub(crate) fn say(line: &RefCell<Line>, message: ServerMsg) {
         let event = SocketEvent::Message(encode(&message));
         line.borrow_mut().events.push(event);
+    }
+
+    fn say_content(line: &RefCell<Line>, bundle: Bundle) {
+        let content = encode(&ServerMsg::Content(Box::new(bundle)));
+        for part in ContentPart::split(&content) {
+            say(line, ServerMsg::Part(part));
+        }
     }
 
     /// The server lets a newcomer into the town.
@@ -554,9 +560,8 @@ pub(crate) mod tests {
         let (mut game, line) = connected();
         let bundle = content::load(DATA.as_ref()).unwrap();
         let enter = enter(&bundle, world, map);
-        for message in [ServerMsg::Content(Box::new(bundle)), enter] {
-            say(&line, message);
-        }
+        say_content(&line, bundle);
+        say(&line, enter);
         game.frame(1.0);
         assert_eq!(game.view().screen, Screen::World);
         line.borrow_mut().sent.clear();
