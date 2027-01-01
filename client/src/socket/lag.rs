@@ -13,8 +13,9 @@ use super::{Socket, SocketEvent};
 /// duplicate acknowledgements of RFC 5681. If it is lost again, they tell nothing.
 const TELLING: u32 = 3;
 /// How long the sender waits for an acknowledgement at least, in seconds, before it sends a packet
-/// again without being told: what Linux does. Each time that this runs out, the next one takes twice
-/// as long (RFC 6298, 5.5).
+/// again without being told. Each time that this runs out, the next one takes twice as long (RFC 6298,
+/// 5.5). The number is a simplification: Linux waits for the round trip and at least 200 ms more, while
+/// RFC 8985 has ways to notice a loss sooner.
 const MIN_TIMEOUT: f64 = 0.2;
 
 /// The way there and back takes `rtt_ms` and up to `jitter_ms` more, half of both in each
@@ -67,6 +68,10 @@ impl<T> LagQueue<T> {
     }
 
     pub fn push(&mut self, now: f64, item: T) {
+        assert!(
+            self.lag.loss_percent < 100,
+            "nothing would ever arrive if all of it is lost"
+        );
         let rtt = f64::from(self.lag.rtt_ms) / 1000.0;
         let jitter = f64::from(self.lag.jitter_ms) * self.random.random::<f64>();
         let trip = (f64::from(self.lag.rtt_ms) + jitter) / 2.0 / 1000.0;
@@ -273,6 +278,15 @@ mod tests {
             assert!((300..450).contains(&trips[&240]), "{trips:?}");
             assert!((2..20).contains(&trips[&640]), "{trips:?}");
         }
+    }
+
+    /// Instead of looking for a try that gets through for ever.
+    #[test]
+    #[should_panic(expected = "nothing would ever arrive")]
+    fn a_link_that_loses_everything_is_refused() {
+        let mut queue = LagQueue::new(FakeLag::default(), 7);
+        queue.lag.loss_percent = 100;
+        queue.push(0.0, ());
     }
 
     #[test]
