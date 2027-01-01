@@ -20,7 +20,7 @@ pub(crate) use native::Speaker;
 pub(crate) use web::Speaker;
 
 /// Only what the owner has approved: `docs/audio/README.md` has the list.
-const FILES: [&[u8]; 16] = [
+const FILES: [&[u8]; 20] = [
     include_bytes!("../../sounds/hit_1.ogg"),
     include_bytes!("../../sounds/hit_2.ogg"),
     include_bytes!("../../sounds/hit_3.ogg"),
@@ -33,6 +33,10 @@ const FILES: [&[u8]; 16] = [
     include_bytes!("../../sounds/shot_2.ogg"),
     include_bytes!("../../sounds/shot_3.ogg"),
     include_bytes!("../../sounds/shot_4.ogg"),
+    include_bytes!("../../sounds/volley_1.ogg"),
+    include_bytes!("../../sounds/volley_2.ogg"),
+    include_bytes!("../../sounds/volley_3.ogg"),
+    include_bytes!("../../sounds/volley_4.ogg"),
     include_bytes!("../../sounds/warning_1.ogg"),
     include_bytes!("../../sounds/warning_2.ogg"),
     include_bytes!("../../sounds/warning_3.ogg"),
@@ -45,6 +49,8 @@ pub(crate) enum Sound {
     Hurt,
     /// An attack that reaches as far as the player is half a second away.
     Warning,
+    /// The player has used the volley.
+    Volley,
     /// Of the weapon, whatever number of bullets it fires at a time.
     Shot,
     /// The player has hit an enemy.
@@ -58,7 +64,8 @@ impl Sound {
             Self::Hit => 0..4,
             Self::Hurt => 4..8,
             Self::Shot => 8..12,
-            Self::Warning => 12..16,
+            Self::Volley => 12..16,
+            Self::Warning => 16..20,
         }
     }
 
@@ -71,8 +78,8 @@ impl Sound {
             Self::Hit => 0.09,
             // Half a second lies between two attacks of an enemy, and those of a swarm come anyhow.
             Self::Warning => 0.3,
-            // The weapon itself sees to it.
-            Self::Shot => 0.0,
+            // The weapon and the volley see to it themselves.
+            Self::Shot | Self::Volley => 0.0,
         }
     }
 }
@@ -83,23 +90,20 @@ pub(crate) fn of(client: &Client) -> Vec<Sound> {
         return Vec::new();
     };
     let items = &bundle.content.items;
-    let by_weapon = client.shots().iter().any(|shot| {
-        let kind = items.get(&shot.item).map(|item| &item.kind);
-        matches!(
-            kind,
-            Some(ItemKind::Gear {
-                slot: Slot::Weapon,
-                ..
-            })
-        )
-    });
+    let fired = |from: Slot| {
+        client.shots().iter().any(|shot| {
+            let kind = items.get(&shot.item).map(|item| &item.kind);
+            matches!(kind, Some(ItemKind::Gear { slot, .. }) if *slot == from)
+        })
+    };
     let hurt = !client.hits().is_empty();
     let hit = client.dealt() > 0;
     let warned = client.warnings() > 0;
     let sounds = [
         (hurt, Sound::Hurt),
         (warned, Sound::Warning),
-        (by_weapon, Sound::Shot),
+        (fired(Slot::Ability), Sound::Volley),
+        (fired(Slot::Weapon), Sound::Shot),
         (hit, Sound::Hit),
     ];
     let sounds = sounds.into_iter().filter(|(heard, _)| *heard);
@@ -180,7 +184,13 @@ mod tests {
     #[test]
     fn a_sound_never_has_the_same_take_twice_in_a_row() {
         let mut all = BTreeSet::new();
-        for sound in [Sound::Hurt, Sound::Warning, Sound::Shot, Sound::Hit] {
+        for sound in [
+            Sound::Hurt,
+            Sound::Warning,
+            Sound::Volley,
+            Sound::Shot,
+            Sound::Hit,
+        ] {
             let mut mixer = Mixer::default();
             let mut last = None;
             let mut heard = BTreeSet::new();
