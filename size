@@ -38,7 +38,7 @@ fi
 content=$(cargo run --locked --release --quiet -p xtask -- content-size)
 
 # Without one of them there is no game, however little the rest weighs.
-for name in index.html '*.js' '*.wasm' '*.jpg'; do
+for name in index.html '*.js' '*.wasm' '*.webp'; do
     if [ -z "$(find "$PAGE" -type f -name "$name" -size +0)" ]; then
         echo "size: the page has no $name" >&2
         exit 1

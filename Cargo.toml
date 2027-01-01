@@ -26,8 +26,6 @@ panic = "abort"
 # But the pictures should not take longer than they have to.
 [profile.web.package.image-webp]
 opt-level = 3
-[profile.web.package.zune-jpeg]
-opt-level = 3
 [profile.web.package.render]
 opt-level = 3
 
