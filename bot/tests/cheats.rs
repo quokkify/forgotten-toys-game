@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use common::{CLOSE_AND_DEADLY, LEAD, NOTICE, Player, config, ring, write_content};
 use protocol::{ClientMsg, MAX_FRAMES, Notice, Refusal, ServerMsg, Snapshot};
-use server::{RunningServer, TestHooks};
+use server::{FIXED, RunningServer, TestHooks};
 use sim::TICK_RATE;
 use sim::character::{Character, CharacterId, Item};
 use sim::defs::Slot;
@@ -367,7 +367,7 @@ async fn cheats_are_rejected() {
 
 async fn try_everything() {
     let dir = TempDir::new().unwrap();
-    write_content(dir.path(), &CLOSE_AND_DEADLY);
+    write_content(FIXED, dir.path(), &CLOSE_AND_DEADLY);
     let hooks = TestHooks {
         invulnerable: ["cheater", "thief"].map(str::to_owned).to_vec(),
         // One point.

@@ -162,13 +162,16 @@ bench() {
     done
     address=${address#addr=}
     # They end by themselves if nobody is left to stop them.
-    target/release/bot --url "ws://$address/ws" --count 8 --arena --secs "$((BENCH_LIMIT + 60))" \
+    target/release/bot --url "ws://$address/ws" --count 8 --arena --secs "$BENCH_BOTS" \
         >"$run/bots.log" &
     bots=$!
     STARTED="$STARTED $bots"
 
     echo "Идёт замер, это около двух минут. Не закрывайте игру и не трогайте мышь и клавиши."
     begin=$(date +%s)
+    give_up=$((begin + BENCH_LIMIT))
+    # How often the game was covered, and then its minute begins anew.
+    covered=0
     app=
     # What Safari has before the page is there.
     [ "$1" = app ] || web_processes | note_processes
@@ -183,8 +186,15 @@ bench() {
         safari-webgl2) open -a Safari "http://$address/?bench=$BENCH_TIME&backend=webgl2" ;;
     esac
     while [ ! -f "$report" ]; do
-        passed=$(($(date +%s) - begin))
-        [ "$passed" -lt "$BENCH_LIMIT" ] ||
+        now=$(date +%s)
+        times=$(grep -c 'nobody sees the game' "$run/server.log") || true
+        if [ "$times" -gt "$covered" ]; then
+            covered=$times
+            give_up=$((now + BENCH_PATIENCE))
+            echo "Игру на экране что-то накрыло, или её свернули, и замер прервался.
+Как только её снова видно, минута начинается заново сама. Нажимать ничего не нужно."
+        fi
+        [ "$now" -lt "$give_up" ] ||
             fail "Замер так и не закончился. Одно из двух:
 игра была видна на экране не всё время,
 или сервер не принял отчёт, тогда страница сама говорит об этом."
@@ -194,8 +204,10 @@ bench() {
             web_processes | note_processes
         elif [ -s "$run/client.json" ]; then
             # Without it, one player was missing at the end of what the server has counted.
-            kill -0 "$app" 2>/dev/null ||
+            kill -0 "$app" 2>/dev/null || {
+                wait "$app" || fail "Игра закрылась с ошибкой, она выше."
                 fail "Окно игры закрыли слишком рано, сразу после замера. Повторите и дайте ему закрыться самому."
+            }
             curl --silent --fail --noproxy '*' --data-binary @"$run/client.json" \
                 "http://$address/bench-report" || fail "Сервер не принял отчёт о замере."
             continue
@@ -207,7 +219,7 @@ bench() {
         fi
         # While the pictures are loaded, the memory changes fast. After that, looking costs more
         # than it tells.
-        [ "$passed" -lt 10 ] || sleep 5
+        [ "$((now - begin))" -lt 10 ] || sleep 5
     done
     commit=$(git describe --always --dirty 2>/dev/null) || commit=unknown
     target/release/xtask bench "$1" "$report" "$run/processes" "$commit" "bench/$1.json"
@@ -219,8 +231,11 @@ DEV=
 WEB=
 BENCH=
 BENCH_TIME=60
-# When to give up, in seconds.
+# When to give up, in seconds: after the start, and after the game was covered, which may take a while.
 BENCH_LIMIT=240
+BENCH_PATIENCE=600
+# For how many seconds the bots play.
+BENCH_BOTS=1200
 # Not `app/dist`: a server that is running hands that one out.
 BENCH_PAGE="$PWD/target/bench/page"
 IDLE=60
@@ -304,6 +319,13 @@ elif [ -n "$DEV" ] && find_server; then
 fi
 # Whoever has started it.
 if ! find_server; then
+    program=$(ps -ww -o comm= -p "$pid" 2>/dev/null) || program=
+    folder=${program%/target/release/server}
+    if [ "$folder" != "$program" ] && [ -x "$folder/play" ]; then
+        fail "На порту $PORT уже работает сервер этой игры из другой папки: $folder
+Остановите его там: cd '$folder' && PORT=$PORT ./play stop
+Или возьмите другой порт, например PORT=$((PORT + 1))"
+    fi
     fail "Порт $PORT занят другой программой. Закройте её или возьмите другой порт: PORT=7778 ./play"
 fi
 check_saves
