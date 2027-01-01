@@ -56,6 +56,14 @@ pub fn run(url: String, opts: AppOptions) -> anyhow::Result<()> {
     app.failure.map_or(Ok(()), Err)
 }
 
+/// With the build, if it is one of those that GitHub makes after every merge. `mac/pack` names it.
+fn title(build: Option<&str>) -> String {
+    build.map_or_else(
+        || TITLE.to_owned(),
+        |build| format!("{TITLE} – canary {build}"),
+    )
+}
+
 struct App {
     game: Game,
     start: Instant,
@@ -124,7 +132,7 @@ impl ApplicationHandler for App {
             return;
         }
         let attributes = Window::default_attributes()
-            .with_title(TITLE)
+            .with_title(title(option_env!("TOYS_BUILD")))
             .with_inner_size(SIZE)
             .with_min_inner_size(MIN_SIZE)
             .with_fullscreen(self.bench.as_ref().map(|_| Fullscreen::Borderless(None)));
@@ -187,4 +195,15 @@ fn period(window: &Window) -> f64 {
     let rate = monitor.and_then(|monitor| monitor.refresh_rate_millihertz());
     let rate = rate.filter(|rate| *rate > 0);
     rate.map_or(USUAL_PERIOD, |rate| 1000.0 / f64::from(rate))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_title_tells_which_build_this_is() {
+        assert_eq!(title(None), "Забытые игрушки");
+        assert_eq!(title(Some("1a2b3c4")), "Забытые игрушки – canary 1a2b3c4");
+    }
 }

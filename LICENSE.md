@@ -8,7 +8,8 @@ Copyright (c) 2026 Yaraslau Lazakovich. Все права сохранены.
 
 - читать и изучать всё, что здесь есть;
 - собирать игру из этого репозитория и играть в неё у себя;
-- менять её для себя, если изменённое никому не передаётся.
+- менять её для себя, если изменённое никому не передаётся;
+- скачивать готовые сборки игры со страницы релизов этого репозитория и играть в них у себя.
 
 **Нельзя** без письменного разрешения правообладателя:
 
@@ -30,7 +31,7 @@ Copyright (c) 2026 Yaraslau Lazakovich. All rights reserved.
 
 The source of this game is open to read, but this is not an open-source licence. It covers everything in the repository except what is named below: code, pictures, maps, texts and documents.
 
-**You may**, free of charge and without asking: read and study all of it; build the game from this repository and play it yourself; change it for yourself, as long as you give the result to nobody.
+**You may**, free of charge and without asking: read and study all of it; build the game from this repository and play it yourself; change it for yourself, as long as you give the result to nobody; download ready builds of the game from the releases page of this repository and play them yourself.
 
 **You may not**, without written permission from the copyright holder: distribute or sell the game, its parts or changed versions; run a server of the game for other people; use the code, pictures, maps or texts in other projects.
 

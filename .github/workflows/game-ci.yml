@@ -137,7 +137,7 @@ jobs:
           # A failed test says nothing about what has been built.
           cache-on-failure: true
       - uses: ./.github/actions/install-trunk
-      - uses: quokkify/ci-kit/actions/setup-java-gradle@f557d376e7e346f887ef7dc229064fea56adb20b # v5.2.0
+      - uses: quokkify/ci-kit/actions/setup-java-gradle@745671ec4c6c54814035979437f5de9f7bcfd0ab # v5.3.0
         id: java
         with:
           java-version: "21"
@@ -148,7 +148,7 @@ jobs:
           dependency-cache-save: always
       # Before the game is built, and again if Maven Central does not answer.
       - name: Download the libraries of the test
-        uses: quokkify/ci-kit/actions/gradle-retry@f557d376e7e346f887ef7dc229064fea56adb20b # v5.2.0
+        uses: quokkify/ci-kit/actions/gradle-retry@745671ec4c6c54814035979437f5de9f7bcfd0ab # v5.3.0
         with:
           command: ${{ steps.java.outputs.resolve-dependencies-command }}
       - name: Wait for Chromium

@@ -1,0 +1,53 @@
+#!/bin/sh
+# Builds the game and packs it into an app for a Mac without Rust: mac/pack BUILD ARCHIVE.zip
+# BUILD is the commit, the player sees it in the title of the window. Only archives made by GitHub
+# are for others: the programs keep the paths of the machine that has built them.
+set -eu
+
+fail() {
+    echo "mac/pack: $1" >&2
+    exit 1
+}
+
+[ $# -eq 2 ] || {
+    echo "usage: mac/pack BUILD ARCHIVE.zip" >&2
+    exit 2
+}
+BUILD=$1
+case "$BUILD" in
+    "" | *[!0-9a-f]*) fail "BUILD is the short name of a commit, not «$BUILD»" ;;
+esac
+ARCHIVE="$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2")"
+cd "$(dirname "$0")/.."
+[ "$(uname -sm)" = "Darwin arm64" ] || fail "this takes a Mac with Apple Silicon"
+
+if ! command -v cargo >/dev/null 2>&1; then
+    PATH="$(brew --prefix rustup)/bin:$PATH"
+fi
+command -v cargo-about >/dev/null 2>&1 ||
+    fail "cargo-about collects the licences. Install it with: cargo install --locked cargo-about@0.9.3"
+
+# Each by itself, like `./play` does: together they would get the features of each other.
+cargo build --locked --release -p server
+TOYS_BUILD="$BUILD" cargo build --locked --release -p app
+TARGET="${CARGO_TARGET_DIR:-target}"
+
+STAGE=$(mktemp -d "$TARGET/mac.XXXXXX")
+trap 'rm -rf "${STAGE:?}"' EXIT
+NAME="Forgotten Toys Canary.app"
+CONTENTS="$STAGE/$NAME/Contents"
+mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources/licenses"
+sed "s/>BUILD</>$BUILD</" mac/Info.plist >"$CONTENTS/Info.plist"
+cp mac/start "$TARGET/release/server" "$TARGET/release/app" "$CONTENTS/MacOS/"
+cp -R data LICENSE.md "$CONTENTS/Resources/"
+cp art/fonts/*-OFL.txt "$CONTENTS/Resources/licenses/"
+echo "$BUILD" >"$CONTENTS/Resources/build.txt"
+# An unknown licence is an error: somebody has to read it first.
+cargo about generate --workspace --locked --fail --config mac/about.toml \
+    --output-file "$CONTENTS/Resources/licenses/libraries.html" mac/licenses.hbs
+
+# Without an account at Apple. It only tells macOS that the app is whole.
+codesign --force --deep --sign - "$STAGE/$NAME"
+rm -f "$ARCHIVE"
+ditto -c -k --keepParent "$STAGE/$NAME" "$ARCHIVE"
+echo "mac/pack: $ARCHIVE, $(($(wc -c <"$ARCHIVE") / 1000000)) MB"

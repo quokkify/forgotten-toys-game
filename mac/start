@@ -1,0 +1,63 @@
+#!/bin/sh
+# What macOS starts in `Forgotten Toys Canary.app`: a server with saves of its own, and then the game.
+# `mac/pack` puts it there.
+set -eu
+
+HERE=$(cd -P "$(dirname "$0")" && pwd -P)
+RESOURCES="${HERE%/MacOS}/Resources"
+DATA_DIR="$HOME/Library/Application Support/forgotten-toys-canary"
+
+# There is no terminal to print to. The text is an argument, so nothing in it is taken for a command.
+alert() {
+    osascript -e 'on run texts' \
+        -e 'display alert (item 1 of texts) message (item 2 of texts)' \
+        -e 'end run' "$1" "$2" >/dev/null 2>&1 || true
+}
+
+fail() {
+    echo "$1: $2" >&2
+    alert "$1" "$2"
+    exit 1
+}
+
+mkdir -p "$DATA_DIR" || fail "Канарейка не запустилась" "Не получается создать папку $DATA_DIR"
+# A log for every start: a second canary must not clear that of the first.
+for old in "$DATA_DIR"/server-*.log "$DATA_DIR"/app-*.log; do
+    [ -f "$old" ] || continue
+    pid=${old##*-}
+    kill -0 "${pid%.log}" 2>/dev/null || rm -f "$old"
+done
+LOG="$DATA_DIR/server-$$.log"
+APP_LOG="$DATA_DIR/app-$$.log"
+
+RUST_LOG=info "$HERE/server" --port 0 --exit-when-idle 60 --content "$RESOURCES/data" \
+    --data-dir "$DATA_DIR" </dev/null >/dev/null 2>"$LOG" &
+server=$!
+tries=300
+until address=$(grep -o 'addr=[0-9.:]*' "$LOG"); do
+    tries=$((tries - 1))
+    if [ "$tries" -eq 0 ] || ! kill -0 "$server" 2>/dev/null; then
+        kill "$server" 2>/dev/null || true
+        reason=$(tail -n 1 "$LOG")
+        case "$reason" in
+            *"уже работает другой сервер"*)
+                fail "Канарейка уже запущена" "Её окно уже открыто, или она ещё закрывается."
+                ;;
+        esac
+        fail "Канарейка не запустилась" "${reason:-Сервер не ответил за 30 секунд.}"
+    fi
+    sleep 0.1
+done
+
+# The game takes the place of this script, or the Dock would show both. So somebody else has to wait
+# for its end: to stop the server, and to tell why if the game could not go on. Nobody but its parent
+# gets its exit code, so the reason is known by its words. macOS writes into this log as well.
+game=$$
+(
+    while kill -0 "$game" 2>/dev/null; do sleep 0.5; done
+    kill "$server" 2>/dev/null || true
+    reason=$(grep -A 2 -e '^Ошибка: ' -e "^thread '.*' .*panicked at " "$APP_LOG" | head -n 3) || true
+    [ -z "$reason" ] || alert "Игра закрылась с ошибкой" "$reason"
+) </dev/null >/dev/null 2>&1 &
+
+exec "$HERE/app" --url "ws://${address#addr=}/ws" --settings-dir "$DATA_DIR" 2>"$APP_LOG"

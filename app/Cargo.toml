@@ -32,7 +32,7 @@ webp = { version = "0.3.1", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 directories = "6"
-pollster = "0.4"
+pollster = "1.0"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 image = { workspace = true, features = ["jpeg"] }
