@@ -6,6 +6,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
@@ -33,6 +34,7 @@ use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::process::{Child, Command};
+use tokio::sync::Barrier;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -828,14 +830,19 @@ async fn silence() {
 /// the character was in the game already.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_lost_connection_lets_go_of_its_character() {
+    const PLAYERS: usize = 20;
     let content = content_at_the_portal(&[
         HARMLESS,
         ("patterns.ron", "damage: 45", "damage: 1"),
         ("rules.ron", "countdown: 5.0", "countdown: 0.5"),
     ]);
+    // To decode them, the clients would need far longer than the server for all that it does here.
+    drop_pictures(content.path(), &[]).unwrap();
     let (_data, server) = launch(content.path()).await;
     let addr = server.addr;
-    let players = (0..20).map(|number| {
+    let all_ready = Arc::new(Barrier::new(PLAYERS));
+    let players = (0..PLAYERS).map(|number| {
+        let all_ready = all_ready.clone();
         tokio::spawn(async move {
             let profile = format!("player-{number}");
             let (mut lost, id) = Client::newcomer(addr, &profile).await;
@@ -850,22 +857,25 @@ async fn a_lost_connection_lets_go_of_its_character() {
             let (mut again, _) = Client::hello(addr, &profile).await;
             let hello = start.elapsed();
             again.content().await;
-            let ready = start.elapsed();
+            let content = start.elapsed() - hello;
             let decode = again.decoding;
+            // The clients share the threads of the test: one that still decodes would hold up
+            // another whose time is running.
+            in_time("everyone to be ready", all_ready.wait()).await;
+
+            let asked = Instant::now();
             again.send(&ClientMsg::Play { id }).await;
             let entered = again.admitted().await;
             assert_eq!(entered.map(|e| e.character.id), Ok(id), "{profile}");
-            let entered = start.elapsed();
+            let entered = asked.elapsed();
             again.play(None, 0, |s| !s.frozen).await;
-            let back = start.elapsed();
-            // The clients share the threads of the test: one that waits while others decode still
-            // receives.
+            let back = asked.elapsed();
             let parts = [
-                ("hello", hello),
-                ("receive", (ready - hello).saturating_sub(decode)),
-                ("decode", decode),
-                ("Play to Enter", entered - ready),
+                ("Play to Enter", entered),
                 ("Enter to unfrozen", back - entered),
+                ("before: hello", hello),
+                ("receive", content.saturating_sub(decode)),
+                ("decode", decode),
             ];
             (back, parts, lost, again)
         })
@@ -876,8 +886,8 @@ async fn a_lost_connection_lets_go_of_its_character() {
     }
     let decoding: Duration = back.iter().map(|(.., again)| again.decoding).sum();
     let (slowest, parts, ..) = back.iter().max_by_key(|(time, ..)| *time).unwrap();
-    println!("the slowest of 20 was back after {slowest:.1?}: {parts:.1?}");
-    println!("all 20 together decoded for {decoding:.1?}");
+    println!("the slowest of {PLAYERS} was back after {slowest:.1?}: {parts:.1?}");
+    println!("all {PLAYERS} together decoded for {decoding:.1?}");
     assert!(*slowest < Duration::from_secs(5), "{slowest:?}");
     stop(server).await;
 }
