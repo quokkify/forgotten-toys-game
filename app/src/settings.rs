@@ -296,8 +296,8 @@ mod file {
     }
 
     /// Before the `+` marks, the name of the file was that of the profile as it is. Such a file
-    /// gets the name `file`, if there is none of that name yet. If it cannot be renamed, returns what the
-    /// player has to be told.
+    /// gets the name `file`, if there is none of that name yet. If it cannot be looked for or renamed,
+    /// returns what the player has to be told.
     fn take_over(dir: &Path, profile: &str, file: &str) -> Result<(), String> {
         let old = format!("settings-{profile}.ron");
         let new = dir.join(file);
@@ -306,18 +306,21 @@ mod file {
         }
         // Asking for the old name is not enough: the usual disk of a Mac also gives a file whose
         // name differs in capitals, and that one is of another profile.
-        let Ok(mut entries) = fs::read_dir(dir) else {
-            return Ok(());
+        let names = fs::read_dir(dir).and_then(|entries| {
+            let names = entries.map(|entry| Ok(entry?.file_name()));
+            names.collect::<io::Result<Vec<_>>>()
+        });
+        let done = match names {
+            Ok(names) if names.iter().any(|name| name == old.as_str()) => {
+                fs::rename(dir.join(&old), &new)
+            }
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            Ok(_) | Err(_) => Ok(()),
         };
-        if entries.any(|entry| entry.is_ok_and(|entry| entry.file_name() == old.as_str()))
-            && let Err(error) = fs::rename(dir.join(&old), &new)
-        {
-            log::warn!("cannot rename {}: {error}", dir.join(&old).display());
-            return Err(format!(
-                "Не удалось перенести настройки из {old}, взяты обычные."
-            ));
-        }
-        Ok(())
+        done.map_err(|error| {
+            log::warn!("cannot take over {}: {error}", dir.join(&old).display());
+            format!("Не удалось перенести настройки из {old}, взяты обычные.")
+        })
     }
 
     /// Renames the file without overwriting another broken one. Returns its new name.
@@ -1033,6 +1036,36 @@ pub(crate) mod tests {
         fs::remove_dir(&old_path).unwrap();
         fs::write(&old_path, text(&old).unwrap()).unwrap();
         assert!(!new_path.exists());
+        assert_eq!(Settings::load(dir.path(), "Друг"), (old, None));
+    }
+
+    /// Regression guard: nobody was told, and the defaults were written under the new name.
+    #[cfg(unix)]
+    #[test]
+    fn whose_old_file_cannot_be_looked_for_is_told_so() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempdir().unwrap();
+        let old = Settings {
+            bars: Bars::Health,
+            ..Settings::default()
+        };
+        fs::write(dir.path().join("settings-Друг.ron"), text(&old).unwrap()).unwrap();
+        let allow = |mode| {
+            let mode = fs::Permissions::from_mode(mode);
+            fs::set_permissions(dir.path(), mode).unwrap();
+        };
+        // Files may be opened and written, but not listed. That does not stop the administrator of
+        // the system, so this is no test for them.
+        allow(0o300);
+        let (settings, trouble) = Settings::load(dir.path(), "Друг");
+        allow(0o700);
+        assert_eq!(settings, Settings::default());
+        let trouble = trouble.expect("the player is not told");
+        assert!(trouble.contains("settings-Друг.ron"), "{trouble}");
+        assert!(trouble.contains("обычные"), "{trouble}");
+        assert_eq!(names_in(dir.path()), ["settings-Друг.ron"]);
+
+        // The next start takes it over.
         assert_eq!(Settings::load(dir.path(), "Друг"), (old, None));
     }
 
