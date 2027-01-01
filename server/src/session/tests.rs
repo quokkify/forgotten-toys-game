@@ -12,6 +12,8 @@ use super::*;
 use crate::PONG_LIMIT;
 
 const PING_EVERY: Duration = Duration::from_secs(5);
+/// For a thread of its own, which the paused clock of a test does not hurry.
+const PATIENCE: Duration = Duration::from_secs(60);
 const MBIT: u32 = 1_000_000 / 8;
 
 fn visit() -> (TempDir, Visit) {
@@ -280,7 +282,13 @@ async fn actions_that_are_too_fast_or_have_no_place_do_nothing() {
     }
     assert_eq!(times_told(&mut messages), 0);
     // The world has refused all of them, and there are places again.
+    let start = std::time::Instant::now();
     while session.actions.available_permits() < ACTION_LIMIT {
+        let free = session.actions.available_permits();
+        assert!(
+            start.elapsed() < PATIENCE,
+            "only {free} of {ACTION_LIMIT} actions have been refused by the world"
+        );
         std::thread::yield_now();
     }
     session.obey(action).await.unwrap();

@@ -27,8 +27,9 @@ use tokio::time::sleep;
 pub const PATIENCE: Duration = Duration::from_secs(60);
 /// How many ticks ahead of the world a player sends its inputs.
 pub const LEAD: Tick = 4;
-/// Ticks from the order for a ring to its shot: enough for everyone to hear of it before.
-pub const NOTICE: Tick = 20;
+/// Ticks from the order for a ring to its shot: enough for everyone to hear of it before, even if the
+/// computer is busy. It is three times what a world that was held up makes up for at once.
+pub const NOTICE: Tick = 45;
 
 /// The portal of the town and the place of the boss are right where a player comes in, and nobody
 /// can miss the boss. A `ring` around a player is deadly, while the boss hurts nobody much before it

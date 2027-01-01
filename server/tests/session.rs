@@ -19,7 +19,7 @@ use server::{
 };
 use sim::arena::ArenaPhase;
 use sim::bullets::Emission;
-use sim::character::{Character, CharacterId, CharacterSummary};
+use sim::character::{Character, CharacterId, CharacterSummary, Item};
 use sim::defs::{Bundle, ClassId, EnemyDefId, ItemDefId, PatternId, Slot};
 use sim::inventory::{InvAction, InvReject};
 use sim::loot::LootBag;
@@ -1526,24 +1526,43 @@ async fn cleared_rounds_survive_a_restart() {
     stop(server).await;
 }
 
-/// Remembers every state of a character that is written from now on.
+/// Remembers every state of a character that is written from now on, and the one before it.
 fn remember_writes(data: &TempDir) {
     database(data)
         .execute_batch(
-            "CREATE TABLE history (state TEXT);
+            "CREATE TABLE history (before TEXT, state TEXT);
              CREATE TRIGGER remember AFTER UPDATE ON characters
-             BEGIN INSERT INTO history VALUES (new.state); END;",
+             BEGIN INSERT INTO history VALUES (old.state, new.state); END;",
         )
         .unwrap();
 }
 
-fn written(data: &TempDir) -> Vec<Character> {
+/// The states since `remember_writes`. In each of them, everything is there once, and nothing comes
+/// from nowhere: it was there before, or it is one of `found`, each of which can be picked up once.
+fn written(data: &TempDir, found: &[Item]) -> Vec<Character> {
     let db = database(data);
-    let mut query = db.prepare("SELECT state FROM history").unwrap();
-    let states = query.query_map([], |row| row.get::<_, String>(0)).unwrap();
+    let mut query = db
+        .prepare("SELECT before, state FROM history ORDER BY rowid")
+        .unwrap();
+    let writes = query.query_map([], |row| Ok([row.get(0)?, row.get(1)?]));
+    let mut found = found.to_vec();
+    let mut states = Vec::new();
+    for write in writes.unwrap() {
+        let [before, state]: [Character; 2] = write
+            .unwrap()
+            .map(|state: String| serde_json::from_str(&state).unwrap());
+        let mut uids = HashSet::new();
+        for item in state.items() {
+            assert!(uids.insert(item.uid), "{item:?} is there twice: {state:?}");
+            if before.items().all(|old| old != item) {
+                let place = found.iter().position(|lying| lying == item);
+                let place = place.unwrap_or_else(|| panic!("{item:?} comes from nowhere"));
+                found.remove(place);
+            }
+        }
+        states.push(state);
+    }
     states
-        .map(|state| serde_json::from_str(&state.unwrap()).unwrap())
-        .collect()
 }
 
 #[tokio::test]
@@ -1607,7 +1626,7 @@ async fn every_action_is_saved_once() {
             saved = character;
         }
         // It is on disk before the player hears of it, and a refusal writes nothing.
-        let written = written(&data);
+        let written = written(&data, &things);
         assert_eq!(written.len(), count, "{action:?}");
         assert_eq!(living(&data), [saved.clone()]);
     }
@@ -1621,7 +1640,7 @@ async fn every_action_is_saved_once() {
     client.send(&ClientMsg::Escape).await;
     let town = client.entered().await;
     assert_eq!(town.character, saved);
-    assert_eq!(written(&data).len(), count + 1);
+    assert_eq!(written(&data, &things).len(), count + 1);
     client.send(&ClientMsg::ToMenu).await;
     client.welcome().await;
     assert_eq!(client.play_as(id).await.character, saved);
@@ -1637,7 +1656,7 @@ async fn things_wait_for_the_right_stay() {
     let bare = InvAction::Unequip(Slot::Weapon);
     remember_writes(&data);
     client.enter_arena().await;
-    assert_eq!(written(&data).len(), 1);
+    assert_eq!(written(&data, &[]).len(), 1);
     // As if it had been on its way when the character left the town.
     let late = ClientMsg::Inv {
         you: town,
@@ -1651,14 +1670,14 @@ async fn things_wait_for_the_right_stay() {
     client.handle(bare).await;
     let character = client.outcome().await.unwrap();
     assert!(character.gear[0].is_none() && character.bag[0].is_some());
-    assert_eq!(written(&data).len(), 2);
+    assert_eq!(written(&data, &[]).len(), 2);
 
     client.send(&ClientMsg::ToMenu).await;
     client.welcome().await;
     client.handle(InvAction::Equip(0)).await;
     client.ping(2).await;
     assert_eq!(client.play_as(id).await.character, character);
-    assert_eq!(written(&data).len(), 3);
+    assert_eq!(written(&data, &[]).len(), 3);
     stop(server).await;
 }
 
@@ -1708,7 +1727,7 @@ async fn a_flood_of_actions_is_no_flood_of_saves() {
         .await;
     // Nobody needs hundreds of answers.
     assert!((1..=2 + secs as usize).contains(&told), "{told}");
-    let written = written(&data);
+    let written = written(&data, &[]);
     assert!((33..=most + 1).contains(&saved), "{saved}");
     assert_eq!(written.len(), saved);
     assert!(written.iter().all(|state| state.items().count() == 2));
