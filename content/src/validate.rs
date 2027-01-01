@@ -569,16 +569,22 @@ impl Check<'_> {
                     format!("has no door to the town within {DOOR_NEAR} tiles"),
                 );
             }
+            let blocks = map.blocks.iter().map(|block| usize::from(block.name));
+            let blocks: BTreeSet<_> = blocks.map(|name| &map.names[name]).collect();
             let floors: BTreeSet<_> = map.names.iter().filter(|s| !s.is_empty()).collect();
             for sprite in floors {
-                self.sprite(&file, "floor", sprite);
+                let (field, what) = match blocks.contains(sprite) {
+                    true => ("blocks", "block"),
+                    false => ("floor", "floor"),
+                };
+                self.sprite(&file, field, sprite);
                 // A wall may have a sprite of its own for the top.
                 for sprite in [sprite.clone(), format!("{sprite}.top")] {
                     self.require(
                         !self.see_through.contains(&sprite),
                         &file,
-                        "floor",
-                        format!("{sprite:?} is see-through, and nothing is drawn under a floor"),
+                        field,
+                        format!("{sprite:?} is see-through, and nothing is drawn under a {what}"),
                     );
                 }
             }

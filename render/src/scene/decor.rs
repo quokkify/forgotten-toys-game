@@ -168,7 +168,7 @@ impl<'a> Scene<'a> {
         };
         let left = 1.0 - (1.0 - SEEN_THROUGH) * hidden;
         let tint = [255, 255, 255, (left * 255.0) as u8];
-        self.push(Layer::Standing, sort, sprite, Shape::Upright(foot), tint);
+        self.standing(sprite, pos, foot, false, tint);
     }
 }
 

@@ -4,6 +4,8 @@
 pub mod bench;
 mod parts;
 
+use std::mem;
+
 use glam::Vec2;
 use serde::de::{DeserializeOwned, Error as _};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -11,7 +13,7 @@ use sim::character::{Character, CharacterId, CharacterSummary, Item};
 use sim::defs::{Bundle, ClassId, MAX_PAGE_PIXELS, MAX_PAGE_SIDE, Page, at_most};
 use sim::inventory::{InvAction, InvReject};
 use sim::loot::Bag;
-use sim::map::Map;
+use sim::map::{BLOCK, Block, MAX_BLOCK_SIDE, Map};
 use sim::player::{InputFrame, PlayerState};
 use sim::world::{CombatEvent, World, WorldKind};
 #[cfg(feature = "dev")]
@@ -20,7 +22,7 @@ use sim::{EntityId, Tick};
 
 pub use parts::{ContentPart, ContentParts, MAX_CONTENT, MAX_PART, PartError};
 
-pub const PROTOCOL_VERSION: u32 = 16;
+pub const PROTOCOL_VERSION: u32 = 17;
 /// The most frames that one `ClientMsg::Inputs` may carry: about a second of them.
 pub const MAX_FRAMES: usize = 64;
 /// The most living characters a profile may have.
@@ -475,7 +477,31 @@ fn has_all_tiles(map: &Map) -> bool {
     tiles > 0
         && [map.tiles.len(), map.solid.len()].map(|len| len as u64) == [tiles, tiles]
         && map.names.first().is_some_and(String::is_empty)
-        && map.tiles.iter().all(numbered)
+        && map.tiles.iter().filter(|n| **n != BLOCK).all(numbered)
+        && has_sound_blocks(map)
+}
+
+/// Whether every block is as `sim` says it is, and every tile with the number of a block is under
+/// exactly one. There are as many tiles as the map should have.
+fn has_sound_blocks(map: &Map) -> bool {
+    let mut bare: Vec<_> = map.tiles.iter().map(|number| *number == BLOCK).collect();
+    let is_sound = |block: &Block| {
+        let Block { corner, size, name } = *block;
+        size.min_element() > 0
+            && size.max_element() <= MAX_BLOCK_SIDE
+            // Without a sum, which may be too large for its type.
+            && size.cmple(map.size).all()
+            && corner.cmple(map.size - size).all()
+            && (1..map.names.len()).contains(&usize::from(name))
+            && block.tiles().all(|tile| {
+                let i = (tile.y * map.size.x + tile.x) as usize;
+                map.solid[i] && mem::take(&mut bare[i])
+            })
+    };
+    map.blocks
+        .is_sorted_by_key(|block| (block.corner.y, block.corner.x))
+        && map.blocks.iter().all(is_sound)
+        && !bare.contains(&true)
 }
 
 #[cfg(test)]
@@ -638,6 +664,7 @@ mod tests {
             names: vec![String::new(), "wood".to_owned()],
             tiles: vec![1; floor],
             solid: vec![false; solid],
+            blocks: Vec::new(),
             circle: Some((vec2(1.0, 1.0), 1.0)),
             spawn: vec2(1.0, 1.0),
             entrances: Vec::new(),
@@ -1049,7 +1076,12 @@ mod tests {
 
     /// Whether a client takes the map of `bundle` after `change`.
     fn takes_map(change: impl FnOnce(&mut Map)) -> bool {
-        let ServerMsg::Content(mut bundle) = bundle(uvec2(2, 3), 6, 6) else {
+        takes_map_of(uvec2(2, 3), change)
+    }
+
+    fn takes_map_of(size: UVec2, change: impl FnOnce(&mut Map)) -> bool {
+        let tiles = size.element_product() as usize;
+        let ServerMsg::Content(mut bundle) = bundle(size, tiles, tiles) else {
             unreachable!();
         };
         change(bundle.maps.get_mut("town").unwrap());
@@ -1068,6 +1100,83 @@ mod tests {
         assert!(takes_map(|_| {}));
         assert!(!takes_map(|map| map.names[0] = "wood".to_owned()));
         assert!(!takes_map(|map| map.names.clear()));
+    }
+
+    /// `sim` and the renderer look for the block of a tile and for the tiles of a block.
+    #[test]
+    fn a_map_with_unsound_blocks_is_not_taken() {
+        // 10×5 tiles with a box of 2×2 at (1, 1) and a trunk of 6×3 at (4, 2), up to two edges.
+        let takes = |change: fn(&mut Map)| {
+            takes_map_of(uvec2(10, 5), |map| {
+                map.put_block(uvec2(1, 1), uvec2(2, 2), "box").unwrap();
+                map.put_block(uvec2(4, 2), uvec2(6, 3), "trunk").unwrap();
+                change(map);
+            })
+        };
+        /// Makes tiles look as if there was a block on them.
+        fn cover(map: &mut Map, tiles: impl IntoIterator<Item = usize>) {
+            for i in tiles {
+                map.tiles[i] = BLOCK;
+                map.solid[i] = true;
+            }
+        }
+        fn block(corner: UVec2, size: UVec2) -> Block {
+            Block {
+                corner,
+                size,
+                name: 1,
+            }
+        }
+        let sound: [fn(&mut Map); 3] = [
+            |_| {},
+            |map| map.put_block(uvec2(0, 0), uvec2(8, 1), "book").unwrap(),
+            // The last name there is.
+            |map| map.blocks[0].name = 3,
+        ];
+        for (i, change) in sound.into_iter().enumerate() {
+            assert!(takes(change), "change {i}");
+        }
+        let unsound: [fn(&mut Map); 20] = [
+            // The first name that there is not, and the one of no picture.
+            |map| map.blocks[0].name = 4,
+            |map| map.blocks[0].name = BLOCK,
+            |map| map.blocks[0].name = 0,
+            // Beyond the right edge and the lower one, and too far for a sum.
+            |map| map.blocks[1].corner.x = 5,
+            |map| map.blocks[1].corner.y = 3,
+            |map| map.blocks[1].corner = UVec2::MAX,
+            |map| map.blocks[1].size.y = 4,
+            // Too small, and too large with all of its tiles there.
+            |map| map.blocks[0].size.x = 0,
+            |map| map.blocks[0].size = UVec2::ZERO,
+            |map| {
+                cover(map, 0..9);
+                map.blocks.insert(0, block(uvec2(0, 0), uvec2(9, 1)));
+            },
+            // Not in their order.
+            |map| map.blocks.reverse(),
+            // A tile without its block, and one of a block that does not say so or lets through.
+            |map| cover(map, [0]),
+            |map| map.blocks.truncate(1),
+            |map| map.tiles[11] = 1,
+            |map| map.solid[11] = false,
+            |map| map.blocks[0].size.x = 3,
+            // Two on one tile. The second time, as many tiles are covered as there should be.
+            |map| map.blocks.push(map.blocks[1]),
+            |map| {
+                cover(map, [23]);
+                map.blocks.insert(1, block(uvec2(2, 2), uvec2(2, 1)));
+            },
+            |map| {
+                cover(map, [23, 0]);
+                map.blocks.insert(1, block(uvec2(2, 2), uvec2(2, 1)));
+            },
+            // Near the number of a block, but it is none.
+            |map| map.tiles[0] = BLOCK - 1,
+        ];
+        for (i, change) in unsound.into_iter().enumerate() {
+            assert!(!takes(change), "change {i}");
+        }
     }
 
     /// Whoever is on a map has only the common pages and those of this map.

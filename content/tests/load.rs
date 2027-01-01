@@ -2,9 +2,10 @@ use std::fs;
 use std::path::Path;
 
 use content::{ContentError, load};
-use glam::{uvec2, vec2};
+use glam::{UVec2, ivec2, uvec2, vec2};
 use image::{Rgba, RgbaImage};
 use sim::defs::{Bundle, OwnSprite, Sprite};
+use sim::map::BLOCK;
 use sim::world::WorldKind;
 use tempfile::TempDir;
 
@@ -978,6 +979,128 @@ fn props_are_placed_like_decals() {
         r#"value="no_such_thing""#,
     );
     assert_eq!(load(dir.path()).unwrap_err()[0].field, "props[0]");
+}
+
+/// The arena with these objects added, and with pictures for a trunk.
+fn arena_with(objects: &str) -> TempDir {
+    let dir = placeholders();
+    add_sprite(&dir, "trunk.png", (24, 24), BLUE);
+    add_sprite(&dir, "trunk.top.png", (144, 96), BLUE);
+    let end = " </objectgroup>";
+    replace(dir.path(), ARENA, end, &format!("{objects}{end}"));
+    dir
+}
+
+const ARENA: &str = "maps/arena.tmx";
+
+/// An obstacle of `size` points at `place`.
+fn block([x, y]: [&str; 2], [width, height]: [&str; 2]) -> String {
+    format!(
+        r#"<object id="9" name="block" x="{x}" y="{y}" width="{width}" height="{height}">
+   <properties><property name="sprite" value="trunk"/></properties>
+  </object>
+"#
+    )
+}
+
+#[test]
+fn a_block_takes_whole_tiles_of_the_map() {
+    // The second one is above the first, and as large as one may be.
+    let blocks = [
+        block(["240", "192"], ["144", "96"]),
+        block(["480", "24"], ["192", "192"]),
+    ];
+    let dir = arena_with(&blocks.concat());
+    let map = &load(dir.path()).unwrap().maps["arena"];
+    let places = map.blocks.iter().map(|b| (b.corner, b.size));
+    let places: Vec<_> = places.collect();
+    let trunk = (uvec2(10, 8), uvec2(6, 4));
+    assert_eq!(places, [(uvec2(20, 1), uvec2(8, 8)), trunk]);
+
+    let trunk = map.blocks[1];
+    assert_eq!(map.names[usize::from(trunk.name)], "trunk");
+    let covered = |tile: &UVec2| map.is_block(*tile) && map.is_solid(tile.as_ivec2());
+    assert_eq!(trunk.tiles().filter(covered).count(), 24);
+    let all = map.tiles.iter().filter(|number| **number == BLOCK).count();
+    assert_eq!(all, 24 + 64);
+    for beside in [ivec2(9, 8), ivec2(16, 8), ivec2(10, 7), ivec2(10, 12)] {
+        assert!(!map.is_solid(beside), "{beside}");
+    }
+}
+
+#[test]
+fn a_block_that_cannot_be_there_is_refused() {
+    // A wall on the second tile of the map.
+    let first = "name=\"walls\" width=\"40\" height=\"40\">\n  <data encoding=\"csv\">\n0,";
+    let wall = format!("{first}11,");
+    let trunk = block(["240", "192"], ["144", "96"]);
+    let on_tiles = "must begin and end at the edges of tiles";
+    let sides = "must have from 1 to 8 tiles each way";
+    let beyond = "reaches beyond the map";
+    for (place, size, reason) in [
+        (["241", "192"], ["144", "96"], on_tiles),
+        (["240", "180"], ["144", "96"], on_tiles),
+        (["240", "192"], ["140", "96"], on_tiles),
+        (["240", "192"], ["144", "96.5"], on_tiles),
+        (["nan", "192"], ["144", "96"], on_tiles),
+        (["inf", "192"], ["144", "96"], on_tiles),
+        (["240", "192"], ["216", "96"], sides),
+        (["240", "192"], ["144", "216"], sides),
+        (["240", "192"], ["0", "96"], sides),
+        (["240", "192"], ["144", "-24"], sides),
+        (["-24", "192"], ["144", "96"], beyond),
+        (["240", "-96"], ["144", "96"], beyond),
+        (["840", "192"], ["144", "96"], beyond),
+        (["240", "888"], ["144", "96"], beyond),
+        (["1e30", "192"], ["144", "96"], beyond),
+        (["0", "0"], ["48", "24"], "is on a wall or another block"),
+        (
+            ["360", "264"],
+            ["48", "48"],
+            "is on a wall or another block",
+        ),
+    ] {
+        let dir = arena_with(&[trunk.clone(), block(place, size)].concat());
+        replace(dir.path(), ARENA, &format!("{first}0,"), &wall);
+        let errors = load(dir.path()).map(drop).expect_err(reason);
+        assert_eq!(errors.len(), 1, "{place:?}, {size:?}: {errors:#?}");
+        let ContentError {
+            file,
+            field,
+            reason: said,
+        } = &errors[0];
+        assert_eq!((&**file, &**field), (ARENA, "blocks[1]"));
+        assert!(said.contains(reason), "{place:?}, {size:?}: {said}");
+    }
+}
+
+#[test]
+fn a_block_has_pictures_that_hide_the_floor() {
+    let trunk = block(["240", "192"], ["144", "96"]);
+    let refused = |change: &dyn Fn(&TempDir), field: &str| {
+        let dir = arena_with(&trunk);
+        change(&dir);
+        let errors = load(dir.path()).map(drop).expect_err(field);
+        assert_eq!(errors.len(), 1, "{errors:#?}");
+        assert_eq!((&*errors[0].file, &*errors[0].field), (ARENA, field));
+    };
+    let named = r#"<property name="sprite" value="trunk"/>"#;
+    for other in [
+        "",
+        r#"<property name="sprite" type="int" value="1"/>"#,
+        r#"<property name="sprite" value=""/>"#,
+    ] {
+        let change = |dir: &TempDir| replace(dir.path(), ARENA, named, other);
+        refused(&change, "blocks[0]");
+    }
+    let unknown = r#"<property name="sprite" value="nothing"/>"#;
+    let change = |dir: &TempDir| replace(dir.path(), ARENA, named, unknown);
+    refused(&change, "blocks");
+    // No floor is drawn under it, so there would be a black hole.
+    for (file, size) in [("trunk.png", (24, 24)), ("trunk.top.png", (144, 96))] {
+        let change = |dir: &TempDir| add_sprite(dir, file, size, Rgba([0, 0, 255, 254]));
+        refused(&change, "blocks");
+    }
 }
 
 #[test]

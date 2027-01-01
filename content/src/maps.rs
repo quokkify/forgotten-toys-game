@@ -108,6 +108,7 @@ fn load_map(path: &Path) -> Result<Map, (String, String)> {
     let mut portals = Vec::new();
     let mut decals = Vec::new();
     let mut props = Vec::new();
+    let mut blocks = Vec::new();
     let objects = tmx
         .layers()
         .filter_map(|l| l.as_object_layer())
@@ -152,15 +153,26 @@ fn load_map(path: &Path) -> Result<Map, (String, String)> {
                 };
                 pictures.push((corner, sprite.clone()));
             }
+            ("block", &ObjectShape::Rect { width, height }) => {
+                let sprite = match object.properties.get("sprite") {
+                    Some(PropertyValue::StringValue(sprite)) => sprite.clone(),
+                    _ => {
+                        let field = format!("blocks[{}]", blocks.len());
+                        return Err(fail(&field, "needs a string property `sprite`"));
+                    }
+                };
+                blocks.push((vec2(object.x, object.y), vec2(width, height), sprite));
+            }
             (name, _) => return Err(fail(name, "unknown object name or wrong shape")),
         }
     }
 
-    Ok(Map {
+    let mut map = Map {
         size,
         names,
         tiles,
         solid,
+        blocks: Vec::new(),
         circle,
         spawn: spawn.ok_or_else(|| fail("spawn", "object is missing"))?,
         entrances,
@@ -168,7 +180,26 @@ fn load_map(path: &Path) -> Result<Map, (String, String)> {
         decals,
         props,
         backdrop,
-    })
+    };
+    for (i, (corner, size, sprite)) in blocks.iter().enumerate() {
+        put_block(&mut map, *corner, *size, sprite)
+            .map_err(|reason| (format!("blocks[{i}]"), reason))?;
+    }
+    Ok(map)
+}
+
+/// `corner` and `size` are in points.
+fn put_block(map: &mut Map, corner: Vec2, size: Vec2, sprite: &str) -> Result<(), String> {
+    // So that what is no number is refused, too.
+    let on_tiles = |points: Vec2| (points % TILE as f32).cmpeq(Vec2::ZERO).all();
+    if !on_tiles(corner) || !on_tiles(size) {
+        return Err("must begin and end at the edges of tiles".to_owned());
+    }
+    if corner.cmplt(Vec2::ZERO).any() {
+        return Err("reaches beyond the map".to_owned());
+    }
+    let tiles = |points: Vec2| (points / TILE as f32).as_uvec2();
+    map.put_block(tiles(corner), tiles(size), sprite)
 }
 
 /// The world that the property `to` of a portal names.
