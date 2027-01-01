@@ -591,6 +591,8 @@ fn everything_on_the_panel_is_in_its_place() {
     ] {
         let mut stage = fighting();
         stage.window = window;
+        // Or the bar of experience has nothing to show.
+        stage.character.level = stage.bundle.content.rules.levels.max;
         // All of it goes to the tubes.
         let more = stage.panel().height() - 360.0;
         assert_eq!(more, if window.y == 960 { 120.0 } else { 0.0 });
@@ -605,6 +607,7 @@ fn everything_on_the_panel_is_in_its_place() {
             ("stat_mp", 0, [15.5, 341.0 + more, 12.0, 12.0]),
             ("map_frame", 0, [27.0, 7.0, 118.0, 118.0]),
             ("bar", 0, [31.0, 136.0, 110.0, 12.0]),
+            ("bar_xp", 0, [31.0, 180.0, 110.0, 3.0]),
             ("slot", 0, [31.0, 184.0, 26.0, 26.0]),
             ("slot", 3, [115.0, 184.0, 26.0, 26.0]),
             ("slot", 4, [31.0, 217.0, 26.0, 26.0]),
@@ -998,7 +1001,13 @@ fn messages() -> Vec<&'static str> {
     ];
     let developers = developers.map(Notice::Dev);
     let notices = things.into_iter().chain(others).chain(developers);
-    let own = [Refusal::ArenaLocked.text(), UNKNOWN, UNSAVED];
+    let own = [
+        Refusal::ArenaLocked.text(),
+        UNKNOWN,
+        UNSAVED,
+        // As `client` writes it, with the most that there is.
+        "Новый уровень: 20",
+    ];
     notices.map(Notice::text).chain(own).collect()
 }
 
@@ -1309,7 +1318,8 @@ fn the_panel_tells_of_the_stats() {
         // No potion raises it any more.
         ("stat_def", whole.def, GOOD),
         ("stat_spd", whole.spd, TEXT),
-        ("stat_dex", whole.dex, TEXT),
+        // The main one of the soldier.
+        ("stat_dex", whole.dex, MAIN_STAT),
         ("stat_vit", whole.vit, TEXT),
         ("stat_wis", whole.wis, TEXT),
     ] {
@@ -1320,6 +1330,45 @@ fn the_panel_tells_of_the_stats() {
         let ((text, _), found) = found.expect("no number beside the sign");
         assert_eq!((text, *found), (&number.to_string(), colour));
     }
+}
+
+/// In the town, with that level and experience.
+fn experienced(level: u8, xp: u32) -> Stage {
+    let mut stage = Stage::new(world(WorldKind::Town, vec2(20.0, 15.0)));
+    (stage.character.level, stage.character.xp) = (level, xp);
+    stage
+}
+
+/// The bar of experience, in points from the corner of the panel.
+const EXPERIENCE: egui::Vec2 = egui::vec2(86.0, 181.5);
+
+#[test]
+fn the_panel_tells_of_the_experience() {
+    let stage = experienced(7, 180);
+    let painted = stage.settled();
+    let fill = stage.on_panel(&painted, "bar_xp")[0];
+    assert!((fill.left() - 31.0).abs() < 0.5, "{fill}");
+    assert!((fill.width() - 110.0 / 3.0).abs() < 0.6, "{fill}");
+    assert!(!painted.text().contains("180"), "{}", painted.text());
+    let corner = stage.panel().min;
+    stage.pass(vec![Event::PointerMoved(corner + EXPERIENCE)]);
+    stage.settled().find("Опыт: 180/540");
+    stage.pass(vec![Event::PointerMoved(stage.field().center())]);
+    assert!(!stage.settled().text().contains("Опыт"));
+}
+
+#[test]
+fn on_the_last_level_the_bar_is_full_and_there_are_no_numbers() {
+    let max = bundle().content.rules.levels.max;
+    let stage = experienced(max, 0);
+    let painted = stage.settled();
+    let fill = stage.on_panel(&painted, "bar_xp")[0];
+    assert!((fill.width() - 110.0).abs() < 0.5, "{fill}");
+    let corner = stage.panel().min;
+    stage.pass(vec![Event::PointerMoved(corner + EXPERIENCE)]);
+    let painted = stage.settled();
+    painted.find("Ур. 20");
+    assert!(!painted.text().contains("Опыт"), "{}", painted.text());
 }
 
 /// How the arena looks in every phase, with the texts that belong to it.
@@ -2538,6 +2587,14 @@ fn the_settings_fit_into_the_field() {
 // --- Menus -----------------------------------------------------------------------------------------
 
 #[test]
+fn the_list_tells_of_the_level_of_each_character() {
+    let mut seasoned = soldier(2, 3);
+    seasoned.level = 12;
+    let painted = characters(vec![soldier(1, 0), seasoned]).settled();
+    assert_says(&painted, &["Ур. 1\n", "Ур. 12\nПройдено кругов: 3"]);
+}
+
+#[test]
 fn a_character_is_picked_with_the_mouse() {
     let stage = characters(vec![soldier(5, 0)]);
     assert_eq!(stage.click("Играть"), Some(ClientMsg::Play { id: 5 }));
@@ -2818,7 +2875,7 @@ fn the_dead_are_told_what_has_happened() {
         .clone();
     assert_says(
         &stage.settled(),
-        &["Заводная мышь", "Пройдено кругов: 2", &weapon],
+        &["Заводная мышь", "Пройдено кругов: 2", "Ур. 1", &weapon],
     );
     assert_eq!(stage.click("К персонажам"), Some(ClientMsg::ToMenu));
 }

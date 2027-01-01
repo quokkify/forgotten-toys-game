@@ -107,10 +107,12 @@ fn tell_of(ui: &mut Ui, character: &CharacterSummary, shown: &Shown) {
     let name = class_name(shown.bundle, &character.class);
     let font = FontId::new(NAME_FONT, ornate());
     let mut text = LayoutJob::single_section(name.to_owned(), TextFormat::simple(font, TITLE));
+    let body = TextStyle::Body.resolve(ui.style());
+    let level = format!("  Ур. {}", character.level);
+    text.append(&level, 0.0, TextFormat::simple(body.clone(), TEXT));
     if character.rounds_cleared > 0 {
         let rounds = format!("\nПройдено кругов: {}", character.rounds_cleared);
-        let font = TextStyle::Body.resolve(ui.style());
-        text.append(&rounds, 0.0, TextFormat::simple(font, TEXT));
+        text.append(&rounds, 0.0, TextFormat::simple(body, TEXT));
     }
     ui.label(text);
 }
