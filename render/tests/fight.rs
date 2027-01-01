@@ -2,7 +2,7 @@
 
 mod common;
 
-use client::{EnemyView, NumberView, OtherView, Side, Sight, ViewState};
+use client::{EnemyView, NumberView, OtherView, Sight, ViewState};
 use common::{HALF, ODD_ANGLES, alone, bundle, camera, camera_of, feet, map, mouse, quads};
 use glam::{Vec2, uvec2, vec2};
 use render::{Bars, DrawItem, Field, Layer, Shape, build_scene};
@@ -12,6 +12,7 @@ use sim::character::Item;
 use sim::defs::{ClassId, EnemyDefId, ItemDefId};
 use sim::loot::{Bag, BagId};
 use sim::map::Map;
+use sim::math::Angle;
 
 /// The player is in the middle of it.
 fn rug() -> (Map, Vec2) {
@@ -100,6 +101,10 @@ fn assert_not_covered(item: &DrawItem, field: Field) {
     assert!(at.y.abs() + reach <= half, "{item:?} on {field:?}");
 }
 
+/// Angles of the world.
+const EAST: Angle = Angle(0);
+const WEST: Angle = Angle(1 << 15);
+
 /// The standing pictures whose names begin with `name`, with their shapes.
 fn figures(view: &ViewState, map: &Map, name: &str) -> Vec<(String, Shape)> {
     let scene = scene(view, map, 0.0, HALF);
@@ -126,11 +131,11 @@ fn a_hero_that_shoots_wears_the_pose() {
     for (shooting, shown) in [
         (None, figure("toy_soldier", Shape::Upright(foot))),
         (
-            Some(Side::Right),
+            Some(EAST),
             figure("toy_soldier.shoot", Shape::Upright(foot)),
         ),
         (
-            Some(Side::Left),
+            Some(WEST),
             figure("toy_soldier.shoot", Shape::Mirrored(foot)),
         ),
     ] {
@@ -140,6 +145,34 @@ fn a_hero_that_shoots_wears_the_pose() {
         let scene = scene(&view, &map, 0.0, HALF);
         // The shadow does not turn.
         assert_eq!(feet(&scene, "shadow"), feet(&stands, "shadow"));
+    }
+}
+
+/// Regression guard: the side was taken from the angle in the world, so with the view turned by
+/// `Q` and `E` the soldier fired behind himself.
+#[test]
+fn the_weapon_points_to_where_the_cursor_is_however_the_view_is_turned() {
+    let (map, middle) = rug();
+    for degrees in [0.0, 45.0, 90.0, 135.0, 180.0, 270.0, 37.0] {
+        let camera = camera(middle, degrees);
+        for (cursor, mirrored) in [
+            (vec2(100.0, 0.0), false),
+            (vec2(-100.0, 0.0), true),
+            (vec2(60.0, -80.0), false),
+            (vec2(-60.0, 80.0), true),
+            // Straight up and straight down count as right.
+            (vec2(0.0, -100.0), false),
+            (vec2(0.0, 100.0), false),
+        ] {
+            let mut view = alone(middle);
+            view.me.shooting = Some(Angle::from_radians(camera.aim_angle(cursor)));
+            let scene = build_scene(&view, &map, bundle(), &camera, HALF);
+            let poses = scene
+                .iter()
+                .filter(|item| item.sprite == "toy_soldier.shoot");
+            let shapes = Vec::from_iter(poses.map(|item| matches!(item.shape, Shape::Mirrored(_))));
+            assert_eq!(shapes, [mirrored], "{cursor} at {degrees}");
+        }
     }
 }
 
@@ -166,14 +199,14 @@ fn another_hero_wears_the_pose() {
         panic!("two soldiers expected: {stand:?}");
     };
     assert_eq!(
-        shown(Some(Side::Left)),
+        shown(Some(WEST)),
         [
             figure("toy_soldier.shoot", Shape::Mirrored(*foot)),
             me.clone()
         ]
     );
     assert_eq!(
-        shown(Some(Side::Right)),
+        shown(Some(EAST)),
         [
             figure("toy_soldier.shoot", Shape::Upright(*foot)),
             me.clone()
@@ -194,7 +227,7 @@ fn a_hero_without_the_pose_is_never_mirrored() {
     };
     let stands = figures(&view(None), &map, "plush_king");
     assert!(matches!(&stands[..], [(name, Shape::Upright(_))] if name == "plush_king"));
-    assert_eq!(figures(&view(Some(Side::Left)), &map, "plush_king"), stands);
+    assert_eq!(figures(&view(Some(WEST)), &map, "plush_king"), stands);
 }
 
 #[test]

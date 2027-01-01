@@ -6,7 +6,7 @@ mod common;
 use std::collections::BTreeMap;
 use std::sync::{Mutex, Once};
 
-use client::{BulletView, EnemyView, NumberView, OtherView, Side, Sight, TILE, ViewState};
+use client::{BulletView, EnemyView, NumberView, OtherView, Sight, TILE, ViewState};
 use common::{
     FULL_WINDOWS, HALF, ODD_ANGLES, PLAIN, WHITE, alone, bundle, camera, camera_of, feet, floor_of,
     map, mouse, placeholders, plain, quads, with_files, with_sprites,
@@ -633,8 +633,9 @@ fn a_mirrored_sprite_is_the_same_one_flipped() {
     assert_ne!(pose, flipped, "a pose that tells nothing of its side");
     let mut view = alone(vec2(27.87, 20.91));
     let camera = camera(vec2(24.5, 22.0), 37.0);
-    for (side, expected) in [(Side::Right, &pose), (Side::Left, &flipped)] {
-        view.me.shooting = Some(side);
+    for (cursor, expected) in [(100.0, &pose), (-100.0, &flipped)] {
+        let aim = camera.aim_angle(vec2(cursor, 0.0));
+        view.me.shooting = Some(sim::math::Angle::from_radians(aim));
         let scene = build_scene(&view, &bundle.maps["town"], bundle, &camera, HALF);
         let soldiers = scene
             .iter()

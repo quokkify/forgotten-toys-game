@@ -6,8 +6,7 @@ use std::f32::consts::{FRAC_PI_2, PI};
 use std::rc::Rc;
 
 use client::{
-    Camera, Client, Driver, Intent, OtherView, Screen, Side, Socket, SocketEvent, ViewState,
-    nearest_bag,
+    Camera, Client, Driver, Intent, OtherView, Screen, Socket, SocketEvent, ViewState, nearest_bag,
 };
 use glam::{IVec2, Vec2, ivec2, vec2};
 use protocol::{
@@ -1812,10 +1811,12 @@ fn others_move_smoothly_behind_the_last_snapshot() {
 
 // --- The pose of a shot ---------------------------------------------------------------------------
 
+const WEST: Angle = Angle(1 << 15);
 /// How long a hero is shown shooting after its shot, in ticks.
 const POSE_HOLD: f64 = 27.0;
 
-fn shooting(game: &Game) -> Option<Side> {
+/// Where the player is shown shooting to, in the world.
+fn shooting(game: &Game) -> Option<Angle> {
     game.client.view().me.shooting
 }
 
@@ -1834,7 +1835,7 @@ fn the_player_stands_in_the_pose_while_it_shoots() {
         let inputs = game.frame(TICK, &fire);
         last = game.client.shots().last().map_or(last, |shot| shot.tick);
         // Between the shots too.
-        assert_eq!(shooting(&game), Some(Side::Left));
+        assert_eq!(shooting(&game), Some(WEST));
         // A silent server would stop the clock.
         game.play(&inputs);
         game.update();
@@ -1845,7 +1846,7 @@ fn the_player_stands_in_the_pose_while_it_shoots() {
         let inputs = game.frame(TICK, &STILL);
         assert_eq!(game.client.shots(), []);
         let held = game.client.view().tick - f64::from(last) <= POSE_HOLD;
-        assert_eq!(shooting(&game), held.then_some(Side::Left));
+        assert_eq!(shooting(&game), held.then_some(WEST));
         seen.push(held);
         game.play(&inputs);
         game.update();
@@ -1876,7 +1877,7 @@ fn a_correction_does_not_restart_the_pose() {
     for _ in 0..30 {
         let inputs = game.frame(TICK, &STILL);
         let held = game.client.view().tick - fired_at <= POSE_HOLD;
-        assert_eq!(shooting(&game), held.then_some(Side::Right));
+        assert_eq!(shooting(&game), held.then_some(Angle(0)));
         seen.push(held);
         game.play(&inputs);
         game.update();
@@ -1896,11 +1897,12 @@ fn another_player_shows_its_pose() {
         pos: vec2(x, 20.0),
         hp: 1.0,
     };
-    let fired_at = game.client.view().tick as Tick - 6;
+    // The shot is some ticks old when it is heard, and its pose counts from then.
+    let fired_at = game.client.view().tick as Tick;
     let shot = PlayerShot {
         seq: 0,
         owner: OTHER,
-        tick: fired_at,
+        tick: fired_at - 6,
         origin: vec2(15.0, 20.0),
         angle: Angle(32768),
         item: musket(),
@@ -1918,13 +1920,96 @@ fn another_player_shows_its_pose() {
         let others = game.client.view().others.iter();
         assert_eq!(
             Vec::from_iter(others.map(|other| (other.id, other.shooting))),
-            [(OTHER, held.then_some(Side::Left)), (EntityId(3), None)]
+            [(OTHER, held.then_some(WEST)), (EntityId(3), None)]
         );
         assert_eq!(shooting(&game), None);
         seen.push(held);
         game.play(&inputs);
     }
     assert_eq!((seen[0], seen[39]), (true, false));
+}
+
+/// Regression guard: the shot of another player is some ticks old when it is heard, the more the
+/// longer its way. Counted from its own tick, the pose was over before the next shot was heard,
+/// and a hero that held the button flickered.
+#[test]
+fn the_pose_of_another_player_does_not_flicker_over_a_slow_link() {
+    // The slowest hero, and a way of a third of a second.
+    const EVERY: Tick = 24;
+    const OLD: Tick = 19;
+    let mut game = Game::start(WorldKind::Arena);
+    let inputs = game.frames(5, &STILL);
+    game.play(&inputs);
+    let other = OtherPlayer {
+        id: OTHER,
+        class: ClassId("soldier".to_owned()),
+        tick: 0,
+        pos: vec2(15.0, 20.0),
+        hp: 1.0,
+    };
+    let first = game.client.view().tick as Tick - OLD;
+    let mut seen = Vec::new();
+    for frame in 0..4 * EVERY {
+        let mut snapshot = game.snapshot();
+        snapshot.others = vec![other.clone()];
+        if frame % EVERY == 0 {
+            let shot = PlayerShot {
+                seq: frame,
+                owner: OTHER,
+                tick: first + frame,
+                origin: other.pos,
+                angle: WEST,
+                item: musket(),
+                index: 0,
+            };
+            snapshot.events = vec![(99 + frame, CombatEvent::PlayerFired(shot))];
+        }
+        game.tell(ServerMsg::Snapshot(snapshot));
+        let inputs = game.frame(TICK, &STILL);
+        seen.push(game.client.view().others[0].shooting);
+        game.play(&inputs);
+    }
+    assert_eq!(seen, vec![Some(WEST); seen.len()]);
+}
+
+/// What was in the air when the player came is not fired anew: its pose is as old as the shot.
+#[test]
+fn a_shot_from_before_the_player_came_is_as_old_as_it_is() {
+    let mut game = Game::start(WorldKind::Arena);
+    game.frames(5, &STILL);
+    let fired_at = game.world.tick() - 30;
+    let shot = PlayerShot {
+        seq: 0,
+        owner: OTHER,
+        tick: fired_at,
+        origin: vec2(15.0, 20.0),
+        angle: WEST,
+        item: musket(),
+        index: 0,
+    };
+    let character = starter(&game.bundle);
+    game.tell(ServerMsg::Enter {
+        world: WorldKind::Arena,
+        map: map_of(WorldKind::Arena).to_owned(),
+        tick: game.world.tick(),
+        you: ME,
+        state: game.me().clone(),
+        character,
+        events: vec![CombatEvent::PlayerFired(shot)],
+        seen_event: game.told,
+    });
+    let mut snapshot = game.snapshot();
+    snapshot.others = vec![OtherPlayer {
+        id: OTHER,
+        class: ClassId("soldier".to_owned()),
+        tick: 0,
+        pos: vec2(15.0, 20.0),
+        hp: 1.0,
+    }];
+    game.tell(ServerMsg::Snapshot(snapshot));
+    game.frame(TICK, &STILL);
+    let others = &game.client.view().others;
+    assert_eq!(Vec::from_iter(others.iter().map(|o| o.shooting)), [None]);
 }
 
 #[test]
@@ -1935,7 +2020,7 @@ fn a_new_world_begins_without_poses() {
     };
     let mut game = Game::start(WorldKind::Arena);
     game.frames(5, &fire);
-    assert_eq!(shooting(&game), Some(Side::Right));
+    assert_eq!(shooting(&game), Some(Angle(0)));
     let town = Game::start(WorldKind::Town);
     game.world = town.world;
     game.world.leave(ME);

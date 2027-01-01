@@ -140,7 +140,8 @@ fn hero(game: &Game, picture: &Picture) -> Option<Area> {
     let class = bundle.content.classes.get(&game.view().me.class)?;
     let sprite = bundle.sprites.get(&class.sprite)?;
     let scene = game.scene(picture.fit.field.half);
-    // With its usual picture or in the pose of a shot, which is as large.
+    // With its usual picture or in the pose of a shot, which stands on the same feet. The area is
+    // that of the usual picture either way.
     let is_hero = |name: &str| {
         let pose = name
             .strip_suffix(SHOOT_POSE)

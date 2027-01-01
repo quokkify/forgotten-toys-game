@@ -7,8 +7,6 @@ use sim::math::Angle;
 use sim::player::PlayerShot;
 use sim::{EntityId, Tick};
 
-use crate::view::Side;
-
 /// How many ticks after its last shot a hero is still shown shooting. Longer than the slowest hero
 /// takes from one shot to the next, so that the pose does not flicker while the button is held.
 pub(crate) const POSE_HOLD: Tick = 27;
@@ -21,22 +19,22 @@ pub(crate) struct Fired {
 impl Fired {
     /// Keeps the newest shot of its owner.
     pub fn note(&mut self, shot: &PlayerShot) {
-        let last = self
-            .last
-            .entry(shot.owner)
-            .or_insert((shot.tick, shot.angle));
-        if shot.tick >= last.0 {
-            *last = (shot.tick, shot.angle);
+        self.note_at(shot.owner, shot.tick, shot.angle);
+    }
+
+    /// A shot that counts from `tick` on, unless a newer one is known.
+    pub fn note_at(&mut self, who: EntityId, tick: Tick, aim: Angle) {
+        let last = self.last.entry(who).or_insert((tick, aim));
+        if tick >= last.0 {
+            *last = (tick, aim);
         }
     }
 
-    /// `tick` is the moment shown.
-    pub fn side(&self, who: EntityId, tick: f64) -> Option<Side> {
+    /// Where `who` is shown shooting to at `tick`, the moment shown. An angle of the world.
+    pub fn aim(&self, who: EntityId, tick: f64) -> Option<Angle> {
         let &(at, aim) = self.last.get(&who)?;
         let since = tick - f64::from(at);
-        (0.0..=f64::from(POSE_HOLD))
-            .contains(&since)
-            .then(|| Side::of(aim))
+        (0.0..=f64::from(POSE_HOLD)).contains(&since).then_some(aim)
     }
 
     /// Drops whoever has not shot for longer than `POSE_HOLD` before `tick`.
@@ -72,11 +70,11 @@ mod tests {
     fn a_pose_lasts_from_the_shot_to_the_hold_after_it() {
         let mut fired = Fired::default();
         fired.note(&shot(ID, 100, Angle(32768)));
-        assert_eq!(fired.side(ID, 99.9), None);
-        assert_eq!(fired.side(ID, 100.0), Some(Side::Left));
-        assert_eq!(fired.side(ID, 127.0), Some(Side::Left));
-        assert_eq!(fired.side(ID, 127.1), None);
-        assert_eq!(fired.side(OTHER, 100.0), None);
+        assert_eq!(fired.aim(ID, 99.9), None);
+        assert_eq!(fired.aim(ID, 100.0), Some(Angle(32768)));
+        assert_eq!(fired.aim(ID, 127.0), Some(Angle(32768)));
+        assert_eq!(fired.aim(ID, 127.1), None);
+        assert_eq!(fired.aim(OTHER, 100.0), None);
     }
 
     #[test]
@@ -85,8 +83,8 @@ mod tests {
         fired.note(&shot(ID, 110, Angle(0)));
         // An old one that is heard again.
         fired.note(&shot(ID, 100, Angle(32768)));
-        assert_eq!(fired.side(ID, 112.0), Some(Side::Right));
-        assert_eq!(fired.side(ID, 137.0), Some(Side::Right));
+        assert_eq!(fired.aim(ID, 112.0), Some(Angle(0)));
+        assert_eq!(fired.aim(ID, 137.0), Some(Angle(0)));
     }
 
     #[test]
@@ -98,6 +96,17 @@ mod tests {
         assert_eq!(fired.last.len(), 2);
         fired.forget(128);
         assert_eq!(fired.last.len(), 1);
-        assert_eq!(fired.side(OTHER, 128.0), Some(Side::Right));
+        assert_eq!(fired.aim(OTHER, 128.0), Some(Angle(0)));
+    }
+
+    #[test]
+    fn a_shot_may_count_from_when_it_is_heard() {
+        let mut fired = Fired::default();
+        fired.note_at(ID, 119, Angle(7));
+        assert_eq!(fired.aim(ID, 146.0), Some(Angle(7)));
+        assert_eq!(fired.aim(ID, 146.1), None);
+        // Never back to an older one.
+        fired.note(&shot(ID, 100, Angle(0)));
+        assert_eq!(fired.aim(ID, 146.0), Some(Angle(7)));
     }
 }

@@ -5,10 +5,11 @@ mod decor;
 mod name;
 mod signs;
 
-use client::{BulletView, Camera, EnemyView, Side, TILE, ViewState};
+use client::{BulletView, Camera, EnemyView, TILE, ViewState};
 use glam::{UVec2, Vec2, uvec2, vec2};
 use sim::defs::{Bundle, ClassId, OwnSprite, Sprite};
 use sim::map::Map;
+use sim::math::Angle;
 
 use crate::viewport::{Bars, Field};
 use crate::walls;
@@ -290,15 +291,29 @@ impl<'a> Scene<'a> {
     }
 
     /// A hero that shoots wears its pose if it has one, and only the pose is ever mirrored.
-    fn player(&mut self, class: &'a ClassId, pos: Vec2, shooting: Option<Side>) {
+    /// `shooting` is where its shot went in the world.
+    fn player(&mut self, class: &'a ClassId, pos: Vec2, shooting: Option<Angle>) {
         let def = self.bundle.content.classes.get(class);
         let usual: Name = def.map_or(&class.0, |def| &def.sprite).into();
         let sprite = match shooting {
             Some(_) => self.variant(usual, SHOOT_POSE),
             None => usual,
         };
-        let mirrored = shooting == Some(Side::Left) && sprite.get() != usual.get();
-        self.figure(sprite, pos, PLAYER_FOOT, mirrored);
+        let left = shooting.is_some_and(|aim| self.points_left(aim));
+        self.figure(
+            sprite,
+            pos,
+            PLAYER_FOOT,
+            left && sprite.get() != usual.get(),
+        );
+    }
+
+    /// Whether a direction of the world points into the left half of the screen, however the view
+    /// is turned. Straight up and straight down do not.
+    fn points_left(&self, aim: Angle) -> bool {
+        /// Less is straight up or down, but for the rounding of an angle.
+        const LEAN: f32 = 1e-3;
+        Vec2::from_angle(aim.radians() - self.cam.angle).x < -LEAN
     }
 
     fn enemy(&mut self, enemy: &'a EnemyView) {

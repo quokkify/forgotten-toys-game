@@ -75,7 +75,7 @@ impl Others {
                 class: track.class.clone(),
                 pos: track.pos(self.time)?,
                 hp: track.hp,
-                shooting: fired.side(id, tick),
+                shooting: fired.aim(id, tick),
             })
         }));
     }

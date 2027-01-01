@@ -57,27 +57,8 @@ pub struct MeView {
     pub mp: f32,
     pub max_mp: f32,
     pub heals: u8,
-    /// While it shoots and a little longer.
-    pub shooting: Option<Side>,
-}
-
-/// Where a shooting hero holds its weapon.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Side {
-    Left,
-    Right,
-}
-
-impl Side {
-    /// The half that `aim` points into. Straight up and straight down count as right.
-    pub fn of(aim: Angle) -> Self {
-        const QUARTER: u16 = 1 << 14;
-        if aim.0 > QUARTER && aim.0 < 3 * QUARTER {
-            Self::Left
-        } else {
-            Self::Right
-        }
-    }
+    /// While it shoots and a little longer: where its last shot went, in the world.
+    pub shooting: Option<Angle>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -87,8 +68,8 @@ pub struct OtherView {
     pub pos: Vec2,
     /// The share of health left.
     pub hp: f32,
-    /// While it shoots and a little longer.
-    pub shooting: Option<Side>,
+    /// While it shoots and a little longer: where its last shot went, in the world.
+    pub shooting: Option<Angle>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -194,31 +175,6 @@ impl Default for ViewState {
             rtt_ms: 0.0,
             slack: 0,
             bad_link: false,
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use sim::math::Angle;
-
-    use super::Side;
-
-    #[test]
-    fn a_side_is_the_half_that_the_aim_points_into() {
-        for (aim, side) in [
-            (0, Side::Right),
-            (16383, Side::Right),
-            // Straight down.
-            (16384, Side::Right),
-            (16385, Side::Left),
-            (32768, Side::Left),
-            (49151, Side::Left),
-            // Straight up.
-            (49152, Side::Right),
-            (65535, Side::Right),
-        ] {
-            assert_eq!(Side::of(Angle(aim)), side, "{aim}");
         }
     }
 }

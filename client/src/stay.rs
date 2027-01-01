@@ -133,7 +133,7 @@ impl Stay {
             confirmed: None,
         };
         for event in entry.events {
-            stay.hear_event(now, event);
+            stay.hear_event(now, event, false);
         }
         stay
     }
@@ -209,7 +209,7 @@ impl Stay {
             if matches!(event, CombatEvent::EnemyHit { by, .. } if by == self.you()) {
                 self.dealt += 1;
             }
-            self.hear_event(now, event);
+            self.hear_event(now, event, true);
         }
         if let Some(map) = self.map(bundle) {
             let before = self.prediction.state.pos;
@@ -244,11 +244,16 @@ impl Stay {
         }
     }
 
-    fn hear_event(&mut self, now: f64, event: CombatEvent) {
+    /// `news` is what has only just happened, unlike what a newcomer is told.
+    fn hear_event(&mut self, now: f64, event: CombatEvent, news: bool) {
         self.timeline.apply(&event);
         match event {
             CombatEvent::PlayerFired(shot) if shot.owner != self.you() => {
-                self.fired.note(&shot);
+                // The shot is as old as its way here was long. Counted from its own tick, the
+                // pose would be over before the next shot of a held button is heard.
+                let heard = if news { self.clock.tick() as Tick } else { 0 };
+                self.fired
+                    .note_at(shot.owner, shot.tick.max(heard), shot.angle);
                 self.shots.push(shot);
             }
             CombatEvent::EnemyHit {
@@ -342,7 +347,7 @@ impl Stay {
             mp: p.mp,
             max_mp: p.stats.mp as f32,
             heals: p.heals,
-            shooting: self.fired.side(self.you(), tick),
+            shooting: self.fired.aim(self.you(), tick),
         };
         view.phase = self.phase;
         view.lap = self.lap;
