@@ -1,13 +1,64 @@
 //! One page with every picture of `data/sprites`, to look at them all at once.
-// Until the command that uses it is there.
-#![allow(dead_code)]
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::process::Command;
 
+use anyhow::{Context, bail};
 use sim::defs::{Action, Bundle, ItemKind, OwnSprite, Sprite};
+
+const USAGE: &str = "usage: cargo run -p xtask -- gallery [--open]";
+/// From the page to the pictures: it is two folders deep, in `target/gallery`.
+const SPRITES: &str = "../../data/sprites";
+
+/// `gallery [--open]`: writes `target/gallery/index.html` and prints where it is.
+pub fn run(data: &Path, args: &[String]) -> anyhow::Result<()> {
+    let open = match args {
+        [] => false,
+        [flag] if flag == "--open" => true,
+        _ => bail!(USAGE),
+    };
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/gallery");
+    let file = folder.join("index.html");
+    fs::create_dir_all(&folder).context("target/gallery")?;
+    fs::write(&file, build(data, SPRITES)?).context("target/gallery/index.html")?;
+    println!("target/gallery/index.html");
+    if open {
+        let (program, before): (&str, &[&str]) = if cfg!(target_os = "macos") {
+            ("open", &[])
+        } else if cfg!(windows) {
+            ("cmd", &["/C", "start", ""])
+        } else {
+            ("xdg-open", &[])
+        };
+        let status = Command::new(program).args(before).arg(&file).status();
+        if !status.with_context(|| program)?.success() {
+            bail!("{program} could not open the page");
+        }
+    }
+    Ok(())
+}
+
+/// The page for the folder `data`, whether its content loads or not.
+pub fn build(data: &Path, sprites: &str) -> anyhow::Result<String> {
+    let entries = scan(&data.join("sprites")).context("sprites")?;
+    Ok(match content::load(data) {
+        Ok(bundle) => page(&entries, Some(&uses(&bundle)), &[], sprites),
+        Err(errors) => {
+            let errors = errors.iter().map(|error| {
+                let field = if error.field.is_empty() {
+                    String::new()
+                } else {
+                    format!("{}: ", error.field)
+                };
+                format!("{}: {field}{}", error.file, error.reason)
+            });
+            page(&entries, None, &errors.collect::<Vec<_>>(), sprites)
+        }
+    })
+}
 
 pub struct File {
     /// With the extension, as it is in the folder.
@@ -236,9 +287,11 @@ pub fn page(entries: &[Entry], uses: Option<&Uses>, errors: &[String], sprites: 
 
     let files = || entries.iter().flat_map(Entry::files);
     let megabytes = files().map(|file| file.bytes).sum::<u64>() as f64 / 1e6;
+    // As numbers are written in Russian.
+    let megabytes = format!("{megabytes:.1}").replace('.', ",");
     let bare = entries.iter().filter(|entry| entry.ready.is_empty());
     let summary = format!(
-        "{} · без готовой: {} · {megabytes:.1} МБ",
+        "{} · без готовой: {} · {megabytes} МБ",
         pictures(entries.len()),
         bare.count()
     );
@@ -602,6 +655,7 @@ mod tests {
         assert!(html.contains("Нигде не используется"));
         assert!(html.contains("нет готовой картинки"));
         assert!(html.contains("2 картинки"));
+        assert!(html.contains("0,0 МБ"));
         // Nothing from outside.
         assert!(!html.contains("http"));
     }
@@ -669,5 +723,44 @@ mod tests {
         let html = page(&[], Some(&Uses::new()), &[], "s");
 
         assert!(html.contains("0 картинок"));
+    }
+
+    #[test]
+    fn the_real_sprites_are_all_on_the_page() {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../data");
+
+        let html = build(&data, "../../data/sprites").unwrap();
+
+        for entry in fs::read_dir(data.join("sprites")).unwrap() {
+            let file = entry.unwrap().file_name().to_string_lossy().into_owned();
+            if file.ends_with(".png") && !file.contains('@') {
+                assert!(html.contains(&format!("/{file}\"")), "{file}");
+            }
+        }
+        assert!(html.contains("Враги"));
+        assert!(!html.contains("Контент не загружается"));
+    }
+
+    #[test]
+    fn broken_content_still_gives_a_page() {
+        let dir = TempDir::new().unwrap();
+        fs::create_dir(dir.path().join("sprites")).unwrap();
+        png(&dir.path().join("sprites"), "toy.png", 21, 24);
+
+        let html = build(dir.path(), "s").unwrap();
+
+        assert!(html.contains("Контент не загружается"));
+        assert!(html.contains("rules.ron"));
+        assert!(html.contains("Все картинки"));
+        assert!(html.contains("s/toy.png"));
+    }
+
+    #[test]
+    fn a_folder_without_sprites_is_an_error_that_names_it() {
+        let dir = TempDir::new().unwrap();
+
+        let error = build(dir.path(), "s").unwrap_err();
+
+        assert!(format!("{error:#}").contains("sprites"), "{error:#}");
     }
 }
