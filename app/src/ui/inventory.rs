@@ -165,7 +165,8 @@ fn thing(ui: &mut Ui, shown: &Shown, place: &Place, touched: &mut Touched) {
 }
 
 /// Whether `at` was clicked and is still for `below`. A click is reported when the button is let go, and
-/// by then something else may be there.
+/// by then something else may be there. What the press was for is forgotten then, or it would also do for
+/// a click that began elsewhere.
 fn clicked<T>(ui: &Ui, at: &Response, button: PointerButton, below: T) -> bool
 where
     T: Clone + PartialEq + Send + Sync + 'static,
@@ -174,5 +175,9 @@ where
     if at.contains_pointer() && ui.input(|input| input.pointer.button_pressed(button)) {
         ui.data_mut(|data| data.insert_temp(id, below.clone()));
     }
-    at.clicked_by(button) && ui.data(|data| data.get_temp::<T>(id)) == Some(below)
+    let clicked = at.clicked_by(button) && ui.data(|data| data.get_temp::<T>(id)) == Some(below);
+    if !ui.input(|input| input.pointer.button_down(button)) {
+        ui.data_mut(|data| data.remove::<T>(id));
+    }
+    clicked
 }

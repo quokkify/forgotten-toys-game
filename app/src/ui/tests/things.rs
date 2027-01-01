@@ -417,6 +417,41 @@ fn each_button_remembers_for_itself_what_it_was_for() {
     }
 }
 
+/// Regression guard: while a button is held on a thing, egui takes a click of the other one right beside
+/// it for one on that thing. The thing was still known from an older click, so that one counted.
+#[test]
+fn what_a_press_was_for_is_forgotten_once_the_button_is_up() {
+    use PointerButton::{Primary, Secondary};
+    for (held, other) in [(Primary, Secondary), (Secondary, Primary)] {
+        for lets_go_outside in [false, true] {
+            let stage = stage();
+            let place = stage.settled().picture("armor_t4") / viewport(stage.window).scale;
+            let thing = place.right_center() - egui::vec2(1.0, 0.0);
+            let (beside, field) = (thing + egui::vec2(5.0, 0.0), stage.field().center());
+            let button = |pos, button, pressed| Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            stage.pass(vec![Event::PointerMoved(thing)]);
+            stage.pass(vec![button(thing, other, true)]);
+            let end = if lets_go_outside { field } else { thing };
+            stage.pass(vec![Event::PointerMoved(end)]);
+            let up = stage.pass(vec![button(end, other, false)]);
+            assert_eq!(up.press.is_some(), !lets_go_outside);
+            stage.wait();
+
+            stage.pass(vec![Event::PointerMoved(thing)]);
+            stage.pass(vec![button(thing, held, true)]);
+            stage.pass(vec![Event::PointerMoved(beside)]);
+            stage.pass(vec![button(beside, other, true)]);
+            let up = stage.pass(vec![button(beside, other, false)]);
+            assert_eq!(up.press, None, "{other:?} {lets_go_outside}");
+        }
+    }
+}
+
 /// Regression guard: whoever held the button through a portal emptied the bag at the other side.
 #[test]
 fn taking_all_is_for_the_bag_that_was_there_when_the_button_went_down() {
