@@ -42,7 +42,6 @@ pub fn run(url: String, opts: AppOptions) -> anyhow::Result<()> {
         metronome: Metronome::default(),
         period: USUAL_PERIOD,
         canvas: None,
-        hidden: false,
         can_draw: true,
         next_unseen: Instant::now(),
         failure: None,
@@ -58,10 +57,8 @@ struct App {
     /// How long the screen shows a frame, in seconds.
     period: f64,
     canvas: Option<Canvas>,
-    /// Nothing of the window can be seen.
-    hidden: bool,
-    /// Whether the screen has taken the last frame. If not, asking again at once would only burn
-    /// the processor.
+    /// Whether the window can be seen and the screen has taken the last frame. If not, asking again at
+    /// once would only burn the processor.
     can_draw: bool,
     /// When the game goes on without a picture.
     next_unseen: Instant,
@@ -85,7 +82,9 @@ impl App {
         };
         let start = Instant::now();
         let now = (start - self.start).as_secs_f64();
-        self.game.frame(self.metronome.beat(now, self.period));
+        if !self.game.frame(self.metronome.beat(now, self.period)) {
+            return Ok(());
+        }
         if let Err(error) = canvas.draw(&mut self.game, event_loop) {
             log::warn!("starting the graphics again: {error:#}");
             let window = canvas.window.clone();
@@ -129,11 +128,12 @@ impl ApplicationHandler for App {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Moved(_) => self.period = period(&canvas.window),
-            WindowEvent::Occluded(hidden) => {
-                if hidden && !self.hidden {
-                    self.game.hide();
-                }
-                self.hidden = hidden;
+            WindowEvent::Occluded(true) => {
+                self.game.hide();
+                self.can_draw = false;
+            }
+            WindowEvent::Occluded(false) => {
+                self.game.show();
                 self.can_draw = true;
             }
             WindowEvent::RedrawRequested => {
@@ -149,7 +149,7 @@ impl ApplicationHandler for App {
         let Some(canvas) = &mut self.canvas else {
             return;
         };
-        if !self.hidden && self.can_draw {
+        if self.can_draw {
             event_loop.set_control_flow(ControlFlow::Wait);
             // `Renderer::wait` keeps the pace.
             canvas.window.request_redraw();
@@ -158,8 +158,8 @@ impl ApplicationHandler for App {
         let now = Instant::now();
         if now >= self.next_unseen {
             self.next_unseen = now + UNSEEN_FRAME;
-            self.game.frame((now - self.start).as_secs_f64());
-            self.can_draw = !self.hidden && canvas.renderer.wait();
+            let seen = self.game.frame((now - self.start).as_secs_f64());
+            self.can_draw = seen && canvas.renderer.wait();
         }
         event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_unseen));
     }

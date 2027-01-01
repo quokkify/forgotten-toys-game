@@ -42,6 +42,8 @@ pub struct Game {
     now: f64,
     /// The time of the last frame that took the taps.
     taken_at: f64,
+    /// Whether nothing of the window can be seen.
+    hidden: bool,
     /// Since when nobody has seen the page.
     unseen_since: Option<f64>,
     /// Whether the last picture is from before the page or the window was hidden. Whatever is
@@ -79,6 +81,7 @@ impl Game {
             hands: Hands::default(),
             now: 0.0,
             taken_at: 0.0,
+            hidden: false,
             unseen_since: None,
             stale: false,
             debug: false,
@@ -243,6 +246,17 @@ impl Game {
 
     /// The window cannot be seen any more. `frame` still has to be called to keep the connection.
     pub fn hide(&mut self) {
+        if !std::mem::replace(&mut self.hidden, true) {
+            self.lose_sight();
+        }
+    }
+
+    /// The window can be seen again.
+    pub fn show(&mut self) {
+        self.hidden = false;
+    }
+
+    fn lose_sight(&mut self) {
         self.stale = true;
         self.focus(false);
         self.driver.send(ClientMsg::Hidden);
@@ -253,7 +267,7 @@ impl Game {
     pub fn hide_page(&mut self, now: f64) {
         if self.unseen_since.is_none() {
             self.unseen_since = Some(now);
-            self.hide();
+            self.lose_sight();
             self.go_on(now);
         }
     }
@@ -275,13 +289,15 @@ impl Game {
         }
     }
 
-    /// Goes on to `now`, in seconds. In a page, that is for a picture, and nobody asks a hidden one
-    /// for that: from now on it can be seen. A window also goes on like this while it is hidden.
-    pub fn frame(&mut self, now: f64) {
+    /// Goes on to `now`, in seconds, and tells whether there is anybody to draw a picture for. A window
+    /// also goes on like this while it is hidden, and a picture that it has asked for before may come
+    /// then. A browser keeps back those of a hidden page: if one comes, the page can be seen again.
+    pub fn frame(&mut self, now: f64) -> bool {
         // It may have slept all the time.
         self.frame_unseen(now);
         self.unseen_since = None;
         self.go_on(now);
+        !self.hidden
     }
 
     fn go_on(&mut self, now: f64) {
@@ -1307,7 +1323,11 @@ pub(crate) mod tests {
     #[test]
     fn nobody_plays_before_there_is_a_picture_again() {
         let hide_page: fn(&mut Game) = |game| game.hide_page(1.0);
-        for hide in [hide_page, Game::hide] {
+        let hide_window: fn(&mut Game) = |game| {
+            game.hide();
+            game.show();
+        };
+        for hide in [hide_page, hide_window] {
             let (mut game, line) = in_town();
             let page = Page::new();
             page.draw(&mut game, Vec::new());
@@ -1337,6 +1357,34 @@ pub(crate) mod tests {
             assert_eq!(line.borrow().sent, asked);
             assert!(game.debug);
         }
+    }
+
+    /// Regression guard: a window asks for its pictures ahead of time. The one that was asked for just
+    /// before it was hidden passed for the first one after that.
+    #[test]
+    fn a_hidden_window_gets_no_picture() {
+        let (mut game, line) = in_town();
+        let page = Page::new();
+        let picture = |game: &mut Game, now| {
+            if game.frame(now) {
+                page.draw(game, Vec::new());
+            }
+        };
+        let asked = |game: &mut Game| {
+            line.borrow_mut().sent.clear();
+            press(game, KeyCode::Escape);
+            line.borrow().sent.clone()
+        };
+        picture(&mut game, 1.0);
+        game.hide();
+        for now in [1.01, 1.05, 1.1] {
+            picture(&mut game, now);
+        }
+        assert_eq!(asked(&mut game), []);
+        game.show();
+        assert_eq!(asked(&mut game), []);
+        picture(&mut game, 1.15);
+        assert_eq!(asked(&mut game), [ClientMsg::ToMenu]);
     }
 
     #[test]
