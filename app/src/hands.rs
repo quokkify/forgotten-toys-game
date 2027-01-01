@@ -44,6 +44,21 @@ pub(crate) enum Press {
     TakeAll,
 }
 
+/// What a drag has picked up.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the panel starts dragging things once it has moved to the right"
+    )
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Dragged {
+    pub from: Spot,
+    /// The `Item::uid` of the thing that was there when the drag began, not when it is let go.
+    pub uid: u64,
+}
+
 /// Where a thing that is dragged is let go.
 #[cfg_attr(
     not(test),
@@ -104,7 +119,9 @@ struct Waiting {
     press: Asked,
     /// The places it is about, with what was there. As soon as one of them changes, the server has
     /// done it, or another player was quicker at a bag for everyone: then the next press may come too
-    /// early, and at worst the server says that nothing is there.
+    /// early, and at worst the server says that nothing is there. The same goes for `TakeTo`: the bag
+    /// changes before the character, so for a moment its cell of the backpack is open and still looks
+    /// free.
     was: Vec<(Spot, Option<Item>)>,
     since: f64,
 }
@@ -283,7 +300,9 @@ impl Hands {
         Some(action)
     }
 
-    /// Whether the thing may be put there: the server would agree, and neither place waits.
+    /// Whether the thing may be put there: as far as the server has told, it would agree, and neither
+    /// place waits. `what.uid` is the one read when the thing was picked up, not at release: if
+    /// another thing or none is there now, the answer is no.
     #[cfg_attr(
         not(test),
         expect(
@@ -291,11 +310,13 @@ impl Hands {
             reason = "the panel starts dragging things once it has moved to the right"
         )
     )]
-    pub fn can_drag(&self, from: Spot, to: Target, things: Things) -> bool {
-        self.dragged(from, to, things).is_some()
+    pub fn can_drag(&self, what: Dragged, to: Target, things: Things) -> bool {
+        self.dragged(what, to, things).is_some()
     }
 
-    /// What to send when the thing is let go. Both places wait then, as after a press.
+    /// What to send when the thing is let go. Both places wait then, as after a press. `what.uid` is
+    /// the one read when the thing was picked up, not at release: nothing is asked for another thing
+    /// that has come to its place.
     #[cfg_attr(
         not(test),
         expect(
@@ -303,18 +324,19 @@ impl Hands {
             reason = "the panel starts dragging things once it has moved to the right"
         )
     )]
-    pub fn drag(&mut self, from: Spot, to: Target, things: Things) -> Option<InvAction> {
+    pub fn drag(&mut self, what: Dragged, to: Target, things: Things) -> Option<InvAction> {
         // Something else has been done: no click and no mark from before it counts.
         self.last = None;
         self.marked = None;
-        let (action, spots) = self.dragged(from, to, things)?;
+        let (action, spots) = self.dragged(what, to, things)?;
         self.wait_for(Asked::Drag, spots, things);
         Some(action)
     }
 
     /// What a drag asks for, with the places it is about.
-    fn dragged(&self, from: Spot, to: Target, things: Things) -> Option<(InvAction, Vec<Spot>)> {
-        let item = things.at(from)?;
+    fn dragged(&self, what: Dragged, to: Target, things: Things) -> Option<(InvAction, Vec<Spot>)> {
+        let from = what.from;
+        let item = things.at(from).filter(|item| item.uid == what.uid)?;
         let spots = match to {
             Target::Spot(to) => vec![from, to],
             Target::Floor => vec![from],
@@ -1147,18 +1169,19 @@ pub(crate) mod tests {
     }
 
     impl World {
-        fn can_drag(&mut self, now: f64, from: Spot, to: Target) -> bool {
-            self.go_on(now);
+        /// What a drag that begins at `from` picks up. No thing has the uid 0.
+        fn pick(&self, from: Spot) -> Dragged {
             let things = Things {
                 you: self.you,
                 character: &self.character,
                 bag: self.bag.as_ref().filter(|_| !self.away),
                 content: &CONTENT,
             };
-            self.hands.can_drag(from, to, things)
+            let uid = things.at(from).map_or(0, |item| item.uid);
+            Dragged { from, uid }
         }
 
-        fn drag(&mut self, now: f64, from: Spot, to: Target) -> Option<InvAction> {
+        fn can_drag(&mut self, now: f64, what: Dragged, to: Target) -> bool {
             self.go_on(now);
             let things = Things {
                 you: self.you,
@@ -1166,14 +1189,25 @@ pub(crate) mod tests {
                 bag: self.bag.as_ref().filter(|_| !self.away),
                 content: &CONTENT,
             };
-            self.hands.drag(from, to, things)
+            self.hands.can_drag(what, to, things)
+        }
+
+        fn drag(&mut self, now: f64, what: Dragged, to: Target) -> Option<InvAction> {
+            self.go_on(now);
+            let things = Things {
+                you: self.you,
+                character: &self.character,
+                bag: self.bag.as_ref().filter(|_| !self.away),
+                content: &CONTENT,
+            };
+            self.hands.drag(what, to, things)
         }
 
         /// Neither lit up nor asked for.
         #[track_caller]
-        fn refuses(&mut self, now: f64, from: Spot, to: Target) {
-            assert!(!self.can_drag(now, from, to), "{from:?} -> {to:?}");
-            assert_eq!(self.drag(now, from, to), None, "{from:?} -> {to:?}");
+        fn refuses(&mut self, now: f64, what: Dragged, to: Target) {
+            assert!(!self.can_drag(now, what, to), "{what:?} -> {to:?}");
+            assert_eq!(self.drag(now, what, to), None, "{what:?} -> {to:?}");
         }
     }
 
@@ -1190,7 +1224,7 @@ pub(crate) mod tests {
     #[test]
     fn a_thing_is_dragged_to_a_free_place_of_the_backpack() {
         let mut world = World::rich();
-        let action = world.drag(1.0, Backpack(0), on(Backpack(5)));
+        let action = world.drag(1.0, world.pick(Backpack(0)), on(Backpack(5)));
         assert_eq!(action, moved(Place::Backpack(0), Place::Backpack(5)));
         world.go_on(1.5);
         assert!(world.hands.is_waiting(Backpack(0)));
@@ -1205,7 +1239,7 @@ pub(crate) mod tests {
     #[test]
     fn two_things_of_the_backpack_are_dragged_onto_each_other() {
         let mut world = World::rich();
-        let action = world.drag(1.0, Backpack(0), on(Backpack(1)));
+        let action = world.drag(1.0, world.pick(Backpack(0)), on(Backpack(1)));
         assert_eq!(action, moved(Place::Backpack(0), Place::Backpack(1)));
         world.answer(1.1, action.unwrap());
         assert_eq!(world.character.bag[0], item(11, "pot_def"));
@@ -1216,10 +1250,10 @@ pub(crate) mod tests {
     fn gear_is_dragged_onto_its_slot_and_off_it() {
         let weapon = Place::Worn(Slot::Weapon);
         let mut world = World::rich();
-        let wear = world.drag(1.0, Backpack(0), on(Worn(Slot::Weapon)));
+        let wear = world.drag(1.0, world.pick(Backpack(0)), on(Worn(Slot::Weapon)));
         assert_eq!(wear, moved(Place::Backpack(0), weapon));
         world.answer(1.1, wear.unwrap());
-        let off = world.drag(1.2, Worn(Slot::Weapon), on(Backpack(4)));
+        let off = world.drag(1.2, world.pick(Worn(Slot::Weapon)), on(Backpack(4)));
         assert_eq!(off, moved(weapon, Place::Backpack(4)));
         world.answer(1.3, off.unwrap());
         assert_eq!(world.character.gear[Slot::Weapon as usize], None);
@@ -1241,7 +1275,7 @@ pub(crate) mod tests {
             (Backpack(0), Backpack(8)),
         ] {
             let mut world = World::rich();
-            world.refuses(1.0, from, on(to));
+            world.refuses(1.0, world.pick(from), on(to));
             assert!(!world.hands.is_waiting(from), "{from:?}");
             assert!(!world.hands.is_waiting(to), "{to:?}");
         }
@@ -1250,7 +1284,7 @@ pub(crate) mod tests {
     #[test]
     fn a_thing_is_dragged_out_of_the_bag_to_a_place() {
         let mut world = World::rich();
-        let action = world.drag(1.0, Bag(0), on(Backpack(5)));
+        let action = world.drag(1.0, world.pick(Bag(0)), on(Backpack(5)));
         assert_eq!(action, Some(InvAction::TakeTo(BAG, 0, 5)));
         assert!(world.hands.is_waiting(Bag(0)));
         assert!(world.hands.is_waiting(Backpack(5)));
@@ -1273,9 +1307,9 @@ pub(crate) mod tests {
             on(Bag(1)),
             Floor,
         ] {
-            world.refuses(1.0, Bag(0), to);
+            world.refuses(1.0, world.pick(Bag(0)), to);
         }
-        assert!(world.can_drag(1.0, Bag(0), on(Backpack(1))));
+        assert!(world.can_drag(1.0, world.pick(Bag(0)), on(Backpack(1))));
     }
 
     #[test]
@@ -1288,7 +1322,7 @@ pub(crate) mod tests {
         for place in 0..8 {
             let mut world = world();
             let heals = world.character.heals;
-            let action = world.drag(1.0, Bag(0), on(Backpack(place)));
+            let action = world.drag(1.0, world.pick(Bag(0)), on(Backpack(place)));
             assert_eq!(action, Some(InvAction::TakeTo(BAG, 0, place)));
             assert!(world.hands.is_waiting(Bag(0)));
             assert!(world.hands.is_waiting(Backpack(place)));
@@ -1301,7 +1335,7 @@ pub(crate) mod tests {
         for place in 0..8 {
             let mut world = world();
             world.character.heals = CONTENT.rules.player.heal_max;
-            world.refuses(1.0, Bag(0), on(Backpack(place)));
+            world.refuses(1.0, world.pick(Bag(0)), on(Backpack(place)));
         }
     }
 
@@ -1311,7 +1345,7 @@ pub(crate) mod tests {
             // A place of the bag is the floor as well.
             for to in [Floor, on(Bag(0)), on(Bag(3))] {
                 let mut world = World::rich();
-                let action = world.drag(1.0, from, to);
+                let action = world.drag(1.0, world.pick(from), to);
                 assert_eq!(action, Some(InvAction::Drop(uid)), "{from:?} -> {to:?}");
                 assert!(world.hands.is_waiting(from));
                 if let Target::Spot(spot) = to {
@@ -1330,7 +1364,7 @@ pub(crate) mod tests {
     fn a_thing_dropped_where_it_was_stays() {
         for spot in [Backpack(0), Worn(Slot::Weapon), Bag(0)] {
             let mut world = World::rich();
-            world.refuses(1.0, spot, on(spot));
+            world.refuses(1.0, world.pick(spot), on(spot));
             assert!(!world.hands.is_waiting(spot), "{spot:?}");
         }
     }
@@ -1338,45 +1372,91 @@ pub(crate) mod tests {
     #[test]
     fn nothing_is_dragged_from_or_to_a_place_that_waits() {
         let mut world = World::rich();
-        assert!(world.drag(1.0, Backpack(0), on(Backpack(5))).is_some());
+        assert!(
+            world
+                .drag(1.0, world.pick(Backpack(0)), on(Backpack(5)))
+                .is_some()
+        );
         for (from, to) in [
             (Backpack(0), on(Backpack(6))),
             (Backpack(0), Floor),
             (Backpack(1), on(Backpack(0))),
             (Backpack(1), on(Backpack(5))),
         ] {
-            world.refuses(1.1, from, to);
+            world.refuses(1.1, world.pick(from), to);
         }
-        assert!(world.can_drag(1.1, Backpack(1), on(Backpack(6))));
-        assert!(world.can_drag(2.1, Backpack(0), on(Backpack(6))));
+        assert!(world.can_drag(1.1, world.pick(Backpack(1)), on(Backpack(6))));
+        assert!(world.can_drag(2.1, world.pick(Backpack(0)), on(Backpack(6))));
 
         // A double click locks a place just the same.
         let mut world = World::rich();
         assert!(world.twice(1.0, Press::Left(Bag(0))).is_some());
-        world.refuses(1.1, Bag(0), on(Backpack(5)));
-        world.refuses(1.1, Backpack(0), on(Bag(0)));
+        world.refuses(1.1, world.pick(Bag(0)), on(Backpack(5)));
+        world.refuses(1.1, world.pick(Backpack(0)), on(Bag(0)));
     }
 
     #[test]
     fn a_thing_that_is_gone_is_not_dragged() {
         let mut world = World::rich();
-        assert!(world.can_drag(1.0, Backpack(0), Floor));
+        let held = world.pick(Backpack(0));
+        assert!(world.can_drag(1.0, held, Floor));
         world.character.bag[0] = None;
-        world.refuses(1.1, Backpack(0), Floor);
-        world.refuses(1.1, Backpack(0), on(Backpack(5)));
+        world.refuses(1.1, held, Floor);
+        world.refuses(1.1, held, on(Backpack(5)));
 
         // Another player has taken it.
         let mut world = World::rich();
-        assert!(world.can_drag(1.0, Bag(0), on(Backpack(5))));
+        let held = world.pick(Bag(0));
+        assert!(world.can_drag(1.0, held, on(Backpack(5))));
         world.bag.as_mut().unwrap().items[0] = None;
-        world.refuses(1.1, Bag(0), on(Backpack(5)));
+        world.refuses(1.1, held, on(Backpack(5)));
 
         // The player has walked away from the bag.
         let mut world = World::rich();
+        let held = world.pick(Bag(0));
         world.away = true;
-        world.refuses(1.0, Bag(0), on(Backpack(5)));
+        world.refuses(1.0, held, on(Backpack(5)));
     }
 
+    #[test]
+    fn a_thing_that_has_replaced_the_dragged_one_is_not_dropped() {
+        let mut world = World::rich();
+        let equip = world.twice(1.0, Press::Left(Backpack(0))).unwrap();
+        // The worn weapon is picked up before the answer brings the better one to its place.
+        let held = world.pick(Worn(Slot::Weapon));
+        world.answer(1.1, equip);
+        assert!(!world.hands.is_waiting(Worn(Slot::Weapon)));
+        world.refuses(1.2, held, Floor);
+    }
+
+    #[test]
+    fn a_dragged_thing_is_not_taken_from_another_bag() {
+        let mut world = World::rich();
+        let held = world.pick(Bag(0));
+        world.go_on(1.0);
+        world.bag = Some(sim::loot::Bag {
+            id: BagId(77),
+            ..bag(Vec2::ZERO, vec![item(30, "king_pillow")])
+        });
+        world.go_on(1.1);
+        // Its places have settled by then, so only the thing itself tells them apart.
+        world.refuses(2.0, held, on(Backpack(5)));
+    }
+
+    #[test]
+    fn a_thing_that_has_only_just_come_to_a_cell_is_not_dragged() {
+        let things = (20..29).map(|uid| item(uid, "pot_def")).collect();
+        let mut world = World::new(Default::default(), things);
+        let take = world.twice(1.0, Press::Left(Bag(3))).unwrap();
+        world.answer(1.1, take);
+        let (new, taken) = (world.pick(Bag(8)), world.pick(Backpack(0)));
+        world.refuses(1.2, new, on(Backpack(5)));
+        world.refuses(1.2, taken, on(Bag(8)));
+        assert!(world.can_drag(1.6, new, on(Backpack(5))));
+        assert!(world.can_drag(1.6, taken, on(Bag(8))));
+    }
+
+    /// Both come from `dragged`, so this only guards against the two being split later.
     #[test]
     fn what_may_be_dragged_is_what_is_asked() {
         let slots = [Slot::Weapon, Slot::Ability, Slot::Armor, Slot::Ring];
@@ -1390,11 +1470,12 @@ pub(crate) mod tests {
             for &to in &targets {
                 let mut world = World::rich();
                 world.press(1.0, Press::Right(Backpack(0)));
-                let can = world.can_drag(1.0, from, to);
+                let what = world.pick(from);
+                let can = world.can_drag(1.0, what, to);
                 // Only looking changes nothing.
                 assert!(world.hands.is_marked(Backpack(0)), "{from:?} -> {to:?}");
                 assert!(!world.hands.is_waiting(from), "{from:?} -> {to:?}");
-                let done = world.drag(1.0, from, to).is_some();
+                let done = world.drag(1.0, what, to).is_some();
                 assert_eq!(can, done, "{from:?} -> {to:?}");
                 asked += usize::from(done);
             }
@@ -1407,19 +1488,31 @@ pub(crate) mod tests {
         // It is neither of the two clicks, nor does it leave the first one standing.
         let mut world = World::rich();
         assert_eq!(world.press(1.0, Press::Left(Backpack(1))), None);
-        assert!(world.drag(1.1, Backpack(0), on(Backpack(5))).is_some());
+        assert!(
+            world
+                .drag(1.1, world.pick(Backpack(0)), on(Backpack(5)))
+                .is_some()
+        );
         assert_eq!(world.press(1.2, Press::Left(Backpack(1))), None);
 
         // What was to be dropped by one more press is forgotten, as with anything else done.
         let mut world = World::rich();
         world.press(1.0, Press::Right(Backpack(0)));
-        assert!(world.drag(1.1, Backpack(1), on(Backpack(5))).is_some());
+        assert!(
+            world
+                .drag(1.1, world.pick(Backpack(1)), on(Backpack(5)))
+                .is_some()
+        );
         assert!(!world.hands.is_marked(Backpack(0)));
 
         // A place that a double click has just acted on can be dragged from at once.
         let mut world = World::rich();
         let equip = world.twice(1.0, Press::Left(Backpack(0))).unwrap();
         world.answer(1.05, equip);
-        assert!(world.drag(1.1, Backpack(0), on(Backpack(5))).is_some());
+        assert!(
+            world
+                .drag(1.1, world.pick(Backpack(0)), on(Backpack(5)))
+                .is_some()
+        );
     }
 }
