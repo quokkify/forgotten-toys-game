@@ -1,0 +1,104 @@
+// A balance for tests, which look for its numbers. The one of the game is in `data/`.
+{
+    "musket_t1": (
+        name: "Игрушечный мушкет",
+        sprite: "musket",
+        kind: Gear(
+            slot: Weapon,
+            tier: T1,
+            stats: (),
+            shot: Some((
+                count: 1,
+                arc_deg: 0.0,
+                damage: 24,
+                speed: 12.0,
+                life: 0.7,
+                radius: 0.15,
+                mana: 0,
+                sprite: "shot_player",
+            )),
+        ),
+    ),
+    "musket_t2": (
+        name: "Жестяной мушкет",
+        sprite: "musket_t2",
+        kind: Gear(
+            slot: Weapon,
+            tier: T2,
+            stats: (),
+            shot: Some((
+                count: 1,
+                arc_deg: 0.0,
+                damage: 28,
+                speed: 12.0,
+                life: 0.7,
+                radius: 0.15,
+                mana: 0,
+                sprite: "shot_player",
+            )),
+        ),
+    ),
+    "musket_spring": (
+        name: "Мушкет «Пружина»",
+        sprite: "musket_spring",
+        kind: Gear(
+            slot: Weapon,
+            tier: Unique,
+            stats: (),
+            shot: Some((
+                count: 3,
+                arc_deg: 24.0,
+                damage: 17,
+                speed: 12.0,
+                life: 0.7,
+                radius: 0.15,
+                mana: 0,
+                sprite: "shot_player",
+            )),
+        ),
+    ),
+    "volley_t1": (
+        name: "Залп",
+        sprite: "volley",
+        kind: Gear(
+            slot: Ability,
+            tier: T1,
+            stats: (),
+            shot: Some((
+                count: 7,
+                arc_deg: 40.0,
+                damage: 30,
+                speed: 12.0,
+                life: 0.7,
+                radius: 0.15,
+                mana: 40,
+                sprite: "shot_volley",
+            )),
+        ),
+    ),
+    "armor_t1": (
+        name: "Картонный мундир",
+        sprite: "armor_t1",
+        kind: Gear(
+            slot: Armor,
+            tier: T1,
+            stats: (def: 2),
+            shot: None,
+        ),
+    ),
+    "pot_hp": (
+        name: "Пузырёк здоровья",
+        sprite: "pot_hp",
+        kind: StatPotion(Hp),
+    ),
+    "pot_dex": (
+        name: "Пузырёк ловкости",
+        sprite: "pot_dex",
+        kind: StatPotion(Dex),
+    ),
+    "tea": (
+        name: "Кукольный чай",
+        sprite: "heal",
+        kind: HealPotion,
+    ),
+}

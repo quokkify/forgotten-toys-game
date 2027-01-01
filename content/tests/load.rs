@@ -7,9 +7,11 @@ use image::{Rgba, RgbaImage};
 use sim::defs::{Bundle, OwnSprite, Sprite};
 use tempfile::TempDir;
 
+/// The shipped maps and sprites with a balance that only tests have. They look for its numbers, and
+/// nobody who changes those of the game gets to hear of it.
 fn data_copy() -> TempDir {
     let dir = TempDir::new().unwrap();
-    copy(Path::new("../data"), dir.path());
+    copy(Path::new("tests/data"), dir.path());
     dir
 }
 
@@ -26,7 +28,7 @@ fn copy(from: &Path, to: &Path) {
     for entry in fs::read_dir(from).unwrap() {
         let entry = entry.unwrap();
         let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
+        if entry.path().is_dir() {
             copy(&entry.path(), &target);
         } else {
             fs::copy(entry.path(), target).unwrap();
@@ -496,6 +498,18 @@ fn rejects_shots_and_patterns_without_bullets() {
     );
 }
 
+/// Whoever wears it could not shoot and would not be told why. Clothes do without a shot.
+#[test]
+fn rejects_a_weapon_that_does_not_shoot() {
+    let loaded = load_with("items.ron", "slot: Armor", "slot: Weapon").map(drop);
+    let [error] = &loaded.expect_err("content should be rejected")[..] else {
+        panic!("one error expected");
+    };
+    let field = "armor_t1.kind.shot";
+    assert_eq!((&*error.file, &*error.field), ("items.ron", field));
+    assert!(error.reason.contains("weapon"), "{}", error.reason);
+}
+
 #[test]
 fn rejects_actions_that_never_end_or_do_nothing() {
     assert_rejects(
@@ -861,9 +875,8 @@ fn map_circle_and_walls_block() {
     let maps = load(Path::new("../data")).unwrap().maps;
     let m = maps["arena"].clone();
     let (c, r) = m.circle.unwrap();
-    assert_eq!(r, 18.0);
     assert!(!m.blocked(c, 0.3));
-    assert!(m.blocked(c + vec2(17.8, 0.0), 0.3));
+    assert!(m.blocked(c + vec2(r - 0.2, 0.0), 0.3));
     assert!(!m.blocked(m.spawn, 0.3));
     assert_eq!(m.decals, [(c, "rug".to_owned())]);
 }
@@ -979,8 +992,8 @@ fn only_icons_lose_a_little() {
     }
     for figure in [
         "loot_bag",
-        "loot_bag_rare",
-        "loot_bag_unique",
+        "loot_bag_potion",
+        "loot_bag_keepsake",
         "shot_player",
         "toy_soldier",
     ] {
@@ -1001,8 +1014,8 @@ fn bags_and_bullets_are_exact() {
     let pages = pages(&bundle);
     for name in [
         "loot_bag",
-        "loot_bag_rare",
-        "loot_bag_unique",
+        "loot_bag_potion",
+        "loot_bag_keepsake",
         "bullet_enemy",
         "shot_player",
         "shot_volley",
@@ -1227,7 +1240,7 @@ fn what_is_needed_elsewhere_too_is_on_a_common_page() {
         "floor_tile",
         "portal",
         "digit_7",
-        "loot_bag_unique",
+        "loot_bag_keepsake",
         "toy_soldier",
         "plush_king",
         "jack_box.box",

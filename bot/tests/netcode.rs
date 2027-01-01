@@ -22,7 +22,7 @@ use sim::defs::{
     Phase, Slot, StatBonus, Target,
 };
 use sim::inventory::{InvAction, InvReject};
-use sim::math::Angle;
+use sim::math::{Angle, secs};
 use sim::player::{Hit, InputFrame, PlayerShot, SHOOT, shot_def, shot_pos};
 use sim::timeline::Timeline;
 use sim::world::{CombatEvent, PLAN_AHEAD, World, WorldKind};
@@ -1121,8 +1121,8 @@ fn clients_that_came_at_different_times_agree_on_the_boss() {
                 assert!(other.timeline.enemies(f64::from(tick)).eq(seen));
                 let in_the_air = |viewer: &Viewer| -> Vec<Emission> {
                     let live = viewer.timeline.live_emissions(tick).iter();
-                    // Both patterns live for four seconds.
-                    let live = live.filter(|e| e.tick + 4 * TICK_RATE >= tick);
+                    let life = |e: &Emission| secs(world.content().patterns[&e.pattern].life);
+                    let live = live.filter(|e| e.tick + life(e) >= tick);
                     live.cloned().collect()
                 };
                 let shots = in_the_air(first);

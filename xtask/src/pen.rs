@@ -85,6 +85,11 @@ impl Pen {
 
     /// Surrounds everything drawn so far with a one pixel dark line.
     pub fn outline(&mut self) {
+        self.outline_of(OUTLINE);
+    }
+
+    /// An outline of another colour, for what would be lost on a dark ground.
+    pub fn outline_of(&mut self, colour: Rgba<u8>) {
         let source = self.0.clone();
         let solid = |x: Option<u32>, y: Option<u32>| {
             x.zip(y)
@@ -99,7 +104,7 @@ impl Pen {
                     || solid(cx, y.checked_sub(1))
                     || solid(cx, Some(y + 1)))
             {
-                *pixel = OUTLINE;
+                *pixel = colour;
             }
         }
     }

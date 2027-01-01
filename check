@@ -1,22 +1,39 @@
 #!/bin/sh
 # ./check: everything.
-# ./check quick: the style of everything, the tests of the crates that differ from `stage-1` on GitHub.
+# ./check fair: whether the fight is fair, for whoever has changed a number in `data/`.
+# ./check quick: the style of everything, the tests of the crates that differ from `stage-1` on GitHub,
+# and whether the fight is fair if `data/` differs.
 # ./check part page|play|net|rest: a quarter of everything. GitHub runs the four at once, each on a
 # machine of its own (.github/workflows/game-ci.yml).
 set -eu
 cd "$(dirname "$0")"
 
 case "$*" in
-    "" | quick | "part page" | "part play" | "part net" | "part rest") ;;
+    "" | fair | quick | "part page" | "part play" | "part net" | "part rest") ;;
     *)
-        echo "usage: ./check [quick | part page|play|net|rest]" >&2
+        echo "usage: ./check [fair | quick | part page|play|net|rest]" >&2
         exit 2
         ;;
 esac
 
-if ! command -v cargo >/dev/null 2>&1; then
+if ! command -v cargo >/dev/null 2>&1 && command -v brew >/dev/null 2>&1; then
     PATH="$(brew --prefix rustup)/bin:$PATH"
 fi
+# Before anything is built: the page comes last, many minutes later.
+missing=
+if ! command -v cargo >/dev/null 2>&1; then
+    echo "Нужен Rust. Как его поставить, написано в README.md, «Запуск на новом Mac»." >&2
+    missing=1
+fi
+case "$*" in
+    "" | "part page")
+        if ! command -v trunk >/dev/null 2>&1; then
+            echo "Нужен Trunk, он собирает страницу. Поставьте его: brew install trunk" >&2
+            missing=1
+        fi
+        ;;
+esac
+[ -z "$missing" ] || exit 1
 
 WASM_CRATES="sim protocol client render app"
 # The tests of a part. Those of every other crate are in `rest`, so a new one is not forgotten.
@@ -49,6 +66,29 @@ tests() {
     cargo test --locked "$@" --features sim/test-hooks
 }
 
+# The last line has the answer. The tests in `bot/tests/fairness.rs` say what is wrong.
+fair() {
+    cargo test --locked -p bot --test fairness --features sim/test-hooks --no-run
+    echo "Боты проводят пробные бои, это меньше минуты."
+    mkdir -p target
+    log=target/fair.log
+    if tests -p bot --test fairness >"$log" 2>&1; then
+        echo "Честно: первого босса можно победить, от пуль – увернуться, и один залп не убивает."
+        return
+    fi
+    unfair=$(sed -n 's/^Нечестно: //p' "$log" | paste -sd ' ' -)
+    unknown=$(sed -n '/^Неизвестно, честно ли: /{p;q;}' "$log")
+    if [ -n "$unfair" ]; then
+        echo "Нечестно: $unfair"
+    elif [ -n "$unknown" ]; then
+        echo "$unknown"
+    else
+        cat "$log" >&2
+        echo "Неизвестно, честно ли: проверка сломалась, подробности выше."
+    fi
+    exit 1
+}
+
 # `each -p app client` is `-p app -p client`.
 each() {
     option=$1
@@ -78,6 +118,7 @@ case "$*" in
         tests --workspace
         page
         ;;
+    fair) fair ;;
     quick)
         style
         # One by one: `set -e` does not see a failure inside of another command.
@@ -90,6 +131,11 @@ case "$*" in
         if [ -n "$crates" ]; then
             tests $crates
         fi
+        case "$crates" in
+            # Those of `bot` have the fight among them.
+            *--workspace* | *"-p bot"*) ;;
+            *) if printf '%s\n%s\n' "$changed" "$new" | grep -q '^data/'; then fair; fi ;;
+        esac
         ;;
     "part page")
         style

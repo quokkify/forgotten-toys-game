@@ -400,7 +400,13 @@ impl<'a> Session<'a> {
                 self.tell_world(Command::EnterPortal)?;
             }
             ClientMsg::Escape => self.flee("escape").await?,
-            ClientMsg::Hidden => self.flee("hidden").await?,
+            ClientMsg::Hidden => {
+                if self.server.bench.is_some() {
+                    // For `play`, which looks for this line.
+                    tracing::info!("nobody sees the game");
+                }
+                self.flee("hidden").await?;
+            }
             ClientMsg::ToMenu => {
                 // Someone who died on the way out has been shown the list already.
                 if self.stay.is_none() || self.leave_world().await?.is_some() {

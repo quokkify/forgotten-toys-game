@@ -16,7 +16,8 @@ use protocol::{
 };
 use rusqlite::Connection;
 use server::{
-    RunningServer, ServerConfig, StopReason, TestHooks, copy_content, drop_pictures, edit_content,
+    FIXED, RunningServer, ServerConfig, StopReason, TestHooks, copy_content, drop_pictures,
+    edit_content,
 };
 use sim::arena::ArenaPhase;
 use sim::bullets::Emission;
@@ -53,7 +54,7 @@ const LEAD: Tick = 4;
 /// A connection that has said nothing for so long may lose its character to the next one.
 const SILENCE: Duration = Duration::from_millis(1500);
 const UP: Angle = Angle(49152);
-const DATA: &str = "../data";
+const DATA: &str = FIXED;
 
 /// One deadline for the whole wait, however much comes in the meantime.
 async fn in_time<T>(what: &str, wait: impl Future<Output = T>) -> T {
@@ -92,9 +93,14 @@ struct Program {
 }
 
 async fn launch_program(data: &TempDir, level: &str) -> Program {
+    launch_program_with(data, level, &[]).await
+}
+
+async fn launch_program_with(data: &TempDir, level: &str, flags: &[&str]) -> Program {
     let mut process = Command::new(env!("CARGO_BIN_EXE_server"))
         .args(["--port", "0", "--content", DATA, "--data-dir"])
         .arg(data.path())
+        .args(flags)
         .env("RUST_LOG", level)
         .stderr(Stdio::piped())
         .kill_on_drop(true)
@@ -120,10 +126,10 @@ async fn launch_program(data: &TempDir, level: &str) -> Program {
     Program { process, addr, log }
 }
 
-/// A copy of the shipped content with some texts replaced.
+/// A copy of `DATA` with some texts replaced.
 fn content_with(edits: &[(&str, &str, &str)]) -> TempDir {
     let dir = TempDir::new().unwrap();
-    copy_content(dir.path(), edits).unwrap();
+    copy_content(DATA, dir.path(), edits).unwrap();
     dir
 }
 
@@ -2249,7 +2255,16 @@ async fn serves_web_build_with_correct_types() {
             page.read_to_string(&mut answer).await.unwrap();
         })
         .await;
-        answer.to_lowercase()
+        // No other site may show the page in a frame of its own.
+        let answer = answer.to_lowercase();
+        for header in [
+            "content-security-policy: frame-ancestors 'none'",
+            "x-frame-options: deny",
+        ] {
+            let header = format!("\r\n{header}\r\n");
+            assert!(answer.contains(&header), "{path}: {answer}");
+        }
+        answer
     };
     let paths = files.map(|(name, kind)| (format!("/{name}"), name, kind));
     for (path, name, kind) in [("/".to_owned(), files[0].0, files[0].1)]
@@ -2279,6 +2294,9 @@ async fn serves_web_build_with_correct_types() {
         assert!(answer.starts_with("http/1.1 404"), "{path}: {answer}");
         assert!(!answer.contains("secret"), "{path}: {answer}");
     }
+    // The door of the game, for someone who does not come in.
+    let answer = get("/ws".to_owned()).await;
+    assert!(answer.starts_with("http/1.1 400"), "{answer}");
     stop(server).await;
 }
 
@@ -2420,6 +2438,64 @@ async fn a_bench_takes_one_sound_report() {
         written
     );
     stop(server).await;
+}
+
+/// Regression guard: the fight of the scene is never over, so a window that was covered for a moment
+/// was locked out of it for good. `whoever_has_left_others_in_the_arena_waits_in_town` is the same
+/// without the flag.
+#[tokio::test]
+async fn whoever_was_hidden_comes_back_into_the_scene() {
+    let data = TempDir::new().unwrap();
+    let server = start(ServerConfig {
+        bench: true,
+        ..ServerConfig::for_test(data.path(), Path::new(DATA))
+    })
+    .await
+    .unwrap();
+    let (mut bot, _) = Client::newcomer(server.addr, "bot").await;
+    bot.enter_arena().await;
+    let (_enough, _bot) = bot.keep_playing();
+    let (mut client, id) = Client::newcomer(server.addr, "player").await;
+    for _ in 0..2 {
+        client.enter_arena().await;
+        client.play(None, 0, |s| !s.frozen).await;
+        client.send(&ClientMsg::Hidden).await;
+        assert_eq!(client.entered().await.world, WorldKind::Town);
+    }
+    // A page that nobody has seen for a minute comes over a new connection.
+    client.enter_arena().await;
+    client.play(None, 0, |s| !s.frozen).await;
+    client.close().await;
+    let (mut client, _) = Client::hello(server.addr, "player").await;
+    client.play_when_free(id).await;
+    client.enter_arena().await;
+    stop(server).await;
+}
+
+/// `play` looks for this line, and it is only there for it.
+#[tokio::test]
+async fn a_bench_tells_when_nobody_sees_the_game() {
+    const LINE: &str = "nobody sees the game";
+    let play = fs::read_to_string("../play").unwrap();
+    assert!(
+        play.contains(&format!("'{LINE}'")),
+        "play looks for another line"
+    );
+    for (flags, told) in [(&["--bench"][..], 1), (&[], 0)] {
+        let data = TempDir::new().unwrap();
+        let mut program = launch_program_with(&data, "info", flags).await;
+        let (mut client, _) = Client::hello(program.addr, "player").await;
+        client.send(&ClientMsg::Hidden).await;
+        client.close().await;
+        let mut log = String::new();
+        in_time("the end of the connection", async {
+            while !log.contains("disconnected") {
+                log += &program.log.recv().await.expect("the server has stopped");
+            }
+        })
+        .await;
+        assert_eq!(log.matches(LINE).count(), told, "{flags:?}: {log}");
+    }
 }
 
 #[tokio::test]

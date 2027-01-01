@@ -71,14 +71,12 @@ fn router(server: Arc<Shared>, web_dir: Option<PathBuf>) -> Router {
     if server.bench.is_some() {
         router = router.merge(bench::routes());
     }
-    let router = router.with_state(server);
-    match web_dir {
-        Some(dir) => {
-            let files = Router::new().fallback_service(ServeDir::new(dir));
-            router.fallback_service(files.layer(map_response(ask_again)))
-        }
-        None => router,
+    let mut router = router.with_state(server);
+    if let Some(dir) = web_dir {
+        let files = Router::new().fallback_service(ServeDir::new(dir));
+        router = router.fallback_service(files.layer(map_response(ask_again)));
     }
+    router.layer(map_response(forbid_frames))
 }
 
 /// The browser may keep a file, but has to ask whether it is still the same: after a new build, an
@@ -87,6 +85,16 @@ async fn ask_again(mut file: Response) -> Response {
     let headers = file.headers_mut();
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     file
+}
+
+/// No other site may show the game in a frame: a click that is meant for that site would count here.
+async fn forbid_frames(mut answer: Response) -> Response {
+    let headers = answer.headers_mut();
+    let nobody = HeaderValue::from_static("frame-ancestors 'none'");
+    headers.insert(header::CONTENT_SECURITY_POLICY, nobody);
+    // For browsers that do not know the other one.
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    answer
 }
 
 async fn open(

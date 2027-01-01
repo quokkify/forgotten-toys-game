@@ -29,6 +29,7 @@ public class GamePageVerification extends Verification<GamePageSteps, GamePageVe
   private static final double MAX_DIFFERENCE = 25;
   /** The first frame has about 15, and the list of characters thousands. */
   private static final int COLOURS_OF_A_PICTURE = 1000;
+  private static final String SAME_RULES = "Правила игры в браузере и на сервере совпадают";
 
   public GamePageVerification(GamePageSteps steps, GamePage page) {
     super(steps, page);
@@ -51,6 +52,13 @@ public class GamePageVerification extends Verification<GamePageSteps, GamePageVe
       Assertions.assertThat(colours(page.screenshot())).as("Разных цветов на снимке")
           .isGreaterThanOrEqualTo(COLOURS_OF_A_PICTURE);
     }, LOADING, POLL);
+    return this;
+  }
+
+  @Step("Страница пишет, что считает бой так же, как сервер")
+  public GamePageVerification rulesAreThoseOfTheServer() {
+    Waiter.awaitAssertion(() ->
+        Assertions.assertThat(page.trouble().orElse("")).as("Ответ проверки").startsWith(SAME_RULES), LOADING, POLL);
     return this;
   }
 
