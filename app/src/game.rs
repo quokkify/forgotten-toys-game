@@ -2601,6 +2601,37 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_cup_of_tea_is_heard_when_it_heals() {
+        let (mut game, line) = in_world(WorldKind::Arena, "arena");
+        let key = KeyCode::KeyF;
+        assert_eq!(heard_within_a_second(&mut game, key), 0, "nobody is hurt");
+
+        let tick = game.view().tick as Tick;
+        let bundle = game.bundle().unwrap();
+        let spawn = bundle.maps["arena"].spawn;
+        let mut me = PlayerState::enter(&newcomer(bundle), &bundle.content, spawn, tick);
+        me.hp = 10.0;
+        say(
+            &line,
+            ServerMsg::Snapshot(Snapshot {
+                tick,
+                me,
+                frozen: false,
+                slack: 2,
+                gear: None,
+                others: Vec::new(),
+                events: Vec::new(),
+            }),
+        );
+        game.key(key, true);
+        let (_, heard) = hits_and_sounds(&mut game, 20);
+        let [Played { file, .. }] = heard[..] else {
+            panic!("one sound expected, got {heard:?}");
+        };
+        assert!(Sound::Tea.takes().contains(&file));
+    }
+
+    #[test]
     fn a_warning_is_heard_once() {
         let (mut game, line) = in_world(WorldKind::Arena, "arena");
         let (tick, pos) = (game.view().tick as Tick, game.view().me.pos);

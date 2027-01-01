@@ -92,6 +92,7 @@ mod tests {
             (Sound::Hit, 0.09, 0.42..0.46),
             (Sound::Warning, 0.5, 0.42..0.46),
             (Sound::Volley, 0.4, 0.47..0.55),
+            (Sound::Tea, 0.42, 0.40..0.44),
         ] {
             for file in &files[sound.takes()] {
                 assert_eq!(file.sample_rate, 48_000);
