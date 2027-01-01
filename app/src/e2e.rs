@@ -3,7 +3,7 @@
 
 use client::Screen;
 use glam::Vec2;
-use render::{Layer, Shape};
+use render::{Layer, SHOOT_POSE, Shape};
 use serde::Serialize;
 use sim::Tick;
 use sim::world::WorldKind;
@@ -140,8 +140,17 @@ fn hero(game: &Game, picture: &Picture) -> Option<Area> {
     let class = bundle.content.classes.get(&game.view().me.class)?;
     let sprite = bundle.sprites.get(&class.sprite)?;
     let scene = game.scene(picture.fit.field.half);
+    // With its usual picture or in the pose of a shot, which is as large.
+    let is_hero = |name: &str| {
+        let pose = name
+            .strip_suffix(SHOOT_POSE)
+            .and_then(|rest| rest.strip_suffix('.'));
+        pose.unwrap_or(name) == class.sprite
+    };
     let feet = scene.iter().filter_map(|item| match item.shape {
-        Shape::Upright(foot) if item.layer == Layer::Standing && item.sprite == class.sprite => {
+        Shape::Upright(foot) | Shape::Mirrored(foot)
+            if item.layer == Layer::Standing && is_hero(item.sprite) =>
+        {
             Some(foot)
         }
         _ => None,

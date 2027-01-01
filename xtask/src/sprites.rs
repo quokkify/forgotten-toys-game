@@ -8,7 +8,8 @@ use crate::town;
 
 pub fn all() -> Vec<(String, RgbaImage)> {
     let mut sprites: Vec<(String, Pen)> = [
-        ("toy_soldier", toy_soldier()),
+        ("toy_soldier", toy_soldier(false)),
+        ("toy_soldier.shoot", toy_soldier(true)),
         ("plush_king", plush_king()),
         // Nobody sees it without a pose, but the poses need something to belong to.
         ("jack_box", jack_box(false)),
@@ -83,7 +84,8 @@ pub fn all() -> Vec<(String, RgbaImage)> {
         .collect()
 }
 
-fn toy_soldier() -> Pen {
+/// `shoot` is the pose of a shot: the musket points to the right, with smoke at its muzzle.
+fn toy_soldier(shoot: bool) -> Pen {
     let mut p = Pen::new(21, 24);
     p.rect(hex(0x1c2440), 6.0, 19.0, 4.0, 4.0);
     p.rect(hex(0xc8332f), 5.0, 11.0, 6.0, 9.0);
@@ -96,8 +98,14 @@ fn toy_soldier() -> Pen {
     p.mirror();
     p.rect(OUTLINE, 9.0, 8.0, 1.0, 1.0);
     p.rect(OUTLINE, 11.0, 8.0, 1.0, 1.0);
-    p.rect(hex(0x6b4022), 17.0, 10.0, 1.0, 10.0);
-    p.rect(hex(0xc8d2de), 17.0, 4.0, 1.0, 6.0);
+    if shoot {
+        p.rect(hex(0x6b4022), 16.0, 13.0, 2.0, 1.0);
+        p.rect(hex(0xc8d2de), 18.0, 13.0, 2.0, 1.0);
+        p.rect(hex(0x9a9aa4), 18.0, 10.0, 2.0, 1.0);
+    } else {
+        p.rect(hex(0x6b4022), 17.0, 10.0, 1.0, 10.0);
+        p.rect(hex(0xc8d2de), 17.0, 4.0, 1.0, 6.0);
+    }
     p.outline();
     p
 }

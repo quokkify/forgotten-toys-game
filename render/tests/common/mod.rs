@@ -200,7 +200,7 @@ pub fn quads(scene: &[DrawItem], layer: Layer) -> Vec<([Vec2; 4], [u8; 4])> {
         .filter_map(|item| match item.shape {
             Shape::Quad(corners) | Shape::Part { corners, .. } => Some((corners, item.tint)),
             Shape::Level { at, from, to } => Some((corners(at + from, at + to), item.tint)),
-            Shape::Upright(_) => None,
+            Shape::Upright(_) | Shape::Mirrored(_) => None,
         })
         .collect()
 }

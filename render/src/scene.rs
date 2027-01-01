@@ -5,7 +5,7 @@ mod decor;
 mod name;
 mod signs;
 
-use client::{BulletView, Camera, EnemyView, TILE, ViewState};
+use client::{BulletView, Camera, EnemyView, Side, TILE, ViewState};
 use glam::{UVec2, Vec2, uvec2, vec2};
 use sim::defs::{Bundle, ClassId, OwnSprite, Sprite};
 use sim::map::Map;
@@ -20,6 +20,9 @@ const PLAYER_FOOT: f32 = 8.0;
 const ENEMY_FOOT: f32 = 10.0;
 /// The shadow is 12 points high and lies around the feet.
 const SHADOW_FOOT: f32 = 4.0;
+/// What the picture of a hero that shoots is called after the dot. It is drawn with the weapon to
+/// the right.
+pub const SHOOT_POSE: &str = "shoot";
 const PLAIN: [u8; 4] = [255; 4];
 const DIMMED: [u8; 4] = [255, 255, 255, 110];
 
@@ -28,6 +31,8 @@ const DIMMED: [u8; 4] = [255, 255, 255, 110];
 pub enum Shape {
     /// The middle of the lower edge of a sprite that is never turned and begins at a whole pixel.
     Upright(Vec2),
+    /// The same, seen in a mirror: what is on the left of the sprite is on the right.
+    Mirrored(Vec2),
     /// A rectangle that is never turned and covers whole pixels: two opposite corners, counted from
     /// the first point.
     Level { at: Vec2, from: Vec2, to: Vec2 },
@@ -101,12 +106,12 @@ pub fn build_scene<'a>(
     }
     scene.edge_signs();
     for other in &v.others {
-        scene.player(&other.class, other.pos);
+        scene.player(&other.class, other.pos, other.shooting);
         let sort = scene.depth(other.pos);
         scene.player_bars(other.pos, sort, &[(other.hp, HEALTH)]);
     }
     // After the others, to be in front of whoever is in the same place.
-    scene.player(&me.class, me.pos);
+    scene.player(&me.class, me.pos, me.shooting);
     let health = (share(me.hp, me.max_hp), HEALTH);
     let own: &[_] = match bars {
         Bars::HealthAndMana => &[health, (share(me.mp, me.max_mp), MANA)],
@@ -262,12 +267,16 @@ impl<'a> Scene<'a> {
 
     // --- Figures ---
 
-    fn standing(&mut self, sprite: Name<'a>, pos: Vec2, foot: f32) {
-        let foot = Shape::Upright(self.cam.to_view(pos) + vec2(0.0, foot));
-        self.push(Layer::Standing, self.depth(pos), sprite, foot, PLAIN);
+    fn standing(&mut self, sprite: Name<'a>, pos: Vec2, foot: f32, mirrored: bool) {
+        let foot = self.cam.to_view(pos) + vec2(0.0, foot);
+        let shape = match mirrored {
+            true => Shape::Mirrored(foot),
+            false => Shape::Upright(foot),
+        };
+        self.push(Layer::Standing, self.depth(pos), sprite, shape, PLAIN);
     }
 
-    fn figure(&mut self, sprite: Name<'a>, pos: Vec2, foot: f32) {
+    fn figure(&mut self, sprite: Name<'a>, pos: Vec2, foot: f32, mirrored: bool) {
         let shadow = self.cam.to_view(pos) + vec2(0.0, foot + SHADOW_FOOT);
         let shadow = Shape::Upright(shadow);
         self.push(
@@ -277,20 +286,26 @@ impl<'a> Scene<'a> {
             shadow,
             PLAIN,
         );
-        self.standing(sprite, pos, foot);
+        self.standing(sprite, pos, foot, mirrored);
     }
 
-    fn player(&mut self, class: &'a ClassId, pos: Vec2) {
+    /// A hero that shoots wears its pose if it has one, and only the pose is ever mirrored.
+    fn player(&mut self, class: &'a ClassId, pos: Vec2, shooting: Option<Side>) {
         let def = self.bundle.content.classes.get(class);
-        let sprite = def.map_or(&class.0, |def| &def.sprite);
-        self.figure(sprite.into(), pos, PLAYER_FOOT);
+        let usual: Name = def.map_or(&class.0, |def| &def.sprite).into();
+        let sprite = match shooting {
+            Some(_) => self.variant(usual, SHOOT_POSE),
+            None => usual,
+        };
+        let mirrored = shooting == Some(Side::Left) && sprite.get() != usual.get();
+        self.figure(sprite, pos, PLAYER_FOOT, mirrored);
     }
 
     fn enemy(&mut self, enemy: &'a EnemyView) {
         let def = self.bundle.content.enemies.get(&enemy.kind);
         let sprite = def.map_or(&enemy.kind.0, |def| &def.sprite);
         let sprite = self.variant(sprite.into(), &enemy.pose);
-        self.figure(sprite, enemy.pos, ENEMY_FOOT);
+        self.figure(sprite, enemy.pos, ENEMY_FOOT, false);
         self.enemy_signs(enemy, self.size(sprite));
     }
 
