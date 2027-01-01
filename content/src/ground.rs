@@ -6,13 +6,28 @@ use std::mem;
 use glam::{UVec2, Vec2, uvec2};
 use sim::map::Map;
 
-/// The free tiles that are in no square of 3×3 free tiles, row by row. Where they are, a passage is
-/// narrower than three tiles.
+/// The free tiles where a way is narrower than three tiles, row by row. Those are the ones that are in
+/// no square of 3×3 free tiles, and any two side by side that are each in such a square, but in none
+/// together: the line between them is where two obstacles moved against each other leave a gap.
 pub fn narrow(map: &Map) -> Vec<UVec2> {
     let roomy = roomy(map);
+    // By their middles.
+    let squares = |tile: UVec2| {
+        let middles = around(map.size, tile);
+        middles.filter(|middle| roomy[index(map.size, *middle)])
+    };
     let is_narrow = |tile: &UVec2| {
-        let in_square = around(map.size, *tile).any(|middle| roomy[index(map.size, middle)]);
-        !map.solid[index(map.size, *tile)] && !in_square
+        if map.solid[index(map.size, *tile)] {
+            return false;
+        }
+        let in_none = squares(*tile).next().is_none();
+        let mut beside =
+            around(map.size, *tile).filter(|other| tile.manhattan_distance(*other) == 1);
+        in_none
+            || beside.any(|other| {
+                let together = |middle: UVec2| middle.chebyshev_distance(other) <= 1;
+                squares(other).next().is_some() && !squares(*tile).any(together)
+            })
     };
     tiles(map.size).filter(is_narrow).collect()
 }
@@ -145,6 +160,42 @@ mod tests {
         // Neither is there room at the edge of the map, whatever is beyond it.
         assert_eq!(narrow(&map(&["..", ".."])).len(), 4);
         assert_eq!(narrow(&map(&["..."; 3])), []);
+    }
+
+    /// Two obstacles in the corners, the second one further down. Between them is a way down that is as
+    /// wide as both halves of it have columns in common.
+    fn moved(below: &str) -> Vec<String> {
+        let above = "#....####";
+        let wall = "#########";
+        let rows = [wall, above, above, above, below, below, below, wall];
+        rows.map(str::to_owned).into()
+    }
+
+    /// The same with rows for columns.
+    fn turned(rows: &[String]) -> Vec<String> {
+        let column = |x| rows.iter().map(move |row| char::from(row.as_bytes()[x]));
+        (0..rows[0].len()).map(|x| column(x).collect()).collect()
+    }
+
+    #[test]
+    fn a_way_between_obstacles_moved_against_each_other_has_three_tiles() {
+        let narrow = |rows: &[String]| {
+            let rows: Vec<_> = rows.iter().map(String::as_str).collect();
+            let narrow = narrow(&map(&rows)).into_iter();
+            narrow.map(|tile| tile.to_array()).collect::<Vec<_>>()
+        };
+        // Each tile is in a square on its side of the line, but in none across it.
+        let one = moved("####....#");
+        assert_eq!(narrow(&one), [[4, 3], [4, 4]]);
+        assert_eq!(narrow(&turned(&one)), [[3, 4], [4, 4]]);
+        let two = moved("###.....#");
+        assert_eq!(narrow(&two), [[3, 3], [4, 3], [3, 4], [4, 4]]);
+        assert_eq!(narrow(&turned(&two)), [[3, 3], [4, 3], [3, 4], [4, 4]]);
+        let three = moved("##......#");
+        assert_eq!(narrow(&three), [[0; 2]; 0]);
+        assert_eq!(narrow(&turned(&three)), [[0; 2]; 0]);
+        // Where they touch, there is no way.
+        assert_eq!(narrow(&moved("#####...#")), [[0; 2]; 0]);
     }
 
     #[test]
