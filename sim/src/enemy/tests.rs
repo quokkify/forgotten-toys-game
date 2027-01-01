@@ -1036,3 +1036,49 @@ fn a_timeline_can_begin_in_the_middle_of_a_fight() {
     }
     assert!(moved > 100, "{moved}");
 }
+
+/// Regression guard: with nobody left to shoot at, an enemy gives up the rest of a salvo. Once the next
+/// warning was over as well, whoever came in was told of the salvo alone and saw its sign.
+#[test]
+fn a_timeline_begins_without_the_warning_of_a_salvo_cut_short() {
+    let salvo = attack("dart", Aim::AtPlayer, 20);
+    let next = attack("ring", Aim::AtPlayer, 1);
+    let content = endless(500, vec![salvo, next, Action::Wait(100.0)]);
+    let mut fight = Fight::new(content, 7);
+    let boss = fight.spawn("boss", vec2(20.0, 20.0));
+    fight.play(60, stand);
+    // The player is frozen when the next shot is due.
+    for _ in 0..40 {
+        assert_eq!(fight.step().to_town, []);
+    }
+    let warned = |timeline: &Timeline, tick| {
+        let mut enemies = timeline.enemies(f64::from(tick));
+        enemies.find_map(|seen| seen.warning.cloned())
+    };
+    let (mut next, mut over) = (0, 0);
+    for _ in 0..120 {
+        fight.play(1, stand);
+        let now = fight.w.tick();
+        let mut late = Timeline::default();
+        for event in fight.w.recap() {
+            late.apply(&event);
+        }
+        for tick in now..now + 300 {
+            assert_eq!(warned(&late, tick), warned(&fight.timeline, tick), "{now}");
+        }
+        match fight.telegraphs(boss).len() {
+            2 if warned(&late, now).is_some() => next += 1,
+            2 => over += 1,
+            n => assert_eq!(n, 1),
+        }
+    }
+    let first = fight.of(boss).find_map(|(_, event)| match event {
+        CombatEvent::Telegraph { to_tick, .. } => Some(*to_tick),
+        _ => None,
+    });
+    assert!(
+        first > Some(fight.w.tick()),
+        "the salvo would be over by now"
+    );
+    assert!(next > 10 && over > 10, "{next} {over}");
+}
