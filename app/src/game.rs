@@ -8,6 +8,8 @@ use glam::Vec2;
 use protocol::ClientMsg;
 use protocol::bench::SCENE;
 use render::{DrawItem, Field, Viewport, build_scene};
+#[cfg(any(test, all(feature = "e2e", target_arch = "wasm32")))]
+use sim::character::Character;
 use sim::defs::Bundle;
 #[cfg(feature = "dev")]
 use sim::world::DevCommand;
@@ -504,6 +506,11 @@ impl Game {
         self.driver.client.confirmed()
     }
 
+    #[cfg(any(test, all(feature = "e2e", target_arch = "wasm32")))]
+    pub fn character(&self) -> Option<&Character> {
+        self.driver.client.character()
+    }
+
     /// For a field with this way from its middle to its bottom right corner. Empty without a world.
     pub fn scene(&self, half: Vec2) -> Vec<DrawItem<'_>> {
         let field = Field {
@@ -687,6 +694,8 @@ pub(crate) mod tests {
             bag: Default::default(),
             heals: def.heals,
             rounds_cleared: 0,
+            level: 1,
+            xp: 0,
         }
     }
 
@@ -700,6 +709,7 @@ pub(crate) mod tests {
             base,
             gear,
             rounds_cleared,
+            level,
             ..
         } = newcomer(&bundle);
         let character = CharacterSummary {
@@ -708,6 +718,7 @@ pub(crate) mod tests {
             base,
             gear,
             rounds_cleared,
+            level,
         };
         let list = ServerMsg::Welcome {
             characters: vec![character],
@@ -780,6 +791,7 @@ pub(crate) mod tests {
             ServerMsg::Died(protocol::DeathReport {
                 killer: "Заводная мышь".to_owned(),
                 rounds: 0,
+                level: 1,
                 gear: Default::default(),
             }),
         );
@@ -1116,6 +1128,7 @@ pub(crate) mod tests {
         let report = protocol::DeathReport {
             killer: "Заводная мышь".to_owned(),
             rounds: 0,
+            level: 1,
             gear: Default::default(),
         };
         say(&line, ServerMsg::Died(report.clone()));
@@ -1225,6 +1238,7 @@ pub(crate) mod tests {
             let report = protocol::DeathReport {
                 killer: "Заводная мышь".to_owned(),
                 rounds: 0,
+                level: 1,
                 gear: Default::default(),
             };
             say(&line, ServerMsg::Died(report));
@@ -2678,6 +2692,7 @@ pub(crate) mod tests {
         let report = protocol::DeathReport {
             killer: "Заводная мышь".to_owned(),
             rounds: 0,
+            level: 1,
             gear: Default::default(),
         };
         say(&line, ServerMsg::Died(report));
@@ -3153,6 +3168,51 @@ pub(crate) mod tests {
         let (mut game, line, page) = developing(WorldKind::Arena, "arena");
         page.click(&mut game, "К порталу");
         assert_eq!(wishes(&line), []);
+    }
+
+    #[test]
+    fn experience_is_given_for_a_number_alone() {
+        let (mut game, line, page) = developing(WorldKind::Town, "town");
+        let give = "Дать опыт";
+        page.click(&mut game, give);
+        assert_eq!(wishes(&line), []);
+
+        page.click(&mut game, "Сколько");
+        let mut before = String::new();
+        for (typed, xp) in [
+            ("60", Some(60)),
+            ("4294967295", Some(u32::MAX)),
+            ("4294967296", None),
+            ("-1", None),
+            ("много", None),
+            ("60 ", Some(60)),
+        ] {
+            if !before.is_empty() {
+                page.click(&mut game, &before);
+            }
+            let end = egui::Event::Key {
+                key: egui::Key::End,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            };
+            let erase = egui::Event::Key {
+                key: egui::Key::Backspace,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            };
+            let mut events = vec![end];
+            events.extend(vec![erase; before.chars().count()]);
+            events.push(Event::Text(typed.to_owned()));
+            page.draw(&mut game, events);
+            page.click(&mut game, give);
+            let asked: Vec<_> = xp.map(DevCommand::Xp).into_iter().collect();
+            assert_eq!(wishes(&line), asked, "{typed}");
+            before = typed.to_owned();
+        }
     }
 
     #[test]

@@ -299,6 +299,8 @@ impl Stay {
                 self.phase = phase;
                 self.lap = lap;
             }
+            // The level and the stats come with `ServerMsg::Character`; nothing shows this yet.
+            CombatEvent::LevelUp { .. } => {}
             // What the rest means is in the timeline or in the state of this player.
             _ => {}
         }

@@ -178,6 +178,7 @@ impl Timeline {
                 tick
             }
             CombatEvent::PlayerFired(_)
+            | CombatEvent::LevelUp { .. }
             | CombatEvent::Arena { .. }
             | CombatEvent::Resumed { .. } => return,
         };

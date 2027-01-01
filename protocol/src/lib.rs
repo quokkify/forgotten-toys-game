@@ -20,7 +20,7 @@ use sim::{EntityId, Tick};
 
 pub use parts::{ContentPart, ContentParts, MAX_CONTENT, MAX_PART, PartError};
 
-pub const PROTOCOL_VERSION: u32 = 15;
+pub const PROTOCOL_VERSION: u32 = 16;
 /// The most frames that one `ClientMsg::Inputs` may carry: about a second of them.
 pub const MAX_FRAMES: usize = 64;
 /// The most living characters a profile may have.
@@ -245,6 +245,7 @@ pub struct DeathReport {
     /// As the player knows it.
     pub killer: String,
     pub rounds: u32,
+    pub level: u8,
     pub gear: [Option<Item>; 4],
 }
 
@@ -482,8 +483,9 @@ mod tests {
     use sim::arena::ArenaPhase;
     use sim::bullets::Emission;
     use sim::defs::{
-        ArenaRules, Content, EnemyDefId, Ground, ItemDefId, MAX_GROUND_BYTES, MAX_GROUNDS,
-        MAX_PAGES, MAX_STRIPS, PatternId, PlayerRules, Rules, STRIP, Slot, Sprite, Stats,
+        ArenaRules, Content, EnemyDefId, Ground, ItemDefId, LevelRules, MAX_GROUND_BYTES,
+        MAX_GROUNDS, MAX_PAGES, MAX_STRIPS, PatternId, PlayerRules, Rules, STRIP, Slot, Sprite,
+        Stats,
     };
     use sim::inventory::Place;
     use sim::loot::BagId;
@@ -575,6 +577,11 @@ mod tests {
                 by: EntityId(5),
                 damage: 26,
                 tick: 69_998,
+            },
+            CombatEvent::LevelUp {
+                who: EntityId(5),
+                level: 8,
+                tick: 70_018,
             },
             CombatEvent::EnemyDied {
                 enemy,
@@ -677,6 +684,14 @@ mod tests {
                     pots_per_lap: 1,
                     loot_share: 0.05,
                 },
+                levels: LevelRules {
+                    max: 20,
+                    xp_first: 60,
+                    xp_step: 80,
+                    kill_share: 0.08,
+                    prize_share: 0.4,
+                    xp_radius: 16.0,
+                },
             },
             classes: BTreeMap::new(),
             items: BTreeMap::new(),
@@ -707,6 +722,8 @@ mod tests {
             bag: Default::default(),
             heals: 2,
             rounds_cleared: 1,
+            level: 7,
+            xp: 180,
         }
     }
 
@@ -805,7 +822,15 @@ mod tests {
         };
         let loot = ServerMsg::Loot(vec![bag, common]);
         let notice = ServerMsg::Notice(Notice::Inv(InvReject::TooFar));
-        for message in [enter, snapshot, loot, notice, bundle(uvec2(2, 3), 6, 6)] {
+        let grown = ServerMsg::Character(character());
+        let died = ServerMsg::Died(DeathReport {
+            killer: "mouse".to_owned(),
+            rounds: 2,
+            level: 7,
+            gear: [musket(), None, None, None],
+        });
+        let content = bundle(uvec2(2, 3), 6, 6);
+        for message in [enter, snapshot, loot, notice, grown, died, content] {
             assert_eq!(decode(&encode(&message)), Ok(message));
         }
 

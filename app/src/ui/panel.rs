@@ -9,10 +9,10 @@ use protocol::ClientMsg;
 use render::Viewport;
 use sim::arena::ArenaPhase;
 use sim::character::{Character, effective_stats};
-use sim::defs::EnemyDefId;
+use sim::defs::{EnemyDefId, Stat};
 use sim::world::WorldKind;
 
-use super::hint::{self, STATS, picture_of};
+use super::hint::{self, picture_of};
 use super::inventory::{self, Pointed, Touched, What};
 use super::keys::{HOME, OVER, TO_THE_RUG, key_of, small_key_of};
 use super::settings::Change;
@@ -365,7 +365,7 @@ fn stats(ui: &Ui, things: Things, at: Rect) {
     } = things.character;
     let cap = things.content.classes.get(class).map(|class| class.cap);
     let whole = effective_stats(base, gear, things.content);
-    for (number, stat) in STATS.into_iter().enumerate() {
+    for (number, stat) in Stat::ALL.into_iter().enumerate() {
         let (line, column) = (number / 2, number % 2);
         let corner = at.min + vec2(STAT_COLUMNS[column], line as f32 * STAT_LINE);
         let sign = Rect::from_min_size(corner, Vec2::splat(STAT_SIGN));

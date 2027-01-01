@@ -3,7 +3,7 @@ pub mod ground;
 mod maps;
 mod page;
 mod table;
-mod validate;
+pub mod validate;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -200,6 +200,7 @@ fn sprites_of(content: &Content) -> Vec<String> {
         rules: Rules {
             player: _,
             arena: _,
+            levels: _,
         },
         classes,
         items,
@@ -215,6 +216,8 @@ fn sprites_of(content: &Content) -> Vec<String> {
         cap: _,
         gear: _,
         heals: _,
+        grow: _,
+        main: _,
     } in classes.values()
     {
         names.push(sprite.clone());
@@ -269,6 +272,8 @@ fn sprites_of(content: &Content) -> Vec<String> {
         hp: _,
         phases,
         loot: _,
+        xp: _,
+        prize: _,
     } in enemies.values()
     {
         names.push(sprite.clone());

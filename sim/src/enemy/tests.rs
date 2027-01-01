@@ -77,9 +77,10 @@ fn subject(event: &CombatEvent) -> Option<EntityId> {
         | CombatEvent::State { enemy, .. }
         | CombatEvent::EnemyHit { enemy, .. }
         | CombatEvent::EnemyDied { enemy, .. } => Some(*enemy),
-        CombatEvent::PlayerFired(_) | CombatEvent::Resumed { .. } | CombatEvent::Arena { .. } => {
-            None
-        }
+        CombatEvent::PlayerFired(_)
+        | CombatEvent::Resumed { .. }
+        | CombatEvent::LevelUp { .. }
+        | CombatEvent::Arena { .. } => None,
     }
 }
 

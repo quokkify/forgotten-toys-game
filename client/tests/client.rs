@@ -90,6 +90,8 @@ fn starter(bundle: &Bundle) -> Character {
         bag: Default::default(),
         heals: def.heals,
         rounds_cleared: 0,
+        level: 1,
+        xp: 0,
     }
 }
 
@@ -2382,6 +2384,7 @@ fn report() -> DeathReport {
     DeathReport {
         killer: "Заводная мышь".to_owned(),
         rounds: 0,
+        level: 1,
         gear: Default::default(),
     }
 }
@@ -2489,6 +2492,7 @@ fn server_loss_and_return() {
         base: character.base,
         gear: character.gear,
         rounds_cleared: 3,
+        level: 1,
     };
     let list = ServerMsg::Welcome {
         characters: vec![summary.clone()],

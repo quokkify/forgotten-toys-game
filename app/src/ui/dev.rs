@@ -1,7 +1,7 @@
 //! The developer panel: asks the server for what a player has to fight for. It is a tool, so it is
 //! made of the plain widgets of egui. A game for players is built without it.
 
-use egui::{Align2, Button, ComboBox, Rect, Response, RichText, Ui};
+use egui::{Align2, Button, ComboBox, Rect, Response, RichText, TextEdit, Ui};
 use render::Viewport;
 use sim::defs::{Content, EnemyDefId, ItemDefId};
 use sim::world::{DevCommand, Switches};
@@ -29,6 +29,8 @@ pub(crate) struct Panel {
     boss: Option<EnemyDefId>,
     phase: usize,
     item: Option<ItemDefId>,
+    /// As it is typed.
+    xp: String,
 }
 
 /// In the corner of the field. Returns what the developer asks for.
@@ -52,6 +54,7 @@ pub(crate) fn show(
             health(ui, "Здоровье босса", DevCommand::BossHealth),
             switch(ui, switches),
             content.and_then(|content| thing(ui, content, panel)),
+            experience(ui, panel),
             way(ui, shown, panel),
         ];
         if let Some(pace) = &shown.pace {
@@ -84,7 +87,7 @@ fn fight(ui: &mut Ui, content: &Content, panel: &mut Panel) -> Option<DevCommand
         }
     });
     let last = def.phases.len().saturating_sub(1);
-    ui.horizontal(|ui| {
+    let begin = ui.horizontal(|ui| {
         ui.label("Фаза");
         for phase in 0..=last {
             let name = Button::new((phase + 1).to_string());
@@ -92,10 +95,11 @@ fn fight(ui: &mut Ui, content: &Content, panel: &mut Panel) -> Option<DevCommand
                 panel.phase = phase;
             }
         }
+        clicked(ui.button("Начать"))
     });
     let phase = panel.phase.min(last) as u8;
     let boss = boss.clone();
-    clicked(ui.button("Начать")).then_some(DevCommand::Fight { boss, phase })
+    begin.inner.then_some(DevCommand::Fight { boss, phase })
 }
 
 fn health(ui: &mut Ui, whose: &str, command: fn(u8) -> DevCommand) -> Option<DevCommand> {
@@ -139,6 +143,17 @@ fn thing(ui: &mut Ui, content: &Content, panel: &mut Panel) -> Option<DevCommand
         take
     });
     take.inner.then(|| DevCommand::Give(item.clone()))
+}
+
+/// Without a line above it: one more, and the panel would not fit into the lowest field.
+fn experience(ui: &mut Ui, panel: &mut Panel) -> Option<DevCommand> {
+    let give = ui.horizontal(|ui| {
+        let field = TextEdit::singleline(&mut panel.xp).hint_text("Сколько");
+        ui.add(field.desired_width(48.0));
+        clicked(ui.button("Дать опыт"))
+    });
+    let xp = panel.xp.trim().parse().ok().filter(|_| give.inner);
+    xp.map(DevCommand::Xp)
 }
 
 fn way(ui: &mut Ui, shown: &Shown, panel: &mut Panel) -> Option<DevCommand> {

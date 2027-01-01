@@ -24,18 +24,6 @@ const ICON_LINE: f32 = 12.0;
 /// For the difference at the end of a line, so that the numbers before it stand below each other.
 const DIFFERENCE: f32 = 24.0;
 
-/// In the order in which they stand on the panel.
-pub(super) const STATS: [Stat; 8] = [
-    Stat::Hp,
-    Stat::Mp,
-    Stat::Atk,
-    Stat::Def,
-    Stat::Spd,
-    Stat::Dex,
-    Stat::Vit,
-    Stat::Wis,
-];
-
 /// With a number at its end.
 struct Line {
     picture: Option<&'static str>,
@@ -267,7 +255,7 @@ fn facts(
 
     let bonus = bonus_of(Some(item), content);
     let before = bonus_of(worn, content);
-    for stat in STATS {
+    for stat in Stat::ALL {
         let (now, before) = (points(&bonus, stat), points(&before, stat));
         if now > 0 || (compared && before > 0) {
             let before = compared.then_some(before as f32);
@@ -316,7 +304,7 @@ fn stats(ui: &mut Ui, shown: &Shown) {
     let cap = things.content.classes.get(class).map(|class| class.cap);
     let whole = effective_stats(base, gear, things.content);
     ui.label(RichText::new("Сейчас и предел").family(bold()));
-    let all = STATS.map(|stat| {
+    let all = Stat::ALL.map(|stat| {
         let now = base.get(stat);
         let more = whole.get(stat).saturating_sub(now);
         let cap = cap.map(|cap| cap.get(stat));
@@ -389,7 +377,9 @@ fn purpose(slot: Slot, shot: Option<&ShotDef>, bonus: &StatBonus) -> String {
             _ => format!("{begin}: пули веером"),
         };
     }
-    let given = STATS.into_iter().filter(|stat| points(bonus, *stat) > 0);
+    let given = Stat::ALL
+        .into_iter()
+        .filter(|stat| points(bonus, *stat) > 0);
     let given: Vec<&str> = given.map(purpose_of).collect();
     given.join(". ")
 }

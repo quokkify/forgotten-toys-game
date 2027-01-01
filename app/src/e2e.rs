@@ -42,6 +42,9 @@ struct State {
     shown: Option<Point>,
     hero: Option<Area>,
     sounds: u32,
+    level: Option<u8>,
+    /// Gathered at this level.
+    xp: Option<u32>,
 }
 
 #[derive(Serialize)]
@@ -84,6 +87,7 @@ impl Probe {
         self.count_late(at, world);
 
         let confirmed = game.confirmed();
+        let character = world.and_then(|_| game.character());
         let state = State {
             v: VERSION,
             frame: self.frame,
@@ -118,6 +122,8 @@ impl Probe {
             }),
             hero: hero(game, &picture),
             sounds,
+            level: character.map(|character| character.level),
+            xp: character.map(|character| character.xp),
         };
         serde_json::to_string(&state).expect("names and numbers always make JSON")
     }
@@ -237,12 +243,14 @@ mod tests {
             "frame",
             "hero",
             "lateFrames",
+            "level",
             "ready",
             "screen",
             "shown",
             "sounds",
             "v",
             "world",
+            "xp",
         ];
         assert_eq!(names, expected);
         assert_eq!((&state["v"], &state["frame"]), (&json!(1), &json!(1)));
@@ -257,7 +265,7 @@ mod tests {
         assert_eq!(state["screen"], "characters");
         assert_eq!(state["characters"], 1);
         assert_eq!(state["ready"], true);
-        for name in ["world", "confirmed", "shown", "hero"] {
+        for name in ["world", "confirmed", "shown", "hero", "level", "xp"] {
             assert_eq!(state[name], Value::Null, "{name}");
         }
 
@@ -303,6 +311,20 @@ mod tests {
         assert_eq!(state["confirmed"], confirmed);
         assert_eq!(state["shown"], json!({ "x": spawn.x, "y": spawn.y }));
         assert_eq!(state["characters"], Value::Null);
+    }
+
+    #[test]
+    fn the_level_and_the_experience_are_of_the_own_character() {
+        let (mut game, line) = in_town();
+        let state = told_once(&game);
+        assert_eq!((&state["level"], &state["xp"]), (&json!(1), &json!(0)));
+
+        let mut grown = newcomer(game.bundle().unwrap());
+        (grown.level, grown.xp) = (7, 180);
+        say(&line, ServerMsg::Character(grown));
+        game.frame(1.1);
+        let state = told_once(&game);
+        assert_eq!((&state["level"], &state["xp"]), (&json!(7), &json!(180)));
     }
 
     #[test]

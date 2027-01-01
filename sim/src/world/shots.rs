@@ -4,7 +4,8 @@ use std::mem;
 
 use glam::Vec2;
 
-use super::{CombatEvent, World};
+use super::{CombatEvent, World, WorldKind};
+use crate::levels;
 use crate::player::{PlayerShot, damage_to_enemy, shot_def, shot_pos};
 use crate::{EntityId, Tick};
 
@@ -15,6 +16,15 @@ pub(super) struct Flight {
     damage: u32,
     /// The first tick of the way that is not judged yet.
     next: Tick,
+}
+
+/// A beaten enemy, as far as experience goes.
+pub(super) struct Slain {
+    price: u32,
+    prize: bool,
+    /// Where it has died.
+    at: Vec2,
+    tick: Tick,
 }
 
 impl World {
@@ -91,7 +101,44 @@ impl World {
         if dead {
             // Who has hurt it how much is known only up to here.
             self.mark_fallen(id, tick);
+            self.mark_slain(id, tick);
             self.kill(id, tick);
+        }
+    }
+
+    /// Keeps what experience needs of an enemy that is about to die.
+    fn mark_slain(&mut self, id: EntityId, tick: Tick) {
+        let enemy = self.enemies.get(&id);
+        let def = enemy.and_then(|enemy| self.content.enemies.get(&enemy.def));
+        let at = self.timeline.pos(id, f64::from(tick));
+        if let (Some(def), Some(at)) = (def, at) {
+            self.slain.push(Slain {
+                price: def.xp,
+                prize: def.prize,
+                at,
+                tick,
+            });
+        }
+    }
+
+    /// Every player who is alive and near enough gets the whole of each of the beaten, in the arena
+    /// however far away. In ascending order of ids, because of the dice. Not at once in `hurt`: while
+    /// the players are being stepped, the world does not hold them. Who lives, and where, is judged
+    /// as at the end of the step, not as on the tick of the kill.
+    pub(super) fn hand_out_xp(&mut self) {
+        for slain in mem::take(&mut self.slain) {
+            let radius = self.content.rules.levels.xp_radius;
+            let anywhere = self.kind == WorldKind::Arena;
+            let near = self.present().filter(|(_, seat)| {
+                let p = &seat.state;
+                p.hp > 0.0 && (anywhere || p.pos.distance(slain.at) <= radius)
+            });
+            let near: Vec<_> = near.map(|(id, seat)| (id, seat.character.level)).collect();
+            for (id, level) in near {
+                let rules = &self.content.rules.levels;
+                let xp = levels::kill_xp(slain.price, slain.prize, level, rules);
+                self.reward(id, xp, slain.tick);
+            }
         }
     }
 

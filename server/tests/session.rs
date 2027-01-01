@@ -1342,11 +1342,13 @@ async fn a_client_may_catch_up_after_a_stall() {
 
 #[tokio::test]
 async fn saves_keep_their_order() {
-    // One potion a tick, each worth one point of health.
+    // Potions worth one point of health each. The server saves once after a step of the world, however
+    // many potions were drunk in it. Inputs that come late share a step, up to `FREEZE_AFTER` + 1
+    // ticks of them, so two potions that are 0.12 s apart, which is as many ticks, never do.
     let content = content_at_the_portal(&[
-        ("classes.ron", "heals: 2", "heals: 50"),
-        ("rules.ron", "heal_max: 6", "heal_max: 50"),
-        ("rules.ron", "heal_cooldown: 0.5", "heal_cooldown: 0.0"),
+        ("classes.ron", "heals: 2", "heals: 10"),
+        ("rules.ron", "heal_max: 6", "heal_max: 10"),
+        ("rules.ron", "heal_cooldown: 0.5", "heal_cooldown: 0.12"),
         ("rules.ron", "heal_amount: 80", "heal_amount: 1"),
         ("patterns.ron", "damage: 35", "damage: 20"),
         DEADLY,
@@ -1365,8 +1367,11 @@ async fn saves_keep_their_order() {
     .unwrap();
     // The disk is busy until every change has been made.
     db.execute_batch("BEGIN IMMEDIATE").unwrap();
+    // Regression guard: with a potion a tick, the first of them shared a step after a pause like this,
+    // and the test missed their writes.
+    tokio::time::sleep(Duration::from_millis(200)).await;
     in_time("the last potion", async {
-        let mut potions = 50;
+        let mut potions = 10;
         while potions > 0 {
             match client.recv().await.expect("closed too early") {
                 ServerMsg::Snapshot(s) => {
@@ -1387,7 +1392,7 @@ async fn saves_keep_their_order() {
     let written = query.query_map([], |row| row.get(0)).unwrap();
     let written: Vec<u8> = written.map(Result::unwrap).collect();
     // One write for each potion, and the one on leaving.
-    let expected: Vec<u8> = (0..50).rev().chain([0]).collect();
+    let expected: Vec<u8> = (0..10).rev().chain([0]).collect();
     assert_eq!(written, expected);
     stop(server).await;
 }
@@ -1406,9 +1411,10 @@ async fn dying_shows_the_screen_after_the_write() {
     let DeathReport {
         killer,
         rounds,
+        level,
         gear,
     } = report;
-    assert_eq!((killer.as_str(), rounds), ("Заводная мышь", 0));
+    assert_eq!((killer.as_str(), rounds, level), ("Заводная мышь", 0, 1));
     let musket = ItemDefId("musket_t1".to_owned());
     assert_eq!(gear[0].as_ref().map(|item| &item.def), Some(&musket));
 
@@ -2723,6 +2729,7 @@ async fn without_its_flag_the_server_refuses_a_developer() {
         DevCommand::Give(ItemDefId("tea".to_owned())),
         DevCommand::Switches(switches),
         DevCommand::Move(aside),
+        DevCommand::Xp(60),
     ] {
         client.develop(command).await;
         assert_eq!(client.refusal().await, Refusal::NoDev);

@@ -94,6 +94,8 @@
             ),
         ],
         loot: Some("windup_mouse"),
+        xp: 120,
+        prize: true,
     ),
     "jack_box": (
         name: "Чёртик из табакерки",
@@ -123,6 +125,8 @@
             ),
         ],
         loot: Some("jack_box"),
+        xp: 200,
+        prize: true,
     ),
     "plush_king": (
         name: "Плюшевый король",
@@ -180,6 +184,8 @@
             ),
         ],
         loot: Some("jack_box"),
+        xp: 320,
+        prize: true,
     ),
     "cotton_lump": (
         name: "Комок ваты",

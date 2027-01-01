@@ -6,9 +6,10 @@ use rand::RngExt;
 
 use super::*;
 use crate::bullets::Emission;
-use crate::character::Item;
+use crate::character::{Item, effective_stats};
 use crate::defs::{Action, Aim, ItemDefId, ItemKind, LootId, PatternId, Slot, StatBonus, Tier};
 use crate::inventory::{Done, InvAction, InvReject};
+use crate::levels;
 use crate::loot::{BAG_REACH, Bag, BagId};
 use crate::math::{Angle, secs};
 use crate::player::{ABILITY, HEAL, SHOOT};
@@ -598,7 +599,11 @@ fn leaving_before_the_hit_keeps_the_character() {
 
 #[test]
 fn death_is_reported_once() {
-    let mut w = arena_with(frail());
+    let seasoned = Character {
+        level: 7,
+        ..frail()
+    };
+    let mut w = arena_with(seasoned.clone());
     let t = w.tick() + 1;
     let bullet = drop_bullet(&mut w, "dot", t);
     silence(&mut w, 3);
@@ -608,9 +613,10 @@ fn death_is_reported_once() {
     }
     let death = Death {
         id: ME,
-        character: frail(),
+        character: seasoned,
         killer: EnemyDefId("mouse".to_owned()),
         rounds: 3,
+        level: 7,
     };
     let hit = Hit {
         emission: bullet,
@@ -2413,4 +2419,228 @@ fn things_are_neither_lost_nor_doubled_between_players() {
         taken > 1000 && placed > 50 && merged > 1000 && unseen > 1000,
         "{taken} taken, {placed} placed, {merged} merged, {unseen} unseen"
     );
+}
+
+/// An enemy of the testkit, `away` from `ME`, once it has appeared.
+fn appear(w: &mut World, kind: &str, away: Vec2, hp_mul: f32) -> EntityId {
+    let place = me(w).pos + away;
+    let kind = EnemyDefId(kind.to_owned());
+    let id = w.spawn(&kind, place, hp_mul, 1.0).unwrap();
+    silence(w, PLAN_AHEAD);
+    id
+}
+
+/// `ME` kills `enemy` with one hit, and the world steps.
+fn slay(w: &mut World, enemy: EntityId) -> StepOutput {
+    w.hurt(enemy, ME, 10_000, w.tick());
+    w.step()
+}
+
+fn xp(w: &World, id: EntityId) -> (u8, u32) {
+    let c = w.character(id).unwrap();
+    (c.level, c.xp)
+}
+
+fn levelled_up(w: &World) -> Vec<(EntityId, u8)> {
+    let events = w.events_since(0).iter();
+    let ups = events.filter_map(|(_, event)| match *event {
+        CombatEvent::LevelUp { who, level, .. } => Some((who, level)),
+        _ => None,
+    });
+    ups.collect()
+}
+
+/// A soldier who needs 10 more for level 2.
+fn nearly_grown() -> Character {
+    Character {
+        xp: 50,
+        ..testkit::soldier()
+    }
+}
+
+#[test]
+fn an_enemy_that_dies_of_a_hit_gives_experience() {
+    let mut w = arena();
+    let moody = appear(&mut w, "moody", Vec2::new(3.0, 0.0), 1.0);
+    let out = slay(&mut w, moody);
+    // A share of the first level, not the whole price.
+    assert_eq!(xp(&w, ME), (1, 24));
+    assert_eq!(out.dirty, [ME]);
+    assert_eq!(levelled_up(&w), []);
+    assert_eq!(w.step().dirty, []);
+}
+
+#[test]
+fn a_new_level_grows_the_player_and_fills_health_and_mana() {
+    let mut w = arena_with(nearly_grown());
+    let moody = appear(&mut w, "moody", Vec2::new(3.0, 0.0), 1.0);
+    let seat = w.players.get_mut(&ME).unwrap();
+    (seat.state.hp, seat.state.mp) = (1.0, 0.0);
+    let died = w.tick();
+    let out = slay(&mut w, moody);
+    assert_eq!(xp(&w, ME), (2, 14));
+    assert_eq!(out.dirty, [ME]);
+    let up = CombatEvent::LevelUp {
+        who: ME,
+        level: 2,
+        tick: died,
+    };
+    assert!(w.events_since(0).iter().any(|(_, event)| *event == up));
+
+    let c = w.character(ME).unwrap();
+    assert_ne!(c.base, testkit::soldier().base);
+    let p = me(&w);
+    assert_eq!(p.stats, effective_stats(&c.base, &c.gear, &w.content));
+    assert_eq!((p.hp, p.mp), (p.stats.hp as f32, p.stats.mp as f32));
+}
+
+/// Its screen shows it elsewhere than it is until the client knows of the new pace.
+#[test]
+fn a_level_that_makes_faster_shields_until_the_client_knows_of_it() {
+    let mut w = arena_with(nearly_grown());
+    let mut content = testkit::content();
+    for class in content.classes.values_mut() {
+        class.grow.spd = (1, 1);
+    }
+    w.set_content(Arc::new(testkit::field()), Arc::new(content));
+    play(&mut w, 2);
+    let moody = appear(&mut w, "moody", Vec2::new(3.0, 0.0), 1.0);
+    play(&mut w, 2);
+    assert!(!w.players[&ME].diverged);
+    slay(&mut w, moody);
+    assert!(w.players[&ME].diverged);
+}
+
+#[test]
+fn everyone_who_is_alive_learns_the_whole_of_it() {
+    let mut w = arena();
+    w.join(OTHER, testkit::soldier()).unwrap();
+    let moody = appear(&mut w, "moody", Vec2::new(3.0, 0.0), 1.0);
+    let out = slay(&mut w, moody);
+    assert_eq!((xp(&w, ME), xp(&w, OTHER)), ((1, 24), (1, 24)));
+    assert_eq!(out.dirty, [ME, OTHER]);
+}
+
+#[test]
+fn a_player_without_health_learns_nothing() {
+    let mut w = arena();
+    w.join(OTHER, testkit::soldier()).unwrap();
+    let moody = appear(&mut w, "moody", Vec2::new(3.0, 0.0), 1.0);
+    w.players.get_mut(&OTHER).unwrap().state.hp = 0.0;
+    let out = slay(&mut w, moody);
+    assert_eq!((xp(&w, ME), xp(&w, OTHER)), ((1, 24), (1, 0)));
+    assert_eq!(out.dirty, [ME]);
+}
+
+#[test]
+fn a_player_due_in_town_learns_nothing() {
+    let mut w = arena();
+    silence(&mut w, 60);
+    w.join(OTHER, testkit::soldier()).unwrap();
+    let moody = appear(&mut w, "moody", Vec2::new(3.0, 0.0), 1.0);
+    let out = slay(&mut w, moody);
+    // Still in the world, and with all its health.
+    assert!(out.to_town.contains(&ME));
+    assert!(me(&w).hp > 0.0);
+    assert_eq!((xp(&w, ME), xp(&w, OTHER)), ((1, 0), (1, 24)));
+    assert_eq!(out.dirty, [OTHER]);
+}
+
+#[test]
+fn a_player_of_the_last_level_has_nothing_to_learn() {
+    let mut w = arena_with(Character {
+        level: 20,
+        ..testkit::soldier()
+    });
+    let moody = appear(&mut w, "moody", Vec2::new(3.0, 0.0), 1.0);
+    let out = slay(&mut w, moody);
+    assert_eq!((xp(&w, ME), out.dirty), ((20, 0), vec![]));
+}
+
+/// The kill is judged while the players are being stepped: the shot of one tick, the death of its
+/// owner on the same.
+#[test]
+fn whoever_dies_on_the_tick_of_the_kill_learns_nothing() {
+    let mut w = arena_with(frail());
+    w.join(OTHER, testkit::soldier()).unwrap();
+    // One bullet of the musket is enough.
+    appear(&mut w, "lump", POINT_BLANK, 0.1);
+    // Or the shield after the silence would still hold.
+    play(&mut w, 2);
+    let t = w.tick() + 1;
+    let bullet = drop_bullet(&mut w, "dot", t + 1);
+    let shoot = InputFrame {
+        buttons: SHOOT,
+        ..stand(t, bullet)
+    };
+    w.push_input(ME, shoot).unwrap();
+    w.step();
+    w.push_input(ME, stand(t + 1, bullet)).unwrap();
+    let out = w.step();
+    assert!(w.enemies.is_empty());
+    let [death] = &out.deaths[..] else {
+        panic!("{:?}", out.deaths);
+    };
+    assert_eq!((death.id, death.character.xp), (ME, 0));
+    assert_eq!(xp(&w, OTHER), (1, 4));
+    assert_eq!(out.dirty, [OTHER]);
+}
+
+#[test]
+fn what_nobody_has_beaten_teaches_nothing() {
+    let mut w = arena();
+    let moody = appear(&mut w, "moody", Vec2::new(3.0, 0.0), 1.0);
+    w.kill(moody, w.tick());
+    let out = w.step();
+    assert_eq!((xp(&w, ME), out.dirty), ((1, 0), vec![]));
+}
+
+#[test]
+fn only_the_master_teaches_and_not_those_who_go_with_it() {
+    let mut w = arena();
+    let moody = appear(&mut w, "moody", Vec2::new(3.0, 0.0), 1.0);
+    let lump = appear(&mut w, "lump", Vec2::new(0.0, 5.0), 1.0);
+    w.enemies.get_mut(&lump).unwrap().master = Some(moody);
+    slay(&mut w, moody);
+    assert!(w.enemies.is_empty());
+    assert_eq!(xp(&w, ME), (1, 24));
+}
+
+#[test]
+fn outside_the_arena_only_those_near_the_enemy_learn() {
+    for (kind, away, learnt) in [
+        (WorldKind::Arena, 17.0, 24),
+        (WorldKind::Town, 17.0, 0),
+        (WorldKind::Town, 15.0, 24),
+    ] {
+        let mut w = joined(kind, testkit::soldier());
+        let moody = appear(&mut w, "moody", Vec2::new(away, 0.0), 1.0);
+        slay(&mut w, moody);
+        assert_eq!(xp(&w, ME), (1, learnt), "{kind:?} at {away}");
+    }
+}
+
+#[test]
+fn the_players_learn_in_order_of_their_ids() {
+    let mut w = arena_with(nearly_grown());
+    w.join(OTHER, nearly_grown()).unwrap();
+    let moody = appear(&mut w, "moody", Vec2::new(3.0, 0.0), 1.0);
+    let mut dice = w.random.clone();
+    slay(&mut w, moody);
+    assert_eq!(levelled_up(&w), [(ME, 2), (OTHER, 2)]);
+    for id in [ME, OTHER] {
+        let mut expected = nearly_grown();
+        levels::gain(&mut expected, 24, &w.content, &mut dice);
+        assert_eq!(w.character(id).unwrap().base, expected.base, "{id:?}");
+    }
+}
+
+#[test]
+fn a_level_outside_the_rules_is_mended_on_joining() {
+    let c = Character {
+        level: 0,
+        ..testkit::soldier()
+    };
+    let w = joined(WorldKind::Town, c);
+    assert_eq!(w.character(ME).unwrap().level, 1);
 }
