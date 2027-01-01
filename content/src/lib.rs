@@ -17,6 +17,9 @@ use sim::defs::{
 };
 use sim::map::Map;
 
+pub use crate::atlas::{Alone, LARGEST, Picture};
+pub use crate::page::Quality;
+
 use crate::atlas::Places;
 use crate::table::Table;
 
@@ -42,6 +45,75 @@ impl ContentError {
 /// Loads `data/`. Parse errors of all files are reported together; content rules are checked
 /// only once every file parses, so that a broken file does not cascade into reference errors.
 pub fn load(dir: &Path) -> Result<Bundle, Vec<ContentError>> {
+    let (content, maps, pictures) = read(dir)?;
+    let atlas = atlas::pack(pictures, &icons(&content.items), &places(&content, &maps));
+    let atlas = atlas.map_err(|error| vec![error])?;
+    let bundle = Bundle {
+        content,
+        pages: atlas.pages,
+        sprites: atlas.sprites,
+        maps,
+    };
+    let errors = validate::check(&bundle, &atlas.see_through);
+    if errors.is_empty() {
+        Ok(bundle)
+    } else {
+        Err(errors)
+    }
+}
+
+/// A picture of `art/` and what the game will do with it.
+pub struct Drawn {
+    pub picture: Picture,
+    /// Whether it is nothing but the icon of an item.
+    pub is_icon: bool,
+    /// The only map that will need it.
+    pub map: Option<String>,
+}
+
+/// What the game would load with the `drawn` pictures in it, and what every picture takes alone. Only
+/// for `xtask`, to weigh them: nobody has checked this content. A picture with the name of another
+/// one takes its place, and then the game knows what it is for.
+pub fn weigh<'a>(
+    dir: &Path,
+    drawn: impl IntoIterator<Item = &'a Drawn>,
+) -> Result<(Bundle, BTreeMap<String, Alone>), Vec<ContentError>> {
+    let (content, maps, mut pictures) = read(dir)?;
+    let mut icons = icons(&content.items);
+    let mut places = places(&content, &maps);
+    for Drawn {
+        picture,
+        is_icon,
+        map,
+    } in drawn
+    {
+        if let Some(known) = pictures.iter_mut().find(|p| p.name == picture.name) {
+            *known = picture.clone();
+            continue;
+        }
+        pictures.push(picture.clone());
+        if *is_icon {
+            icons.insert(&picture.name);
+        }
+        if let Some(map) = map {
+            places.insert(picture.name.clone(), map.clone());
+        }
+    }
+    let alone = atlas::alone(&pictures, &icons).map_err(|error| vec![error])?;
+    let atlas = atlas::pack(pictures, &icons, &places).map_err(|error| vec![error])?;
+    let bundle = Bundle {
+        content,
+        pages: atlas.pages,
+        sprites: atlas.sprites,
+        maps,
+    };
+    Ok((bundle, alone))
+}
+
+type Files = (Content, BTreeMap<String, Map>, Vec<Picture>);
+
+/// Everything in `data/`, unless there is a file that cannot be read.
+fn read(dir: &Path) -> Result<Files, Vec<ContentError>> {
     let mut errors = Vec::new();
     let rules = parse(dir, "rules.ron", &mut errors);
     let classes = table(dir, "classes.ron", &mut errors);
@@ -82,20 +154,7 @@ pub fn load(dir: &Path) -> Result<Bundle, Vec<ContentError>> {
         enemies,
         loot,
     };
-    let atlas = atlas::pack(pictures, &icons(&content.items), &places(&content, &maps));
-    let atlas = atlas.map_err(|error| vec![error])?;
-    let bundle = Bundle {
-        content,
-        pages: atlas.pages,
-        sprites: atlas.sprites,
-        maps,
-    };
-    let errors = validate::check(&bundle, &atlas.see_through);
-    if errors.is_empty() {
-        Ok(bundle)
-    } else {
-        Err(errors)
-    }
+    Ok((content, maps, pictures))
 }
 
 /// The sprites that are only seen as the icon of an item, and not when someone shoots with it.

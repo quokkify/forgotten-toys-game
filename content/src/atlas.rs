@@ -22,7 +22,7 @@ const BLOCK: u32 = 2 * STEP;
 const SMALL: u32 = 256;
 
 /// The longest side that fits on a page with its padding.
-const LARGEST: u32 = MAX_PAGE_SIDE - 2 * STEP;
+pub const LARGEST: u32 = MAX_PAGE_SIDE - 2 * STEP;
 const KNOWN: &str = "the density must be @2x, @4x or @8x";
 
 type Sprites = BTreeMap<String, Sprite>;
@@ -33,10 +33,17 @@ type Sizes = BTreeMap<String, (u32, u32)>;
 /// The top left one of a picture with its padding, on its page.
 type Corner = (u32, u32);
 
+#[derive(Clone)]
 pub struct Picture {
-    name: String,
-    density: u8,
-    image: RgbaImage,
+    pub name: String,
+    pub density: u8,
+    pub image: RgbaImage,
+}
+
+/// What a picture takes on a page of its own that is packed like the one it is on.
+pub struct Alone {
+    pub quality: Quality,
+    pub bytes: usize,
 }
 
 impl Picture {
@@ -64,6 +71,26 @@ impl Picture {
     fn is_exact(&self, icons: &BTreeSet<&str>) -> bool {
         let figure = || self.is_see_through() && !icons.contains(&*self.name);
         self.density == 1 || self.longest() <= SMALL && figure()
+    }
+
+    /// Of its page.
+    fn quality(&self, icons: &BTreeSet<&str>) -> Quality {
+        if self.is_exact(icons) {
+            Quality::Exact
+        } else if self.longest() > HUGE {
+            Quality::Good
+        } else {
+            Quality::Fine
+        }
+    }
+
+    fn on_its_own(self, icons: &BTreeSet<&str>, places: &Places) -> Page {
+        Page {
+            map: places.get(&self.name).cloned(),
+            size: self.outer(),
+            quality: self.quality(icons),
+            pictures: vec![(self, (0, 0))],
+        }
     }
 }
 
@@ -100,7 +127,7 @@ pub fn pack(
     }
 
     let mut pages = Vec::new();
-    for ((map, is_exact), pictures) in groups {
+    for ((map, _), pictures) in groups {
         let Some((size, corners)) = arrange(&pictures) else {
             let side = MAX_PAGE_SIDE;
             return Err(fail(format!("do not fit on one page of {side}×{side}")));
@@ -108,24 +135,13 @@ pub fn pack(
         pages.push(Page {
             map: map.cloned(),
             size,
+            // The same for all of them.
+            quality: pictures[0].quality(icons),
             pictures: pictures.into_iter().zip(corners).collect(),
-            quality: if is_exact {
-                Quality::Exact
-            } else {
-                Quality::Fine
-            },
         });
     }
-    pages.extend(huge.into_iter().map(|picture| Page {
-        map: places.get(&picture.name).cloned(),
-        size: picture.outer(),
-        quality: if picture.is_exact(icons) {
-            Quality::Exact
-        } else {
-            Quality::Good
-        },
-        pictures: vec![(picture, (0, 0))],
-    }));
+    let huge = huge.into_iter();
+    pages.extend(huge.map(|picture| picture.on_its_own(icons, places)));
     if pages.len() > MAX_PAGES {
         return Err(fail(format!(
             "need {} pages, but {MAX_PAGES} is the most",
@@ -158,6 +174,27 @@ pub fn pack(
         sprites,
         see_through,
     })
+}
+
+/// What each of the pictures takes alone, by its name.
+pub fn alone(
+    pictures: &[Picture],
+    icons: &BTreeSet<&str>,
+) -> Result<BTreeMap<String, Alone>, ContentError> {
+    let pages = pictures.iter().map(|picture| {
+        let page = picture.clone().on_its_own(icons, &Places::new());
+        let quality = page.quality;
+        (draw(0, page, &mut Sprites::new()), quality)
+    });
+    let pages: Vec<_> = pages.collect();
+    let files = page::files(&pages).map_err(|error| ContentError::new("sprites", "", error))?;
+    let alone = pictures.iter().zip(&pages).zip(files);
+    Ok(alone
+        .map(|((picture, (_, quality)), strips)| {
+            let (quality, bytes) = (*quality, strips.iter().map(Vec::len).sum());
+            (picture.name.clone(), Alone { quality, bytes })
+        })
+        .collect())
 }
 
 /// The size of the smallest page for these pictures and the corner of every one on it, unless they
