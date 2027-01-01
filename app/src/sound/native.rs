@@ -1,9 +1,8 @@
 //! Through the system. Without a device for sound, or on a system for which the game is not made yet,
 //! nothing is heard and everything else goes on.
 
-use std::io::Cursor;
-
 use std::fmt::Debug;
+use std::io::Cursor;
 
 use anyhow::{Context, anyhow};
 use kira::backend::Backend;
@@ -78,19 +77,26 @@ mod tests {
     use kira::backend::mock::MockBackend;
 
     use super::*;
+    use crate::sound::Sound;
 
     const SHOT: Played = Played { file: 0, gain: 1.0 };
 
-    /// As they were approved: a fifth of a second each, and equally loud.
+    /// As they were approved: so long, and with such a peak.
     #[test]
     fn every_file_is_decoded_as_it_was_made() {
         let files = decoded().unwrap();
         assert_eq!(files.len(), FILES.len());
-        for file in files {
-            assert_eq!((file.sample_rate, file.num_frames()), (48_000, 9_600));
-            let peak = file.frames.iter().map(|frame| frame.left.abs());
-            let peak = peak.fold(0.0, f32::max);
-            assert!((0.43..0.51).contains(&peak), "{peak}");
+        for (sound, seconds, peaks) in [
+            (Sound::Hurt, 0.3, 0.70..0.72),
+            (Sound::Shot, 0.2, 0.43..0.51),
+        ] {
+            for file in &files[sound.takes()] {
+                assert_eq!(file.sample_rate, 48_000);
+                assert_eq!(file.duration().as_secs_f32(), seconds);
+                let peak = file.frames.iter().map(|frame| frame.left.abs());
+                let peak = peak.fold(0.0, f32::max);
+                assert!(peaks.contains(&peak), "{sound:?}: {peak}");
+            }
         }
     }
 

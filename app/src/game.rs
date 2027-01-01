@@ -353,7 +353,7 @@ impl Game {
         let client = &self.driver.client;
         self.hands.go_on(now, things(client), client.view());
         let volume = self.input.settings().volume;
-        self.heard = self.mixer.mix(&sound::of(client), volume);
+        self.heard = self.mixer.mix(&sound::of(client), volume, now);
         // It was for the one who was on the screen then, and in that world.
         if self.input.auto() && things(client).map(|things| things.you) != self.auto_for {
             self.input.stop_auto();
@@ -546,17 +546,20 @@ pub(crate) mod tests {
     use protocol::bench::{BULLETS, Display, ENEMIES};
     use protocol::{ContentPart, ServerMsg, Snapshot, decode, encode};
     use sim::EntityId;
+    use sim::bullets::Emission;
     use sim::character::{Character, CharacterSummary, Item};
-    use sim::defs::{EnemyDefId, ItemDefId, Slot};
+    use sim::defs::{EnemyDefId, ItemDefId, PatternId, Slot};
     use sim::inventory::InvAction;
     use sim::loot::LootBag;
     use sim::math::Angle;
     use sim::player::{ABILITY, HEAL, InputFrame, PlayerState, SHOOT};
+    use sim::world::CombatEvent;
 
     use super::*;
     use crate::bench::{Bench, Frame};
     use crate::settings::tests::{FORBIDDEN, kept};
     use crate::settings::{USUAL_PROFILE, Volume};
+    use crate::sound::Sound;
     use crate::ui::settings;
 
     const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../data");
@@ -2419,6 +2422,50 @@ pub(crate) mod tests {
             game.frame(now);
             assert_eq!(game.heard(), []);
         }
+    }
+
+    /// A ring that starts where the player stands hits with two bullets at once.
+    #[test]
+    fn every_blow_is_heard_once() {
+        let (mut game, line) = in_world(WorldKind::Arena, "arena");
+        let tick = game.view().tick as Tick;
+        let bundle = game.bundle().unwrap();
+        let spawn = bundle.maps["arena"].spawn;
+        let blow = |seq, tick| {
+            let ring = Emission {
+                seq,
+                enemy: EntityId(900),
+                tick,
+                origin: spawn,
+                angle: Angle(0),
+                pattern: PatternId("mouse_ring".to_owned()),
+                speed_mul: 1.0,
+            };
+            (seq, CombatEvent::Fire(ring))
+        };
+        let mut me = PlayerState::enter(&newcomer(bundle), &bundle.content, spawn, tick);
+        // Nothing protects whoever has been here for a while.
+        me.resumed_event = 0;
+        let snapshot = Snapshot {
+            tick,
+            me,
+            frozen: false,
+            slack: 2,
+            gear: None,
+            others: Vec::new(),
+            events: vec![blow(1, tick + 5), blow(2, tick + 25)],
+        };
+        say(&line, ServerMsg::Snapshot(snapshot));
+
+        let (start, mut hits, mut heard) = (game.now, 0, Vec::new());
+        for frame in 1..=40 {
+            game.frame(start + f64::from(frame) / 60.0);
+            hits += game.driver.client.hits().len();
+            heard.extend_from_slice(game.heard());
+        }
+        assert_eq!((hits, heard.len()), (4, 2), "{heard:?}");
+        let hurt = |played: &Played| Sound::Hurt.takes().contains(&played.file);
+        assert!(heard.iter().all(hurt), "{heard:?}");
     }
 
     /// Until there is a sound for it that the owner has approved.

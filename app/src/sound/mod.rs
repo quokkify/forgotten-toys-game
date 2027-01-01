@@ -20,7 +20,11 @@ pub(crate) use native::Speaker;
 pub(crate) use web::Speaker;
 
 /// Only what the owner has approved: `docs/audio/README.md` has the list.
-const FILES: [&[u8]; 4] = [
+const FILES: [&[u8]; 8] = [
+    include_bytes!("../../sounds/hurt_1.ogg"),
+    include_bytes!("../../sounds/hurt_2.ogg"),
+    include_bytes!("../../sounds/hurt_3.ogg"),
+    include_bytes!("../../sounds/hurt_4.ogg"),
     include_bytes!("../../sounds/shot_1.ogg"),
     include_bytes!("../../sounds/shot_2.ogg"),
     include_bytes!("../../sounds/shot_3.ogg"),
@@ -29,20 +33,33 @@ const FILES: [&[u8]; 4] = [
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Sound {
+    /// Something has hit the player.
+    Hurt,
     /// Of the weapon, whatever number of bullets it fires at a time.
     Shot,
 }
 
 impl Sound {
     /// Places in `FILES`.
-    fn takes(self) -> Range<usize> {
+    pub fn takes(self) -> Range<usize> {
         match self {
-            Self::Shot => 0..4,
+            Self::Hurt => 0..4,
+            Self::Shot => 4..8,
+        }
+    }
+
+    /// For how many seconds after it has begun it is not heard again.
+    fn rest(self) -> f64 {
+        match self {
+            // Or the blows of a whole swarm would run together into one crunch.
+            Self::Hurt => 0.12,
+            // The weapon itself sees to it.
+            Self::Shot => 0.0,
         }
     }
 }
 
-/// What has to be heard of the last frame of `client`, each sound once.
+/// What has to be heard of the last frame of `client`, each sound once and the most important first.
 pub(crate) fn of(client: &Client) -> Vec<Sound> {
     let Some(bundle) = client.bundle() else {
         return Vec::new();
@@ -58,7 +75,10 @@ pub(crate) fn of(client: &Client) -> Vec<Sound> {
             })
         )
     });
-    by_weapon.then_some(Sound::Shot).into_iter().collect()
+    let hurt = !client.hits().is_empty();
+    let sounds = [(hurt, Sound::Hurt), (by_weapon, Sound::Shot)];
+    let sounds = sounds.into_iter().filter(|(heard, _)| *heard);
+    sounds.map(|(_, sound)| sound).collect()
 }
 
 /// A file that begins to play now.
@@ -72,36 +92,40 @@ pub(crate) struct Played {
 
 #[derive(Default)]
 pub(crate) struct Mixer {
-    /// The last take of each sound.
-    last: BTreeMap<Sound, usize>,
+    /// The last take of each sound, and when it began.
+    last: BTreeMap<Sound, (usize, f64)>,
     random: u32,
 }
 
 impl Mixer {
-    pub fn mix(&mut self, sounds: &[Sound], volume: Volume) -> Vec<Played> {
+    /// `now` is in seconds.
+    pub fn mix(&mut self, sounds: &[Sound], volume: Volume, now: f64) -> Vec<Played> {
         let gain = volume.of_effects();
         if gain == 0.0 {
             return Vec::new();
         }
-        let played = sounds.iter().map(|&sound| Played {
-            file: self.take(sound),
-            gain,
+        let played = sounds.iter().filter_map(|&sound| {
+            let last = self.last.get(&sound).copied();
+            if last.is_some_and(|(_, began)| now - began < sound.rest()) {
+                return None;
+            }
+            let file = self.take(sound, last.map(|(file, _)| file));
+            self.last.insert(sound, (file, now));
+            Some(Played { file, gain })
         });
         played.collect()
     }
 
     /// Any but the last one, or a long burst would sound like a machine.
-    fn take(&mut self, sound: Sound) -> usize {
+    fn take(&mut self, sound: Sound, last: Option<usize>) -> usize {
         let takes = sound.takes();
-        let next = match self.last.get(&sound).copied() {
+        match last {
             Some(last) if takes.len() > 1 => {
                 let further = 1 + self.random() % (takes.len() - 1);
                 takes.start + (last - takes.start + further) % takes.len()
             }
             _ => takes.start,
-        };
-        self.last.insert(sound, next);
-        next
+        }
     }
 
     /// The generator of Numerical Recipes. Its high bits are the better ones.
@@ -130,26 +154,57 @@ mod tests {
 
     #[test]
     fn a_sound_never_has_the_same_take_twice_in_a_row() {
-        let mut mixer = Mixer::default();
-        let mut last = None;
-        let mut heard = BTreeSet::new();
-        for _ in 0..200 {
-            let played = mixer.mix(&[Sound::Shot], LOUD);
-            let [Played { file, gain }] = played[..] else {
-                panic!("one sound expected, got {played:?}");
-            };
-            assert_eq!(gain, 1.0, "as loud as it was approved");
-            assert_ne!(Some(file), last);
-            last = Some(file);
-            heard.insert(file);
+        let mut all = BTreeSet::new();
+        for sound in [Sound::Hurt, Sound::Shot] {
+            let mut mixer = Mixer::default();
+            let mut last = None;
+            let mut heard = BTreeSet::new();
+            for second in 0..200 {
+                let played = mixer.mix(&[sound], LOUD, f64::from(second));
+                let [Played { file, gain }] = played[..] else {
+                    panic!("one sound expected, got {played:?}");
+                };
+                assert_eq!(gain, 1.0, "as loud as it was approved");
+                assert_ne!(Some(file), last);
+                last = Some(file);
+                heard.insert(file);
+            }
+            assert_eq!(heard.len(), 4, "{sound:?}: {heard:?}");
+            all.extend(heard);
         }
-        assert_eq!(Vec::from_iter(heard), [0, 1, 2, 3]);
+        assert_eq!(
+            all.len(),
+            FILES.len(),
+            "no file is for two sounds, or for none"
+        );
+    }
+
+    /// Under a hail of bullets it would be one long crunch.
+    #[test]
+    fn a_hurt_is_not_heard_again_at_once_but_the_shot_is() {
+        let mut mixer = Mixer::default();
+        let mut count = |sound, start: u32| {
+            let frames = (start..start + 60).map(|frame| f64::from(frame) / 60.0);
+            let heard = frames.map(|now| mixer.mix(&[sound], LOUD, now).len());
+            heard.sum::<usize>()
+        };
+        assert_eq!(count(Sound::Hurt, 0), 8);
+        assert_eq!(count(Sound::Shot, 60), 60);
+
+        // One does not silence the other.
+        let both = [Sound::Hurt, Sound::Shot];
+        assert_eq!(mixer.mix(&both, LOUD, 5.0).len(), 2);
+        let [shot] = mixer.mix(&both, LOUD, 5.05)[..] else {
+            panic!("only the shot is heard");
+        };
+        assert!(Sound::Shot.takes().contains(&shot.file));
     }
 
     #[test]
     fn a_sound_is_as_loud_as_the_player_wants() {
         let gain = |all, effects| {
-            let played = Mixer::default().mix(&[Sound::Shot], Volume { all, effects });
+            let volume = Volume { all, effects };
+            let played = Mixer::default().mix(&[Sound::Shot], volume, 0.0);
             played.first().map(|played| played.gain)
         };
         assert_eq!(gain(100, 50), gain(50, 100));
@@ -174,7 +229,10 @@ mod tests {
             let row = list.lines().find(|line| line.contains(&link));
             let row = row.unwrap_or_else(|| panic!("{name} is not in the list"));
             assert!(row.contains("| интегрирован |"), "{row}");
-            let sum = Sha256::digest(fs::read(file.path()).unwrap());
+            let bytes = fs::read(file.path()).unwrap();
+            let played = FILES.iter().filter(|known| **known == bytes);
+            assert_eq!(played.count(), 1, "{name} is not played, or twice");
+            let sum = Sha256::digest(&bytes);
             let sum: String = sum.iter().map(|byte| format!("{byte:02x}")).collect();
             assert!(row.contains(&sum), "{name} is another file now: {sum}");
             count += 1;
