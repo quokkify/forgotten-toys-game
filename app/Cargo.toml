@@ -34,7 +34,13 @@ webp = { version = "0.3.1", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 directories = "6"
+kira = { version = "0.12.6", default-features = false, features = ["ogg", "vorbis"] }
 pollster = "1.0"
+
+# Elsewhere the same code runs without a device: on Linux it would need packages of the system, and
+# only the checks run there.
+[target.'cfg(target_os = "macos")'.dependencies]
+kira = { version = "0.12.6", default-features = false, features = ["cpal", "cpal-realtime"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "0.3"
@@ -44,9 +50,17 @@ wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = [
     "AddEventListenerOptions",
+    "AudioBuffer",
+    "AudioBufferSourceNode",
+    "AudioContext",
+    "AudioContextState",
+    "AudioDestinationNode",
+    "AudioNode",
+    "AudioParam",
     "Document",
     "Event",
     "EventTarget",
+    "GainNode",
     "HtmlCanvasElement",
     "HtmlElement",
     "KeyboardEvent",
@@ -64,4 +78,5 @@ web-time = "1.1"
 app = { path = ".", features = ["dev"] }
 bot = { path = "../bot" }
 content = { path = "../content" }
+sha2 = "0.11.3"
 tempfile = "3"

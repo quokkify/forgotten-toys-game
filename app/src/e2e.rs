@@ -41,6 +41,7 @@ struct State {
     confirmed: Option<Confirmed>,
     shown: Option<Point>,
     hero: Option<Area>,
+    sounds: u32,
 }
 
 #[derive(Serialize)]
@@ -75,7 +76,8 @@ pub(crate) struct Probe {
 
 impl Probe {
     /// Takes note of a frame that has just been drawn, `at` in seconds, and tells of it in JSON.
-    pub fn frame(&mut self, at: f64, game: &Game, picture: Picture) -> String {
+    /// `sounds` is how many have begun by now.
+    pub fn frame(&mut self, at: f64, game: &Game, picture: Picture, sounds: u32) -> String {
         let view = game.view();
         let world = (view.screen == Screen::World).then_some(view.world);
         self.frame += 1;
@@ -115,6 +117,7 @@ impl Probe {
                 y: view.me.pos.y,
             }),
             hero: hero(game, &picture),
+            sounds,
         };
         serde_json::to_string(&state).expect("names and numbers always make JSON")
     }
@@ -182,7 +185,7 @@ mod tests {
     }
 
     fn told(probe: &mut Probe, at: f64, game: &Game, picture: Picture) -> Value {
-        serde_json::from_str(&probe.frame(at, game, picture)).unwrap()
+        serde_json::from_str(&probe.frame(at, game, picture, 3)).unwrap()
     }
 
     fn told_once(game: &Game) -> Value {
@@ -227,12 +230,14 @@ mod tests {
             "ready",
             "screen",
             "shown",
+            "sounds",
             "v",
             "world",
         ];
         assert_eq!(names, expected);
         assert_eq!((&state["v"], &state["frame"]), (&json!(1), &json!(1)));
         assert_eq!(state["backend"], "webgl2");
+        assert_eq!(state["sounds"], 3);
     }
 
     #[test]

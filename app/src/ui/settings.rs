@@ -12,7 +12,7 @@ use sim::world::WorldKind;
 use super::hud::name_of;
 use super::widgets::{button, choice, divider, key, panel_at, row};
 use super::{ACCENT, DIM, Shown, WARNING, title};
-use crate::settings::{Binding, Command, MouseKey, Turning};
+use crate::settings::{Binding, Command, LOUDEST, MouseKey, Turning, Volume};
 
 /// The settings while they are open.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -35,6 +35,7 @@ pub(crate) enum Place {
 pub(crate) enum Page {
     Keys,
     View,
+    Sound,
 }
 
 /// The next key that is pressed is for this command.
@@ -60,6 +61,7 @@ pub(crate) enum Change {
     Bars(Bars),
     Sight(Sight),
     Turning(Turning),
+    Volume(Volume),
 }
 
 impl Place {
@@ -78,7 +80,7 @@ pub(super) const WIDTH: f32 = 372.0;
 const LINE: f32 = 18.0;
 /// Of a line with buttons.
 const BUTTONS: f32 = 20.0;
-/// Of what changes from page to page. Both take as much as the longer one, so the buttons above and
+/// Of what changes from page to page. All take as much as the longest one, so the buttons above and
 /// below stay where they are.
 const PAGE: f32 = 216.0;
 /// Between the two columns of commands.
@@ -131,7 +133,12 @@ fn content(ui: &mut Ui, shown: &Shown, open: &Open) -> Option<Change> {
     row(ui, BUTTONS, |ui| {
         ui.label(title("Настройки"));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            for (text, page) in [("Вид", Page::View), ("Кнопки", Page::Keys)] {
+            let pages = [
+                ("Звук", Page::Sound),
+                ("Вид", Page::View),
+                ("Кнопки", Page::Keys),
+            ];
+            for (text, page) in pages {
                 if clicked(choice(ui, text, open.page == page)) {
                     change = Some(Change::Page(page));
                 }
@@ -144,6 +151,7 @@ fn content(ui: &mut Ui, shown: &Shown, open: &Open) -> Option<Change> {
         match open.page {
             Page::Keys => keys(ui, shown, open),
             Page::View => view(ui, shown),
+            Page::Sound => sound(ui, shown.settings.volume),
         }
     });
     change = change.or(page.inner);
@@ -233,6 +241,21 @@ fn view(ui: &mut Ui, shown: &Shown) -> Option<Change> {
     change.or(turning.map(Change::Turning))
 }
 
+fn sound(ui: &mut Ui, now: Volume) -> Option<Change> {
+    let steps = [
+        ("Выкл", 0),
+        ("25", 25),
+        ("50", 50),
+        ("75", 75),
+        ("100", LOUDEST),
+    ];
+    let all = one_of(ui, "Общая громкость", steps, now.all);
+    let effects = one_of(ui, "Эффекты", steps, now.effects);
+    let all = all.map(|all| Volume { all, ..now });
+    let effects = effects.map(|effects| Volume { effects, ..now });
+    all.or(effects).map(Change::Volume)
+}
+
 /// A button for each of `values`, below `what` they are about. Returns the one that is clicked.
 fn one_of<T: PartialEq, const N: usize>(
     ui: &mut Ui,
@@ -240,17 +263,21 @@ fn one_of<T: PartialEq, const N: usize>(
     values: [(&str, T); N],
     now: T,
 ) -> Option<T> {
-    ui.label(what);
-    let mut chosen = None;
-    row(ui, BUTTONS, |ui| {
-        for (text, value) in values {
-            if clicked(choice(ui, text, value == now)) {
-                chosen = Some(value);
+    // Two of them may have the same buttons.
+    ui.push_id(what, |ui| {
+        ui.label(what);
+        let mut chosen = None;
+        row(ui, BUTTONS, |ui| {
+            for (text, value) in values {
+                if clicked(choice(ui, text, value == now)) {
+                    chosen = Some(value);
+                }
             }
-        }
-    });
-    ui.add_space(BETWEEN);
-    chosen
+        });
+        ui.add_space(BETWEEN);
+        chosen
+    })
+    .inner
 }
 
 /// Only with the mouse: every key may be one to choose.

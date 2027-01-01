@@ -80,6 +80,10 @@ public class GamePage implements Page {
     Selenide.actions().sendKeys(Keys.RETURN).perform();
   }
 
+  public void tap(CharSequence key) {
+    Selenide.actions().sendKeys(key).perform();
+  }
+
   public void hold(CharSequence key) {
     Selenide.actions().keyDown(key).perform();
   }
