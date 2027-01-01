@@ -624,6 +624,11 @@ impl<'a> Session<'a> {
             }) => {
                 // Remembered now: by the time this is on disk, the player may be elsewhere or dead.
                 let world = self.stay.as_ref().map(|stay| stay.world);
+                if world.is_none() && dropped.is_some() {
+                    // Only a stay has events. Without one, the thing stays hidden from the others.
+                    let character = character.id;
+                    tracing::error!(character, ?dropped, "a drop in no world is never settled");
+                }
                 self.saves.push(character, place, world.zip(dropped));
             }
             Some(WorldEvent::Left { character, to }) => {
@@ -768,8 +773,8 @@ type Dropped = (WorldKind, (BagId, u64));
 /// A character that is on disk, and the thing whose drop was saved with this write.
 type Saved = (Character, Option<Dropped>);
 
-/// The writes of a character, each started only when the one before it is finished. None is left out,
-/// not even if a newer one is waiting already.
+/// The writes of a character, each started only when the one before it is finished. None is left out
+/// because a newer one is waiting already, but after one that fails, the rest are given up.
 struct Saves {
     store: Store,
     /// Each with the place of the action that it comes from, if it was one, and what that has dropped.

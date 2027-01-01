@@ -403,6 +403,45 @@ async fn nothing_is_settled_when_a_write_fails() {
     );
 }
 
+/// These errors end only the connection, so the worlds go on and would do what they are told.
+#[tokio::test]
+async fn nothing_is_settled_for_a_character_that_is_gone() {
+    for is_dead in [true, false] {
+        let (data, visit, [mut town, _arena]) = visit_still_worlds();
+        let (mut session, character, _events) = in_town(&visit.server, &mut town).await;
+        if is_dead {
+            let record = DeathRecord {
+                id: character.id,
+                killer: EnemyDefId("windup_mouse".to_owned()),
+                rounds: 0,
+                gear: character.gear.clone(),
+                at: SystemTime::now(),
+            };
+            visit.server.store.bury(&record).unwrap();
+        } else {
+            let path = data.path().join("forgotten-toys.sqlite");
+            let disk = rusqlite::Connection::open(path).unwrap();
+            disk.execute("DELETE FROM characters", []).unwrap();
+        }
+        for uid in [110, 111] {
+            let event = dropped(&character, 0, uid);
+            session.react(Some(event)).await.unwrap();
+        }
+        let saved = session.saves.next().await;
+        let as_expected = match &saved {
+            Err(SaveError::Dead) => is_dead,
+            Err(SaveError::Missing) => !is_dead,
+            _ => false,
+        };
+        assert!(as_expected, "{saved:?}");
+        assert_eq!(session.confirm(saved), Err(End::SaveFailed));
+        session.finish(End::SaveFailed).await;
+        assert_eq!(settled(&mut town), []);
+        let reason = visit.server.stop.reason();
+        assert!(reason.is_none(), "{reason:?}");
+    }
+}
+
 /// Which of the messages say that the player is too fast.
 fn times_told(messages: &mut mpsc::Receiver<Parcel>) -> usize {
     let messages = std::iter::from_fn(|| messages.try_recv().ok());
