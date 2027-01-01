@@ -517,7 +517,7 @@ impl Game {
     pub fn ui(&mut self, ui: &mut egui::Ui, viewport: Viewport) {
         let answer = ui::show(ui, viewport, &self.shown());
         #[cfg(feature = "dev")]
-        let wish = self.show_dev(ui, ui::screen(viewport));
+        let wish = self.show_dev(ui, ui::field(viewport));
         if std::mem::take(&mut self.stale) {
             // Or a button of the mouse that is down by now would click as soon as it is let go.
             ui.input_mut(|input| input.pointer = egui::PointerState::default());
@@ -539,13 +539,13 @@ impl Game {
     }
 
     #[cfg(feature = "dev")]
-    fn show_dev(&mut self, ui: &egui::Ui, screen: egui::Rect) -> Option<DevCommand> {
-        if !self.dev.open || !self.can_develop() {
+    fn show_dev(&mut self, ui: &egui::Ui, field: egui::Rect) -> Option<DevCommand> {
+        if !self.is_developing() {
             return None;
         }
         let mut panel = std::mem::take(&mut self.dev);
         let switches = self.driver.client.switches();
-        let wish = ui::dev::show(ui, screen, &self.shown(), switches, &mut panel);
+        let wish = ui::dev::show(ui, field, &self.shown(), switches, &mut panel);
         self.dev = panel;
         wish
     }
@@ -574,7 +574,19 @@ impl Game {
             pace: self.debug.then(|| self.frames.pace()),
             report: self.report.as_deref().filter(|_| self.debug),
             auto: self.input.auto(),
+            developing: self.is_developing(),
         }
+    }
+
+    #[cfg(feature = "dev")]
+    fn is_developing(&self) -> bool {
+        self.dev.open && self.can_develop()
+    }
+
+    /// The game for players has no such panel.
+    #[cfg(not(feature = "dev"))]
+    fn is_developing(&self) -> bool {
+        false
     }
 }
 
@@ -1894,7 +1906,7 @@ pub(crate) mod tests {
                 game.frame(game.now + 0.1);
                 line.borrow_mut().sent.clear();
             }
-            page.click(&mut game, "Взять всё");
+            page.click(&mut game, "взять всё");
             assert_eq!(asked(&line), [InvAction::TakeAll(BAG)]);
         }
     }
@@ -1944,7 +1956,7 @@ pub(crate) mod tests {
             let there = page.find(&mut game, picture);
             page.click_at(&mut game, there, MouseButton::Left);
             assert_eq!(asked(&line), [InvAction::Take(id, place)]);
-            page.click(&mut game, "Взять всё");
+            page.click(&mut game, "взять всё");
             assert_eq!(asked(&line), [InvAction::TakeAll(id)]);
             bags.pop();
         }
@@ -2083,7 +2095,7 @@ pub(crate) mod tests {
                 page.click_at(&mut game, place, button);
             }
         }
-        page.click(&mut game, "Взять всё");
+        page.click(&mut game, "взять всё");
         press(&mut game, KeyCode::KeyG);
         assert_eq!(asked(&line), []);
         assert_eq!(game.hands.notice(), None);
@@ -2966,9 +2978,9 @@ pub(crate) mod tests {
         // That was not it, and neither is a click on something else of the panel.
         page.click(&mut game, "50%");
         assert_eq!(wishes(&line), [DevCommand::OwnHealth(50)]);
-        // Nor is one below it: that is no floor, either.
-        let below = ui::screen(page.viewport).right_bottom() + egui::vec2(-20.0, -5.0);
-        page.click_at(&mut game, below, MouseButton::Left);
+        // Nor is one beside the field: that is no floor, either.
+        let beside = ui::screen(page.viewport).right_bottom() + egui::vec2(-20.0, -5.0);
+        page.click_at(&mut game, beside, MouseButton::Left);
         assert_eq!(wishes(&line), []);
         let there = game.camera().to_world(glam::vec2(60.0, 48.0));
         page.mouse(&mut game, floor, MouseButton::Left, true);
@@ -2990,9 +3002,10 @@ pub(crate) mod tests {
         }
     }
 
-    /// Where the right column ends, and no lower than the field, whatever it has to say.
+    /// It has the corner of the field for itself and ends no lower than the field, whatever it has to
+    /// say.
     #[test]
-    fn the_panel_hides_neither_the_fight_nor_what_the_server_says() {
+    fn the_developer_panel_keeps_to_its_corner_and_says_what_the_server_says() {
         for (kind, map) in [(WorldKind::Town, "town"), (WorldKind::Arena, "arena")] {
             let (mut game, line, page) = developing(kind, map);
             let king = "Плюшевый король";
@@ -3011,24 +3024,18 @@ pub(crate) mod tests {
                 game.frame(game.now + 0.01);
                 page.draw(&mut game, Vec::new());
                 let texts = page.draw(&mut game, Vec::new());
-                let screen = ui::screen(page.viewport);
-                let column = screen.with_min_x(ui::field(page.viewport).right());
-                let begin = texts.iter().position(|(text, _)| text == PANEL).unwrap();
-                let mut panel = texts[begin..].iter();
-                assert!(panel.clone().any(|(found, _)| found == king));
-                assert!(panel.clone().any(|(found, _)| found == text), "{texts:?}");
-                let cut = panel.find(|(_, place)| !column.contains_rect(*place));
-                assert_eq!(cut, None);
-                // What lies beneath it does not stick out.
-                let beneath = &texts[..begin];
-                let lowest = beneath
-                    .iter()
-                    .filter(|(_, place)| column.intersects(*place));
-                let lowest = lowest.fold(0.0f32, |low, (_, place)| low.max(place.bottom()));
+                let field = ui::field(page.viewport);
                 let id = egui::Id::unique(ui::dev::NAME);
                 let panel = page.ctx.memory(|memory| memory.area_rect(id)).unwrap();
-                assert!(column.contains_rect(panel), "{panel}");
-                assert!(panel.bottom() > lowest, "{panel} {lowest}");
+                assert_eq!(panel.min, field.min);
+                assert!(field.contains_rect(panel), "{panel}");
+                // Nothing of the list of the keys is beneath or below it.
+                let own = texts.iter().filter(|(_, place)| field.intersects(*place));
+                let own: Vec<_> = own.collect();
+                assert_eq!(own[0].0, PANEL);
+                assert!(own.iter().all(|(_, place)| panel.contains_rect(*place)));
+                assert!(own.iter().any(|(found, _)| found == king));
+                assert!(own.iter().any(|(found, _)| found == text), "{texts:?}");
             }
         }
     }

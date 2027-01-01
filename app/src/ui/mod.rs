@@ -1,12 +1,14 @@
 //! Everything that egui draws. The unit is the point of the field, whatever the size of the window.
 
+mod corner;
 mod death;
 #[cfg(feature = "dev")]
 pub(crate) mod dev;
 mod hint;
-mod hud;
 mod inventory;
+mod keys;
 mod menu;
+mod panel;
 pub(crate) mod settings;
 mod skin;
 mod widgets;
@@ -65,6 +67,8 @@ pub(crate) struct Shown<'a> {
     pub report: Option<&'a str>,
     /// Whether the player shoots without holding anything.
     pub auto: bool,
+    /// Whether the developer panel stands in the corner of the field.
+    pub developing: bool,
 }
 
 /// Where the player sees the world.
@@ -169,14 +173,20 @@ pub(crate) fn show(ui: &mut Ui, viewport: Viewport, shown: &Shown) -> Answer {
     let screen = screen(viewport);
     if shown.view.screen == Screen::World {
         skin.forget_background();
-        let mut answer = hud::show(ui, screen, shown);
+        let field = field(viewport);
+        let beside = screen.with_min_x(field.right());
+        let (mut answer, pointed) = panel::show(ui, beside, shown);
         if let Some(open) = &shown.open {
-            answer.change = settings::show(ui, field(viewport), shown, open);
+            answer.change = settings::show(ui, field, shown, open);
+        } else if !shown.developing {
+            corner::show(ui, field, shown, pointed);
         }
-        // Whoever shoots goes on with it over the panel.
+        // Where a press began tells whose it is, wherever the mouse goes with the button: a shot goes
+        // on over the panel, and a press of the panel never becomes one.
         let beside = ui.input(|input| {
-            let pos = input.pointer.latest_pos();
-            pos.is_some_and(|pos| is_beside(viewport, pos)) && !input.pointer.any_down()
+            let pointer = &input.pointer;
+            let pos = pointer.press_origin().or(pointer.latest_pos());
+            pos.is_some_and(|pos| is_beside(viewport, pos))
         });
         let aims = shown.open.is_none() && !beside && !ui.ctx().egui_wants_pointer_input();
         cursor(ui, &skin, aims);

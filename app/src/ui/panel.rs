@@ -1,0 +1,339 @@
+//! The panel beside the field, as in docs/art-tasks/10-right-panel.md: where the player is, how it is
+//! and what it has. Everything has a place of its own, so nothing moves in a fight.
+
+use egui::{
+    Align, Align2, Color32, FontFamily, FontId, Layout, Rect, RichText, Sense, TextStyle, Ui,
+    UiBuilder, Vec2, pos2, vec2,
+};
+use protocol::ClientMsg;
+use render::Viewport;
+use sim::arena::ArenaPhase;
+use sim::character::{Character, effective_stats};
+use sim::defs::EnemyDefId;
+use sim::world::WorldKind;
+
+use super::hint::{STATS, picture_of};
+use super::inventory::{self, Pointed, Touched};
+use super::keys::{OVER, key_of, small_key_of};
+use super::settings::Change;
+use super::skin::{Skin, TEA};
+use super::widgets::{
+    area_at, back_of_panel, bar, draw_at, fitted, galley_at, map_frame, picture, piece,
+    small_button, text_at, tube,
+};
+use super::{ACCENT, Answer, DIM, GOOD, Shown, TEXT, TITLE, bold, class_name, ornate};
+use crate::hands::Things;
+use crate::settings::Command;
+
+/// In points from the corner of the panel. In a higher window, the tubes are longer by what there is
+/// more.
+const HEALTH: Rect = place(5.0, 7.0, 12.0, 330.0);
+const MANA: Rect = place(17.0, 7.0, 9.0, 330.0);
+/// Below the tubes.
+const HEALTH_SIGN: Rect = place(5.0, 341.0, 12.0, 12.0);
+const MANA_SIGN: Rect = place(15.5, 341.0, 12.0, 12.0);
+const MAP_FRAME: Rect = place(27.0, 7.0, 118.0, 118.0);
+/// The window of the frame.
+pub(super) const MAP: Rect = place(31.0, 11.0, 110.0, 110.0);
+/// The name of the map and the round, on the map.
+const WHERE: Rect = place(31.0, 110.6, 110.0, 11.0);
+const BOSS: Rect = place(31.0, 127.0, 110.0, 9.0);
+const BOSS_BAR: Rect = place(31.0, 136.0, 110.0, 12.0);
+const CHARACTER: Rect = place(31.0, 150.0, 110.0, 16.0);
+const NUMBERS: Rect = place(31.0, 169.0, 110.0, 10.0);
+const WORN: Rect = place(31.0, 184.0, 110.0, 26.0);
+const BACKPACK: Rect = place(31.0, 217.0, 110.0, 54.0);
+const LINE: Rect = place(31.0, 277.0, 110.0, 10.0);
+/// Or the bag if there is one near by.
+const LOWEST: Rect = place(31.0, 292.0, 110.0, 54.0);
+/// In the place of the boss.
+const BUTTONS: [Rect; 2] = [
+    place(31.0, 127.0, 54.0, 20.0),
+    place(87.0, 127.0, 54.0, 20.0),
+];
+
+const HEIGHT: f32 = 2.0 * Viewport::BASE_HALF.y;
+const EMPTY_MAP: Color32 = Color32::from_rgb(0x1b, 0x0f, 0x11);
+/// Of what lies on the map below the name.
+const SHADE: f32 = 0.82;
+const HEALTH_NUMBER: Color32 = Color32::from_rgb(0x8f, 0xe3, 0x94);
+const MANA_NUMBER: Color32 = Color32::from_rgb(0x9c, 0xc8, 0xff);
+
+const NAME_FONT: f32 = 12.5;
+const NUMBER_FONT: f32 = 9.0;
+const TEA_FONT: f32 = 7.5;
+const STAT_FONT: f32 = 8.0;
+/// No letter of a long name is smaller.
+const LEAST_NAME: f32 = 7.0;
+/// Between two things beside each other.
+const GAP: f32 = 3.0;
+const TEA_SIZE: f32 = 14.0;
+const TEA_GAP: f32 = 2.0;
+/// At most so much is for the key beside the tea. The rest is for the name.
+const TEA_KEY: f32 = 43.0;
+/// From the left edge to the signs of the stats.
+const STAT_COLUMNS: [f32; 2] = [10.0, 61.0];
+const STAT_LINE: f32 = 14.0;
+const STAT_SIGN: f32 = 12.0;
+const STAT_GAP: f32 = 4.0;
+
+const fn place(x: f32, y: f32, width: f32, height: f32) -> Rect {
+    Rect::from_min_max(pos2(x, y), pos2(x + width, y + height))
+}
+
+/// Fills `at`. Also returns what the player wants to know more of.
+pub(super) fn show(ui: &Ui, at: Rect, shown: &Shown) -> (Answer, Option<Pointed>) {
+    area_at(ui, "panel", Align2::LEFT_TOP, at.min, |ui| {
+        ui.allocate_rect(at, Sense::hover());
+        ui.painter().add(back_of_panel(ui, at));
+        let to = |place: Rect| place.translate(at.min.to_vec2());
+        let more = at.height() - HEIGHT;
+
+        let me = &shown.view.me;
+        let mut asks = false;
+        for (fill, share, place, name, sign) in [
+            ("tube_hp", me.hp / me.max_hp, HEALTH, "stat_hp", HEALTH_SIGN),
+            ("tube_mp", me.mp / me.max_mp, MANA, "stat_mp", MANA_SIGN),
+        ] {
+            let place = to(place.with_max_y(place.max.y + more));
+            let sign = to(sign.translate(vec2(0.0, more)));
+            tube(ui, fill, share, place);
+            draw_at(ui, &piece(ui, name), Align2::CENTER_CENTER, sign);
+            asks |= ui.rect_contains_pointer(place.union(sign));
+        }
+        map(ui, shown, to(MAP), to(WHERE), to(MAP_FRAME));
+        let (request, change) = match shown.view.world {
+            WorldKind::Town => buttons(ui, shown, BUTTONS.map(to)),
+            WorldKind::Arena => {
+                boss(ui, shown, to(BOSS), to(BOSS_BAR));
+                (None, None)
+            }
+        };
+        let name = character(ui, shown, to(CHARACTER));
+        numbers(ui, shown, to(NUMBERS));
+        asks |= ui.rect_contains_pointer(name) || ui.rect_contains_pointer(to(NUMBERS));
+
+        let mut touched = Touched::default();
+        let bag = shown.things.and_then(|things| things.bag);
+        if let Some(things) = shown.things {
+            // Below the settings, all of it is only a picture.
+            ui.add_enabled_ui(shown.open.is_none(), |ui| {
+                inventory::worn(ui, shown, things, to(WORN), &mut touched);
+                inventory::backpack(ui, shown, things, to(BACKPACK), &mut touched);
+                if let Some(bag) = bag {
+                    inventory::bag(ui, shown, things, bag, to(LINE), to(LOWEST), &mut touched);
+                }
+            });
+        }
+        if bag.is_none() {
+            line(ui, shown, to(LINE));
+            if let Some(things) = shown.things {
+                stats(ui, things, to(LOWEST));
+                asks |= ui.rect_contains_pointer(to(LOWEST));
+            }
+        }
+        let pointed = touched.pointed.or(asks.then_some(Pointed::Stats));
+        let answer = Answer {
+            request,
+            change,
+            press: touched.press,
+        };
+        (answer, pointed)
+    })
+}
+
+fn map(ui: &Ui, shown: &Shown, window: Rect, name: Rect, frame: Rect) {
+    let painter = ui.painter();
+    // Up to the wood.
+    painter.rect_filled(window.expand(1.0), 0.0, EMPTY_MAP);
+    painter.rect_filled(name, 0.0, EMPTY_MAP.gamma_multiply(SHADE));
+    text_at(
+        ui,
+        name,
+        Align2::CENTER_CENTER,
+        &place_name(shown),
+        TITLE,
+        bold(),
+    );
+    painter.add(map_frame(ui, frame));
+}
+
+fn place_name(shown: &Shown) -> String {
+    let view = shown.view;
+    match (view.world, view.phase) {
+        (WorldKind::Town, _) => "Кукольный дом".to_owned(),
+        (WorldKind::Arena, ArenaPhase::Empty) => "Ковёр".to_owned(),
+        (
+            WorldKind::Arena,
+            ArenaPhase::Countdown { round, .. }
+            | ArenaPhase::Fight { round, .. }
+            | ArenaPhase::Loot { round, .. },
+        ) => match view.lap {
+            0 => format!("Ковёр, круг {round}"),
+            lap => format!("Круг {round}, заход {}", lap + 1),
+        },
+    }
+}
+
+fn enemy_name<'a>(shown: &Shown<'a>, kind: &EnemyDefId) -> &'a str {
+    let def = shown.bundle.and_then(|b| b.content.enemies.get(kind));
+    def.map_or("Босс", |def| &def.name)
+}
+
+fn boss(ui: &Ui, shown: &Shown, name: Rect, health: Rect) {
+    if let Some(boss) = shown.view.enemies.iter().find(|enemy| enemy.boss) {
+        let kind = enemy_name(shown, &boss.kind);
+        text_at(ui, name, Align2::LEFT_CENTER, kind, TEXT, bold());
+        bar(ui, "bar_boss", boss.hp, health);
+    }
+}
+
+/// Back to the list of characters, and to the settings. While these are open, there is nothing else
+/// to click.
+fn buttons(ui: &mut Ui, shown: &Shown, at: [Rect; 2]) -> (Option<ClientMsg>, Option<Change>) {
+    let mut clicked = |at, text, enabled| {
+        let button = ui.add_enabled_ui(enabled, |ui| small_button(ui, at, text));
+        // Or the key of the volley would press it.
+        button.inner.surrender_focus();
+        button.inner.clicked()
+    };
+    let closed = shown.open.is_none();
+    let request = clicked(at[0], "Персонажи", closed && !shown.view.waiting);
+    let change = clicked(at[1], "Настройки", closed);
+    let request = request.then_some(ClientMsg::ToMenu);
+    let change = change.then_some(Change::Open);
+    (request, change)
+}
+
+/// The name and the tea. Returns where the name is.
+fn character(ui: &mut Ui, shown: &Shown, at: Rect) -> Rect {
+    let from_right = Layout::right_to_left(Align::Center);
+    let builder = UiBuilder::new().max_rect(at).layout(from_right);
+    let tea = ui.scope_builder(builder, |ui| {
+        ui.spacing_mut().item_spacing.x = TEA_GAP;
+        let key = vec2(TEA_KEY, at.height());
+        ui.allocate_ui_with_layout(key, from_right, |ui| key_of(ui, shown, Command::Heal));
+        let font = FontId::new(TEA_FONT, bold());
+        let count = format!("×{}", shown.view.me.heals);
+        ui.label(RichText::new(count).font(font));
+        let (skin, room) = (Skin::of(ui.ctx()), Vec2::splat(TEA_SIZE));
+        let cup = shown.bundle;
+        let cup = cup.and_then(|bundle| skin.sprite(ui.ctx(), bundle, TEA, room));
+        if let Some(cup) = cup {
+            picture(ui, &cup);
+        }
+    });
+    let room = at.with_max_x(tea.response.rect.left() - GAP);
+    let name = class_name(shown.bundle, &shown.view.me.class);
+    let font = FontId::new(NAME_FONT, ornate());
+    let name = fitted(ui, name, font, LEAST_NAME, room.width(), TITLE);
+    galley_at(ui, room, Align2::LEFT_CENTER, name)
+}
+
+/// The last bit of health is not nothing, but mana is only worth what it can pay for.
+fn numbers(ui: &Ui, shown: &Shown, at: Rect) {
+    let me = &shown.view.me;
+    let health = format!("{}/{}", me.hp.ceil(), me.max_hp);
+    let mana = format!("{}/{}", me.mp.floor(), me.max_mp);
+    let [health, mana] = [
+        (health, HEALTH_NUMBER, Align2::LEFT_CENTER),
+        (mana, MANA_NUMBER, Align2::RIGHT_CENTER),
+    ]
+    .map(|(number, colour, side)| {
+        let font = FontId::new(NUMBER_FONT, bold());
+        let number = ui.painter().layout_no_wrap(number, font, colour);
+        galley_at(ui, at, side, number)
+    });
+    if shown.auto {
+        let font = FontId::new(TextStyle::Body.resolve(ui.style()).size, bold());
+        let auto = ui.painter().layout_no_wrap("авто".to_owned(), font, ACCENT);
+        // In the middle, unless the numbers need the room.
+        let room = Rect::from_x_y_ranges(health.right()..=mana.left(), at.y_range());
+        let free = (room.width() - auto.size().x - 2.0 * GAP).max(0.0) / 2.0;
+        let middle = at.center().x - room.center().x;
+        let room = room.translate(vec2(middle.clamp(-free, free), 0.0));
+        galley_at(ui, room, Align2::CENTER_CENTER, auto);
+    }
+}
+
+/// What comes next, or how to get on from here.
+fn line(ui: &mut Ui, shown: &Shown, at: Rect) {
+    if let Some(next) = next(shown) {
+        let family = FontFamily::Proportional;
+        text_at(ui, at, Align2::LEFT_CENTER, &next, ACCENT, family);
+        return;
+    }
+    let (command, what) = match shown.view.world {
+        WorldKind::Arena => (Command::Escape, "домой"),
+        WorldKind::Town => {
+            let portal = shown.map.and_then(|map| map.portal);
+            let me = shown.view.me.pos;
+            if !portal.is_some_and(|(pos, radius)| me.distance(pos) <= radius) {
+                let what = "Дверца ведёт на ковёр";
+                let family = FontFamily::Proportional;
+                text_at(ui, at, Align2::LEFT_CENTER, what, DIM, family);
+                return;
+            }
+            (Command::Portal, "на ковёр")
+        }
+    };
+    let builder = UiBuilder::new()
+        .max_rect(at.expand2(OVER))
+        .layout(Layout::left_to_right(Align::Center));
+    ui.scope_builder(builder, |ui| {
+        ui.spacing_mut().item_spacing.x = GAP;
+        small_key_of(ui, shown, command);
+        ui.colored_label(ACCENT, what);
+    });
+}
+
+/// What a countdown on the rug is for.
+fn next(shown: &Shown) -> Option<String> {
+    let view = shown.view;
+    // The boss is there a little sooner than the news of the fight.
+    if view.world != WorldKind::Arena || view.enemies.iter().any(|enemy| enemy.boss) {
+        return None;
+    }
+    let seconds = view.countdown()?;
+    // The round may be one that new content does not have any more.
+    let content = shown.bundle.map(|bundle| &bundle.content);
+    let rounds = content.map_or(&[][..], |content| &content.rules.arena.rounds);
+    let what = match view.phase {
+        ArenaPhase::Countdown { round, .. } => {
+            let boss = usize::from(round).checked_sub(1);
+            let boss = boss.and_then(|index| rounds.get(index));
+            boss.map_or("Босс", |boss| enemy_name(shown, boss))
+        }
+        ArenaPhase::Loot { round, .. } if usize::from(round) < rounds.len() => "Следующий",
+        _ => "Новый заход",
+    };
+    Some(format!("{what} через {seconds} с"))
+}
+
+/// As they are with everything that is worn.
+fn stats(ui: &Ui, things: Things, at: Rect) {
+    let Character {
+        base, gear, class, ..
+    } = things.character;
+    let cap = things.content.classes.get(class).map(|class| class.cap);
+    let whole = effective_stats(base, gear, things.content);
+    for (number, stat) in STATS.into_iter().enumerate() {
+        let (line, column) = (number / 2, number % 2);
+        let corner = at.min + vec2(STAT_COLUMNS[column], line as f32 * STAT_LINE);
+        let sign = Rect::from_min_size(corner, Vec2::splat(STAT_SIGN));
+        draw_at(
+            ui,
+            &piece(ui, picture_of(stat)),
+            Align2::CENTER_CENTER,
+            sign,
+        );
+        // No potion raises it any more.
+        let full = cap.is_some_and(|cap| base.get(stat) >= cap.get(stat));
+        let colour = if full { GOOD } else { TEXT };
+        let beside = sign.right_center() + vec2(STAT_GAP, 0.0);
+        let font = FontId::new(STAT_FONT, bold());
+        let value = whole.get(stat).to_string();
+        ui.painter()
+            .text(beside, Align2::LEFT_CENTER, value, font, colour);
+    }
+}

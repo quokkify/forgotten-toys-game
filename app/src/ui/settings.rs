@@ -9,7 +9,7 @@ use egui::{
 use render::Bars;
 use sim::world::WorldKind;
 
-use super::hud::name_of;
+use super::keys::name_of;
 use super::widgets::{button, choice, divider, key, panel_at, row};
 use super::{ACCENT, DIM, Shown, WARNING, title};
 use crate::settings::{Binding, Command, LOUDEST, MouseKey, Turning, Volume};
@@ -156,8 +156,7 @@ fn content(ui: &mut Ui, shown: &Shown, open: &Open) -> Option<Change> {
         }
     });
     change = change.or(page.inner);
-    // In the town, it stands in the right column.
-    if let Some(unsaved) = shown.unsaved.filter(|_| open.place == Place::List) {
+    if let Some(unsaved) = shown.unsaved {
         ui.vertical_centered(|ui| ui.colored_label(WARNING, unsaved));
     }
     divider(ui);

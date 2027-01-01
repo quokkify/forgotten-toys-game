@@ -1,14 +1,13 @@
 //! The developer panel: asks the server for what a player has to fight for. It is a tool, so it is
 //! made of the plain widgets of egui. A game for players is built without it.
 
-use egui::{Align2, Button, ComboBox, LayerId, Order, Rect, Response, RichText, Ui};
+use egui::{Align2, Button, ComboBox, Rect, Response, RichText, Ui};
 use render::Viewport;
 use sim::defs::{Content, EnemyDefId, ItemDefId};
 use sim::world::{DevCommand, Switches};
 use winit::keyboard::KeyCode;
 
-use super::hud::RIGHT;
-use super::widgets::{divider, height_of, panel_at};
+use super::widgets::{divider, panel_at};
 use super::{ACCENT, DIM, Shown, WARNING, bold};
 
 /// Opens and closes it. It is no command of the settings, or it would be in the file of the player.
@@ -31,19 +30,17 @@ pub(crate) struct Panel {
     item: Option<ItemDefId>,
 }
 
-/// Over the right column, and at least as high. Returns what the developer asks for.
+/// In the corner of the field. Returns what the developer asks for.
 pub(crate) fn show(
     ui: &Ui,
-    screen: Rect,
+    field: Rect,
     shown: &Shown,
     switches: Switches,
     panel: &mut Panel,
 ) -> Option<DevCommand> {
-    let (corner, width) = (screen.right_top(), Viewport::PANEL_WIDTH);
-    let beneath = height_of(ui, RIGHT);
-    let command = panel_at(ui, NAME, Align2::RIGHT_TOP, corner, width, |ui| {
-        let top = ui.cursor().top();
-        // All of it has to fit into the column.
+    let width = Viewport::PANEL_WIDTH;
+    panel_at(ui, NAME, Align2::LEFT_TOP, field.min, width, |ui| {
+        // All of it has to fit into the lowest window.
         let spacing = ui.spacing_mut();
         (spacing.button_padding.x, spacing.interact_size.y) = (2.0, LINE);
         ui.label(RichText::new("Панель разработчика").family(bold()));
@@ -59,15 +56,11 @@ pub(crate) fn show(
         if panel.placing {
             ui.colored_label(ACCENT, "Щёлкните по полу, куда перенестись");
         } else if let Some(notice) = shown.hands.notice().or(shown.view.notice.as_deref()) {
-            // The right column has it too, but nobody can see it there now.
+            // What usually stands in this corner would tell it.
             ui.colored_label(WARNING, notice);
         }
-        ui.add_space((beneath - (ui.cursor().top() - top)).max(0.0));
         asked.into_iter().flatten().next()
-    });
-    let layer = LayerId::new(Order::Middle, egui::Id::unique(NAME));
-    ui.ctx().move_to_top(layer);
-    command
+    })
 }
 
 fn fight(ui: &mut Ui, content: &Content, panel: &mut Panel) -> Option<DevCommand> {

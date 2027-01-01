@@ -18,7 +18,8 @@ const ICON_LINE: f32 = 12.0;
 /// For the difference at the end of a line, so that the numbers before it stand below each other.
 const DIFFERENCE: f32 = 24.0;
 
-const STATS: [Stat; 8] = [
+/// In the order in which they stand on the panel.
+pub(super) const STATS: [Stat; 8] = [
     Stat::Hp,
     Stat::Mp,
     Stat::Atk,
@@ -391,7 +392,7 @@ fn name_of_stat(stat: Stat) -> &'static str {
     }
 }
 
-fn picture_of(stat: Stat) -> &'static str {
+pub(super) fn picture_of(stat: Stat) -> &'static str {
     match stat {
         Stat::Hp => "stat_hp",
         Stat::Mp => "stat_mp",

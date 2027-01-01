@@ -44,7 +44,7 @@ type Files = &'static [(&'static str, &'static [u8])];
 pub(super) const PIECES: Files = files![concat!(env!("OUT_DIR"), "/pieces/"), ".webp":
     "panel_fill" "panel" "divider" "card" "card.selected"
     "button" "button.hover" "button.pressed" "button.disabled"
-    "bar" "bar_hp" "bar_mp" "bar_boss"
+    "bar" "bar_boss" "tube" "tube_hp" "tube_mp" "map_frame"
     "slot" "slot.hover" "slot_weapon" "slot_ability" "slot_armor" "slot_ring"
     "tier_1" "tier_2" "tier_3" "tier_4" "tier_unique"
     "stat_hp" "stat_mp" "stat_atk" "stat_def" "stat_spd" "stat_dex" "stat_vit" "stat_wis"
@@ -66,7 +66,8 @@ pub struct Skin(Mutex<Shelf>);
 struct Shelf {
     /// The pixels per point that the pieces and sprites are made for.
     scale: f32,
-    pieces: HashMap<String, TextureHandle>,
+    /// Each with its zoom. Few of them have more than one.
+    pieces: HashMap<String, Vec<(f32, TextureHandle)>>,
     sprites: HashMap<(String, [usize; 2]), TextureHandle>,
     /// What `sprites` are made from. It takes long to unpack the pages, so this is done once.
     originals: Option<HashMap<String, RgbaImage>>,
@@ -88,17 +89,20 @@ impl Skin {
         ctx.data_mut(|data| data.get_temp_mut_or_default::<Arc<Self>>(Id::NULL).clone())
     }
 
-    /// A piece of `art/ui`. There has to be one with that name.
-    pub fn piece(&self, ctx: &Context, name: &str) -> TextureHandle {
+    /// A piece of `art/ui`, `zoom` times as large as it is meant to be. There has to be one with that
+    /// name.
+    pub fn piece(&self, ctx: &Context, name: &str, zoom: f32) -> TextureHandle {
         let mut shelf = self.0.lock();
         let scale = shelf.rescale(ctx);
-        if let Some(texture) = shelf.pieces.get(name) {
+        let mut made = shelf.pieces.get(name).into_iter().flatten();
+        if let Some((_, texture)) = made.find(|(other, _)| *other == zoom) {
             return texture.clone();
         }
         let picture = own(PIECES, name).into_rgba8();
-        let size = extent(&picture) / DENSITY * scale;
+        let size = extent(&picture) / DENSITY * zoom * scale;
         let texture = load(ctx, name, &picture, size);
-        shelf.pieces.insert(name.to_owned(), texture.clone());
+        let made = shelf.pieces.entry(name.to_owned()).or_default();
+        made.push((zoom, texture.clone()));
         texture
     }
 

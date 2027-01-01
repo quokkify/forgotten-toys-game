@@ -1,15 +1,17 @@
-//! The things of the player in the left column: what it wears, what it carries, and what lies on
-//! the rug before it.
+//! The things of the player on the panel: what it wears, what it carries, and what lies on the rug
+//! before it.
 
-use egui::{PointerButton, Response, RichText, Sense, Ui};
+use egui::{
+    Align, Align2, Layout, PointerButton, Rect, Response, Sense, Ui, UiBuilder, Vec2, vec2,
+};
 use sim::EntityId;
 use sim::character::Item;
 use sim::defs::Slot;
 use sim::loot::Bag;
 
-use super::hud::key_of;
-use super::widgets::{SLOT_SIZE, button, frame_around, row, slot};
-use super::{DIM, Shown, WARNING, bold};
+use super::keys::{OVER, small_key_of};
+use super::widgets::{SLOT_SIZE, frame_around, slot, text_at};
+use super::{ACCENT, DIM, Shown, TEXT, WARNING, bold};
 use crate::hands::{Press, Spot, Things};
 use crate::settings::Command;
 
@@ -18,14 +20,14 @@ pub(super) const SLOTS: [Slot; 4] = [Slot::Weapon, Slot::Ability, Slot::Armor, S
 pub(super) const SLOT_GAP: f32 = 2.0;
 /// How many slots stand beside each other.
 const COLUMNS: usize = SLOTS.len();
-/// Of the line that says what it is.
-const LINE: f32 = 10.0;
-/// Of the line with a button.
-const BUTTONS: f32 = 20.0;
+/// Of the line above the bag, between two things.
+const GAP: f32 = 3.0;
+/// At most so much of that line is for the key.
+const KEY: f32 = 34.0;
 /// How much is left to see of a thing with which nothing can be done for the moment.
 const FADED: f32 = 0.45;
 
-/// What the mouse does in the left column.
+/// What the mouse does on the panel.
 #[derive(Default)]
 pub(super) struct Touched {
     pub press: Option<Press>,
@@ -39,53 +41,70 @@ pub(super) enum Pointed {
     Thing(Spot),
 }
 
-pub(super) fn show(ui: &mut Ui, shown: &Shown) -> Touched {
-    let mut touched = Touched::default();
-    let Some(things) = shown.things else {
-        return touched;
-    };
-    // Below the settings, all of it is only a picture.
-    ui.add_enabled_ui(shown.open.is_none(), |ui| {
-        ui.spacing_mut().item_spacing.y = SLOT_GAP;
-        let gear = SLOTS.into_iter().zip(&things.character.gear);
-        let gear = gear.map(|(kind, item)| Place {
-            kind: Some(kind),
-            thing: item.as_ref().map(|item| (Spot::Worn(kind), item)),
-        });
-        slots(ui, shown, gear.collect(), &mut touched);
-        ui.add_space(SLOT_GAP);
-        let backpack = (0..things.character.bag.len()).map(|place| Some(place as u8));
-        let backpack = places(things, backpack, Spot::Backpack);
-        slots(ui, shown, backpack, &mut touched);
-        if let Some(bag) = things.bag {
-            loot(ui, shown, things, bag, &mut touched);
-        }
+pub(super) fn worn(ui: &mut Ui, shown: &Shown, things: Things, at: Rect, touched: &mut Touched) {
+    let gear = SLOTS.into_iter().zip(&things.character.gear);
+    let gear = gear.map(|(kind, item)| Place {
+        kind: Some(kind),
+        thing: item.as_ref().map(|item| (Spot::Worn(kind), item)),
     });
-    touched
+    slots(ui, shown, "worn", gear, at, touched);
 }
 
-fn loot(ui: &mut Ui, shown: &Shown, things: Things, bag: &Bag, touched: &mut Touched) {
+pub(super) fn backpack(
+    ui: &mut Ui,
+    shown: &Shown,
+    things: Things,
+    at: Rect,
+    touched: &mut Touched,
+) {
+    let numbers = (0..things.character.bag.len()).map(|place| Some(place as u8));
+    let backpack = places(things, numbers, Spot::Backpack);
+    slots(ui, shown, "backpack", backpack, at, touched);
+}
+
+/// The one on the rug: in `line`, how much more there is than the slots show, and how to take all.
+pub(super) fn bag(
+    ui: &mut Ui,
+    shown: &Shown,
+    things: Things,
+    bag: &Bag,
+    line: Rect,
+    at: Rect,
+    touched: &mut Touched,
+) {
     let cells = &shown.hands.cells;
-    row(ui, LINE, |ui| {
-        ui.label(RichText::new("Мешок рядом").family(bold()));
-        let more = cells.hidden();
-        if more > 0 {
-            ui.colored_label(DIM, format!("ещё {more}"));
-        }
-    });
-    // Fewer things stand in as much room, or the column would jump.
+    let take_all = take_all(ui, shown, line);
+    // Whoever holds it while the bag goes, or through a portal, stands before another one.
+    if clicked(ui, &take_all, PointerButton::Primary, (things.you, bag.id)) {
+        touched.press = Some(Press::TakeAll);
+    }
+    let what = match cells.hidden() {
+        0 => "Мешок".to_owned(),
+        more => format!("Мешок +{more}"),
+    };
+    let line = line.with_max_x(take_all.rect.left() - GAP);
+    text_at(ui, line, Align2::LEFT_CENTER, &what, ACCENT, bold());
     let places = places(things, cells.places(), Spot::Bag);
-    slots(ui, shown, places, touched);
-    row(ui, BUTTONS, |ui| {
-        let button = button(ui, "Взять всё");
-        // Or the key of the volley would press it.
-        button.surrender_focus();
-        // Whoever holds it while the bag goes, or through a portal, stands before another one.
-        if clicked(ui, &button, PointerButton::Primary, (things.you, bag.id)) {
-            touched.press = Some(Press::TakeAll);
-        }
-        key_of(ui, shown, Command::TakeAll);
+    slots(ui, shown, "bag", places, at, touched);
+}
+
+/// At the right end of `line`. It takes no focus, or the key of the volley would press it.
+fn take_all(ui: &mut Ui, shown: &Shown, line: Rect) -> Response {
+    let line = line.expand2(OVER);
+    let builder = UiBuilder::new()
+        .scope_id(ui.scope_id().with("take all"))
+        .max_rect(line)
+        .layout(Layout::right_to_left(Align::Center))
+        .sense(Sense::CLICK);
+    let inside = ui.scope_builder(builder, |ui| {
+        ui.spacing_mut().item_spacing.x = GAP;
+        ui.allocate_ui_with_layout(vec2(KEY, line.height()), *ui.layout(), |ui| {
+            small_key_of(ui, shown, Command::TakeAll);
+        });
+        let colour = if ui.response().hovered() { TEXT } else { DIM };
+        ui.colored_label(colour, "взять всё");
     });
+    inside.response
 }
 
 struct Place<'a> {
@@ -94,27 +113,35 @@ struct Place<'a> {
     thing: Option<(Spot, &'a Item)>,
 }
 
-fn places(
-    things: Things<'_>,
+fn places<'a>(
+    things: Things<'a>,
     places: impl Iterator<Item = Option<u8>>,
     spot: fn(u8) -> Spot,
-) -> Vec<Place<'_>> {
-    let thing = |place: u8| Some((spot(place), things.at(spot(place))?));
-    let places = places.map(|place| Place {
+) -> impl Iterator<Item = Place<'a>> {
+    let thing = move |place: u8| Some((spot(place), things.at(spot(place))?));
+    places.map(move |place| Place {
         kind: None,
         thing: place.and_then(thing),
-    });
-    places.collect()
+    })
 }
 
-fn slots(ui: &mut Ui, shown: &Shown, places: Vec<Place>, touched: &mut Touched) {
-    for places in places.chunks(COLUMNS) {
-        row(ui, SLOT_SIZE, |ui| {
-            ui.spacing_mut().item_spacing.x = SLOT_GAP;
-            for place in places {
-                thing(ui, shown, place, touched);
-            }
-        });
+/// In rows from the corner of `at` on. Each keeps its id whatever else is on the panel, or a click
+/// would be lost.
+fn slots<'a>(
+    ui: &mut Ui,
+    shown: &Shown,
+    name: &str,
+    places: impl Iterator<Item = Place<'a>>,
+    at: Rect,
+    touched: &mut Touched,
+) {
+    for (number, place) in places.enumerate() {
+        let (row, column) = (number / COLUMNS, number % COLUMNS);
+        let corner = at.min + vec2(column as f32, row as f32) * (SLOT_SIZE + SLOT_GAP);
+        let builder = UiBuilder::new()
+            .scope_id(ui.scope_id().with((name, number)))
+            .max_rect(Rect::from_min_size(corner, Vec2::splat(SLOT_SIZE)));
+        ui.scope_builder(builder, |ui| thing(ui, shown, &place, touched));
     }
 }
 
