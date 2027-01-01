@@ -1,5 +1,6 @@
 //! The socket of the app against a real WebSocket server on a free port.
 
+use std::io::Read;
 use std::net::TcpListener;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -89,16 +90,22 @@ fn a_refused_connection_is_closed() {
     }
 }
 
+/// The driver drops the socket when that takes too long.
 #[test]
-fn an_attempt_without_an_answer_is_given_up() {
-    // Lets connections in and says nothing.
+fn an_attempt_ends_with_its_socket() {
+    // Lets a connection in and says nothing.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("ws://{}", listener.local_addr().unwrap());
-    let start = Instant::now();
     let mut socket = connect(&url, None);
-    assert_eq!(next(&mut *socket, &mut Vec::new()), SocketEvent::Closed);
-    assert!(start.elapsed() >= Duration::from_secs(5));
+    let (mut client, _) = listener.accept().unwrap();
+    client.set_read_timeout(Some(WAIT)).unwrap();
+    // The question to which there is no answer.
+    assert!(client.read(&mut [0; 4096]).unwrap() > 0);
     assert_eq!(socket.poll(), []);
+    let start = Instant::now();
+    drop(socket);
+    while client.read(&mut [0; 4096]).unwrap() > 0 {}
+    assert!(start.elapsed() < Duration::from_secs(1), "goes on alone");
 }
 
 /// It is far larger than any single message may be.

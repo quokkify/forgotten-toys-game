@@ -3,23 +3,18 @@
 use std::io;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
-use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use protocol::MAX_SERVER_MESSAGE;
 use tokio::runtime;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
-use tokio::time::timeout;
 use tokio_tungstenite::connect_async_with_config;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use super::{Socket, SocketEvent};
 
-/// How long an attempt to connect may take. Only after that can the next one begin.
-const CONNECT_LIMIT: Duration = Duration::from_secs(5);
-
-/// Dropping it closes the connection and ends the thread.
+/// Dropping it closes the connection, or ends the attempt to connect, and then the thread.
 pub(super) struct NativeSocket {
     outgoing: UnboundedSender<Vec<u8>>,
     events: Receiver<SocketEvent>,
@@ -72,8 +67,13 @@ async fn talk(url: String, mut messages: UnboundedReceiver<Vec<u8>>, events: &Se
         .max_message_size(Some(MAX_SERVER_MESSAGE))
         .max_frame_size(Some(MAX_SERVER_MESSAGE));
     let attempt = connect_async_with_config(url, Some(config), true);
-    let Ok(Ok((mut socket, _))) = timeout(CONNECT_LIMIT, attempt).await else {
-        return;
+    let mut socket = tokio::select! {
+        connected = attempt => match connected {
+            Ok((socket, _)) => socket,
+            Err(_) => return,
+        },
+        // Nobody waits for it any more.
+        None = messages.recv() => return,
     };
     let _ = events.send(SocketEvent::Open);
     loop {

@@ -1834,6 +1834,8 @@ struct Line {
     sent: Vec<ClientMsg>,
     /// Whether the server refuses connections.
     down: bool,
+    /// Whether nobody answers at all.
+    silent: bool,
 }
 
 struct FakeSocket(Rc<RefCell<Line>>);
@@ -1867,9 +1869,10 @@ fn driver() -> (Driver, Rc<RefCell<Line>>) {
     let connect = move || -> Box<dyn Socket> {
         let mut line = far_end.borrow_mut();
         line.attempts += 1;
-        line.events = match line.down {
-            true => vec![SocketEvent::Closed],
-            false => [vec![SocketEvent::Open], content.clone()].concat(),
+        line.events = match (line.silent, line.down) {
+            (true, _) => Vec::new(),
+            (false, true) => vec![SocketEvent::Closed],
+            (false, false) => [vec![SocketEvent::Open], content.clone()].concat(),
         };
         Box::new(FakeSocket(far_end.clone()))
     };
@@ -1943,6 +1946,49 @@ fn server_loss_and_return() {
     assert_eq!(line.borrow().attempts, 7);
     driver.send(ClientMsg::ToMenu);
     assert_eq!(line.borrow().sent.last(), Some(&ClientMsg::ToMenu));
+}
+
+#[test]
+fn an_attempt_without_an_answer_is_given_up() {
+    let (mut driver, line) = driver();
+    line.borrow_mut().silent = true;
+    let (mut now, nobody) = (100.0, Rc::strong_count(&line));
+    pump(&mut driver, &mut now, 4.9);
+    assert_eq!(driver.client.view().screen, Screen::Connecting);
+    assert_eq!(line.borrow().attempts, 1);
+    pump(&mut driver, &mut now, 0.1);
+    while driver.client.view().screen == Screen::Connecting {
+        assert!(now < 105.1, "still waiting");
+        pump(&mut driver, &mut now, TICK);
+    }
+    assert_eq!(driver.client.view().screen, Screen::ServerDown);
+    assert_eq!(Rc::strong_count(&line), nobody, "the attempt goes on");
+    pump(&mut driver, &mut now, 10.0);
+    assert_eq!(line.borrow().attempts, 3);
+
+    // Whoever is answered stays, whether anything else comes or not.
+    line.borrow_mut().events.push(SocketEvent::Open);
+    pump(&mut driver, &mut now, 20.0);
+    assert_eq!(line.borrow().attempts, 3);
+    assert_eq!(line.borrow().sent[0], hello());
+}
+
+/// A browser may wake a hidden page so seldom that the answer has long been there.
+#[test]
+fn an_attempt_is_not_given_up_for_a_page_that_has_slept() {
+    for told_late in [false, true] {
+        let (mut driver, line) = driver();
+        line.borrow_mut().silent = true;
+        driver.pump(100.0, &STILL);
+        if told_late {
+            // The page goes on first, and only then the browser tells it.
+            driver.pump(130.0, &STILL);
+        }
+        line.borrow_mut().events.push(SocketEvent::Open);
+        driver.pump(130.1, &STILL);
+        assert_eq!(line.borrow().attempts, 1);
+        assert_eq!(line.borrow().sent[0], hello());
+    }
 }
 
 fn message(message: ServerMsg) -> SocketEvent {
