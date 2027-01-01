@@ -488,7 +488,8 @@ impl Game {
 
     fn handle(&mut self, press: Press) {
         let client = &self.driver.client;
-        let action = things(client).and_then(|things| self.hands.press(press, things));
+        let loot = &client.view().loot;
+        let action = things(client).and_then(|things| self.hands.press(press, things, loot));
         if let Some(request) = action.and_then(|action| client.handle(action)) {
             self.driver.send(request);
         }
@@ -1932,6 +1933,28 @@ pub(crate) mod tests {
         game.key(KeyCode::KeyG, false);
         press(&mut game, KeyCode::KeyG);
         assert_eq!(asked(&line), [InvAction::TakeAll(BAG)]);
+    }
+
+    #[test]
+    fn the_key_tells_of_a_bag_out_of_reach() {
+        let (mut game, line) = in_town();
+        let page = Page::new();
+        let closer = protocol::Notice::Inv(sim::inventory::InvReject::TooFar).text();
+        let pos = game.view().me.pos;
+        for (bags, told) in [
+            (vec![], false),
+            (
+                vec![bag(pos + vec2(5.0, 0.0), vec![item(100, "tea")])],
+                true,
+            ),
+        ] {
+            say(&line, ServerMsg::Loot(bags));
+            game.frame(game.now + 1.0);
+            press(&mut game, KeyCode::KeyG);
+            let texts = page.draw(&mut game, Vec::new());
+            assert_eq!(texts.iter().any(|(text, _)| text == closer), told);
+            assert_eq!(asked(&line), []);
+        }
     }
 
     #[test]

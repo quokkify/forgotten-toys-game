@@ -100,6 +100,19 @@ fn hint(stage: &Stage, picture: &str) -> (Painted, Vec<String>) {
     (painted, right(stage))
 }
 
+/// The first click of the right button on what is there in the backpack.
+fn mark(stage: &Stage, place: u8) {
+    let things = Things {
+        you: stage.you,
+        character: &stage.character,
+        bag: None,
+        content: &stage.bundle.content,
+    };
+    let press = Press::Right(Backpack(place));
+    let pressed = stage.hands.borrow_mut().press(press, things, &[]);
+    assert_eq!(pressed, None);
+}
+
 /// What a thing adds to the stats of whoever wears it.
 fn bonus(stage: &Stage, id: &str) -> StatBonus {
     match &stage.bundle.content.items[&ItemDefId(id.to_owned())].kind {
@@ -827,17 +840,7 @@ fn the_right_button_marks_a_thing_before_it_is_dropped() {
     let (painted, _) = hint(&stage, "armor_t4");
     let calm = painted.rects.len();
     painted.find("Правая кнопка дважды – выбросить на пол");
-    let things = Things {
-        you: stage.you,
-        character: &stage.character,
-        bag: None,
-        content: &stage.bundle.content,
-    };
-    let pressed = stage
-        .hands
-        .borrow_mut()
-        .press(Press::Right(Backpack(2)), things);
-    assert_eq!(pressed, None);
+    mark(&stage, 2);
     let painted = stage.settled();
     let more = "Ещё раз – выбросить на пол";
     assert_eq!(painted.colour(more), WARNING);
@@ -852,6 +855,46 @@ fn the_right_button_marks_a_thing_before_it_is_dropped() {
             "{said:?}"
         );
     }
+}
+
+/// Whoever drops a thing for a friend has to know of both before the second click.
+#[test]
+fn what_will_happen_on_the_floor_is_told_before_the_drop() {
+    let mut stage = stage();
+    let alone = "Увидите её только вы";
+    for (life, time) in [
+        (60.0, "1 мин"),
+        (180.0, "3 мин"),
+        (90.0, "90 с"),
+        (2.5, "2,5 с"),
+    ] {
+        stage.bundle.content.rules.player.drop_life = life;
+        let gone = format!("Исчезнет с пола через {time}");
+        for (place, picture, unique) in [
+            (0, "musket_spring", true),
+            (1, "king_pillow", true),
+            (2, "armor_t4", false),
+            (4, "pot_wis", false),
+        ] {
+            let (_, said) = hint(&stage, picture);
+            let told = |said: &[String], text: &str| said.iter().any(|said| said == text);
+            assert!(!told(&said, &gone) && !told(&said, alone), "{said:?}");
+            mark(&stage, place);
+            let painted = stage.settled();
+            assert_eq!(painted.colour(&gone), WARNING);
+            let said = right(&stage);
+            assert_eq!(told(&said, alone), unique, "{said:?}");
+        }
+    }
+    // Whatever it is.
+    let unknown = stage.settled().find("?").center();
+    stage.pass(vec![Event::PointerMoved(unknown)]);
+    mark(&stage, 6);
+    let said = right(&stage);
+    assert!(
+        said.contains(&"Исчезнет с пола через 2,5 с".to_owned()),
+        "{said:?}"
+    );
 }
 
 /// What the player sees while the answer is on its way.
@@ -905,7 +948,7 @@ fn a_thing_fades_until_the_server_has_answered() {
     stage
         .hands
         .borrow_mut()
-        .press(Press::Left(Backpack(2)), things);
+        .press(Press::Left(Backpack(2)), things, &[]);
     assert!(opacity(&stage, "armor_t4") < 160);
     assert_eq!(opacity(&stage, "ring_t3"), 255);
 }
@@ -1002,9 +1045,15 @@ fn every_thing_has_a_hint_that_fits() {
                 stage.character.gear[slot as usize] = item(52, id);
                 places.push(slot as usize);
             }
-            for place in places {
+            // Once more with what is told before it is dropped.
+            let places = places.into_iter().map(|place| (place, false));
+            for (place, marked) in places.chain([(4, true)]) {
                 stage.pass(vec![Event::PointerMoved(slots[place].center())]);
+                if marked {
+                    mark(&stage, 0);
+                }
                 let painted = stage.pass(Vec::new());
+                assert_eq!(painted.text().contains("Ещё раз"), marked);
                 let name = &stage.bundle.content.items[&ItemDefId(id.clone())].name;
                 let height = painted.columns[1];
                 assert!(height <= 360.0, "{id} is {height} high");

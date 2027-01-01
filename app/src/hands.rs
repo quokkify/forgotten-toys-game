@@ -1,6 +1,7 @@
 //! What the presses on the things ask of the server: one press is one request.
 
 use client::ViewState;
+use protocol::Notice;
 use sim::EntityId;
 use sim::character::{Character, Item};
 use sim::defs::{Content, ItemKind, Slot};
@@ -151,13 +152,19 @@ impl Hands {
         }
     }
 
-    pub fn press(&mut self, press: Press, things: Things) -> Option<InvAction> {
+    /// In `loot` are the bags out of reach too.
+    pub fn press(&mut self, press: Press, things: Things, loot: &[Bag]) -> Option<InvAction> {
         let last = self.last.replace((press, self.now));
         let again = last.is_some_and(|(last, at)| last == press && self.now - at < DOUBLE_CLICK);
         let marked = self.marked.take();
         let (action, spots) = match press {
             Press::TakeAll => {
-                let bag = things.bag.filter(|bag| bag.has_any())?;
+                let Some(bag) = things.bag.filter(|bag| bag.has_any()) else {
+                    if loot.iter().any(Bag::has_any) {
+                        self.say(Notice::Inv(InvReject::TooFar).text());
+                    }
+                    return None;
+                };
                 if again || self.waiting.iter().any(|waiting| waiting.press == press) {
                     return None;
                 }
@@ -373,7 +380,7 @@ pub(crate) mod tests {
                 bag: self.bag.as_ref().filter(|_| !self.away),
                 content: &CONTENT,
             };
-            self.hands.press(press, things)
+            self.hands.press(press, things, &self.view.loot)
         }
 
         /// The answer of the server. Its two parts come one after the other.
@@ -529,6 +536,25 @@ pub(crate) mod tests {
             world.press(2.1, Press::TakeAll),
             Some(InvAction::TakeAll(BAG))
         );
+    }
+
+    /// Or the key would seem to be broken.
+    #[test]
+    fn a_bag_out_of_reach_is_told_of() {
+        let closer = protocol::Notice::Inv(InvReject::TooFar).text();
+        let mut world = World::rich();
+        world.away = true;
+        assert_eq!(world.press(1.0, Press::TakeAll), None);
+        assert_eq!(world.hands.notice(), Some(closer));
+        // Nothing was asked for, so nothing is waited for.
+        world.away = false;
+        let all = world.press(1.5, Press::TakeAll);
+        assert_eq!(all, Some(InvAction::TakeAll(BAG)));
+
+        // Where there is no bag at all, there is nothing to say.
+        let mut world = World::new(Default::default(), Vec::new());
+        assert_eq!(world.press(1.0, Press::TakeAll), None);
+        assert_eq!(world.hands.notice(), None);
     }
 
     #[test]
