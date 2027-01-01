@@ -122,15 +122,46 @@ fn an_enemy_wears_its_pose() {
     }
 }
 
+/// The keepsake has been taken, and the potion is still there.
+#[test]
+fn a_bag_changes_as_it_is_emptied() {
+    let (map, middle) = rug();
+    let camera = camera(middle, 0.0);
+    let thing = |uid, def: &str| Item {
+        uid,
+        def: ItemDefId(def.to_owned()),
+    };
+    let sprite_of = |items: Vec<Option<Item>>| {
+        let pos = middle + vec2(3.0, 0.0);
+        let view = ViewState {
+            loot: Some(LootBag { pos, items }),
+            ..alone(middle)
+        };
+        let scene = build_scene(&view, &map, bundle(), &camera, HALF);
+        let mut bags = scene
+            .iter()
+            .filter(|item| item.sprite.starts_with("loot_bag"));
+        bags.next().map(|item| item.sprite.to_owned())
+    };
+    let (keepsake, potion) = (thing(1, "king_pillow"), thing(2, "pot_hp"));
+    let full = vec![Some(keepsake), Some(potion.clone())];
+    assert_eq!(sprite_of(full).as_deref(), Some("loot_bag_keepsake"));
+    let left = sprite_of(vec![None, Some(potion)]);
+    assert_eq!(left.as_deref(), Some("loot_bag_potion"));
+}
+
 #[test]
 fn the_bag_on_the_rug_tells_what_is_in_it() {
     let (map, middle) = rug();
     let camera = camera(middle, 0.0);
     for (items, sprite) in [
-        (&["tea", "pot_hp", "musket_t2"][..], "loot_bag"),
-        (&["musket_t1", "ring_t3", "tea"], "loot_bag_rare"),
-        (&["armor_t4"], "loot_bag_rare"),
-        (&["armor_t4", "king_pillow", "tea"], "loot_bag_unique"),
+        (&["tea", "musket_t2"][..], "loot_bag"),
+        (&["armor_t4"], "loot_bag"),
+        (&["tea"], "loot_bag"),
+        (&["musket_t1", "pot_hp", "tea"], "loot_bag_potion"),
+        (&["pot_wis"], "loot_bag_potion"),
+        (&["armor_t4", "king_pillow", "tea"], "loot_bag_keepsake"),
+        (&["pot_hp", "king_pillow"], "loot_bag_keepsake"),
         // Of a content that this client does not know yet.
         (&["nope"], "loot_bag"),
     ] {
