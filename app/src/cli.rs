@@ -37,7 +37,8 @@ pub fn main() -> ExitCode {
     match played {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("{error:#}");
+            // `mac/start` shows the player what follows this word.
+            eprintln!("Ошибка: {error:#}");
             ExitCode::FAILURE
         }
     }

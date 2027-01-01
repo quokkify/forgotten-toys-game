@@ -1,0 +1,182 @@
+#!/bin/sh
+# Plays what `mac/pack` has made: mac/test ARCHIVE.zip BOT
+# A bot takes the place of the app, everything else is what a player gets. GitHub runs it before a
+# build goes to the page of the canary.
+set -eu
+
+[ $# -eq 2 ] || {
+    echo "usage: mac/test ARCHIVE.zip BOT" >&2
+    exit 2
+}
+absolute() {
+    echo "$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"
+}
+ARCHIVE=$(absolute "$1")
+BOT=$(absolute "$2")
+export BOT
+NAME="Forgotten Toys Canary.app"
+
+ROOT=$(mktemp -d "${TMPDIR:-/tmp}/mac-test.XXXXXX")
+ROOT=$(cd "$ROOT" && pwd -P)
+clean() {
+    chmod -R u+w "${ROOT:?}"
+    rm -rf "${ROOT:?}"
+}
+trap clean EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# The alerts of the system would wait for somebody to close them. This one writes them down.
+mkdir "$ROOT/bin"
+cat >"$ROOT/bin/osascript" <<'FAKE'
+#!/bin/sh
+printf '%s\n' "$@" >>"$HOME/alerts"
+FAKE
+chmod +x "$ROOT/bin/osascript"
+PATH="$ROOT/bin:$PATH"
+
+fail() {
+    echo "mac/test: $case: $1" >&2
+    for file in "$HOME"/alerts "$HOME"/first "$HOME"/second "$SAVES"/*.log; do
+        [ ! -f "$file" ] || {
+            echo "--- $file" >&2
+            cat "$file" >&2
+        }
+    done
+    exit 1
+}
+
+# A player who has just unpacked the archive into the folder $2.
+begin() {
+    case=$1
+    echo "mac/test: $case"
+    HOME="$ROOT/$case/home"
+    export HOME
+    folder="$ROOT/$case/${2:-games}"
+    mkdir -p "$HOME" "$folder"
+    SAVES="$HOME/Library/Application Support/forgotten-toys-canary"
+    ditto -xk "$ARCHIVE" "$folder"
+    app="$folder/$NAME/Contents"
+    [ -x "$app/MacOS/start" ] && [ -x "$app/MacOS/server" ] && [ -x "$app/MacOS/app" ] ||
+        fail "the archive has no game"
+    cat >"$app/MacOS/app" <<'PLAYER'
+#!/bin/sh
+# Gets what the app would get: --url ADDRESS --settings-dir FOLDER
+[ "$1 $3" = "--url --settings-dir" ] && [ -d "$4" ] || exit 1
+exec "$BOT" --url "$2" --secs "${BOT_SECS:-3}"
+PLAYER
+}
+
+# Waits up to ten seconds for a command.
+wait_until() {
+    tries=100
+    until "$@"; do
+        tries=$((tries - 1))
+        [ "$tries" -gt 0 ] || return 1
+        sleep 0.1
+    done
+}
+
+# Whether the bot has seen the world, by what it has printed into $1.
+has_played() {
+    frames=$(sed -n 's/.*frames_in_world: \([0-9]*\).*/\1/p' "$1")
+    [ "${frames:-0}" -gt 0 ]
+}
+
+has_alert() {
+    grep -qF "$1" "$HOME/alerts" 2>/dev/null
+}
+
+server_listens() {
+    grep -q 'addr=' "$SAVES"/*.log 2>/dev/null
+}
+
+server_is_gone() {
+    # shellcheck disable=SC2009 # pgrep looks at the arguments too, or at no folder.
+    ! ps -axww -o comm= | grep -qxF "$app/MacOS/server"
+}
+
+begin contents
+[ -s "$app/Resources/LICENSE.md" ] || fail "no LICENSE.md"
+[ "$(find "$app/Resources/licenses" -name '*-OFL.txt' -size +0 | wc -l)" -eq 2 ] ||
+    fail "no licences of the fonts"
+for text in wgpu winit rusqlite 'Mozilla Public License'; do
+    grep -qF "$text" "$app/Resources/licenses/libraries.html" || fail "libraries.html has no $text"
+done
+build=$(cat "$app/Resources/build.txt")
+[ "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" = "$build" ] ||
+    fail "another build in Info.plist"
+ditto -xk "$ARCHIVE" "$folder/untouched"
+codesign --verify --deep --strict "$folder/untouched/$NAME" || fail "the signature is broken"
+grep -qF "$build" "$folder/untouched/$NAME/Contents/MacOS/app" ||
+    fail "the app does not know its build"
+# `mac/start` looks for this word.
+if "$folder/untouched/$NAME/Contents/MacOS/app" --nonsense 2>"$HOME/first"; then
+    fail "the app takes any argument"
+fi
+grep -q '^Ошибка: ' "$HOME/first" || fail "the app does not begin its last words with «Ошибка: »"
+
+begin plays
+"$app/MacOS/start" >"$HOME/first" 2>&1 || fail "it did not start"
+has_played "$HOME/first" || fail "the bot saw no world"
+[ ! -e "$HOME/alerts" ] || fail "an alert"
+wait_until server_is_gone || fail "the server is still there"
+
+# macOS starts what a browser has downloaded from a folder like this.
+begin read-only "Мои игры"
+chmod -R a-w "$folder"
+"$app/MacOS/start" >"$HOME/first" 2>&1 || fail "it did not start"
+has_played "$HOME/first" || fail "the bot saw no world"
+
+begin twice
+BOT_SECS=6 "$app/MacOS/start" >"$HOME/first" 2>&1 &
+first=$!
+wait_until server_listens || fail "the first one did not start"
+if "$app/MacOS/start" >"$HOME/second" 2>&1; then fail "the second one started"; fi
+has_alert "Канарейка уже запущена" || fail "nobody told that it runs already"
+server_listens || fail "the second one has cleared the log of the first"
+wait "$first" || fail "the first one failed"
+has_played "$HOME/first" || fail "the first bot saw no world"
+
+begin broken-data
+: >"$app/Resources/data/classes.ron"
+if "$app/MacOS/start" >"$HOME/first" 2>&1; then fail "it started"; fi
+has_alert classes.ron || fail "the alert does not name the file"
+
+begin newer-saves
+mkdir -p "$SAVES"
+sqlite3 "$SAVES/forgotten-toys.sqlite" 'CREATE TABLE later (id); PRAGMA user_version = 999;'
+before=$(shasum "$SAVES/forgotten-toys.sqlite")
+if "$app/MacOS/start" >"$HOME/first" 2>&1; then fail "it started"; fi
+has_alert "schema version 999" || fail "the alert does not tell why"
+[ "$(shasum "$SAVES/forgotten-toys.sqlite")" = "$before" ] || fail "the saves are different now"
+
+# macOS writes lines of its own into the log of an app. They are not a reason for an alert.
+begin noisy-app
+cat >"$app/MacOS/app" <<'PLAYER'
+#!/bin/sh
+echo "WARN wgpu: something" >&2
+echo "2027-01-01 10:00:00.000 app[1:2] +[IMKClient subclass]: chose IMKClient_Modern" >&2
+PLAYER
+"$app/MacOS/start" >"$HOME/first" 2>&1 || fail "it did not start"
+wait_until server_is_gone || fail "the server is still there"
+sleep 1
+[ ! -e "$HOME/alerts" ] || fail "an alert after a usual end"
+
+# An app that cannot go on prints why, and the last words of a crash are those of Rust.
+begin app-fails
+for reason in "Ошибка: нет видеокарты" "thread 'main' panicked at app/src/game.rs:1:1:"; do
+    rm -f "$HOME/alerts"
+    cat >"$app/MacOS/app" <<PLAYER
+#!/bin/sh
+echo "WARN wgpu: something" >&2
+echo "$reason" >&2
+exit 1
+PLAYER
+    if "$app/MacOS/start" >"$HOME/first" 2>&1; then fail "it played"; fi
+    wait_until has_alert "$reason" || fail "nobody told why"
+    ! has_alert "something" || fail "the alert has a line of the log"
+    wait_until server_is_gone || fail "the server is still there"
+done
+
+echo "mac/test: everything works"
