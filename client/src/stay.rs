@@ -300,35 +300,38 @@ impl Stay {
         view.numbers.clear();
         view.numbers.extend(self.numbers.show(now, view.me.pos));
         self.others.show(&mut view.others);
-        view.bullets.clear();
+        // The names of the last frame are written over, so that not every bullet asks for memory.
+        let mut old = std::mem::take(&mut view.bullets).into_iter();
+        view.bullets.reserve(old.len());
+        let mut show = |name: &String, pos, hostile, mine| {
+            let mut sprite = old.next().map_or_else(String::new, |bullet| bullet.sprite);
+            sprite.clone_from(name);
+            view.bullets.push(BulletView {
+                sprite,
+                pos,
+                hostile,
+                mine,
+            });
+        };
         for shot in &self.shots {
-            let Some(def) = shot_def(&shot.item, content) else {
-                continue;
-            };
-            view.bullets
-                .extend(shot_pos(shot, def, tick).map(|pos| BulletView {
-                    sprite: def.sprite.clone(),
-                    pos,
-                    hostile: false,
-                    mine: shot.owner == self.you(),
-                }));
+            if let Some(def) = shot_def(&shot.item, content)
+                && let Some(pos) = shot_pos(shot, def, tick)
+            {
+                show(&def.sprite, pos, false, shot.owner == self.you());
+            }
         }
         for e in self.timeline.live_emissions(tick as Tick) {
             let Some(pattern) = content.patterns.get(&e.pattern) else {
                 continue;
             };
-            // A bullet that has hit the player is gone for it, though not for the others.
-            let flying = (0..pattern.count).filter(|&index| !p.taken.contains(&(e.seq, index)));
-            view.bullets.extend(
-                flying
-                    .filter_map(|index| bullet_pos(e, pattern, index, tick))
-                    .map(|pos| BulletView {
-                        sprite: pattern.sprite.clone(),
-                        pos,
-                        hostile: true,
-                        mine: false,
-                    }),
-            );
+            for index in 0..pattern.count {
+                // A bullet that has hit the player is gone for it, though not for the others.
+                if !p.taken.contains(&(e.seq, index))
+                    && let Some(pos) = bullet_pos(e, pattern, index, tick)
+                {
+                    show(&pattern.sprite, pos, true, false);
+                }
+            }
         }
     }
 

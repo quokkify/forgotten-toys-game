@@ -17,13 +17,19 @@ pub struct Emission {
 }
 
 pub fn bullet_pos(e: &Emission, p: &PatternDef, index: u16, tick: f64) -> Option<Vec2> {
-    let age = (tick - f64::from(e.tick)) as f32;
-    if index >= p.count || age < 0.0 || age > secs(p.life) as f32 {
+    if index >= p.count {
         return None;
     }
+    let distance = flown(e, p, tick)?;
     let angle = fan_angle(e.angle, p.count, p.arc_deg, index);
-    let distance = p.speed * e.speed_mul * age / TICK_RATE as f32;
     Some(e.origin + angle.dir() * distance)
+}
+
+/// How far all bullets of an emission are from its origin, while they are alive.
+pub(crate) fn flown(e: &Emission, p: &PatternDef, tick: f64) -> Option<f32> {
+    let age = (tick - f64::from(e.tick)) as f32;
+    let alive = age >= 0.0 && age <= secs(p.life) as f32;
+    alive.then_some(p.speed * e.speed_mul * age / TICK_RATE as f32)
 }
 
 /// The heading of bullet `index` in a fan of `count` around `aim`; 360° and more is a full ring.

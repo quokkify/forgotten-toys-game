@@ -1,5 +1,6 @@
 //! The game server: two worlds, the connections of the players and their characters on disk.
 
+mod bench;
 mod http;
 mod session;
 pub mod store;
@@ -34,6 +35,7 @@ use tokio::sync::{Notify, watch};
 use tokio::task::spawn_blocking;
 use tokio::time::{sleep, timeout};
 
+use crate::bench::Bench;
 use crate::session::Holder;
 use crate::store::Store;
 #[cfg(feature = "test-hooks")]
@@ -57,7 +59,7 @@ pub struct ServerConfig {
     pub exit_when_idle: Option<Duration>,
     /// Applies changes in `content_dir` without a restart.
     pub dev: bool,
-    /// For measurements. Changes nothing yet.
+    /// Puts the scene for measurements into the arena and takes the report of one.
     pub bench: bool,
     #[cfg(feature = "test-hooks")]
     pub test: TestHooks,
@@ -68,6 +70,10 @@ impl ServerConfig {
         let bundle = read_bundle(&self.content_dir)?;
         #[cfg(feature = "test-hooks")]
         let bundle = self.test.change(bundle);
+        let bundle = match self.bench {
+            true => bench::scene(bundle)?,
+            false => bundle,
+        };
         LiveContent::new(bundle, MAX_CONTENT)
     }
 }
@@ -242,6 +248,8 @@ struct Shared {
     last_entity: AtomicU32,
     connections: watch::Sender<usize>,
     stop: Stop,
+    /// `None` without `--bench`.
+    bench: Option<Bench>,
     #[cfg(feature = "test-hooks")]
     test: TestHooks,
 }
@@ -266,6 +274,7 @@ impl Shared {
             last_entity: AtomicU32::new(0),
             connections: watch::Sender::new(0),
             stop,
+            bench: None,
             #[cfg(feature = "test-hooks")]
             test: TestHooks::default(),
         };
@@ -356,7 +365,11 @@ pub async fn start(cfg: ServerConfig) -> anyhow::Result<RunningServer> {
     let (cfg, shared, threads) = spawn_blocking(move || {
         let content = cfg.load_content()?;
         let store = Store::open(&cfg.data_dir)?;
-        let (shared, threads) = Shared::new(addr.port(), store, content)?;
+        let (mut shared, threads) = Shared::new(addr.port(), store, content)?;
+        if cfg.bench {
+            shared.world(WorldKind::Arena).send(Command::CountTicks);
+            shared.bench = Some(Bench::new(&cfg.data_dir));
+        }
         #[cfg(feature = "test-hooks")]
         let shared = Shared {
             test: cfg.test.clone(),

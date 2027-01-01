@@ -9,6 +9,7 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
+use protocol::bench::{ClientReport, Count, Display, Report, SCENE, Times};
 use protocol::{
     ClientMsg, ContentParts, DeathReport, MAX_FRAMES, MAX_SERVER_MESSAGE, Notice, PROTOCOL_VERSION,
     Refusal, ServerMsg, Snapshot, decode, encode,
@@ -2304,4 +2305,141 @@ async fn web_build_is_served_next_to_the_socket() {
     assert!(answer.ends_with("<p>toys</p>"), "{answer}");
     Client::hello(server.addr, "owner").await;
     stop(server).await;
+}
+
+// --- The bench -----------------------------------------------------------------------------------
+
+fn measured() -> ClientReport {
+    let times = Times {
+        mean: 1.5,
+        p99: 3.0,
+        longest: 20.0,
+    };
+    let count = Count {
+        mean: 2055.5,
+        least: 2028,
+    };
+    ClientReport {
+        secs: 60.0,
+        frames: 7200,
+        per_second: 120.0,
+        period: 8.333,
+        missed_percent: 0.1,
+        between: times,
+        work: times,
+        bullets: count,
+        bullets_on_screen: count,
+        enemies: count,
+        enemies_on_screen: count,
+        display: Display {
+            size: [2560, 1440],
+            density: 1.0,
+            graphics: "A \"card\"".to_owned(),
+        },
+    }
+}
+
+/// Sends `report` as a page from `origin` would, or as a program. Returns the number of the answer.
+async fn hand_in(addr: SocketAddr, origin: Option<&str>, report: &str) -> String {
+    let origin = origin.map(|origin| format!("Origin: {origin}\r\n"));
+    let request = format!(
+        "POST /bench-report HTTP/1.1\r\nHost: localhost\r\n{}Content-Length: {}\r\n\
+         Connection: close\r\n\r\n{report}",
+        origin.unwrap_or_default(),
+        report.len()
+    );
+    let mut stream = dial(addr).await.unwrap();
+    let mut answer = vec![0; "HTTP/1.1 200".len()];
+    in_time("the answer to a report", async {
+        stream.write_all(request.as_bytes()).await.unwrap();
+        stream.read_exact(&mut answer).await.unwrap();
+    })
+    .await;
+    String::from_utf8(answer)
+        .unwrap()
+        .split_off("HTTP/1.1 ".len())
+}
+
+fn files_in(data: &TempDir) -> Vec<String> {
+    let files = fs::read_dir(data.path()).unwrap();
+    let names = files.map(|file| file.unwrap().file_name().into_string().unwrap());
+    names.filter(|name| name.contains("bench")).collect()
+}
+
+#[tokio::test]
+async fn a_bench_takes_one_sound_report() {
+    let data = TempDir::new().unwrap();
+    let server = start(ServerConfig {
+        bench: true,
+        ..ServerConfig::for_test(data.path(), Path::new(DATA))
+    })
+    .await
+    .unwrap();
+    let addr = server.addr;
+    let (mut client, _) = Client::hello(addr, "player").await;
+    let boss = EnemyDefId(SCENE.to_owned());
+    assert!(client.content().await.content.enemies.contains_key(&boss));
+    let id = client.create().await;
+    client.play_as(id).await;
+    // Right where it has come in.
+    client.enter_arena().await;
+
+    let report = serde_json::to_string(&measured()).unwrap();
+    let too_long = format!("{report}{}", " ".repeat(8 << 10));
+    let other = report.replace("\"frames\"", "\"path\"");
+    for (origin, report, answer) in [
+        (None, "", "400"),
+        (None, "{}", "400"),
+        (None, &*other, "400"),
+        (None, &*too_long, "413"),
+        (Some("http://example.com"), &*report, "403"),
+    ] {
+        assert_eq!(hand_in(addr, origin, report).await, answer, "{report}");
+    }
+    assert_eq!(files_in(&data), [""; 0]);
+
+    let own = format!("http://{addr}");
+    assert_eq!(hand_in(addr, Some(&own), &report).await, "201");
+    assert_eq!(files_in(&data), ["bench-report.json"]);
+    let written = fs::read(data.path().join("bench-report.json")).unwrap();
+    let Report {
+        client,
+        server: ticks,
+    } = serde_json::from_slice(&written).unwrap();
+    assert_eq!(client, measured());
+    for Times { mean, p99, longest } in [ticks.tick, ticks.step] {
+        assert!(0.0 < mean && mean <= longest && p99 <= longest, "{ticks:?}");
+    }
+    assert!(ticks.step.mean < ticks.tick.mean, "{ticks:?}");
+    // Before the client came, there was nobody.
+    assert_eq!(ticks.players, 0);
+
+    assert_eq!(hand_in(addr, None, &report).await, "409");
+    assert_eq!(
+        fs::read(data.path().join("bench-report.json")).unwrap(),
+        written
+    );
+    stop(server).await;
+}
+
+#[tokio::test]
+async fn nobody_reaches_the_bench_without_its_flag() {
+    let web = TempDir::new().unwrap();
+    let report = serde_json::to_string(&measured()).unwrap();
+    for (web_dir, answer) in [(None, "404"), (Some(web.path().to_owned()), "405")] {
+        let data = TempDir::new().unwrap();
+        let server = start(ServerConfig {
+            web_dir,
+            ..ServerConfig::for_test(data.path(), Path::new(DATA))
+        })
+        .await
+        .unwrap();
+        assert_eq!(hand_in(server.addr, None, &report).await, answer);
+        assert_eq!(files_in(&data), [""; 0]);
+        let (mut client, _) = Client::hello(server.addr, "player").await;
+        let boss = EnemyDefId(SCENE.to_owned());
+        assert!(!client.content().await.content.enemies.contains_key(&boss));
+        stop(server).await;
+    }
+    assert_eq!(fs::read_dir(web.path()).unwrap().count(), 0);
 }

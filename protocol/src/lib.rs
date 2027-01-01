@@ -1,6 +1,7 @@
 //! The messages between the client and the server. Both sides are built from this crate, and
 //! `PROTOCOL_VERSION` tells apart builds that would not understand each other.
 
+pub mod bench;
 mod parts;
 
 use glam::Vec2;

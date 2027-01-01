@@ -11,8 +11,9 @@ use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::window::{Window, WindowId};
+use winit::window::{Fullscreen, Window, WindowId};
 
+use crate::bench::Bench;
 use crate::canvas::Canvas;
 use crate::game::Game;
 use crate::metronome::{Metronome, USUAL_PERIOD};
@@ -28,6 +29,10 @@ const UNSEEN_FRAME: Duration = Duration::from_millis(50);
 pub struct AppOptions {
     pub profile: String,
     pub settings_dir: PathBuf,
+    /// For how many seconds in the world to measure the frames, on the whole screen. Then the report
+    /// is printed. The game goes on: for the server, the minute ends only when it gets the report,
+    /// and until then everyone has to be there.
+    pub bench: Option<u32>,
 }
 
 /// Plays on the server at `url` until the window is closed.
@@ -44,6 +49,7 @@ pub fn run(url: String, opts: AppOptions) -> anyhow::Result<()> {
         canvas: None,
         can_draw: true,
         next_unseen: Instant::now(),
+        bench: opts.bench.map(Bench::new),
         failure: None,
     };
     EventLoop::new()?.run_app(&mut app)?;
@@ -62,6 +68,7 @@ struct App {
     can_draw: bool,
     /// When the game goes on without a picture.
     next_unseen: Instant,
+    bench: Option<Bench>,
     /// Why the loop has ended, if not by the wish of the player.
     failure: Option<anyhow::Error>,
 }
@@ -82,6 +89,9 @@ impl App {
         };
         let start = Instant::now();
         let now = (start - self.start).as_secs_f64();
+        if self.bench.is_some() {
+            self.game.play_scene();
+        }
         if !self.game.frame(self.metronome.beat(now, self.period)) {
             return Ok(());
         }
@@ -91,7 +101,13 @@ impl App {
             self.canvas = None;
             return self.open(window);
         }
-        self.game.count_frame(start.elapsed().as_secs_f64());
+        let work = start.elapsed().as_secs_f64();
+        self.game.count_frame(work);
+        if let Some(bench) = &mut self.bench
+            && let Some(report) = canvas.count(bench, &self.game, [now, work, self.period])
+        {
+            println!("{}", serde_json::to_string(&report)?);
+        }
         self.can_draw = canvas.renderer.wait();
         Ok(())
     }
@@ -110,7 +126,8 @@ impl ApplicationHandler for App {
         let attributes = Window::default_attributes()
             .with_title(TITLE)
             .with_inner_size(SIZE)
-            .with_min_inner_size(MIN_SIZE);
+            .with_min_inner_size(MIN_SIZE)
+            .with_fullscreen(self.bench.as_ref().map(|_| Fullscreen::Borderless(None)));
         let window = event_loop.create_window(attributes);
         let opened = window
             .map_err(anyhow::Error::from)

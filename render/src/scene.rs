@@ -90,6 +90,7 @@ pub fn build_scene<'a>(
         arrow: None,
         warnings: Vec::new(),
         unseen: Vec::new(),
+        bullet: ("", Vec2::ZERO),
     };
     let me = &v.me;
     scene.map(map);
@@ -144,6 +145,8 @@ struct Scene<'a> {
     warnings: Vec<Vec2>,
     /// Who warns from out of sight without an arrow: how near the attack is, and where in the world.
     unseen: Vec<(f32, Vec2)>,
+    /// The sprite of the last bullet and its size. Most others have the same.
+    bullet: (&'a str, Vec2),
 }
 
 impl<'a> Scene<'a> {
@@ -297,7 +300,10 @@ impl<'a> Scene<'a> {
             (false, true) => (Layer::OwnShots, PLAIN),
             (false, false) => (Layer::OwnShots, DIMMED),
         };
-        let half = vec2(0.0, self.size(&bullet.sprite).y / 2.0);
+        if self.bullet.0 != bullet.sprite {
+            self.bullet = (&bullet.sprite, self.size(&bullet.sprite));
+        }
+        let half = vec2(0.0, self.bullet.1.y / 2.0);
         let foot = self.cam.to_view(bullet.pos) + half;
         self.push(layer, 0.0, &bullet.sprite, Shape::Upright(foot), tint);
     }

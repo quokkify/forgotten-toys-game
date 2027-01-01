@@ -18,7 +18,7 @@ use futures_util::StreamExt;
 use tokio::net::{TcpListener, TcpSocket};
 use tower_http::services::ServeDir;
 
-use crate::{Shared, session};
+use crate::{Shared, bench, session};
 
 const MAX_MESSAGE: usize = 16 * 1024;
 /// How long downloads may go on once the server stops.
@@ -67,7 +67,11 @@ pub(crate) async fn serve(listener: TcpListener, server: Arc<Shared>, web_dir: O
 }
 
 fn router(server: Arc<Shared>, web_dir: Option<PathBuf>) -> Router {
-    let router = Router::new().route("/ws", any(open)).with_state(server);
+    let mut router = Router::new().route("/ws", any(open));
+    if server.bench.is_some() {
+        router = router.merge(bench::routes());
+    }
+    let router = router.with_state(server);
     match web_dir {
         Some(dir) => {
             let files = Router::new().fallback_service(ServeDir::new(dir));
@@ -105,7 +109,7 @@ async fn open(
 
 /// Any web page may open a socket to this computer, but the browser tells where the page is from.
 /// Only browsers send `Origin`.
-fn is_own_origin(headers: &HeaderMap, port: u16) -> bool {
+pub(crate) fn is_own_origin(headers: &HeaderMap, port: u16) -> bool {
     let own = ["127.0.0.1", "localhost"].map(|host| format!("http://{host}:{port}"));
     headers
         .get_all(header::ORIGIN)

@@ -1,6 +1,6 @@
 //! The command line of the app. Its messages are for the player: `./play` hands them on.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -11,7 +11,8 @@ use log::{LevelFilter, Log, Metadata, Record};
 use protocol::is_profile_name;
 
 const URL: &str = "ws://127.0.0.1:7777/ws";
-const USAGE: &str = "ключи: [--profile ИМЯ] [--url ws://АДРЕС:ПОРТ/ws] [--settings-dir ПАПКА]";
+const USAGE: &str = "ключи: [--profile ИМЯ] [--url ws://АДРЕС:ПОРТ/ws] [--settings-dir ПАПКА] \
+                     [--bench СЕКУНДЫ]";
 
 /// Prints what goes wrong in the game and its libraries.
 struct Stderr;
@@ -46,6 +47,7 @@ fn options(mut args: impl Iterator<Item = OsString>) -> anyhow::Result<(String, 
     let mut url = URL.to_owned();
     let mut profile = USUAL_PROFILE.to_owned();
     let mut settings_dir = None;
+    let mut bench = None;
     while let Some(flag) = args.next() {
         let flag = flag.to_string_lossy();
         let mut value = || {
@@ -56,6 +58,7 @@ fn options(mut args: impl Iterator<Item = OsString>) -> anyhow::Result<(String, 
             "--url" => url = value()?.to_string_lossy().into_owned(),
             "--profile" => profile = value()?.to_string_lossy().into_owned(),
             "--settings-dir" => settings_dir = Some(PathBuf::from(value()?)),
+            "--bench" => bench = Some(seconds(&value()?)?),
             _ => bail!("неизвестный ключ {flag}\n{USAGE}"),
         }
     }
@@ -73,8 +76,17 @@ fn options(mut args: impl Iterator<Item = OsString>) -> anyhow::Result<(String, 
     let opts = AppOptions {
         profile,
         settings_dir,
+        bench,
     };
     Ok((url, opts))
+}
+
+fn seconds(value: &OsStr) -> anyhow::Result<u32> {
+    let value = value.to_string_lossy();
+    match value.parse() {
+        Ok(secs @ 1..) => Ok(secs),
+        _ => bail!("после --bench нужно целое число секунд, а не «{value}»"),
+    }
 }
 
 #[cfg(test)]
@@ -92,12 +104,14 @@ mod tests {
         let (url, opts) = parse(&[]).unwrap();
         assert_eq!((&*url, &*opts.profile), (URL, "player"));
         assert!(opts.settings_dir.ends_with("forgotten-toys"));
+        assert_eq!(opts.bench, None);
 
-        let args = "--url ws://a/ws --profile друг --settings-dir d";
+        let args = "--url ws://a/ws --profile друг --settings-dir d --bench 60";
         let args: Vec<&str> = args.split(' ').collect();
         let (url, opts) = parse(&args).unwrap();
         assert_eq!((&*url, &*opts.profile), ("ws://a/ws", "друг"));
         assert_eq!(opts.settings_dir, Path::new("d"));
+        assert_eq!(opts.bench, Some(60));
     }
 
     #[test]
@@ -106,6 +120,7 @@ mod tests {
             (&["--profile"][..], "после --profile нужно значение"),
             (&["--profil", "a"], "неизвестный ключ --profil"),
             (&["--profile", "мой друг"], "а не «мой друг»"),
+            (&["--bench", "0"], "целое число секунд, а не «0»"),
         ] {
             let error = parse(args).err().unwrap().to_string();
             assert!(error.contains(reason), "{error}");

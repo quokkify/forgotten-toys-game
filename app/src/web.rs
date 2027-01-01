@@ -7,8 +7,9 @@ mod toys;
 use std::sync::Arc;
 use std::time::Duration;
 
-use client::{Screen, connect};
+use client::connect;
 use glam::uvec2;
+use protocol::bench::ClientReport;
 use render::Renderer;
 use sim::defs::MAX_PAGE_SIDE;
 use sim::{DIGEST, DIGEST_SEED, digest};
@@ -21,7 +22,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::platform::web::{EventLoopExtWebSys, WindowAttributesExtWebSys};
 use winit::window::{Window, WindowId};
 
-use crate::bench::Bench;
+use crate::bench::{self, Bench};
 use crate::canvas::Canvas;
 #[cfg(feature = "e2e")]
 use crate::e2e::Probe;
@@ -40,12 +41,17 @@ const SMALL_TEXTURES: &str = "Видеокарта или браузер не п
 const LOST_GRAPHICS: &str = "Браузер отключил графику игры. Персонаж вернулся домой, перезагрузите \
                              страницу и играйте дальше.";
 
+const REFUSED_REPORT: &str =
+    "Сервер не принял отчёт о замере, поэтому ./play bench его не дождётся.";
+
 /// What comes in from outside of the loop.
 enum News {
     Graphics(anyhow::Result<Box<Renderer>>),
     GraphicsLost,
     /// The name and the file.
     Background(String, Vec<u8>),
+    /// The server has not taken the report of a measurement.
+    ReportRefused,
     /// While Command is held, a Mac does not tell about keys that are let go.
     CommandKey,
 }
@@ -76,7 +82,7 @@ pub fn run() {
         start: Instant::now(),
         metronome: Metronome::default(),
         pulse: Pulse::default(),
-        bench: flags.bench.map(Bench::new),
+        bench: flags.bench.map(Bench::of_page),
         webgl2: flags.webgl2,
         outside: event_loop.create_proxy(),
         window: None,
@@ -179,6 +185,9 @@ impl App {
             return;
         };
         let period = self.pulse.beat(start);
+        if self.bench.is_some() {
+            self.game.play_scene();
+        }
         self.game.frame(self.metronome.beat(start, period));
         if let Err(error) = canvas.draw(&mut self.game, event_loop) {
             log::error!("{error:#}");
@@ -201,18 +210,27 @@ impl App {
         #[cfg(feature = "e2e")]
         self.toys
             .show(self.probe.frame(start, &self.game, canvas.picture()));
-        let work = self.now() - start;
+        let work = self.start.elapsed().as_secs_f64() - start;
         self.game.count_frame(work);
-        if self.game.view().screen != Screen::World {
-            return;
+        if let Some(bench) = &mut self.bench
+            && let Some(report) = canvas.count(bench, &self.game, [start, work, period])
+        {
+            self.tell_of(report);
         }
-        let report = self
-            .bench
-            .as_mut()
-            .and_then(|bench| bench.count(start, work));
-        if let Some(report) = report {
-            log::info!("{report}");
-            self.game.report(report);
+    }
+
+    fn tell_of(&mut self, report: ClientReport) {
+        let text = bench::text(&report);
+        log::info!("{text}");
+        self.game.report(text);
+        if self.game.is_in_scene() {
+            let outside = self.outside.clone();
+            spawn_local(async move {
+                if let Err(error) = page::hand_in(&report).await {
+                    log::error!("the server has not taken the report: {error:#}");
+                    tell(&outside, News::ReportRefused);
+                }
+            });
         }
     }
 
@@ -251,6 +269,7 @@ impl ApplicationHandler<News> for App {
                     canvas.skin().add_background(&name, file);
                 }
             }
+            News::ReportRefused => self.game.report(REFUSED_REPORT.to_owned()),
             News::CommandKey => {
                 self.game.focus(false);
                 self.game.refuse();

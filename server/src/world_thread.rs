@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use protocol::bench::ServerReport;
 use protocol::{Feed, Notice, ServerMsg};
 #[cfg(feature = "test-hooks")]
 use sim::bullets::Emission;
@@ -23,6 +24,7 @@ use tokio::sync::OwnedSemaphorePermit;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 
+use crate::bench::Ticks;
 use crate::session::Outgoing;
 use crate::{LiveContent, Stop, StopReason};
 
@@ -53,6 +55,10 @@ pub(crate) enum Command {
     Inv(EntityId, InvAction, OwnedSemaphorePermit),
     SetContent(Arc<LiveContent>),
     Stop,
+    /// From now on, the world keeps in mind how long its ticks take.
+    CountTicks,
+    /// Asks for that. There is no answer before the first tick that was counted.
+    TellTicks(oneshot::Sender<ServerReport>),
     #[cfg(feature = "test-hooks")]
     Inject(Emission, EnemyDefId),
     /// From now on, nothing hurts this player.
@@ -189,6 +195,8 @@ struct Host {
     content: Arc<LiveContent>,
     /// Everyone in `world`.
     guests: BTreeMap<EntityId, Guest>,
+    /// `None` if nobody wants to know.
+    ticks: Option<Ticks>,
 }
 
 struct Guest {
@@ -204,6 +212,7 @@ impl Host {
             world: World::new(kind, map, rules, rand::random()),
             content: content.clone(),
             guests: BTreeMap::new(),
+            ticks: None,
         }
     }
 
@@ -215,6 +224,7 @@ impl Host {
             let ticks = pacer.due(now);
             self.tell_of(&pacer.news(now));
             for _ in 0..ticks {
+                let start = Instant::now();
                 // Before every step, so that an escape counts on the very tick it comes.
                 for (command, _place) in waiting(commands) {
                     if let Command::Stop = command {
@@ -223,6 +233,9 @@ impl Host {
                     self.obey(command);
                 }
                 self.step();
+                if let Some(ticks) = &mut self.ticks {
+                    ticks.whole.add(start.elapsed());
+                }
             }
         }
         // There is no next time for what the log does not know of yet.
@@ -268,6 +281,12 @@ impl Host {
                 self.content = content;
             }
             Command::Stop => {}
+            Command::CountTicks => self.ticks = Some(Ticks::default()),
+            Command::TellTicks(answer) => {
+                if let Some(report) = self.ticks.as_ref().and_then(Ticks::report) {
+                    let _ = answer.send(report);
+                }
+            }
             #[cfg(feature = "test-hooks")]
             Command::Inject(emission, by) => self.world.inject(emission, by),
             #[cfg(feature = "test-hooks")]
@@ -348,7 +367,12 @@ impl Host {
     }
 
     fn step(&mut self) {
+        let start = Instant::now();
         let out = self.world.step();
+        if let Some(ticks) = &mut self.ticks {
+            ticks.step.add(start.elapsed());
+            ticks.guests.add(self.guests.len());
+        }
         for (id, tick) in out.lost {
             tracing::debug!(player = id.0, tick, "tick lost to the connection");
         }
@@ -557,6 +581,24 @@ mod tests {
         // Tick 7 is next.
         assert_eq!(slack(&mut host, &[8, 5]), -2);
         assert_eq!(slack(&mut host, &[u32::MAX]), i16::MAX);
+    }
+
+    #[test]
+    fn a_world_that_counts_its_ticks_knows_how_many_were_there() {
+        let (mut host, content) = host(WorldKind::Arena);
+        host.obey(Command::CountTicks);
+        let _me = join(&mut host, &content, ME);
+        let _other = join(&mut host, &content, OTHER);
+        let players = |host: &mut Host| {
+            host.step();
+            let ticks = host.ticks.as_mut().unwrap();
+            // Only the loop of the thread knows how long all of a tick has taken.
+            ticks.whole.add(Duration::ZERO);
+            ticks.report().unwrap().players
+        };
+        assert_eq!(players(&mut host), 2);
+        host.obey(Command::Leave(OTHER));
+        assert_eq!(players(&mut host), 1);
     }
 
     #[test]

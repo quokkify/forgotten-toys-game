@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use glam::{Vec2, dvec2, uvec2};
+use protocol::bench::{ClientReport, Display};
 use render::{Renderer, UiFrame};
 use sim::defs::Bundle;
 use winit::dpi::PhysicalSize;
@@ -11,6 +12,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::PhysicalKey;
 use winit::window::Window;
 
+use crate::bench::{Bench, Frame};
 #[cfg(all(feature = "e2e", target_arch = "wasm32"))]
 use crate::e2e::Picture;
 use crate::fit::{Fit, Steady};
@@ -159,6 +161,30 @@ impl Canvas {
             pixels_per_point,
         };
         self.renderer.draw(&game.scene(fit.field.half), Some(ui))
+    }
+
+    /// The frame of `now` is drawn and has taken `work`, on a screen that shows one for `period`, all
+    /// in seconds. Returns the report at the end of the measurement.
+    pub fn count(
+        &self,
+        bench: &mut Bench,
+        game: &Game,
+        [now, work, period]: [f64; 3],
+    ) -> Option<ClientReport> {
+        let frame = Frame {
+            now,
+            work,
+            period,
+            stage: game.stage(),
+            crowd: game.crowd(self.fit().field.half),
+        };
+        bench.count(frame, || Display {
+            size: self.renderer.size().into(),
+            density: self.window.scale_factor(),
+            graphics: format!("{} {}", self.renderer.backend(), self.renderer.card())
+                .trim_end()
+                .to_owned(),
+        })
     }
 }
 

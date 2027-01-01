@@ -4327,6 +4327,8 @@ dependencies = [
  "image",
  "protocol",
  "render",
+ "serde",
+ "serde_json",
  "sim",
 ]
 

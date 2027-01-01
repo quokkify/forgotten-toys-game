@@ -95,6 +95,10 @@ fn config(mut args: impl Iterator<Item = OsString>) -> anyhow::Result<ServerConf
             _ => bail!("unknown argument {flag}\n{USAGE}"),
         }
     }
+    if cfg.bench && data_dir.is_none() {
+        // Or the characters of the player would be in it.
+        bail!("--bench needs --data-dir\n{USAGE}");
+    }
     cfg.bind.set_port(port);
     cfg.data_dir = match data_dir {
         Some(dir) => dir,
@@ -172,6 +176,7 @@ mod tests {
             ("--port 70000", "--port needs a number, not 70000"),
             ("--exit-when-idle soon", "--exit-when-idle needs a number"),
             ("--prot 1", "unknown argument --prot"),
+            ("--bench", "--bench needs --data-dir"),
         ] {
             let error = parse(args).unwrap_err().to_string();
             assert!(error.contains(reason), "{error}");
