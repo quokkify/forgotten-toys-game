@@ -6,7 +6,6 @@ use sim::defs::EnemyDefId;
 use sim::inventory::InvAction;
 use tempfile::{TempDir, tempdir};
 use tokio::sync::mpsc::unbounded_channel;
-use tokio::time::sleep;
 
 use super::*;
 use crate::PONG_LIMIT;
@@ -343,4 +342,50 @@ async fn the_report_of_a_death_does_not_depend_on_newer_content() {
         panic!("the first message must be the report");
     };
     assert_eq!(report.killer, "Заводная мышь");
+}
+
+/// Takes the character for a connection of player 1 that is silent from now on.
+fn owner(server: &Shared, character: CharacterId) -> Claim<'_> {
+    let holder = Holder {
+        profile: 1,
+        heard: Heard::now(),
+        replaced: Notify::new(),
+    };
+    server.claim(character, holder).ok().unwrap()
+}
+
+/// Whoever has stood still finds everyone silent, although they have spoken: it has yet to read it.
+#[tokio::test(start_paused = true)]
+async fn whoever_is_heard_at_the_last_moment_keeps_the_character() {
+    let (_data, visit) = visit();
+    let server = &*visit.server;
+    let old = owner(server, 1);
+    sleep(SILENCE).await;
+    let newcomer = Session::new(server, Outgoing::new().0);
+    let (claim, ()) = tokio::join!(newcomer.claim(1, 1), async {
+        // By now, the newcomer has found it silent.
+        sleep(Duration::from_millis(1)).await;
+        old.holder.heard.set(Some(Instant::now()));
+    });
+    assert!(claim.is_none());
+    let told = timeout(Duration::ZERO, old.holder.replaced.notified()).await;
+    assert!(told.is_err(), "the old one has to end");
+}
+
+#[tokio::test(start_paused = true)]
+async fn whoever_has_to_end_is_waited_for() {
+    let (_data, visit) = visit();
+    let server = &*visit.server;
+    let (old, another) = (owner(server, 1), owner(server, 2));
+    sleep(SILENCE).await;
+    let newcomer = Session::new(server, Outgoing::new().0);
+    let (claim, ()) = tokio::join!(newcomer.claim(1, 1), async {
+        old.holder.replaced.notified().await;
+        // It had just said something, and ends all the same. Meanwhile, another character is free.
+        old.holder.heard.set(Some(Instant::now()));
+        drop(another);
+        sleep(Duration::from_secs(1)).await;
+        drop(old);
+    });
+    assert!(claim.is_some(), "refused, although the old one has ended");
 }

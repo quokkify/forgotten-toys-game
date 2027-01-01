@@ -22,7 +22,7 @@ use sim::world::{Death, WorldKind};
 use tokio::sync::mpsc::{self, UnboundedReceiver};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, oneshot};
 use tokio::task::{JoinHandle, spawn_blocking};
-use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until, timeout};
+use tokio::time::{Instant, MissedTickBehavior, interval, sleep, sleep_until, timeout};
 
 use crate::store::{CreateError, DeathRecord, ProfileId, SaveError, Store};
 use crate::world_thread::{Command, Link, WorldEvent};
@@ -46,8 +46,12 @@ const TOLD_EVERY: Duration = Duration::from_secs(1);
 /// How many pings go out in the time a client has to answer one of them.
 const PINGS_IN_TIME: u32 = 3;
 /// How long a connection has to be silent before its player may go on with the character over another
-/// one. A client speaks at least once a second, even if nobody can see it.
+/// one. A client that runs speaks at least once a second, but a browser may slow down a page that
+/// nobody sees further than that: then its character can be taken over too.
 const SILENCE: Duration = Duration::from_millis(1500);
+/// How long a connection that seems silent may still be heard. A server that has stood still has yet to
+/// read what was said in the meantime.
+const LAST_MOMENT: Duration = Duration::from_millis(50);
 /// How long the old connection may take to let go of it.
 const HANDOVER_LIMIT: Duration = Duration::from_secs(5);
 /// How long a client may take to read the last messages and close its side.
@@ -477,22 +481,34 @@ impl<'a> Session<'a> {
     /// silent has to let go of it first, which it does as if it were lost.
     async fn claim(&self, profile: ProfileId, id: CharacterId) -> Option<Claim<'a>> {
         let server = self.server;
+        let attempt = || {
+            let me = Holder {
+                profile,
+                heard: self.heard.clone(),
+                replaced: Notify::new(),
+            };
+            server.claim(id, me)
+        };
+        let is_lost = |other: &Holder| other.profile == profile && other.heard.is_long_ago();
+        match attempt() {
+            Err(other) if is_lost(&other) => sleep(LAST_MOMENT).await,
+            done => return done.ok(),
+        }
+        let lost = match attempt() {
+            Err(other) if is_lost(&other) => other,
+            done => return done.ok(),
+        };
+        lost.replaced.notify_one();
+        // From here on it ends, whatever it says.
         let claimed = async {
             loop {
                 let freed = server.freed.notified();
-                let me = Holder {
-                    profile,
-                    heard: self.heard.clone(),
-                    replaced: Notify::new(),
-                };
-                match server.claim(id, me) {
+                match attempt() {
                     Ok(claim) => return Some(claim),
-                    Err(other) if other.profile == profile && other.heard.is_long_ago() => {
-                        other.replaced.notify_one();
-                    }
+                    Err(other) if Arc::ptr_eq(&other, &lost) => freed.await,
+                    // Someone else who has waited was quicker.
                     Err(_) => return None,
                 }
-                freed.await;
             }
         };
         timeout(HANDOVER_LIMIT, claimed).await.ok().flatten()

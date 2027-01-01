@@ -893,6 +893,56 @@ async fn what_a_lost_connection_had_to_save_comes_first() {
     stop(server).await;
 }
 
+/// A connection that is lost and still has to save a change, and a second one of the same player that
+/// waits for the character. The disk is busy until the transaction ends.
+async fn handover(data: &TempDir, server: &RunningServer) -> (Client, Client, Connection) {
+    let (mut lost, id) = Client::newcomer(server.addr, "owner").await;
+    let mut again = ready(server.addr, "owner").await;
+    let db = database(data);
+    db.execute_batch("BEGIN IMMEDIATE").unwrap();
+    lost.handle(InvAction::Unequip(Slot::Weapon)).await;
+    silence().await;
+    again.send(&ClientMsg::Play { id }).await;
+    let early = timeout(Duration::from_millis(300), again.admitted()).await;
+    assert!(early.is_err(), "{early:?} before everything was saved");
+    (lost, again, db)
+}
+
+#[tokio::test]
+async fn whoever_goes_away_while_it_waits_leaves_the_character_free() {
+    let (data, server) = launch(Path::new(DATA)).await;
+    let (mut lost, again, db) = handover(&data, &server).await;
+    drop(again);
+    db.execute_batch("COMMIT").unwrap();
+    lost.assert_closed().await;
+
+    let (mut third, characters) = Client::hello(server.addr, "owner").await;
+    third.content().await;
+    let character = third.play_when_free(characters[0].id).await;
+    assert!(character.gear[0].is_none(), "the last change is lost");
+    let snapshot = third.snapshot().await;
+    assert_eq!(snapshot.others, [], "someone is there twice");
+    assert_eq!(living(&data), [character]);
+    stop(server).await;
+}
+
+#[tokio::test]
+async fn a_server_that_stops_waits_for_a_handover() {
+    let (data, server) = launch(Path::new(DATA)).await;
+    let (mut lost, mut again, db) = handover(&data, &server).await;
+    let (reason, ()) = tokio::join!(stop(server), async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        db.execute_batch("COMMIT").unwrap();
+    });
+    assert_eq!(reason, StopReason::Requested);
+    assert!(
+        living(&data)[0].gear[0].is_none(),
+        "the last change is lost"
+    );
+    lost.assert_closed().await;
+    again.assert_closed().await;
+}
+
 #[tokio::test]
 async fn whoever_dies_on_a_lost_connection_stays_dead() {
     let content = content_at_the_portal(&[DEADLY]);
