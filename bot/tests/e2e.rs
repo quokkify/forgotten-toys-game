@@ -594,6 +594,8 @@ async fn what_one_drops_another_takes() {
         disk.query_row(query, [number], |row| row.get(0)).unwrap()
     };
     // The disk is busy until the transaction ends.
+    // A write that waits too long stops the server: then a `SaveFailed` notice comes instead of an
+    // answer.
     disk.execute_batch("BEGIN IMMEDIATE").unwrap();
     party.winner.handle(InvAction::Drop(gift.uid));
     let lies = |party: &Party| party.winner.sees_lying(&gift);

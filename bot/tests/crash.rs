@@ -30,7 +30,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::time::{sleep, timeout};
 
-const ROUNDS: usize = 30;
+const ROUNDS: usize = 50;
 const SEED: u64 = 16;
 /// One of the rounds to die in, and one to take in what another has dropped. In them, the server lives
 /// until the player has heard of it, however slow the disk is. In the others, it may be gone before.

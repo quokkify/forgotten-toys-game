@@ -189,6 +189,7 @@ impl Feed {
     /// The news about the bags that the player may see, if there is any.
     pub fn loot(&mut self, world: &World) -> Option<ServerMsg> {
         // On most ticks there is none, and hundreds of bags may lie there.
+        // No test pins that unchanged bags are skipped: without that, only the time shows it.
         let version = Some(world.bags_version());
         if version == self.bags_version {
             return None;

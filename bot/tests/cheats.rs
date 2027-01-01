@@ -430,6 +430,8 @@ async fn what_lies_there_is_for_one(server: &RunningServer, disk: &Connection) {
     }
 
     // Its owner sees it lie there, but the disk is busy until the transaction ends.
+    // A write that waits too long stops the server: then a `SaveFailed` notice comes instead of an
+    // answer.
     disk.execute_batch("BEGIN IMMEDIATE").unwrap();
     players[0].handle(InvAction::Drop(toy.uid));
     let bag = finds(&mut players[0], toy.uid).await;

@@ -109,7 +109,7 @@ pub struct Player {
     pub sent: Tick,
 }
 
-/// Nobody sees more than the one that the boss has left for them.
+/// Where only one bag can be in sight, left by a boss or dropped.
 pub fn only(mut bags: Vec<Bag>) -> Option<Bag> {
     assert!(bags.len() <= 1, "{bags:?}");
     bags.pop()
