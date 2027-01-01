@@ -1,14 +1,16 @@
 //! What is on the screen, in world coordinates. The renderer and the bots see nothing else.
 
+use std::collections::BTreeMap;
+
 use glam::Vec2;
 use protocol::DeathReport;
 use sim::arena::ArenaPhase;
 use sim::character::CharacterSummary;
-use sim::defs::{ClassId, EnemyDefId};
+use sim::defs::{ClassId, Content, EnemyDefId, Sprite};
 use sim::loot::{BAG_REACH, Bag};
 use sim::math::Angle;
 use sim::world::WorldKind;
-use sim::{EntityId, TICK_RATE};
+use sim::{EntityId, TICK_RATE, Tick};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Screen {
@@ -74,6 +76,7 @@ pub struct OtherView {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct EnemyView {
+    pub id: EntityId,
     pub kind: EnemyDefId,
     pub pos: Vec2,
     /// What its picture is called after the dot. Empty for the usual one.
@@ -82,10 +85,23 @@ pub struct EnemyView {
     pub hp: f32,
     /// Whether it is the one that this round is about.
     pub boss: bool,
-    /// While it warns of an attack: from 0 to 1, when the first shot comes, and 1 up to the last.
-    pub warning: Option<f32>,
-    /// Whether the shots of that attack come as far as the player.
-    pub reaches: bool,
+    /// Whether an attack is on its way, up to its last shot. Players see it only in the portrait of a boss
+    /// that is off the field. What they hear of it is in `Client::warnings`.
+    pub warning: bool,
+}
+
+impl EnemyView {
+    /// The sprite of its pose, or the usual one if there is none of that pose.
+    pub fn sprite<'a>(
+        &'a self,
+        content: &'a Content,
+        sprites: &'a BTreeMap<String, Sprite>,
+    ) -> &'a String {
+        let def = content.enemies.get(&self.kind);
+        let usual = def.map_or(&self.kind.0, |def| &def.sprite);
+        let posed = sprites.get_key_value(&format!("{usual}.{}", self.pose));
+        posed.map_or(usual, |(name, _)| name)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -142,8 +158,13 @@ impl ViewState {
         else {
             return None;
         };
-        let left = (f64::from(until) - self.tick) / f64::from(TICK_RATE);
-        Some(left.ceil().max(0.0) as u32)
+        Some(self.seconds_until(until))
+    }
+
+    /// Whole seconds, the one that is running included.
+    pub fn seconds_until(&self, tick: Tick) -> u32 {
+        let left = (f64::from(tick) - self.tick) / f64::from(TICK_RATE);
+        left.ceil().max(0.0) as u32
     }
 }
 

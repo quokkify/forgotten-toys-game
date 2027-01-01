@@ -121,7 +121,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "app",
- "bot",
  "client",
  "content",
  "directories",
@@ -2819,6 +2818,7 @@ name = "render"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bot",
  "bytemuck",
  "client",
  "content",
@@ -3136,6 +3136,7 @@ dependencies = [
  "rand 0.10.5",
  "rand_pcg",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

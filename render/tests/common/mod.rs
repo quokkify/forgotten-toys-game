@@ -11,7 +11,8 @@ use std::sync::OnceLock;
 use client::{Camera, EnemyView, MeView, Screen, Sight, ViewState};
 use glam::{UVec2, Vec2, uvec2, vec2};
 use image::{ImageFormat, Rgba, RgbaImage, imageops};
-use render::{DrawItem, Layer, Shape, Viewport};
+use render::{DrawItem, Layer, Shape, Viewport, viewport};
+use sim::EntityId;
 use sim::defs::{Bundle, ClassId, EnemyDefId, Page, STRIP, Sprite};
 use sim::map::Map;
 use tempfile::TempDir;
@@ -31,6 +32,19 @@ pub const FULL_WINDOWS: [UVec2; 7] = [
 pub const WHITE: Rgba<u8> = Rgba([255; 4]);
 pub const PLAIN: [u8; 4] = [255; 4];
 pub const ODD_ANGLES: [f32; 7] = [1.0, 17.0, 37.0, 45.0, 59.3, 123.4, 271.0];
+
+/// The pixel with the middle of the field.
+pub fn middle_of(window: UVec2) -> UVec2 {
+    let field = viewport(window);
+    field.origin + (field.half * field.scale).as_uvec2()
+}
+
+/// What of a picture is the field, without the pixels that it shares with the panel.
+pub fn field_of(picture: &RgbaImage) -> RgbaImage {
+    let field = viewport(picture.dimensions().into());
+    let size = (2.0 * field.half * field.scale + 1e-2).as_uvec2();
+    imageops::crop_imm(picture, field.origin.x, field.origin.y, size.x, size.y).to_image()
+}
 
 pub fn bundle() -> &'static Bundle {
     static BUNDLE: OnceLock<Bundle> = OnceLock::new();
@@ -145,7 +159,7 @@ pub fn map(size: UVec2, floor: &str, walls: &[UVec2]) -> Map {
     }
 }
 
-/// With the player in the middle of the screen, so that places are easy to tell.
+/// With the player in the middle of the field, so that places are easy to tell.
 pub fn camera(center: Vec2, degrees: f32) -> Camera {
     camera_of(Sight::Centered, center, degrees)
 }
@@ -177,13 +191,13 @@ pub fn alone(pos: Vec2) -> ViewState {
 
 pub fn mouse(pos: Vec2) -> EnemyView {
     EnemyView {
+        id: EntityId(900),
         kind: EnemyDefId("windup_mouse".to_owned()),
         pos,
         pose: String::new(),
         hp: 0.25,
         boss: true,
-        warning: None,
-        reaches: true,
+        warning: false,
     }
 }
 

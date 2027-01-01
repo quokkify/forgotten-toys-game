@@ -3,7 +3,8 @@ pub mod ground;
 mod maps;
 mod page;
 mod table;
-mod validate;
+pub mod validate;
+pub mod ways;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -47,6 +48,7 @@ impl ContentError {
 /// only once every file parses, so that a broken file does not cascade into reference errors.
 pub fn load(dir: &Path) -> Result<Bundle, Vec<ContentError>> {
     let (content, maps, pictures) = read(dir)?;
+    let grounds = ground::all(&maps, &pictures).map_err(|error| vec![error])?;
     let atlas = atlas::pack(pictures, &icons(&content.items), &places(&content, &maps));
     let atlas = atlas.map_err(|error| vec![error])?;
     let bundle = Bundle {
@@ -54,6 +56,7 @@ pub fn load(dir: &Path) -> Result<Bundle, Vec<ContentError>> {
         pages: atlas.pages,
         sprites: atlas.sprites,
         maps,
+        grounds,
     };
     let errors = validate::check(&bundle, &atlas.see_through);
     if errors.is_empty() {
@@ -100,6 +103,7 @@ pub fn weigh<'a>(
             places.insert(picture.name.clone(), map.clone());
         }
     }
+    let grounds = ground::all(&maps, &pictures).map_err(|error| vec![error])?;
     let alone = atlas::alone(&pictures, &icons).map_err(|error| vec![error])?;
     let atlas = atlas::pack(pictures, &icons, &places).map_err(|error| vec![error])?;
     let bundle = Bundle {
@@ -107,6 +111,7 @@ pub fn weigh<'a>(
         pages: atlas.pages,
         sprites: atlas.sprites,
         maps,
+        grounds,
     };
     Ok((bundle, alone))
 }
@@ -193,11 +198,13 @@ fn places(content: &Content, maps: &BTreeMap<String, Map>) -> Places {
 /// up on the page of a single map.
 fn sprites_of(content: &Content) -> Vec<String> {
     let Content {
-        rules: Rules {
-            player: _,
-            arena: _,
-            attic: _,
-        },
+        rules:
+            Rules {
+                player: _,
+                arena: _,
+                attic: _,
+                levels: _,
+            },
         classes,
         items,
         patterns,
@@ -212,6 +219,8 @@ fn sprites_of(content: &Content) -> Vec<String> {
         cap: _,
         gear: _,
         heals: _,
+        grow: _,
+        main: _,
     } in classes.values()
     {
         names.push(sprite.clone());
@@ -266,6 +275,8 @@ fn sprites_of(content: &Content) -> Vec<String> {
         hp: _,
         phases,
         loot: _,
+        xp: _,
+        prize: _,
     } in enemies.values()
     {
         names.push(sprite.clone());

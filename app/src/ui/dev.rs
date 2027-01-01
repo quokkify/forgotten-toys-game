@@ -1,19 +1,21 @@
 //! The developer panel: asks the server for what a player has to fight for. It is a tool, so it is
 //! made of the plain widgets of egui. A game for players is built without it.
 
-use egui::{Align2, Button, ComboBox, LayerId, Order, Rect, Response, RichText, Ui};
-use render::Viewport;
+use egui::{Align2, Button, ComboBox, Rect, Response, RichText, TextEdit, Ui};
 use sim::defs::{Content, EnemyDefId, ItemDefId};
 use sim::world::{DevCommand, Switches, WorldKind};
 use winit::keyboard::KeyCode;
 
-use super::widgets::{divider, height_of, panel_at};
-use super::{ACCENT, DIM, Shown, WARNING, bold};
+use super::corner::debug;
+use super::widgets::{divider, panel_at};
+use super::{ACCENT, DIM, Shown, bold};
 
 /// Opens and closes it. It is no command of the settings, or it would be in the file of the player.
 pub(crate) const KEY: KeyCode = KeyCode::F1;
 
-const NAME: &str = "dev";
+pub(crate) const NAME: &str = "dev";
+/// In points.
+const WIDTH: f32 = 150.0;
 /// Of a line with a button, in points.
 const LINE: f32 = 13.0;
 /// Of the whole health, in percent.
@@ -28,22 +30,20 @@ pub(crate) struct Panel {
     boss: Option<EnemyDefId>,
     phase: usize,
     item: Option<ItemDefId>,
+    /// As it is typed.
+    xp: String,
 }
 
-/// Over the right column, which is as high as `beneath`. Returns what the developer asks for, and how
-/// high the column is now.
+/// In the corner of the field. Returns what the developer asks for.
 pub(crate) fn show(
     ui: &Ui,
     field: Rect,
     shown: &Shown,
     switches: Switches,
     panel: &mut Panel,
-    beneath: f32,
-) -> (Option<DevCommand>, f32) {
-    let (corner, width) = (field.right_top(), Viewport::PANEL_WIDTH);
-    let command = panel_at(ui, NAME, Align2::RIGHT_TOP, corner, width, |ui| {
-        let top = ui.cursor().top();
-        // All of it has to fit into the column.
+) -> Option<DevCommand> {
+    panel_at(ui, NAME, Align2::LEFT_TOP, field.min, WIDTH, |ui| {
+        // All of it has to fit into the lowest window, with the debug numbers.
         let spacing = ui.spacing_mut();
         (spacing.button_padding.x, spacing.interact_size.y) = (2.0, LINE);
         ui.label(RichText::new("Панель разработчика").family(bold()));
@@ -54,20 +54,15 @@ pub(crate) fn show(
             health(ui, "Здоровье босса", DevCommand::BossHealth),
             switch(ui, switches),
             content.and_then(|content| thing(ui, content, panel)),
+            experience(ui, panel),
             way(ui, shown, panel),
         ];
-        if panel.placing {
-            ui.colored_label(ACCENT, "Щёлкните по полу, куда перенестись");
-        } else if let Some(notice) = shown.hands.notice().or(shown.view.notice.as_deref()) {
-            // The right column has it too, but nobody can see it there now.
-            ui.colored_label(WARNING, notice);
+        if let Some(pace) = &shown.pace {
+            divider(ui);
+            debug(ui, shown, pace);
         }
-        ui.add_space((beneath - (ui.cursor().top() - top)).max(0.0));
         asked.into_iter().flatten().next()
-    });
-    let layer = LayerId::new(Order::Middle, egui::Id::unique(NAME));
-    ui.ctx().move_to_top(layer);
-    (command, height_of(ui, NAME))
+    })
 }
 
 fn fight(ui: &mut Ui, content: &Content, panel: &mut Panel) -> Option<DevCommand> {
@@ -92,7 +87,7 @@ fn fight(ui: &mut Ui, content: &Content, panel: &mut Panel) -> Option<DevCommand
         }
     });
     let last = def.phases.len().saturating_sub(1);
-    ui.horizontal(|ui| {
+    let begin = ui.horizontal(|ui| {
         ui.label("Фаза");
         for phase in 0..=last {
             let name = Button::new((phase + 1).to_string());
@@ -100,10 +95,11 @@ fn fight(ui: &mut Ui, content: &Content, panel: &mut Panel) -> Option<DevCommand
                 panel.phase = phase;
             }
         }
+        clicked(ui.button("Начать"))
     });
     let phase = panel.phase.min(last) as u8;
     let boss = boss.clone();
-    clicked(ui.button("Начать")).then_some(DevCommand::Fight { boss, phase })
+    begin.inner.then_some(DevCommand::Fight { boss, phase })
 }
 
 fn health(ui: &mut Ui, whose: &str, command: fn(u8) -> DevCommand) -> Option<DevCommand> {
@@ -140,14 +136,32 @@ fn thing(ui: &mut Ui, content: &Content, panel: &mut Panel) -> Option<DevCommand
             }
         }
     });
-    let take = clicked(ui.button("Взять"));
-    ui.colored_label(DIM, "Вещи остаются у персонажа");
-    take.then(|| DevCommand::Give(item.clone()))
+    let take = ui.horizontal(|ui| {
+        let take = clicked(ui.button("Взять"));
+        let stays = RichText::new("Вещи остаются у персонажа");
+        ui.label(stays.small().color(DIM));
+        take
+    });
+    take.inner.then(|| DevCommand::Give(item.clone()))
+}
+
+/// Without a line above it: one more, and the panel would not fit into the lowest field.
+fn experience(ui: &mut Ui, panel: &mut Panel) -> Option<DevCommand> {
+    let give = ui.horizontal(|ui| {
+        let field = TextEdit::singleline(&mut panel.xp).hint_text("Сколько");
+        ui.add(field.desired_width(48.0));
+        clicked(ui.button("Дать опыт"))
+    });
+    let xp = panel.xp.trim().parse().ok().filter(|_| give.inner);
+    xp.map(DevCommand::Xp)
 }
 
 fn way(ui: &mut Ui, shown: &Shown, panel: &mut Panel) -> Option<DevCommand> {
     divider(ui);
-    ui.label("Перенестись");
+    match panel.placing {
+        true => ui.colored_label(ACCENT, "Перенестись: щёлкните по полу"),
+        false => ui.label("Перенестись"),
+    };
     let doors = shown.map.map_or(&[][..], |map| &map.portals);
     let portal = doors.iter().find(|door| door.to == WorldKind::Arena);
     let goes = ui.horizontal(|ui| {

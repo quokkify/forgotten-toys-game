@@ -3,7 +3,7 @@
 mod common;
 
 use client::ViewState;
-use common::{HALF, PLAIN, WHITE, alone, camera, floor_of, map, with_files};
+use common::{HALF, PLAIN, WHITE, alone, camera, floor_of, map, middle_of, with_files};
 use glam::{UVec2, Vec2, uvec2, vec2};
 use image::{Rgba, RgbaImage};
 use render::{DrawItem, Layer, Shape, build_scene, draw_offscreen, viewport};
@@ -150,7 +150,7 @@ fn detail_is_scaled_down_smoothly() {
             for (what, scene) in [("floor", floor), ("figure", figure)] {
                 let picture = draw_offscreen(size, &scene, &bundle, None).unwrap();
                 // Points around the middle, all of them within the sprite.
-                let (middle, near) = (size / 2, (40.0 * scale) as u32);
+                let (middle, near) = (middle_of(size), (40.0 * scale) as u32);
                 for (x, y) in square(middle - near, 2 * near) {
                     let colour = picture.get_pixel(x, y);
                     assert!(
@@ -177,9 +177,9 @@ fn detail_stays_sharp() {
     let scene = [upright("doll", vec2(0.0, 20.0))];
     for (scale, size) in windows() {
         let picture = draw_offscreen(size, &scene, &bundle, None).unwrap();
-        let near = (20.0 * scale) as u32;
-        let row = size.x / 2 - near..size.x / 2 + near;
-        let row = row.map(|x| *picture.get_pixel(x, size.y / 2));
+        let (middle, near) = (middle_of(size), (20.0 * scale) as u32);
+        let row = middle.x - near..middle.x + near;
+        let row = row.map(|x| *picture.get_pixel(x, middle.y));
         let grey = row
             .filter(|colour| ![BLACK, WHITE].contains(colour))
             .count();
@@ -216,7 +216,8 @@ fn neighbours_do_not_bleed() {
                 let picture = draw_offscreen(size, &scene, &bundle, None).unwrap();
                 let background = *picture.get_pixel(0, 0);
                 // Their page is not exact.
-                let middle = *picture.get_pixel(size.x / 2 + 3, size.y / 2 + 3);
+                let middle = middle_of(size) + 3;
+                let middle = *picture.get_pixel(middle.x, middle.y);
                 assert!(largest_difference(middle, RED) <= 1, "{middle:?}");
                 for (x, y, colour) in picture.enumerate_pixels() {
                     assert!(

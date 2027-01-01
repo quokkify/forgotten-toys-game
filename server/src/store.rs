@@ -44,6 +44,7 @@ pub struct DeathRecord {
     pub id: CharacterId,
     pub killer: EnemyDefId,
     pub rounds: u32,
+    pub level: u8,
     pub gear: [Option<Item>; 4],
     pub at: SystemTime,
 }
@@ -194,6 +195,7 @@ impl Store {
         let death = serde_json::json!({
             "killer": d.killer,
             "rounds": d.rounds,
+            "level": d.level,
             "gear": d.gear,
         })
         .to_string();
@@ -460,6 +462,8 @@ mod tests {
             bag,
             heals: 4,
             rounds_cleared: 7,
+            level: 7,
+            xp: 180,
         }
     }
 
@@ -475,6 +479,7 @@ mod tests {
             id,
             killer: EnemyDefId("clockwork_mouse".to_owned()),
             rounds: 2,
+            level: 7,
             gear: [item(1, "rifle"), None, None, None],
             at: UNIX_EPOCH + Duration::from_secs(1_700_000_000),
         }
@@ -515,6 +520,7 @@ mod tests {
                 base: saved.base,
                 gear: saved.gear,
                 rounds_cleared: 7,
+                level: 7,
             }]
         );
     }
@@ -535,6 +541,24 @@ mod tests {
             Some(Character { id, ..character() })
         );
         assert_eq!(ids(&store, profile), [id]);
+    }
+
+    #[test]
+    fn a_character_saved_before_levels_is_a_newcomer() {
+        let (dir, store, profile) = open();
+        let mut state = serde_json::to_value(character()).unwrap();
+        let fields = state.as_object_mut().unwrap();
+        assert!(fields.remove("level").is_some() && fields.remove("xp").is_some());
+        let db = raw(&dir);
+        db.execute(
+            "INSERT INTO characters (profile_id, state, created_at) VALUES (?1, ?2, 0)",
+            params![profile, state.to_string()],
+        )
+        .unwrap();
+
+        let id = db.last_insert_rowid();
+        let loaded = store.load(profile, id).unwrap().unwrap();
+        assert_eq!((loaded.level, loaded.xp), (1, 0));
     }
 
     #[test]
@@ -621,6 +645,7 @@ mod tests {
             serde_json::json!({
                 "killer": "clockwork_mouse",
                 "rounds": 2,
+                "level": 7,
                 "gear": [{ "uid": 1, "def": "rifle" }, null, null, null],
             })
         );

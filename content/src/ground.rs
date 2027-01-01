@@ -1,391 +1,360 @@
-//! Whether there is a way between the obstacles of a map, and one that is wide enough.
+//! The small picture of a map that the minimap shows.
 
-use std::collections::VecDeque;
-use std::mem;
+use std::collections::BTreeMap;
 
-use glam::{UVec2, Vec2, uvec2};
+use glam::{Vec2, vec2};
+use image::{Rgba, RgbaImage};
+use sim::defs::{Ground, MAX_GROUND_BYTES, MAX_GROUNDS};
 use sim::map::Map;
 
-/// The free tiles where a way is narrower than three tiles, whichever way it goes, row by row. Those
-/// are:
-///
-/// - the ones that are in no square of 3×3 free tiles;
-/// - any two side by side that are each in such a square, but in none together: the line between them
-///   is where two obstacles moved against each other leave a gap;
-/// - the ones in both the rows and the columns between two corners that pinch a way aslant, which
-///   `pinched` finds.
-pub fn narrow(map: &Map) -> Vec<UVec2> {
-    let roomy = roomy(map);
-    let pinched = pinched(map);
-    // By their middles.
-    let squares = |tile: UVec2| {
-        let middles = around(map.size, tile);
-        middles.filter(|middle| roomy[index(map.size, *middle)])
-    };
-    let is_narrow = |tile: &UVec2| {
-        let i = index(map.size, *tile);
-        if map.solid[i] {
-            return false;
+use crate::ContentError;
+use crate::atlas::Picture;
+use crate::maps::TILE;
+use crate::page::{self, Quality};
+
+/// The longest side, in tiles, of a map whose tiles have `FINE` pixels.
+const SMALL_MAP: u32 = 64;
+const FINE: u8 = 8;
+const COARSE: u8 = 2;
+
+type Colour = [u8; 3];
+
+/// One of every map, as the players get them.
+pub(crate) fn all(
+    maps: &BTreeMap<String, Map>,
+    pictures: &[Picture],
+) -> Result<BTreeMap<String, Ground>, ContentError> {
+    if maps.len() > MAX_GROUNDS {
+        let reason = format!("are {}, but {MAX_GROUNDS} is the most", maps.len());
+        return Err(ContentError::new("maps", "", reason));
+    }
+    let ground = |(name, map): (&String, &Map)| {
+        let fail = |reason| ContentError::new(&format!("maps/{name}.tmx"), "", reason);
+        let picture = page::file_of(&draw(map, pictures), Quality::Good).map_err(fail)?;
+        if picture.len() > MAX_GROUND_BYTES {
+            return Err(fail(format!(
+                "its small picture has {} bytes, but {MAX_GROUND_BYTES} is the most",
+                picture.len()
+            )));
         }
-        let in_none = squares(*tile).next().is_none();
-        let mut beside =
-            around(map.size, *tile).filter(|other| tile.manhattan_distance(*other) == 1);
-        pinched[i]
-            || in_none
-            || beside.any(|other| {
-                let together = |middle: UVec2| middle.chebyshev_distance(other) <= 1;
-                squares(other).next().is_some() && !squares(*tile).any(together)
+        let per_tile = per_tile(map);
+        Ok((name.clone(), Ground { per_tile, picture }))
+    };
+    maps.iter().map(ground).collect()
+}
+
+fn per_tile(map: &Map) -> u8 {
+    if map.size.max_element() <= SMALL_MAP {
+        FINE
+    } else {
+        COARSE
+    }
+}
+
+/// Every tile in one colour, walls darker, and what lies on the floor shrunk on top of it.
+pub fn draw(map: &Map, pictures: &[Picture]) -> RgbaImage {
+    let pictures: BTreeMap<_, _> = pictures.iter().map(|p| (p.name.as_str(), p)).collect();
+    let colour_of = |name: &str| pictures.get(name).and_then(|p| average(&p.image));
+    let backdrop = map
+        .backdrop
+        .as_deref()
+        .and_then(colour_of)
+        .unwrap_or(Ground::DARK);
+    // Under a block is the number of its name.
+    let mut numbers = map.tiles.clone();
+    for block in &map.blocks {
+        for tile in block.tiles() {
+            numbers[(tile.y * map.size.x + tile.x) as usize] = block.name;
+        }
+    }
+    // There are thousands of tiles, but only a few of them differ.
+    let mut known = BTreeMap::new();
+    let tiles = numbers.iter().zip(&map.solid);
+    let tiles: Vec<Colour> = tiles
+        .map(|(&number, &solid)| {
+            *known.entry((number, solid)).or_insert_with(|| {
+                let name = map
+                    .names
+                    .get(usize::from(number))
+                    .map_or("", String::as_str);
+                if !solid {
+                    return colour_of(name).unwrap_or(backdrop);
+                }
+                let wall = colour_of(&format!("{name}.top")).or_else(|| colour_of(name));
+                // Three fifths as bright as it is, to tell it from a floor.
+                wall.unwrap_or(backdrop)
+                    .map(|c| (u16::from(c) * 3 / 5) as u8)
             })
-    };
-    tiles(map.size).filter(is_narrow).collect()
-}
-
-/// How many of the tiles with a free one on every side there is no way to from `from`. A step goes
-/// from one of them to the next, in any of eight directions.
-pub fn unreached(map: &Map, from: Vec2) -> usize {
-    Walk::new(map, from).missed().count()
-}
-
-/// Where one can walk to, always with a free tile on every side.
-pub(crate) struct Walk {
-    size: UVec2,
-    /// The tiles with a free one on every side, row by row.
-    roomy: Vec<bool>,
-    /// Those of them that there is a way to.
-    reached: Vec<bool>,
-}
-
-impl Walk {
-    pub fn new(map: &Map, from: Vec2) -> Self {
-        let roomy = roomy(map);
-        let mut reached = vec![false; roomy.len()];
-        // The first step may be one away from a wall.
-        let mut next = VecDeque::from_iter(tile_at(map.size, from));
-        while let Some(tile) = next.pop_front() {
-            for beside in around(map.size, tile) {
-                let i = index(map.size, beside);
-                if roomy[i] && !mem::replace(&mut reached[i], true) {
-                    next.push_back(beside);
-                }
-            }
-        }
-        Self {
-            size: map.size,
-            roomy,
-            reached,
-        }
-    }
-
-    /// The tiles that count, whether there is a way to them or not.
-    pub fn floor(&self) -> usize {
-        self.roomy.iter().filter(|roomy| **roomy).count()
-    }
-
-    /// Those of them that there is no way to, row by row.
-    pub fn missed(&self) -> impl Iterator<Item = UVec2> {
-        let missed = |tile: &UVec2| {
-            let i = index(self.size, *tile);
-            self.roomy[i] && !self.reached[i]
-        };
-        tiles(self.size).filter(missed)
-    }
-
-    /// Whether it leads to `place`, which may be beside a wall.
-    pub fn leads_to(&self, place: Vec2) -> bool {
-        let tile = tile_at(self.size, place);
-        tile.is_some_and(|tile| {
-            around(self.size, tile).any(|beside| self.reached[index(self.size, beside)])
         })
-    }
-}
+        .collect();
 
-/// Whether a tile and all around it are free, row by row. There is nothing beyond the edge.
-fn roomy(map: &Map) -> Vec<bool> {
-    let roomy = |tile: UVec2| {
-        let at_edge = tile.cmpeq(UVec2::ZERO).any() || tile.cmpeq(map.size - 1).any();
-        !at_edge && around(map.size, tile).all(|beside| !map.solid[index(map.size, beside)])
-    };
-    tiles(map.size).map(roomy).collect()
-}
-
-/// Whether a tile is where two solid ones pinch a way that goes aslant between them, row by row. Those
-/// two are at opposite corners of a rectangle that is free otherwise. Between them are one or two rows
-/// and one or two columns, so they are at most 2.83 tiles apart. The tiles in both those rows and those
-/// columns are pinched: one, two or four of them.
-///
-/// What is beyond the edge of the map is never one of the two: it would fill a whole side of the
-/// rectangle.
-fn pinched(map: &Map) -> Vec<bool> {
-    let solid = |tile: UVec2| map.solid[index(map.size, tile)];
-    let mut pinched = vec![false; map.solid.len()];
-    for far in [uvec2(2, 2), uvec2(3, 2), uvec2(2, 3), uvec2(3, 3)] {
-        for low in tiles(map.size.saturating_sub(far)) {
-            let high = low + far;
-            let falls = solid(low) && solid(high);
-            let rises = solid(uvec2(low.x, high.y)) && solid(uvec2(high.x, low.y));
-            if (falls || rises) && between(low, high).filter(|tile| solid(*tile)).count() == 2 {
-                for tile in between(low + 1, high - 1) {
-                    pinched[index(map.size, tile)] = true;
-                }
-            }
+    let per_tile = per_tile(map);
+    let side = u32::from(per_tile);
+    let mut ground = RgbaImage::from_fn(map.size.x * side, map.size.y * side, |x, y| {
+        let [r, g, b] = tiles[(y / side * map.size.x + x / side) as usize];
+        Rgba([r, g, b, 255])
+    });
+    // The way they were laid: a later one covers an earlier one.
+    let mut decals: Vec<_> = map.decals.iter().collect();
+    decals.sort_by_key(|decal| decal.order);
+    for decal in decals {
+        if let Some(picture) = pictures.get(decal.sprite.as_str()) {
+            lay(
+                &mut ground,
+                picture,
+                decal.pos * f32::from(per_tile),
+                per_tile,
+            );
         }
     }
-    pinched
+    ground
 }
 
-/// Row by row.
-fn tiles(size: UVec2) -> impl Iterator<Item = UVec2> {
-    (0..size.y).flat_map(move |y| (0..size.x).map(move |x| uvec2(x, y)))
+/// What can be seen of a picture, in one colour. `None` if that is nothing.
+fn average(image: &RgbaImage) -> Option<Colour> {
+    let (mut sum, mut seen) = ([0u64; 3], 0u64);
+    for &Rgba([r, g, b, a]) in image.pixels() {
+        sum = [0, 1, 2].map(|c| sum[c] + u64::from([r, g, b][c]) * u64::from(a));
+        seen += u64::from(a);
+    }
+    (seen > 0).then(|| sum.map(|sum| ((sum + seen / 2) / seen) as u8))
 }
 
-/// A tile of the map and those beside it, up to eight.
-fn around(size: UVec2, tile: UVec2) -> impl Iterator<Item = UVec2> {
-    between(tile.saturating_sub(UVec2::ONE), (tile + 1).min(size - 1))
-}
-
-/// All tiles from one corner to the other, row by row.
-fn between(low: UVec2, high: UVec2) -> impl Iterator<Item = UVec2> {
-    (low.y..=high.y).flat_map(move |y| (low.x..=high.x).map(move |x| uvec2(x, y)))
-}
-
-/// Where a tile of the map is in its lists.
-fn index(size: UVec2, tile: UVec2) -> usize {
-    (tile.y * size.x + tile.x) as usize
-}
-
-/// `None` outside the map, and for what is no place at all.
-fn tile_at(size: UVec2, place: Vec2) -> Option<UVec2> {
-    let inside = place.cmpge(Vec2::ZERO).all() && place.cmplt(size.as_vec2()).all();
-    inside.then(|| place.as_uvec2())
+/// Puts a picture on the ground with its middle at `middle`, in pixels of the ground. Each of those
+/// takes the mean of all the pixels of the picture that are on it.
+fn lay(ground: &mut RgbaImage, picture: &Picture, middle: Vec2, per_tile: u8) {
+    let image = &picture.image;
+    // Pixels of the picture along a pixel of the ground.
+    let step = f32::from(picture.density) * TILE as f32 / f32::from(per_tile);
+    let size = vec2(image.width() as f32, image.height() as f32);
+    let corner = middle - size / step / 2.0;
+    let limit = vec2(ground.width() as f32, ground.height() as f32);
+    let first = corner.floor().max(Vec2::ZERO).as_uvec2();
+    let end = (corner + size / step).ceil().min(limit).as_uvec2();
+    for (x, y) in (first.y..end.y).flat_map(|y| (first.x..end.x).map(move |x| (x, y))) {
+        let low = (vec2(x as f32, y as f32) - corner) * step;
+        let high = low + step;
+        let (from, to) = (low.max(Vec2::ZERO), high.min(size));
+        let (mut sum, mut seen) = ([0.0f64; 3], 0.0f64);
+        for j in from.y as u32..to.y.ceil() as u32 {
+            let height = to.y.min((j + 1) as f32) - from.y.max(j as f32);
+            for i in from.x as u32..to.x.ceil() as u32 {
+                let width = to.x.min((i + 1) as f32) - from.x.max(i as f32);
+                let Rgba([r, g, b, a]) = *image.get_pixel(i, j);
+                let weight = f64::from(width * height) * f64::from(a);
+                sum = [0, 1, 2].map(|c| sum[c] + f64::from([r, g, b][c]) * weight);
+                seen += weight;
+            }
+        }
+        if seen <= 0.0 {
+            continue;
+        }
+        // How much of the floor it hides.
+        let cover = seen / (255.0 * f64::from(step * step));
+        let under = ground.get_pixel_mut(x, y);
+        for (c, sum) in sum.into_iter().enumerate() {
+            let floor = f64::from(under[c]);
+            under[c] = (floor + (sum / seen - floor) * cover).round() as u8;
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
-
-    use glam::{uvec2, vec2};
+    use glam::{UVec2, uvec2, vec2};
+    use image::Rgba;
+    use sim::map::Picture as MapPicture;
 
     use super::*;
 
-    /// A map with a wall wherever there is a `#`.
-    fn map(rows: &[&str]) -> Map {
-        let size = uvec2(rows[0].len() as u32, rows.len() as u32);
-        let mut map = Map::tiled(size, &vec!["floor"; size.element_product() as usize]);
-        map.solid = rows.concat().bytes().map(|tile| tile == b'#').collect();
-        map
-    }
+    const FLOOR: [u8; 3] = [100, 50, 200];
 
-    /// Two rooms of 5×5 tiles, and between them a wall of 4 with a passage in these rows of it.
-    fn rooms(passage: std::ops::Range<u32>) -> Map {
-        let size = uvec2(16, 7);
-        let mut map = Map::tiled(size, &["floor"; 112]);
-        for (i, solid) in (0..).zip(&mut map.solid) {
-            let tile = uvec2(i % size.x, i / size.x);
-            let in_wall = (6..10).contains(&tile.x) && !passage.contains(&tile.y);
-            let at_edge = tile.cmpeq(UVec2::ZERO).any() || tile.cmpeq(size - 1).any();
-            *solid = in_wall || at_edge;
-        }
-        map
-    }
-
-    #[test]
-    fn a_passage_of_two_tiles_is_narrow_and_one_of_three_is_not() {
-        let passage = (2..4).flat_map(|y| (6..10).map(move |x| uvec2(x, y)));
-        let passage: Vec<_> = passage.collect();
-        assert_eq!(narrow(&rooms(2..4)), passage);
-        assert_eq!(narrow(&rooms(2..5)), []);
-        // Neither is there room at the edge of the map, whatever is beyond it.
-        assert_eq!(narrow(&map(&["..", ".."])).len(), 4);
-        assert_eq!(narrow(&map(&["..."; 3])), []);
-    }
-
-    /// Two obstacles in the corners, the second one further down. Between them is a way down that is as
-    /// wide as both halves of it have columns in common.
-    fn moved(below: &str) -> Vec<String> {
-        let above = "#....####";
-        let wall = "#########";
-        let rows = [wall, above, above, above, below, below, below, wall];
-        rows.map(str::to_owned).into()
-    }
-
-    /// The same with rows for columns.
-    fn turned(rows: &[String]) -> Vec<String> {
-        let column = |x| rows.iter().map(move |row| char::from(row.as_bytes()[x]));
-        (0..rows[0].len()).map(|x| column(x).collect()).collect()
-    }
-
-    /// The same with left for right.
-    fn mirrored(rows: &[String]) -> Vec<String> {
-        let mirrored = rows.iter().map(|row| row.chars().rev().collect());
-        mirrored.collect()
-    }
-
-    fn narrow_in(rows: &[String]) -> Vec<[u32; 2]> {
-        let rows: Vec<_> = rows.iter().map(String::as_str).collect();
-        let narrow = narrow(&map(&rows)).into_iter();
-        narrow.map(|tile| tile.to_array()).collect()
-    }
-
-    #[test]
-    fn a_way_between_obstacles_moved_against_each_other_has_three_tiles() {
-        let narrow = narrow_in;
-        // Each tile is in a square on its side of the line, but in none across it.
-        let one = moved("####....#");
-        assert_eq!(narrow(&one), [[4, 3], [4, 4]]);
-        assert_eq!(narrow(&turned(&one)), [[3, 4], [4, 4]]);
-        let two = moved("###.....#");
-        assert_eq!(narrow(&two), [[3, 3], [4, 3], [3, 4], [4, 4]]);
-        assert_eq!(narrow(&turned(&two)), [[3, 3], [4, 3], [3, 4], [4, 4]]);
-        let three = moved("##......#");
-        assert_eq!(narrow(&three), [[0; 2]; 0]);
-        assert_eq!(narrow(&turned(&three)), [[0; 2]; 0]);
-        // Where they touch, there is no way.
-        assert_eq!(narrow(&moved("#####...#")), [[0; 2]; 0]);
-    }
-
-    fn layout(rows: &[&str]) -> Vec<String> {
-        rows.iter().map(|row| (*row).to_owned()).collect()
-    }
-
-    #[test]
-    fn a_way_pinched_between_two_corners_is_narrow() {
-        // The corners are at (4, 2) and (2, 4), at (4, 2) and (1, 4), and at (4, 2) and (1, 5).
-        let one = layout(&[
-            "#######", "#...###", "#...###", "#.....#", "###...#", "###...#", "#######",
-        ]);
-        let two = layout(&[
-            "######", "#...##", "#...##", "#....#", "##...#", "##...#", "######",
-        ]);
-        let four = layout(&[
-            "#######", "#...###", "#...###", "#.....#", "#.....#", "##....#", "##....#", "#######",
-        ]);
-        let inside = [[2, 3], [3, 3], [2, 4], [3, 4]];
-        for (layout, pinch) in [(one, &[[3, 3]][..]), (two, &inside[..2]), (four, &inside)] {
-            assert_eq!(narrow_in(&layout), pinch, "{layout:#?}");
-            // The other way aslant, and the two sides of the gap for each other.
-            let last = layout[0].len() as u32 - 1;
-            let mut other: Vec<_> = pinch.iter().map(|[x, y]| [last - x, *y]).collect();
-            other.sort_by_key(|[x, y]| [*y, *x]);
-            assert_eq!(narrow_in(&mirrored(&layout)), other, "{layout:#?}");
-            let mut other: Vec<_> = pinch.iter().map(|[x, y]| [*y, *x]).collect();
-            other.sort_by_key(|[x, y]| [*y, *x]);
-            assert_eq!(narrow_in(&turned(&layout)), other, "{layout:#?}");
+    /// A map of `floor` tiles only.
+    fn map(size: UVec2) -> Map {
+        let tiles = (size.x * size.y) as usize;
+        Map {
+            spawn: vec2(0.5, 0.5),
+            ..Map::tiled(size, &vec!["floor"; tiles])
         }
     }
 
+    /// The same with the tile `at` called `name`.
+    fn rename(map: &mut Map, at: usize, name: &str) {
+        map.tiles[at] = Map::number(&mut map.names, name).unwrap();
+    }
+
+    fn plain(name: &str, side: u32, [r, g, b]: [u8; 3]) -> Picture {
+        Picture {
+            name: name.to_owned(),
+            density: 1,
+            image: RgbaImage::from_pixel(side, side, Rgba([r, g, b, 255])),
+        }
+    }
+
+    /// The colour of the middle of a tile.
+    fn tile(ground: &RgbaImage, x: u32, y: u32) -> [u8; 4] {
+        ground.get_pixel(x * 8 + 4, y * 8 + 4).0
+    }
+
     #[test]
-    fn a_way_aslant_or_around_a_corner_may_be_three_tiles_wide() {
-        let clean = |layout: &[String]| {
-            for layout in [layout, &turned(layout), &mirrored(layout)] {
-                assert_eq!(narrow_in(layout), [[0; 2]; 0], "{layout:#?}");
-            }
+    fn every_floor_is_one_colour_and_walls_are_darker() {
+        let mut map = map(uvec2(2, 1));
+        rename(&mut map, 1, "wall");
+        map.solid[1] = true;
+        // What cannot be seen does not count.
+        let mut floor = plain("floor", 24, FLOOR);
+        floor.image.put_pixel(0, 0, Rgba([255, 255, 255, 0]));
+        let pictures = [
+            floor,
+            plain("wall", 24, [10, 10, 10]),
+            plain("wall.top", 24, [200, 100, 50]),
+        ];
+        let ground = draw(&map, &pictures);
+        assert_eq!(ground.dimensions(), (16, 8));
+        for (x, y, pixel) in ground.enumerate_pixels() {
+            let [r, g, b] = if x < 8 { FLOOR } else { [120, 60, 30] };
+            assert_eq!(pixel.0, [r, g, b, 255], "at {x}, {y}");
+        }
+        // Without a top, the wall itself.
+        let ground = draw(&map, &pictures[..2]);
+        assert_eq!(tile(&ground, 1, 0), [6, 6, 6, 255]);
+    }
+
+    /// Its tiles have no name of their own.
+    #[test]
+    fn an_obstacle_of_several_tiles_is_a_wall_of_its_own_colour() {
+        let mut map = map(uvec2(4, 2));
+        map.put_block(uvec2(1, 0), uvec2(2, 2), "trunk").unwrap();
+        map.put_block(uvec2(3, 1), uvec2(1, 1), "box").unwrap();
+        let pictures = [
+            plain("floor", 24, FLOOR),
+            plain("trunk", 24, [10, 10, 10]),
+            // One picture over all of its tiles.
+            plain("trunk.top", 48, [200, 100, 50]),
+            plain("box.top", 24, [50, 100, 200]),
+        ];
+        let ground = draw(&map, &pictures);
+        let [r, g, b] = FLOOR;
+        for (x, y) in (0..2).flat_map(|y| (0..4).map(move |x| (x, y))) {
+            let expected = match (x, y) {
+                (1 | 2, _) => [120, 60, 30, 255],
+                (3, 1) => [30, 60, 120, 255],
+                _ => [r, g, b, 255],
+            };
+            assert_eq!(tile(&ground, x, y), expected, "at {x}, {y}");
+        }
+    }
+
+    /// The order of the list is that of their places.
+    #[test]
+    fn a_decal_that_was_laid_later_covers_an_earlier_one() {
+        let mut map = map(uvec2(2, 2));
+        // The later one is higher up on the map, so it comes first in the list.
+        map.decals = MapPicture::sorted([(vec2(1.0, 1.5), "below"), (vec2(1.0, 1.0), "above")]);
+        assert_eq!(map.decals[0].sprite, "above");
+        let pictures = [
+            plain("floor", 24, FLOOR),
+            plain("below", 24, [255, 0, 0]),
+            plain("above", 24, [0, 255, 0]),
+        ];
+        let ground = draw(&map, &pictures);
+        assert_eq!(ground.get_pixel(8, 10).0, [0, 255, 0, 255]);
+        assert_eq!(ground.get_pixel(8, 14).0, [255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn where_there_is_nothing_to_see_is_the_backdrop() {
+        let mut map = map(uvec2(2, 1));
+        rename(&mut map, 0, "");
+        rename(&mut map, 1, "unknown");
+        let dark = draw(&map, &[]);
+        assert_eq!(tile(&dark, 0, 0), [0x1b, 0x0f, 0x11, 255]);
+        assert_eq!(tile(&dark, 1, 0), [0x1b, 0x0f, 0x11, 255]);
+        map.backdrop = Some("lawn".to_owned());
+        let lawn = draw(&map, &[plain("lawn", 24, [1, 2, 3])]);
+        assert_eq!(tile(&lawn, 0, 0), [1, 2, 3, 255]);
+        assert_eq!(tile(&lawn, 1, 0), [1, 2, 3, 255]);
+    }
+
+    #[test]
+    fn a_rug_lies_on_the_floor() {
+        let mut map = map(uvec2(4, 4));
+        // Two tiles wide.
+        map.decals = MapPicture::sorted([(vec2(2.0, 2.0), "rug")]);
+        let pictures = [plain("floor", 24, FLOOR), plain("rug", 48, [255, 0, 0])];
+        let ground = draw(&map, &pictures);
+        let [r, g, b] = FLOOR;
+        for (x, y, pixel) in ground.enumerate_pixels() {
+            let on_rug = (8..24).contains(&x) && (8..24).contains(&y);
+            let colour = if on_rug {
+                [255, 0, 0, 255]
+            } else {
+                [r, g, b, 255]
+            };
+            assert_eq!(pixel.0, colour, "at {x}, {y}");
+        }
+    }
+
+    /// It is shrunk by averaging all of its pixels, and may hang over the edge.
+    #[test]
+    fn a_decal_is_averaged_and_cut_at_the_edge() {
+        let mut map = map(uvec2(2, 2));
+        map.decals = MapPicture::sorted([(vec2(0.0, 0.0), "check")]);
+        // Two tiles wide as well, with 6×6 of its pixels on one of the ground.
+        let mut check = plain("check", 96, [0, 0, 0]);
+        check.density = 2;
+        for (x, y, pixel) in check.image.enumerate_pixels_mut() {
+            // Every other one is white, and every second row cannot be seen.
+            *pixel = Rgba(match (x % 2, y % 2) {
+                (_, 1) => [9, 9, 9, 0],
+                (0, _) => [0, 0, 0, 255],
+                _ => [200, 200, 200, 255],
+            });
+        }
+        let ground = draw(&map, &[plain("floor", 24, [0, 0, 0]), check]);
+        // Half of the floor, half of the mean of black and white.
+        assert_eq!(ground.get_pixel(0, 0).0, [50, 50, 50, 255]);
+        assert_eq!(ground.get_pixel(7, 7).0, [50, 50, 50, 255]);
+        assert_eq!(ground.get_pixel(8, 8).0, [0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn large_maps_have_fewer_pixels() {
+        assert_eq!(per_tile(&map(uvec2(64, 3))), 8);
+        assert_eq!(per_tile(&map(uvec2(3, 65))), 2);
+        assert_eq!(
+            draw(&map(uvec2(65, 3)), &[]).dimensions(),
+            (130, 6),
+            "the size of the picture"
+        );
+    }
+
+    /// A client would refuse all of the content.
+    #[test]
+    fn what_no_client_would_read_is_not_made() {
+        let maps = |count| {
+            let maps = (0..count).map(|i| (format!("{i:02}"), map(uvec2(1, 1))));
+            maps.collect::<BTreeMap<_, _>>()
         };
-        // Between the corners are 3×3 tiles, and then 1×3, which is a little wider than three.
-        clean(&layout(&[
-            "#########",
-            "#....####",
-            "#....####",
-            "#....####",
-            "#.......#",
-            "#.......#",
-            "#.......#",
-            "##......#",
-            "##......#",
-            "##......#",
-            "#########",
-        ]));
-        clean(&layout(&[
-            "########", "#...####", "#...####", "#...####", "#......#", "#......#", "#......#",
-            "###....#", "###....#", "###....#", "########",
-        ]));
-        // An obstacle with room on every side of it.
-        clean(&layout(&[
-            ".......", ".......", ".......", "...#...", ".......", ".......", ".......",
-        ]));
-        clean(&layout(&[
-            "........", "........", "........", "...##...", "...##...", "........", "........",
-            "........",
-        ]));
-        // A passage with a turn, one with two, and a room around a corner.
-        clean(&layout(&[
-            "########", "#......#", "#......#", "#......#", "####...#", "####...#", "########",
-        ]));
-        clean(&layout(&[
-            "###########",
-            "#......####",
-            "#......####",
-            "#......####",
-            "####...####",
-            "####......#",
-            "####......#",
-            "####......#",
-            "###########",
-        ]));
-        clean(&layout(&[
-            "##########",
-            "#........#",
-            "#........#",
-            "#........#",
-            "#........#",
-            "#....#####",
-            "#....#####",
-            "#....#####",
-            "##########",
-        ]));
-    }
+        assert_eq!(all(&maps(MAX_GROUNDS), &[]).unwrap().len(), MAX_GROUNDS);
+        let error = all(&maps(MAX_GROUNDS + 1), &[]).unwrap_err();
+        assert_eq!(error.file, "maps");
 
-    #[test]
-    fn the_corner_of_a_room_is_not_narrow() {
-        assert_eq!(narrow(&rooms(0..0)), []);
-        // But a niche in its wall is.
-        let niche = map(&["#.####", "#....#", "#....#", "#....#", "######"]);
-        assert_eq!(narrow(&niche), [uvec2(1, 0)]);
-    }
-
-    #[test]
-    fn a_room_without_a_way_to_it_is_not_reached() {
-        let (left, right) = (vec2(1.5, 1.5), vec2(14.5, 5.5));
-        // All but the outer tiles of the other room.
-        for from in [left, right] {
-            assert_eq!(unreached(&rooms(0..0), from), 9);
-            assert_eq!(unreached(&rooms(2..5), from), 0);
-            // There is a way for a body, but not with a free tile on each side of it.
-            assert_eq!(unreached(&rooms(2..4), from), 9);
+        // Tiles of so many colours that hardly anything repeats.
+        let mut noisy = map(uvec2(1024, 1024));
+        let mut random = 1u32;
+        for at in 0..noisy.tiles.len() {
+            random ^= random << 13;
+            random ^= random >> 17;
+            random ^= random << 5;
+            rename(&mut noisy, at, &format!("{}", random % 64));
         }
-        // From where nobody can stand, there is no way at all.
-        for nowhere in [vec2(8.0, 3.0), vec2(-1.0, 3.0), vec2(3.0, 7.0), Vec2::NAN] {
-            assert_eq!(unreached(&rooms(0..0), nowhere), 18, "{nowhere}");
-        }
-    }
-
-    #[test]
-    fn a_way_may_turn_and_go_askew() {
-        let bend = map(&[
-            "#########",
-            "#...#####",
-            "#....####",
-            "#.....###",
-            "##.....##",
-            "###.....#",
-            "##......#",
-            "##......#",
-            "##...####",
-            "##...####",
-            "#########",
-        ]);
-        assert_eq!(unreached(&bend, vec2(1.5, 1.5)), 0);
-        assert_eq!(unreached(&bend, vec2(2.5, 9.5)), 0);
-    }
-
-    /// The content is loaded again with every change, and by many tests.
-    #[test]
-    fn the_largest_map_takes_no_time() {
-        let size = UVec2::splat(512);
-        let map = Map::tiled(size, &vec!["floor"; size.element_product() as usize]);
-        let start = Instant::now();
-        assert_eq!(narrow(&map), []);
-        assert_eq!(unreached(&map, map.spawn), 0);
-        let time = start.elapsed();
-        assert!(time < Duration::from_secs(2), "{time:?}");
+        let pictures: Vec<_> = (0..64u8)
+            .map(|i| plain(&i.to_string(), 1, [97, 57, 31].map(|k| i.wrapping_mul(k))))
+            .collect();
+        let error = all(&BTreeMap::from([("attic".to_owned(), noisy)]), &pictures);
+        let error = error.unwrap_err();
+        // The whole file is to blame.
+        assert_eq!((&*error.file, &*error.field), ("maps/attic.tmx", ""));
     }
 }

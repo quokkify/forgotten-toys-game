@@ -13,7 +13,7 @@ use server::{FIXED, RunningServer, TestHooks};
 use sim::TICK_RATE;
 use sim::character::{Character, CharacterId, Item};
 use sim::defs::Slot;
-use sim::inventory::{InvAction, InvReject};
+use sim::inventory::{InvAction, InvReject, Place};
 use sim::loot::{BAG_REACH, Bag, BagId};
 use sim::math::Angle;
 use sim::player::SHOOT;
@@ -38,16 +38,20 @@ const KEEPSAKE: (&str, &str, &str) = (
 const RACES: usize = 6;
 
 /// Everything there is to do with things and with this bag.
-fn actions(bag: BagId) -> [InvAction; 8] {
+fn actions(bag: BagId) -> [InvAction; 9] {
     [
         InvAction::Take(bag, 0),
         InvAction::Take(bag, u8::MAX),
-        InvAction::TakeAll(bag),
         InvAction::Use(0),
         InvAction::Equip(0),
         InvAction::Unequip(Slot::Weapon),
         InvAction::Drop(0),
         InvAction::Drop(u64::MAX),
+        InvAction::Move {
+            from: Place::Worn(Slot::Weapon),
+            to: Place::Backpack(7),
+        },
+        InvAction::TakeTo(bag, 0, 7),
     ]
 }
 
@@ -173,12 +177,8 @@ async fn shots_keep_their_pace(cheater: &mut Player, thief: &mut Player) -> Bag 
 /// `owner` has `bag` at its feet, and `thief`, who knows its number, stands right there too.
 async fn a_bag_is_only_for_its_owner(owner: &mut Player, bag: BagId, thief: &mut Player) {
     let steal = async {
-        for take in [
-            InvAction::Take(bag, 0),
-            InvAction::Take(bag, 1),
-            InvAction::TakeAll(bag),
-        ] {
-            thief.handle(take);
+        for place in [0, 1] {
+            thief.handle(InvAction::Take(bag, place));
             assert_eq!(outcome(thief).await, Err(InvReject::Nothing));
         }
     };
@@ -246,10 +246,8 @@ async fn only_what_one_has_can_be_dropped(
 async fn a_bag_has_to_be_in_reach(owner: &mut Player, bag: &Bag) {
     let far = |s: &Snapshot| s.me.pos.distance(bag.pos) > BAG_REACH + 1.0;
     owner.play(Some(SOUTH), 0, far).await;
-    for take in [InvAction::Take(bag.id, 0), InvAction::TakeAll(bag.id)] {
-        owner.handle(take);
-        assert_eq!(outcome(owner).await, Err(InvReject::TooFar));
-    }
+    owner.handle(InvAction::Take(bag.id, 0));
+    assert_eq!(outcome(owner).await, Err(InvReject::TooFar));
     loop {
         let snapshot = owner.snapshot().await;
         let way = bag.pos - snapshot.me.pos;
@@ -259,15 +257,19 @@ async fn a_bag_has_to_be_in_reach(owner: &mut Player, bag: &Bag) {
         }
         owner.answer(&snapshot, Some(Angle::of(way)), 0);
     }
-    // All of it, and the same again. What succeeds is told when it is on disk, so the refusal may
+    // Each of them, and the same again. What succeeds is told when it is on disk, so the refusal may
     // come first.
-    for _ in 0..2 {
-        owner.handle(InvAction::TakeAll(bag.id));
+    let mut taken = None;
+    for place in 0..bag.items.len() {
+        for _ in 0..2 {
+            owner.handle(InvAction::Take(bag.id, place as u8));
+        }
+        let answers = [outcome(owner).await, outcome(owner).await];
+        let (done, refused): (Vec<_>, Vec<_>) = answers.into_iter().partition(Result::is_ok);
+        assert_eq!(refused, [Err(InvReject::Nothing)]);
+        taken = done.into_iter().next();
     }
-    let answers = [outcome(owner).await, outcome(owner).await];
-    let (taken, refused): (Vec<_>, Vec<_>) = answers.into_iter().partition(Result::is_ok);
-    assert_eq!(refused, [Err(InvReject::Nothing)]);
-    let taken = taken[0].as_ref().unwrap();
+    let taken = taken.expect("the bag is empty").unwrap();
     // Tea is only counted.
     let gear = bag.items.iter().flatten();
     for item in gear.filter(|item| item.def.0 != "tea") {
@@ -423,10 +425,8 @@ async fn what_lies_there_is_for_one(server: &RunningServer, disk: &Connection) {
         panic!("{character:?}");
     };
     async fn nothing_to_take(player: &mut Player, bag: BagId) {
-        for take in [InvAction::Take(bag, 0), InvAction::TakeAll(bag)] {
-            player.handle(take);
-            assert_eq!(outcome(player).await, Err(InvReject::Nothing));
-        }
+        player.handle(InvAction::Take(bag, 0));
+        assert_eq!(outcome(player).await, Err(InvReject::Nothing));
     }
 
     // Its owner sees it lie there, but the disk is busy until the transaction ends.
@@ -477,6 +477,56 @@ async fn what_lies_there_is_for_one(server: &RunningServer, disk: &Connection) {
     players[0].handle(InvAction::Take(bag.id, 0));
     let character = outcome(&mut players[0]).await.unwrap();
     assert!(character.items().any(|item| item == keepsake));
+}
+
+/// Naming a place does not help: neither one that is not there, nor one that is not for this thing,
+/// nor a way into a bag that is not seen.
+async fn a_thing_goes_only_where_it_may(server: &RunningServer) {
+    let (mut mover, character) = Player::newcomer(server.addr, "mover").await;
+    let (mut peeker, peeking) = Player::newcomer(server.addr, "peeker").await;
+    let Some(keepsake) = &character.gear[1] else {
+        panic!("{character:?}");
+    };
+    // The weapon goes into the first place of the backpack, and the keepsake onto the floor.
+    mover.handle(InvAction::Unequip(Slot::Weapon));
+    outcome(&mut mover).await.unwrap();
+    let bag = puts_down(&mut mover, keepsake.uid).await;
+    mover.handle(InvAction::Move {
+        from: Place::Backpack(0),
+        to: Place::Backpack(1),
+    });
+    let before = outcome(&mut mover).await.unwrap();
+
+    let held = Place::Backpack(1);
+    let moved = |from, to| InvAction::Move { from, to };
+    for (action, reason) in [
+        (moved(held, Place::Backpack(8)), InvReject::Nothing),
+        (moved(held, Place::Backpack(u8::MAX)), InvReject::Nothing),
+        (
+            moved(Place::Backpack(u8::MAX), Place::Backpack(0)),
+            InvReject::Nothing,
+        ),
+        (
+            moved(held, Place::Worn(Slot::Ability)),
+            InvReject::WrongPlace,
+        ),
+        (moved(held, Place::Worn(Slot::Ring)), InvReject::WrongPlace),
+        (InvAction::TakeTo(bag.id, 0, 1), InvReject::WrongPlace),
+        (InvAction::TakeTo(bag.id, 0, u8::MAX), InvReject::Nothing),
+    ] {
+        mover.handle(action);
+        assert_eq!(outcome(&mut mover).await, Err(reason), "{action:?}");
+    }
+    peeker.handle(InvAction::TakeTo(bag.id, 0, 0));
+    assert_eq!(outcome(&mut peeker).await, Err(InvReject::Nothing));
+
+    // What is on disk comes back with the next visit.
+    for (player, had) in [(&mut mover, before), (&mut peeker, peeking)] {
+        player.send(&ClientMsg::ToMenu);
+        player.characters().await;
+        player.send(&ClientMsg::Play { id: had.id });
+        assert_eq!(player.entered().await.character, had);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -539,6 +589,9 @@ async fn try_everything() {
 
     let disk = Connection::open(dir.path().join("data/forgotten-toys.sqlite")).unwrap();
     what_lies_there_is_for_one(&server, &disk).await;
+    check(&mut bystander).await;
+
+    a_thing_goes_only_where_it_may(&server).await;
     check(&mut bystander).await;
 
     // Nobody has lost the connection.

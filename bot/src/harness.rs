@@ -261,6 +261,7 @@ impl Harness {
             pages: Vec::new(),
             sprites: BTreeMap::new(),
             maps: BTreeMap::from([(MAP.to_owned(), self.world.map().as_ref().clone())]),
+            grounds: BTreeMap::new(),
         };
         let content = encode(&ServerMsg::Content(Box::new(bundle)));
         for part in ContentPart::split(&content) {

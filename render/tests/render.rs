@@ -8,8 +8,8 @@ use std::sync::{Mutex, Once};
 
 use client::{BulletView, EnemyView, NumberView, OtherView, Sight, TILE, ViewState};
 use common::{
-    FULL_WINDOWS, HALF, ODD_ANGLES, PLAIN, WHITE, alone, bundle, camera, camera_of, feet, floor_of,
-    map, mouse, placeholders, plain, quads, with_files, with_sprites,
+    FULL_WINDOWS, HALF, ODD_ANGLES, PLAIN, WHITE, alone, bundle, camera, camera_of, feet, field_of,
+    floor_of, map, middle_of, mouse, placeholders, plain, quads, with_files, with_sprites,
 };
 use glam::{UVec2, Vec2, uvec2, vec2};
 use image::{Rgba, RgbaImage, imageops};
@@ -47,7 +47,7 @@ fn crowd(pos: Vec2) -> ViewState {
             other(3, pos - vec2(0.3, 0.2)),
         ],
         enemies: vec![EnemyView {
-            warning: Some(0.5),
+            warning: true,
             ..mouse(pos + vec2(0.4, 1.0))
         }],
         bullets: vec![
@@ -115,19 +115,32 @@ fn white_square(middle: Vec2, reach: f32) -> DrawItem<'static> {
     }
 }
 
+/// Where the field ends and the panel begins, in pixels. That may be within one.
+fn right_edge(window: UVec2) -> f32 {
+    let field = viewport(window);
+    field.origin.x as f32 + 2.0 * field.half.x * field.scale
+}
+
 /// Regression guard: a window of 2560×1376 had a picture of 1920×1080 with black around it.
 #[test]
-fn the_field_fills_the_window() {
+fn the_field_and_the_panel_fill_the_window() {
     let bundle = with_sprites(&[("white", plain(4))]);
     for window in FULL_WINDOWS {
         let picture =
             draw_offscreen(window, &[white_square(Vec2::ZERO, 5000.0)], &bundle, None).unwrap();
-        let bytes = picture.as_raw();
-        assert!(*bytes == vec![255; bytes.len()], "bars in {window}");
+        let edge = right_edge(window);
+        let mut field = picture
+            .enumerate_pixels()
+            .filter(|(x, ..)| (*x as f32) < edge - 1e-2);
+        assert!(
+            field.all(|(.., colour)| *colour == WHITE),
+            "bars in {window}"
+        );
         let field = viewport(window);
         assert_eq!(field.origin, UVec2::ZERO, "{window}");
         let corner = field.to_points(window.as_vec2());
-        assert!(corner.abs_diff_eq(field.half, 1e-3), "{window}: {corner}");
+        let expected = field.half + vec2(150.0, 0.0);
+        assert!(corner.abs_diff_eq(expected, 1e-3), "{window}: {corner}");
     }
     // Whatever the shape between the two limits.
     for height in (180..=2880).step_by(23) {
@@ -156,6 +169,21 @@ fn the_scale_is_the_largest_that_shows_the_base_field() {
     }
 }
 
+/// In a window of 16:9, in one of 4:3 and in the widest one without bars.
+#[test]
+fn the_panel_has_its_place_beside_the_field() {
+    for (window, scale, half) in [
+        (uvec2(1280, 720), 2.0, vec2(245.0, 180.0)),
+        (uvec2(1280, 960), 2.0, vec2(245.0, 240.0)),
+        (uvec2(3440, 1440), 4.0, vec2(355.0, 180.0)),
+    ] {
+        let field = viewport(window);
+        assert_eq!((field.scale, field.half), (scale, half), "{window}");
+        let middle = half * scale;
+        assert_eq!(field.to_points(middle), Vec2::ZERO, "{window}");
+    }
+}
+
 #[test]
 fn everyone_sees_the_base_field() {
     for width in (320..=5120).step_by(37) {
@@ -163,9 +191,9 @@ fn everyone_sees_the_base_field() {
             let window = uvec2(width, height);
             let field = viewport(window);
             assert!(field.half.cmpge(HALF).all(), "{window}: {field:?}");
-            // And it is in the window.
+            // And it is in the window, with the panel.
             let low = field.origin.as_vec2();
-            let high = low + 2.0 * field.half * field.scale;
+            let high = low + (2.0 * field.half + vec2(150.0, 0.0)) * field.scale;
             let inside = high.cmple(window.as_vec2() + 1e-2).all();
             assert!(inside, "{window}: up to {high}");
         }
@@ -215,7 +243,8 @@ fn the_player_sees_twice_as_far_ahead() {
 
 #[test]
 fn only_extreme_windows_have_bars() {
-    let shape = |half: Vec2| half.x / half.y;
+    // With the panel.
+    let shape = |half: Vec2| (half.x + 75.0) / half.y;
     let wide = viewport(uvec2(3840, 1080));
     assert_eq!(wide.origin, uvec2(624, 0));
     assert!((shape(wide.half) - 12.0 / 5.0).abs() < 1e-3);
@@ -237,10 +266,10 @@ fn no_window_breaks_the_field() {
 #[test]
 fn pixels_of_the_window_are_points_of_the_field() {
     let field = viewport(uvec2(3840, 1080));
-    assert_eq!(field.to_points(vec2(1920.0, 540.0)), Vec2::ZERO);
-    assert_eq!(field.to_points(vec2(624.0, 0.0)), vec2(-432.0, -180.0));
-    // The bars beside the field count on.
-    assert_eq!(field.to_points(vec2(3840.0, 541.5)), vec2(640.0, 0.5));
+    assert_eq!(field.to_points(vec2(1695.0, 540.0)), Vec2::ZERO);
+    assert_eq!(field.to_points(vec2(624.0, 0.0)), vec2(-357.0, -180.0));
+    // The panel and the bars beside the field count on.
+    assert_eq!(field.to_points(vec2(3840.0, 541.5)), vec2(715.0, 0.5));
 }
 
 #[test]
@@ -257,7 +286,7 @@ fn the_mouse_points_where_it_is_in_any_window() {
         uvec2(500, 300),
     ] {
         let field = viewport(window);
-        for part in [vec2(0.5, 0.5), vec2(0.31, 0.62), vec2(0.77, 0.33)] {
+        for part in [vec2(0.5, 0.5), vec2(0.31, 0.62), vec2(0.71, 0.33)] {
             let mouse = window.as_vec2() * part;
             // What lies under it, eight pixels wide.
             let there = white_square(field.to_points(mouse), 4.0 / field.scale);
@@ -297,7 +326,8 @@ fn enemy_bullets_are_always_on_top() {
 
         // The bullet on the player is 13 points wide and right in the middle.
         let picture = draw_offscreen(uvec2(1280, 720), &scene, bundle, Some("town")).unwrap();
-        assert_drawn(&picture, &bullet, uvec2(640, 360) - 13, 2, None);
+        let corner = middle_of(uvec2(1280, 720)) - 13;
+        assert_drawn(&picture, &bullet, corner, 2, None);
     }
 }
 
@@ -435,12 +465,12 @@ fn only_visible_floor_is_drawn_and_none_under_walls() {
         let scene = build_scene(&view, &map, bundle, &camera(view.me.pos, degrees), HALF);
         quads(&scene, Layer::Floor)
     };
-    // 640×360 points are 26.7×15 tiles, which touch 28×16 of them here.
-    assert_eq!(floor(0.0).len(), 28 * 16 - walls.len());
+    // 490×360 points are 20.4×15 tiles, which touch 21×16 of them here.
+    assert_eq!(floor(0.0).len(), 21 * 16 - walls.len());
     for (corners, _) in floor(37.0) {
         let low = corners.into_iter().reduce(Vec2::min).unwrap();
         let high = corners.into_iter().reduce(Vec2::max).unwrap();
-        assert!(low.cmple(vec2(320.0, 180.0)).all() && high.cmpge(vec2(-320.0, -180.0)).all());
+        assert!(low.cmple(vec2(245.0, 180.0)).all() && high.cmpge(vec2(-245.0, -180.0)).all());
     }
 }
 
@@ -607,11 +637,11 @@ fn upright_sprite_is_pixel_exact() {
         let foot = feet(&scene, "toy_soldier")[0];
         (draw_offscreen(size, &scene, bundle, None).unwrap(), foot)
     };
-    // In the middle of the screen, and between the pixels.
+    // In the middle of the field, and between the pixels.
     for pos in [vec2(24.5, 22.0), vec2(27.87, 20.91)] {
         view.me.pos = pos;
         let (picture, foot) = only_soldier(&view);
-        let exact = vec2(960.0, 540.0) + (foot - vec2(10.5, 24.0)) * 3.0;
+        let exact = vec2(735.0, 540.0) + (foot - vec2(10.5, 24.0)) * 3.0;
         let corner = (exact + 0.5).floor();
         assert!(corner.distance(exact) < 0.75);
         let background = *picture.get_pixel(0, 0);
@@ -622,7 +652,7 @@ fn upright_sprite_is_pixel_exact() {
     view.me.pos = camera.center;
     let scene = build_scene(&view, &bundle.maps["town"], bundle, &camera, HALF);
     let picture = draw_offscreen(size, &scene, bundle, Some("town")).unwrap();
-    assert_drawn(&picture, &soldier, uvec2(929, 492), 3, None);
+    assert_drawn(&picture, &soldier, uvec2(704, 492), 3, None);
 }
 
 /// The pose of a shot to the left is the one to the right, flipped, on the same pixels.
@@ -654,7 +684,7 @@ fn a_mirrored_sprite_is_the_same_one_flipped() {
         let picture = draw_offscreen(uvec2(1920, 1080), &scene, bundle, None).unwrap();
         // The pose is wider than the soldier, who is in the middle of it.
         assert_eq!(pose.dimensions(), (45, 24));
-        let exact = vec2(960.0, 540.0) + (foot - vec2(22.5, 24.0)) * 3.0;
+        let exact = vec2(735.0, 540.0) + (foot - vec2(22.5, 24.0)) * 3.0;
         let corner = (exact + 0.5).floor().as_uvec2();
         let background = *picture.get_pixel(0, 0);
         assert_drawn(&picture, expected, corner, 3, Some(background));
@@ -765,10 +795,12 @@ fn nothing_is_drawn_outside_the_field() {
     ] {
         let picture =
             draw_offscreen(size, &[white_square(Vec2::ZERO, 5000.0)], &bundle, None).unwrap();
-        let high = size - low;
+        let high = vec2(right_edge(size), (size.y - low.y) as f32);
         for (x, y, colour) in picture.enumerate_pixels() {
-            let inside = (low.x..high.x).contains(&x) && (low.y..high.y).contains(&y);
-            assert_eq!(*colour == WHITE, inside, "{colour:?} at {x}, {y}");
+            let (pixel, white) = (vec2(x as f32, y as f32), *colour == WHITE);
+            let inside = pixel.cmpge(low.as_vec2()).all() && pixel.cmplt(high - 1e-2).all();
+            // A pixel that the field shares with the panel is its own.
+            assert_eq!(white, inside, "{colour:?} at {x}, {y}");
         }
     }
 }
@@ -794,7 +826,8 @@ fn floor_has_no_gaps_at_odd_angles() {
         assert!(floor.len() > 300);
         let picture = draw_offscreen(window, &floor, &bundle, None).unwrap();
         // The darkness behind would show in every pixel it shares, not only in empty ones.
-        let gaps = picture.pixels().filter(|colour| **colour != WHITE).count();
+        let field = field_of(&picture);
+        let gaps = field.pixels().filter(|colour| **colour != WHITE).count();
         assert_eq!(gaps, 0, "at {degrees} degrees in {window}");
     }
 }
@@ -820,11 +853,12 @@ fn turned_floor_is_smoothed() {
             HALF,
         ));
         let picture = draw_offscreen(uvec2(1920, 1080), &floor, &bundle, None).unwrap();
-        let grey = picture
+        let field = field_of(&picture);
+        let grey = field
             .pixels()
             .filter(|c| (1..255).contains(&c.0[0]))
             .count();
-        grey as f32 / picture.pixels().len() as f32
+        grey as f32 / field.pixels().len() as f32
     };
     assert_eq!(blended(0.0), 0.0);
     // One edge in six pixels, and about one pixel wide.
@@ -884,7 +918,7 @@ fn see_through_edges_leave_no_fringe() {
     ));
     assert_eq!(floor.last().unwrap().sprite, "cloth");
     let picture = draw_offscreen(uvec2(1280, 720), &floor, &bundle, None).unwrap();
-    for colour in picture.pixels() {
+    for colour in field_of(&picture).pixels() {
         assert!((99..=101).contains(&colour.0[0]), "{colour:?}");
     }
 }

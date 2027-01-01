@@ -6,6 +6,7 @@ pub mod defs;
 mod digest;
 mod enemy;
 pub mod inventory;
+pub mod levels;
 pub mod loot;
 pub mod map;
 pub mod math;

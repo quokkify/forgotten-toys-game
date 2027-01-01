@@ -103,7 +103,10 @@ impl Seat {
     /// health or the mana above it along, and one that rises gives none.
     pub fn refresh(&mut self, content: &Content) {
         let (p, c) = (&mut self.state, &self.character);
+        let pace = p.stats.spd;
         p.stats = effective_stats(&c.base, &c.gear, content);
+        // Until the client knows of it, the player is not where its screen shows it.
+        self.diverged |= p.stats.spd != pace;
         p.hp = p.hp.min(p.stats.hp as f32);
         p.mp = p.mp.min(p.stats.mp as f32);
         p.heals = c.heals;

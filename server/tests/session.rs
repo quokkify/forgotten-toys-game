@@ -791,13 +791,17 @@ async fn hello_create_play_reaches_town() {
 #[tokio::test]
 async fn wrong_version_is_explained() {
     let (_data, server) = launch(Path::new(DATA)).await;
-    let mut client = Client::open(server.addr).await;
-    client.send(&hello(PROTOCOL_VERSION + 1, "owner")).await;
-    let refusal = Refusal::Version {
-        server: PROTOCOL_VERSION,
-    };
-    assert_eq!(client.recv().await, Some(ServerMsg::Refused(refusal)));
-    client.assert_closed().await;
+    // An older game and a newer one.
+    for version in [PROTOCOL_VERSION - 1, PROTOCOL_VERSION + 1] {
+        let mut client = Client::open(server.addr).await;
+        client.send(&hello(version, "owner")).await;
+        let refusal = Refusal::Version {
+            server: PROTOCOL_VERSION,
+        };
+        let answer = client.recv().await;
+        assert_eq!(answer, Some(ServerMsg::Refused(refusal)), "{version}");
+        client.assert_closed().await;
+    }
     stop(server).await;
 }
 
@@ -1338,11 +1342,13 @@ async fn a_client_may_catch_up_after_a_stall() {
 
 #[tokio::test]
 async fn saves_keep_their_order() {
-    // One potion a tick, each worth one point of health.
+    // Potions worth one point of health each. The server saves once after a step of the world, however
+    // many potions were drunk in it. Inputs that come late share a step, up to `FREEZE_AFTER` + 1
+    // ticks of them, so two potions that are 0.12 s apart, which is as many ticks, never do.
     let content = content_at_the_portal(&[
-        ("classes.ron", "heals: 2", "heals: 50"),
-        ("rules.ron", "heal_max: 6", "heal_max: 50"),
-        ("rules.ron", "heal_cooldown: 0.5", "heal_cooldown: 0.0"),
+        ("classes.ron", "heals: 2", "heals: 10"),
+        ("rules.ron", "heal_max: 6", "heal_max: 10"),
+        ("rules.ron", "heal_cooldown: 0.5", "heal_cooldown: 0.12"),
         ("rules.ron", "heal_amount: 80", "heal_amount: 1"),
         ("patterns.ron", "damage: 35", "damage: 20"),
         DEADLY,
@@ -1361,8 +1367,11 @@ async fn saves_keep_their_order() {
     .unwrap();
     // The disk is busy until every change has been made.
     db.execute_batch("BEGIN IMMEDIATE").unwrap();
+    // Regression guard: with a potion a tick, the first of them shared a step after a pause like this,
+    // and the test missed their writes.
+    tokio::time::sleep(Duration::from_millis(200)).await;
     in_time("the last potion", async {
-        let mut potions = 50;
+        let mut potions = 10;
         while potions > 0 {
             match client.recv().await.expect("closed too early") {
                 ServerMsg::Snapshot(s) => {
@@ -1383,7 +1392,7 @@ async fn saves_keep_their_order() {
     let written = query.query_map([], |row| row.get(0)).unwrap();
     let written: Vec<u8> = written.map(Result::unwrap).collect();
     // One write for each potion, and the one on leaving.
-    let expected: Vec<u8> = (0..50).rev().chain([0]).collect();
+    let expected: Vec<u8> = (0..10).rev().chain([0]).collect();
     assert_eq!(written, expected);
     stop(server).await;
 }
@@ -1402,9 +1411,10 @@ async fn dying_shows_the_screen_after_the_write() {
     let DeathReport {
         killer,
         rounds,
+        level,
         gear,
     } = report;
-    assert_eq!((killer.as_str(), rounds), ("Заводная мышь", 0));
+    assert_eq!((killer.as_str(), rounds, level), ("Заводная мышь", 0, 1));
     let musket = ItemDefId("musket_t1".to_owned());
     assert_eq!(gear[0].as_ref().map(|item| &item.def), Some(&musket));
 
@@ -1962,8 +1972,9 @@ async fn every_action_is_saved_once() {
     for (action, expected) in [
         (InvAction::Take(bag.id, 0), Ok(())),
         (InvAction::Take(bag.id, 0), Err(InvReject::Nothing)),
-        (InvAction::TakeAll(bag.id), Ok(())),
-        (InvAction::TakeAll(bag.id), Err(InvReject::Nothing)),
+        (InvAction::Take(bag.id, 1), Ok(())),
+        (InvAction::Take(bag.id, 2), Ok(())),
+        (InvAction::Take(bag.id, 2), Err(InvReject::Nothing)),
         (InvAction::Equip(0), Err(InvReject::WrongSlot)),
         (InvAction::Use(1), Err(InvReject::WrongSlot)),
         (InvAction::Equip(1), Ok(())),
@@ -1992,7 +2003,7 @@ async fn every_action_is_saved_once() {
         assert_eq!(written.len(), count, "{action:?}");
         assert_eq!(living(&data), [saved.clone()]);
     }
-    assert_eq!(count, 6);
+    assert_eq!(count, 7);
     assert_eq!(saved.heals, start.heals + 1);
     assert_ne!(saved.base, start.base);
     assert!(saved.gear[0].is_none());
@@ -2027,7 +2038,7 @@ async fn things_wait_for_the_right_stay() {
     client.send(&late).await;
     client.ping(1).await;
     // In a world without a bag, everything but taking works.
-    client.handle(InvAction::TakeAll(BagId(0))).await;
+    client.handle(InvAction::Take(BagId(0), 0)).await;
     assert_eq!(client.outcome().await, Err(InvReject::Nothing));
     client.handle(bare).await;
     let character = client.outcome().await.unwrap();
@@ -2787,6 +2798,7 @@ async fn without_its_flag_the_server_refuses_a_developer() {
         DevCommand::Give(ItemDefId("tea".to_owned())),
         DevCommand::Switches(switches),
         DevCommand::Move(aside),
+        DevCommand::Xp(60),
     ] {
         client.develop(command).await;
         assert_eq!(client.refusal().await, Refusal::NoDev);

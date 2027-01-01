@@ -98,6 +98,14 @@ public class GamePageVerification extends Verification<GamePageSteps, GamePageVe
     return this;
   }
 
+  @Step("Герой – новичок: первый уровень и ещё нет опыта")
+  public GamePageVerification heroIsNewcomer() {
+    GameState state = page.state().orElseThrow();
+    Assertions.assertThat(state.level()).as("Уровень героя").isEqualTo(1);
+    Assertions.assertThat(state.xp()).as("Опыт героя").isZero();
+    return this;
+  }
+
   private static long colours(BufferedImage picture) {
     int width = picture.getWidth();
     int height = picture.getHeight();

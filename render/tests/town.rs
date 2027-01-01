@@ -4,7 +4,8 @@ mod common;
 
 use client::{Camera, OtherView, Sight, TILE, ViewState};
 use common::{
-    HALF, alone, bundle, camera, camera_of, floor_of, map, placeholders, plain, with_sprites,
+    HALF, alone, bundle, camera, camera_of, field_of, floor_of, map, placeholders, plain,
+    with_sprites,
 };
 use glam::{Vec2, uvec2, vec2};
 use image::{Rgba, RgbaImage};
@@ -73,7 +74,7 @@ fn props_stand_and_sort_with_figures() {
             let drawn: Vec<_> = picture.enumerate_pixels().filter_map(drawn).collect();
             // Straight, whatever the angle: a square of 40 pixels around the middle.
             for (x, y, colour) in &drawn {
-                let inside = (300..340).contains(x) && (146..186).contains(y);
+                let inside = (225..265).contains(x) && (146..186).contains(y);
                 assert!(inside || *colour == RED, "{x}, {y} at {degrees}");
             }
             assert!(drawn.len() >= 40 * 40, "{} at {degrees}", drawn.len());
@@ -196,8 +197,10 @@ fn backdrop_covers_everything_in_view() {
                 assert!(scene.len() < 800, "{} pieces", scene.len());
                 let picture = draw_offscreen(window, &scene, &bundle, None).unwrap();
                 // Lawn and house have nothing blue, and the background has.
-                let bare = picture
+                let bare = field_of(&picture);
+                let bare = bare
                     .enumerate_pixels()
+                    .map(|(x, y, colour)| (x, y, *colour))
                     .find(|(_, _, colour)| colour[2] > 0);
                 let from = format!("from {corner} at {degrees} in {window}, {sight:?}");
                 assert_eq!(bare, None, "{from}");
@@ -228,17 +231,31 @@ fn nothing_lies_under_a_house() {
             *tile = 0;
         }
     }
-    // How many pieces there are, and how far to the right they reach.
+    // How many pieces there are on the field, and how far to the right they reach.
     let lawn = |pos, degrees| {
         let view = alone(pos);
         let camera = camera(pos, degrees);
+        let field = [
+            vec2(-1.0, -1.0),
+            vec2(1.0, -1.0),
+            vec2(1.0, 1.0),
+            vec2(-1.0, 1.0),
+        ];
+        let field = field.map(|side| camera.to_world(side * HALF));
+        let low = field.into_iter().reduce(Vec2::min).unwrap();
+        let high = field.into_iter().reduce(Vec2::max).unwrap();
         let scene = build_scene(&view, &map, &bundle, &camera, HALF);
-        let lawn: Vec<_> = scene.iter().filter(|item| item.sprite == "lawn").collect();
-        let right = lawn.iter().map(|item| match item.shape {
-            Shape::Part { corners, .. } => camera.to_world(corners[1]).x,
+        let lawn = scene.iter().filter(|item| item.sprite == "lawn");
+        let lawn = lawn.map(|item| match item.shape {
+            Shape::Part { corners, .. } => [corners[0], corners[2]].map(|c| camera.to_world(c)),
             shape => panic!("{shape:?}"),
         });
-        (lawn.len(), right.fold(f32::MIN, f32::max))
+        // One that lies beside a turned field may be in the scene, too. Each goes a little under its
+        // neighbours.
+        let lawn =
+            lawn.filter(|[from, to]| from.cmplt(high - 0.01).all() && to.cmpgt(low + 0.01).all());
+        let right: Vec<f32> = lawn.map(|[_, to]| to.x).collect();
+        (right.len(), right.into_iter().fold(f32::MIN, f32::max))
     };
     for degrees in sixteen_angles() {
         let (pieces, _) = lawn(vec2(30.0, 30.0), degrees);
@@ -248,9 +265,9 @@ fn nothing_lies_under_a_house() {
     let (_, right) = lawn(vec2(10.0, 30.25), 0.0);
     assert!((11.0..11.1).contains(&right), "{right}");
     // Where nothing is hidden, nothing is cut: a picture is two tiles wide and high, and the field
-    // touches 14 × 8 of them.
+    // touches 12 × 8 of them.
     let (pieces, _) = lawn(vec2(-40.0, -40.5), 0.0);
-    assert_eq!(pieces, 14 * 8);
+    assert_eq!(pieces, 12 * 8);
 }
 
 /// `scene`, but with whole pictures for a backdrop, one beside the other.

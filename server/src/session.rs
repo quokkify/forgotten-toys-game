@@ -708,18 +708,21 @@ impl<'a> Session<'a> {
             character,
             killer,
             rounds,
+            level,
             ..
         } = death;
         tracing::info!(character = character.id, killer = killer.0, rounds, "died");
         let report = DeathReport {
             killer: killer_name,
             rounds,
+            level,
             gear: character.gear.clone(),
         };
         let record = DeathRecord {
             id: character.id,
             killer,
             rounds,
+            level,
             gear: character.gear,
             at: SystemTime::now(),
         };

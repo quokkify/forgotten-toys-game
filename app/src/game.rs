@@ -8,6 +8,8 @@ use glam::Vec2;
 use protocol::ClientMsg;
 use protocol::bench::SCENE;
 use render::{DrawItem, Field, Viewport, build_scene};
+#[cfg(any(test, all(feature = "e2e", target_arch = "wasm32")))]
+use sim::character::Character;
 use sim::defs::Bundle;
 #[cfg(feature = "dev")]
 use sim::world::DevCommand;
@@ -35,7 +37,7 @@ const LONGEST_ABSENCE: f64 = 60.0;
 const UNSAVED_TIME: f64 = 10.0;
 /// How often the game asks to get into the scene for measurements, in seconds.
 const ASK_EVERY: f64 = 1.0;
-const UNSAVED: &str = "Не удалось сохранить настройки. После выхода вернутся прежние";
+pub(crate) const UNSAVED: &str = "Не удалось сохранить настройки. После выхода вернутся прежние";
 
 /// Keeps the settings for the next time.
 pub type Save = Box<dyn FnMut(&Settings) -> anyhow::Result<()>>;
@@ -69,8 +71,6 @@ pub struct Game {
     open: Option<Open>,
     /// Whatever is pressed together with Command is for the system.
     command_held: bool,
-    /// How much of the field the panels have covered last, as in `Field`.
-    columns: [f32; 2],
     /// When it can ask the next time to get into the scene.
     ask_at: f64,
     /// Who has switched the shooting on. Nobody else shoots on its own.
@@ -107,7 +107,6 @@ impl Game {
             unsaved_until: 0.0,
             open: None,
             command_held: false,
-            columns: [0.0; 2],
             ask_at: 0.0,
             auto_for: None,
             mixer: Mixer::default(),
@@ -221,10 +220,13 @@ impl Game {
                 Command::TurnRight if playing && steps => self.camerawork.step(1),
                 Command::ResetView if playing => self.camerawork.straighten(),
                 Command::Debug => self.debug = !self.debug,
-                Command::Hints if playing => {
+                Command::Hints if in_town => {
                     self.change(Change::Hints(!self.input.settings().hints));
                 }
-                Command::TakeAll if playing => self.handle(Press::TakeAll),
+                Command::Hints if playing => {
+                    let shown = self.input.settings().hints_in_fight;
+                    self.change(Change::HintsInFight(!shown));
+                }
                 Command::AutoFire if playing => {
                     self.input.toggle_auto();
                     self.auto_for = things(&self.driver.client).map(|things| things.you);
@@ -282,9 +284,11 @@ impl Game {
             Change::Bind(command, binding) => settings.bind(command, binding),
             Change::ResetKeys => settings.reset_keys(),
             Change::Hints(hints) => settings.hints = hints,
+            Change::HintsInFight(hints) => settings.hints_in_fight = hints,
             Change::Bars(bars) => settings.bars = bars,
             Change::Sight(sight) => settings.sight = sight,
             Change::Turning(turning) => settings.turning = turning,
+            Change::Map(map) => settings.map = map,
             Change::Volume(volume) => settings.volume = volume,
         }
         if settings == *self.input.settings() {
@@ -504,11 +508,15 @@ impl Game {
         self.driver.client.confirmed()
     }
 
+    #[cfg(any(test, all(feature = "e2e", target_arch = "wasm32")))]
+    pub fn character(&self) -> Option<&Character> {
+        self.driver.client.character()
+    }
+
     /// For a field with this way from its middle to its bottom right corner. Empty without a world.
     pub fn scene(&self, half: Vec2) -> Vec<DrawItem<'_>> {
         let field = Field {
             half,
-            columns: self.columns,
             bars: self.input.settings().bars,
         };
         match (self.driver.client.map(), self.bundle()) {
@@ -521,8 +529,7 @@ impl Game {
 
     /// The panels or the menu, over a field at `viewport`.
     pub fn ui(&mut self, ui: &mut egui::Ui, viewport: Viewport) {
-        let answer = ui::show(ui, ui::field(viewport), &self.shown());
-        self.columns = answer.columns;
+        let answer = ui::show(ui, viewport, &self.shown());
         #[cfg(feature = "dev")]
         let wish = self.show_dev(ui, ui::field(viewport));
         if std::mem::take(&mut self.stale) {
@@ -547,32 +554,34 @@ impl Game {
 
     #[cfg(feature = "dev")]
     fn show_dev(&mut self, ui: &egui::Ui, field: egui::Rect) -> Option<DevCommand> {
-        if !self.dev.open || !self.can_develop() {
+        if !self.is_developing() {
             return None;
         }
         let mut panel = std::mem::take(&mut self.dev);
-        let (switches, beneath) = (self.driver.client.switches(), self.columns[1]);
-        let (wish, height) = ui::dev::show(ui, field, &self.shown(), switches, &mut panel, beneath);
+        let switches = self.driver.client.switches();
+        let wish = ui::dev::show(ui, field, &self.shown(), switches, &mut panel);
         self.dev = panel;
-        self.columns[1] = height;
         wish
     }
 
     fn handle(&mut self, press: Press) {
         let client = &self.driver.client;
-        let loot = &client.view().loot;
-        let action = things(client).and_then(|things| self.hands.press(press, things, loot));
+        let action = things(client).and_then(|things| self.hands.press(press, things));
         if let Some(request) = action.and_then(|action| client.handle(action)) {
             self.driver.send(request);
         }
     }
 
     fn shown(&self) -> Shown<'_> {
-        let client = &self.driver.client;
+        let (client, camera) = (&self.driver.client, self.camera());
+        let bundle = client.bundle().map(|bundle| &**bundle);
         Shown {
             view: client.view(),
-            bundle: client.bundle().map(|bundle| &**bundle),
+            bundle,
             map: client.map(),
+            ground: bundle
+                .zip(client.map_name())
+                .and_then(|(bundle, map)| bundle.grounds.get(map)),
             things: things(client),
             hands: &self.hands,
             settings: self.input.settings(),
@@ -582,7 +591,22 @@ impl Game {
             pace: self.debug.then(|| self.frames.pace()),
             report: self.report.as_deref().filter(|_| self.debug),
             auto: self.input.auto(),
+            developing: self.is_developing(),
+            angle: camera.angle,
+            aim: camera.aim_angle(self.input.cursor()),
+            now: self.now,
         }
+    }
+
+    #[cfg(feature = "dev")]
+    fn is_developing(&self) -> bool {
+        self.dev.open && self.can_develop()
+    }
+
+    /// The game for players has no such panel.
+    #[cfg(not(feature = "dev"))]
+    fn is_developing(&self) -> bool {
+        false
     }
 }
 
@@ -619,7 +643,7 @@ pub(crate) mod tests {
     use crate::bench::{Bench, Frame};
     use crate::hands::tests::{BAG, bag};
     use crate::settings::tests::{FORBIDDEN, kept};
-    use crate::settings::{USUAL_PROFILE, Volume};
+    use crate::settings::{MapView, USUAL_PROFILE, Volume};
     use crate::sound::Sound;
     use crate::ui::settings;
 
@@ -672,6 +696,8 @@ pub(crate) mod tests {
             bag: Default::default(),
             heals: def.heals,
             rounds_cleared: 0,
+            level: 1,
+            xp: 0,
         }
     }
 
@@ -685,6 +711,7 @@ pub(crate) mod tests {
             base,
             gear,
             rounds_cleared,
+            level,
             ..
         } = newcomer(&bundle);
         let character = CharacterSummary {
@@ -693,6 +720,7 @@ pub(crate) mod tests {
             base,
             gear,
             rounds_cleared,
+            level,
         };
         let list = ServerMsg::Welcome {
             characters: vec![character],
@@ -765,6 +793,7 @@ pub(crate) mod tests {
             ServerMsg::Died(protocol::DeathReport {
                 killer: "Заводная мышь".to_owned(),
                 rounds: 0,
+                level: 1,
                 gear: Default::default(),
             }),
         );
@@ -1106,6 +1135,7 @@ pub(crate) mod tests {
         let report = protocol::DeathReport {
             killer: "Заводная мышь".to_owned(),
             rounds: 0,
+            level: 1,
             gear: Default::default(),
         };
         say(&line, ServerMsg::Died(report.clone()));
@@ -1215,6 +1245,7 @@ pub(crate) mod tests {
             let report = protocol::DeathReport {
                 killer: "Заводная мышь".to_owned(),
                 rounds: 0,
+                level: 1,
                 gear: Default::default(),
             };
             say(&line, ServerMsg::Died(report));
@@ -1299,7 +1330,7 @@ pub(crate) mod tests {
             let me = game.view().me.pos;
             edges.map(|edge| (camera.to_world(edge).distance(me) * 100.0).round() / 100.0)
         }
-        let (ahead, centered) = ([10.0, 5.0, 13.33, 13.33], [7.5, 7.5, 13.33, 13.33]);
+        let (ahead, centered) = ([10.0, 5.0, 10.21, 10.21], [7.5, 7.5, 10.21, 10.21]);
         for (world, map) in [(WorldKind::Town, "town"), (WorldKind::Arena, "arena")] {
             let (mut game, line) = in_world(world, map);
             let saved = Rc::new(RefCell::new(Vec::new()));
@@ -1664,29 +1695,6 @@ pub(crate) mod tests {
         assert_eq!(line.borrow().sent, []);
     }
 
-    #[test]
-    fn the_scene_knows_how_high_the_columns_are() {
-        let (mut game, _line) = in_town();
-        assert_eq!(game.columns, [0.0; 2]);
-        let ctx = egui::Context::default();
-        ui::set_style(&ctx);
-        let viewport = render::viewport(glam::uvec2(1280, 720));
-        let draw = |game: &mut Game| {
-            let output = ctx.run_ui(Default::default(), |ui| game.ui(ui, viewport));
-            output.drop_without_applying_deltas();
-            game.columns
-        };
-        let [left, right] = draw(&mut game);
-        assert!(
-            left > 50.0 && right > 50.0 && left != right,
-            "{left}, {right}"
-        );
-        // The debug numbers stand on the right.
-        game.key(KeyCode::F3, true);
-        let more = draw(&mut game);
-        assert!(more[0] == left && more[1] > right, "{more:?}");
-    }
-
     /// When the height of the menu changes, its frame is laid out twice, and only the first time
     /// knows of the click.
     #[test]
@@ -1905,7 +1913,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_click_takes_wears_or_drinks() {
+    fn a_double_click_takes_wears_or_drinks() {
         for (world, map) in [(WorldKind::Town, "town"), (WorldKind::Arena, "arena")] {
             let (mut game, line) = in_world(world, map);
             let page = Page::new();
@@ -1925,6 +1933,9 @@ pub(crate) mod tests {
                 let place = page.find(&mut game, picture);
                 page.click_at(&mut game, place, MouseButton::Left);
                 game.frame(game.now + 1.0 / 60.0);
+                assert_eq!(asked(&line), [], "one click on {picture}");
+                page.click_at(&mut game, place, MouseButton::Left);
+                game.frame(game.now + 1.0 / 60.0);
                 let expected = match picture {
                     // It is where the other weapon goes, and that is on its way.
                     "musket" => vec![],
@@ -1934,9 +1945,44 @@ pub(crate) mod tests {
                 game.frame(game.now + 0.1);
                 line.borrow_mut().sent.clear();
             }
-            page.click(&mut game, "Взять всё");
-            assert_eq!(asked(&line), [InvAction::TakeAll(BAG)]);
         }
+    }
+
+    /// There is no other way, and what had no room in the slots comes into sight meanwhile.
+    #[test]
+    fn a_full_bag_is_emptied_one_thing_at_a_time() {
+        let (mut game, line) = in_town();
+        let page = Page::new();
+        let things = [
+            "king_pillow",
+            "musket_t4",
+            "volley_t4",
+            "armor_t3",
+            "ring_t3",
+            "musket_t2",
+            "volley_t2",
+            "armor_t2",
+            "pot_def",
+            "pot_dex",
+            "pot_wis",
+        ];
+        put_down(&mut game, &line, &things);
+        press(&mut game, KeyCode::KeyG);
+        assert_eq!(asked(&line), []);
+        for (place, picture) in (0..).zip(things) {
+            // Eight of them have a slot.
+            let hidden = (things.len() - usize::from(place)).saturating_sub(8);
+            let more = format!("Мешок +{hidden}");
+            assert_eq!(says(&page, &mut game, &more), hidden > 0, "{more}");
+            let there = page.find(&mut game, picture);
+            page.double_click(&mut game, there);
+            assert_eq!(asked(&line), [InvAction::Take(BAG, place)], "{picture}");
+            let mut bags = game.view().loot.clone();
+            bags[0].items[usize::from(place)] = None;
+            say(&line, ServerMsg::Loot(bags));
+            game.frame(game.now + 1.0);
+        }
+        assert!(!says(&page, &mut game, "Мешок"));
     }
 
     /// The server is quick, and the second click falls on what has come out of the hidden part.
@@ -1948,16 +1994,16 @@ pub(crate) mod tests {
         things[10] = "king_pillow";
         put_down(&mut game, &line, &things);
         let place = page.find(&mut game, "king_pillow");
-        page.click_at(&mut game, place, MouseButton::Left);
+        page.double_click(&mut game, place);
         assert_eq!(asked(&line), [InvAction::Take(BAG, 10)]);
         let mut bags = game.view().loot.clone();
         bags[0].items[10] = None;
         say(&line, ServerMsg::Loot(bags));
         game.frame(game.now + 0.1);
-        page.click_at(&mut game, place, MouseButton::Left);
+        page.double_click(&mut game, place);
         assert_eq!(asked(&line), []);
         game.frame(game.now + 0.5);
-        page.click_at(&mut game, place, MouseButton::Left);
+        page.double_click(&mut game, place);
         assert_eq!(asked(&line), [InvAction::Take(BAG, 7)]);
     }
 
@@ -1982,16 +2028,14 @@ pub(crate) mod tests {
             game.frame(game.now + 1.0);
             asked(&line);
             let there = page.find(&mut game, picture);
-            page.click_at(&mut game, there, MouseButton::Left);
+            page.double_click(&mut game, there);
             assert_eq!(asked(&line), [InvAction::Take(id, place)]);
-            page.click(&mut game, "Взять всё");
-            assert_eq!(asked(&line), [InvAction::TakeAll(id)]);
             bags.pop();
         }
     }
 
     #[test]
-    fn a_held_button_or_key_asks_once() {
+    fn a_held_button_asks_once() {
         let (mut game, line) = in_town();
         let page = Page::new();
         put_down(&mut game, &line, &["armor_t2", "pot_hp"]);
@@ -2002,43 +2046,12 @@ pub(crate) mod tests {
             page.draw(&mut game, Vec::new());
         }
         page.mouse(&mut game, place, MouseButton::Left, false);
-        // Whoever holds it that long has thought better of it.
-        assert_eq!(asked(&line), []);
+        // Whoever holds it that long has thought better of it: it is not the first of two clicks.
         page.click_at(&mut game, place, MouseButton::Left);
-        game.key(KeyCode::KeyG, true);
-        for _ in 0..180 {
-            game.frame(game.now + 1.0 / 60.0);
-            page.draw(&mut game, Vec::new());
-        }
-        assert_eq!(
-            asked(&line),
-            [InvAction::Take(BAG, 0), InvAction::TakeAll(BAG)]
-        );
-        game.key(KeyCode::KeyG, false);
-        press(&mut game, KeyCode::KeyG);
-        assert_eq!(asked(&line), [InvAction::TakeAll(BAG)]);
-    }
-
-    #[test]
-    fn the_key_tells_of_a_bag_out_of_reach() {
-        let (mut game, line) = in_town();
-        let page = Page::new();
-        let closer = protocol::Notice::Inv(sim::inventory::InvReject::TooFar).text();
-        let pos = game.view().me.pos;
-        for (bags, told) in [
-            (vec![], false),
-            (
-                vec![bag(pos + vec2(5.0, 0.0), vec![item(100, "tea")])],
-                true,
-            ),
-        ] {
-            say(&line, ServerMsg::Loot(bags));
-            game.frame(game.now + 1.0);
-            press(&mut game, KeyCode::KeyG);
-            let texts = page.draw(&mut game, Vec::new());
-            assert_eq!(texts.iter().any(|(text, _)| text == closer), told);
-            assert_eq!(asked(&line), []);
-        }
+        assert_eq!(asked(&line), []);
+        game.frame(game.now + 0.5);
+        page.double_click(&mut game, place);
+        assert_eq!(asked(&line), [InvAction::Take(BAG, 0)]);
     }
 
     #[test]
@@ -2067,13 +2080,14 @@ pub(crate) mod tests {
         assert_eq!(right(&mut game, "musket_t3", 0.5), gone);
         // The key of the mouse may have a command, but not here.
         game.change(Change::Bind(
-            Command::TakeAll,
+            Command::Hints,
             Binding::Mouse(MouseKey::Right),
         ));
         put_down(&mut game, &line, &["ring_t1"]);
         for picture in ["ring_t1", "ring_t1", "volley", "volley"] {
             assert_eq!(right(&mut game, picture, 0.5), (vec![], false), "{picture}");
         }
+        assert!(game.input.settings().hints);
     }
 
     /// After a portal, the same things are with another entity.
@@ -2118,13 +2132,16 @@ pub(crate) mod tests {
         page.click(&mut game, "Настройки");
         assert!(game.open.is_some());
         for picture in ["musket_t3", "armor_t2", "volley"] {
-            for button in [MouseButton::Left, MouseButton::Right, MouseButton::Right] {
+            for button in [
+                MouseButton::Left,
+                MouseButton::Left,
+                MouseButton::Right,
+                MouseButton::Right,
+            ] {
                 let place = page.find(&mut game, picture);
                 page.click_at(&mut game, place, button);
             }
         }
-        page.click(&mut game, "Взять всё");
-        press(&mut game, KeyCode::KeyG);
         assert_eq!(asked(&line), []);
         assert_eq!(game.hands.notice(), None);
     }
@@ -2142,6 +2159,8 @@ pub(crate) mod tests {
             let ctx = egui::Context::default();
             ui::set_style(&ctx);
             let viewport = render::viewport(glam::uvec2(1280, 720));
+            // Every line of text is a whole number of pixels high.
+            ctx.set_pixels_per_point(viewport.scale);
             Self { ctx, viewport }
         }
 
@@ -2216,6 +2235,13 @@ pub(crate) mod tests {
             self.mouse(game, pos, button, false);
         }
 
+        /// Two clicks of the left button, a tenth of a second apart by the clock of the game.
+        fn double_click(&self, game: &mut Game, pos: Pos2) {
+            self.click_at(game, pos, MouseButton::Left);
+            game.frame(game.now + 0.1);
+            self.click_at(game, pos, MouseButton::Left);
+        }
+
         fn place_of(&self, game: &mut Game, text: &str) -> Pos2 {
             self.draw(game, Vec::new());
             let texts = self.draw(game, Vec::new());
@@ -2239,6 +2265,35 @@ pub(crate) mod tests {
             let (_, place) = texts.last().unwrap_or_else(|| panic!("no {text:?}"));
             self.click_at(game, place.center(), MouseButton::Left);
         }
+    }
+
+    /// The panel stands beside the field, and nothing of it has to be there for that.
+    #[test]
+    fn shooting_goes_on_over_the_panel() {
+        let (mut game, line) = in_world(WorldKind::Arena, "arena");
+        let page = Page::new();
+        page.draw(&mut game, Vec::new());
+        let middle = ui::field(page.viewport).center();
+        let panel = middle + egui::vec2(300.0, 0.0);
+        let shoots = |game: &mut Game| {
+            let inputs = play(game, &line, 60, 0.05);
+            let last = *inputs.iter().flatten().last().expect("no inputs");
+            (last.buttons == SHOOT, last.aim.dir())
+        };
+        page.mouse(&mut game, middle, MouseButton::Left, true);
+        assert!(shoots(&mut game).0);
+        game.mouse(vec2(300.0, 0.0));
+        let (shooting, aim) = shoots(&mut game);
+        assert!(shooting, "it stops at the edge of the field");
+        // The player is 60 points below the middle.
+        let right = vec2(300.0, -60.0).normalize();
+        assert!(aim.abs_diff_eq(right, 2e-3), "{aim}");
+        page.mouse(&mut game, panel, MouseButton::Left, false);
+        assert!(!shoots(&mut game).0);
+
+        page.mouse(&mut game, panel, MouseButton::Left, true);
+        assert!(!shoots(&mut game).0, "a click on the panel is a shot");
+        page.mouse(&mut game, panel, MouseButton::Left, false);
     }
 
     fn press(game: &mut Game, key: KeyCode) {
@@ -2648,6 +2703,7 @@ pub(crate) mod tests {
         let report = protocol::DeathReport {
             killer: "Заводная мышь".to_owned(),
             rounds: 0,
+            level: 1,
             gear: Default::default(),
         };
         say(&line, ServerMsg::Died(report));
@@ -2656,6 +2712,19 @@ pub(crate) mod tests {
             panic!("one sound expected, got {heard:?}");
         };
         assert!(Sound::Death.takes().contains(&file) && alone);
+    }
+
+    #[test]
+    fn a_bag_of_loot_is_heard_once_when_it_falls() {
+        let (mut game, line) = in_world(WorldKind::Arena, "arena");
+        let fallen = bag(game.view().me.pos, vec![item(100, "armor_t2")]);
+        assert_eq!(fallen.until, None, "a boss has left it");
+        say(&line, ServerMsg::Loot(vec![fallen]));
+        let (_, heard) = hits_and_sounds(&mut game, 40);
+        let [Played { file, .. }] = heard[..] else {
+            panic!("one sound expected, got {heard:?}");
+        };
+        assert!(Sound::Bag.takes().contains(&file));
     }
 
     #[test]
@@ -2766,18 +2835,41 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_hints_can_be_hidden_everywhere_while_playing() {
-        for (world, map) in [(WorldKind::Town, "town"), (WorldKind::Arena, "arena")] {
-            let (mut game, line) = in_world(world, map);
-            press(&mut game, KeyCode::KeyH);
-            assert!(!game.shown().settings.hints);
-            press(&mut game, KeyCode::KeyH);
-            assert!(game.shown().settings.hints);
-            assert_eq!(line.borrow().sent, []);
-        }
+    fn the_keys_are_open_in_the_town_and_not_on_the_rug() {
+        let (mut game, line) = in_town();
+        let page = Page::new();
+        let bundle = game.bundle().unwrap().clone();
+        let go = |game: &mut Game, world, map| {
+            say(&line, enter(&bundle, world, map));
+            game.frame(game.now + 0.01);
+            assert_eq!(game.view().world, world);
+        };
+        let list = "ходить";
+        assert!(says(&page, &mut game, list));
+        go(&mut game, WorldKind::Arena, "arena");
+        assert!(!says(&page, &mut game, list));
+        assert!(!says(&page, &mut game, "подсказки"));
+
+        // Each place has its own, and the other one stays as it is.
+        press(&mut game, KeyCode::KeyH);
+        assert!(says(&page, &mut game, list));
+        go(&mut game, WorldKind::Town, "town");
+        press(&mut game, KeyCode::KeyH);
+        assert!(!says(&page, &mut game, list));
+        assert!(says(&page, &mut game, "H") && says(&page, &mut game, "подсказки"));
+        go(&mut game, WorldKind::Arena, "arena");
+        assert!(says(&page, &mut game, list));
+        press(&mut game, KeyCode::KeyH);
+        assert!(!says(&page, &mut game, list));
+        go(&mut game, WorldKind::Town, "town");
+        assert!(!says(&page, &mut game, list));
+        press(&mut game, KeyCode::KeyH);
+        assert!(says(&page, &mut game, list));
+        assert_eq!(*game.input.settings(), Settings::default());
+
         let (mut game, _line) = at_the_list();
         press(&mut game, KeyCode::KeyH);
-        assert!(game.shown().settings.hints, "nobody would see it");
+        assert_eq!(*game.input.settings(), Settings::default());
     }
 
     #[test]
@@ -2792,6 +2884,28 @@ pub(crate) mod tests {
         // Each has its back.
         let counts = [HealthAndMana, Health, Hidden].map(&mut bars);
         assert_eq!(counts.map(|count| count - counts[2]), [4, 2, 0]);
+    }
+
+    #[test]
+    fn the_map_is_of_this_place_and_this_moment() {
+        let (game, _line) = at_the_list();
+        assert!(game.shown().ground.is_none());
+        let (mut game, line) = in_town();
+        let bundle = game.bundle().unwrap().clone();
+        assert!(game.shown().ground == Some(&bundle.grounds["town"]));
+        game.camerawork.turn(0.5);
+        // Straight below the figure, wherever that is on the field.
+        game.mouse(game.camera().player + vec2(0.0, 50.0));
+        game.frame(1.5);
+        let Shown {
+            angle, aim, now, ..
+        } = game.shown();
+        assert_eq!((angle, now), (0.5, 1.5));
+        assert!((aim - std::f32::consts::FRAC_PI_2 - 0.5).abs() < 1e-3);
+
+        say(&line, enter(&bundle, WorldKind::Arena, "arena"));
+        game.frame(1.6);
+        assert!(game.shown().ground == Some(&bundle.grounds["arena"]));
     }
 
     /// In the file and in what a browser keeps.
@@ -2809,7 +2923,7 @@ pub(crate) mod tests {
         });
         game.trouble = Some("Файл настроек сломан.".to_owned());
         type Step<'a> = (&'a dyn Fn(&mut Game), usize);
-        let changes: [Step; 11] = [
+        let changes: [Step; 12] = [
             (&|game| press(game, KeyCode::KeyH), 1),
             (&|game| game.change(Change::Open), 0),
             (&|game| game.change(Change::Hints(true)), 1),
@@ -2818,6 +2932,7 @@ pub(crate) mod tests {
             (&|game| game.change(Change::Bars(render::Bars::Health)), 0),
             (&|game| game.change(Change::Sight(Sight::Centered)), 1),
             (&|game| game.change(Change::Turning(Turning::Off)), 1),
+            (&|game| game.change(Change::Map(MapView::Hidden)), 1),
             (&|game| choose(game, Command::Up), 0),
             (&|game| press(game, KeyCode::ArrowUp), 1),
             (&|game| game.change(Change::ResetKeys), 1),
@@ -3083,6 +3198,51 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn experience_is_given_for_a_number_alone() {
+        let (mut game, line, page) = developing(WorldKind::Town, "town");
+        let give = "Дать опыт";
+        page.click(&mut game, give);
+        assert_eq!(wishes(&line), []);
+
+        page.click(&mut game, "Сколько");
+        let mut before = String::new();
+        for (typed, xp) in [
+            ("60", Some(60)),
+            ("4294967295", Some(u32::MAX)),
+            ("4294967296", None),
+            ("-1", None),
+            ("много", None),
+            ("60 ", Some(60)),
+        ] {
+            if !before.is_empty() {
+                page.click(&mut game, &before);
+            }
+            let end = egui::Event::Key {
+                key: egui::Key::End,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            };
+            let erase = egui::Event::Key {
+                key: egui::Key::Backspace,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            };
+            let mut events = vec![end];
+            events.extend(vec![erase; before.chars().count()]);
+            events.push(Event::Text(typed.to_owned()));
+            page.draw(&mut game, events);
+            page.click(&mut game, give);
+            let asked: Vec<_> = xp.map(DevCommand::Xp).into_iter().collect();
+            assert_eq!(wishes(&line), asked, "{typed}");
+            before = typed.to_owned();
+        }
+    }
+
+    #[test]
     fn the_next_click_on_the_floor_is_where_the_player_goes() {
         let (mut game, line, page) = developing(WorldKind::Arena, "arena");
         let floor = ui::field(page.viewport).center() + egui::vec2(60.0, 48.0);
@@ -3099,6 +3259,10 @@ pub(crate) mod tests {
         // That was not it, and neither is a click on something else of the panel.
         page.click(&mut game, "50%");
         assert_eq!(wishes(&line), [DevCommand::OwnHealth(50)]);
+        // Nor is one beside the field: that is no floor, either.
+        let beside = ui::screen(page.viewport).right_bottom() + egui::vec2(-20.0, -5.0);
+        page.click_at(&mut game, beside, MouseButton::Left);
+        assert_eq!(wishes(&line), []);
         let there = game.camera().to_world(glam::vec2(60.0, 48.0));
         page.mouse(&mut game, floor, MouseButton::Left, true);
         assert_eq!(wishes(&line), [DevCommand::Move(there)]);
@@ -3119,11 +3283,14 @@ pub(crate) mod tests {
         }
     }
 
-    /// Where the right column ends, and no lower than the field, whatever it has to say.
+    /// It has the corner of the field for itself, with the debug numbers, and ends no lower than the
+    /// field. What the server says is told beside it.
     #[test]
-    fn the_panel_hides_neither_the_fight_nor_what_the_server_says() {
+    fn the_developer_panel_keeps_to_its_corner() {
         for (kind, map) in [(WorldKind::Town, "town"), (WorldKind::Arena, "arena")] {
             let (mut game, line, page) = developing(kind, map);
+            press(&mut game, KeyCode::F3);
+            page.click(&mut game, "По щелчку");
             let king = "Плюшевый король";
             page.click(&mut game, "Заводная мышь");
             page.click_last(&mut game, king);
@@ -3141,21 +3308,23 @@ pub(crate) mod tests {
                 page.draw(&mut game, Vec::new());
                 let texts = page.draw(&mut game, Vec::new());
                 let field = ui::field(page.viewport);
-                let column = field.with_min_x(field.right() - 130.0);
-                let begin = texts.iter().position(|(text, _)| text == PANEL).unwrap();
-                let mut panel = texts[begin..].iter();
-                assert!(panel.clone().any(|(found, _)| found == king));
-                assert!(panel.clone().any(|(found, _)| found == text), "{texts:?}");
-                let cut = panel.find(|(_, place)| !column.contains_rect(*place));
-                assert_eq!(cut, None);
-                // What lies beneath it does not stick out.
-                let beneath = &texts[..begin];
-                let lowest = beneath
-                    .iter()
-                    .filter(|(_, place)| column.intersects(*place));
-                let lowest = lowest.fold(0.0f32, |low, (_, place)| low.max(place.bottom()));
-                assert!(game.columns[1] <= field.height(), "{:?}", game.columns);
-                assert!(game.columns[1] > lowest, "{:?} {lowest}", game.columns);
+                let id = egui::Id::unique(ui::dev::NAME);
+                let panel = page.ctx.memory(|memory| memory.area_rect(id)).unwrap();
+                assert_eq!(panel.min, field.min);
+                assert!(field.contains_rect(panel), "{panel}");
+                // Nothing of the list of the keys is beneath or below it.
+                let all = texts.iter().filter(|(_, place)| field.intersects(*place));
+                let (own, others): (Vec<_>, Vec<_>) =
+                    all.partition(|(_, place)| panel.contains_rect(*place));
+                assert_eq!(own[0].0, PANEL);
+                assert!(own.iter().any(|(found, _)| found == king));
+                let numbers = own.last().unwrap();
+                assert!(numbers.0.starts_with("Пуль: "), "{numbers:?}");
+                let [(found, place)] = others[..] else {
+                    panic!("{others:?}");
+                };
+                assert_eq!(found, text);
+                assert!(!panel.intersects(*place), "{place}");
             }
         }
     }

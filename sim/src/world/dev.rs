@@ -26,6 +26,8 @@ pub enum DevCommand {
     BossHealth(u8),
     /// A new thing, into the backpack.
     Give(ItemDefId),
+    /// Experience as it is, without the limit of a kill.
+    Xp(u32),
     Switches(Switches),
     Move(Vec2),
 }
@@ -54,7 +56,7 @@ pub enum DevReject {
 
 impl World {
     /// Does what player `id` asks for, or nothing at all. After `DevCommand::Give`, the caller has to
-    /// save the character.
+    /// save the character; what `DevCommand::Xp` changes comes with the next step.
     pub fn dev(&mut self, id: EntityId, command: &DevCommand) -> Result<(), DevReject> {
         let content = self.content.clone();
         let seat = self.players.get_mut(&id).filter(|seat| !seat.is_gone());
@@ -89,6 +91,7 @@ impl World {
                 let stowed = stow(&mut seat.character.bag, &mut Some(Item { uid, def }));
                 stowed.map_err(|_| DevReject::BagFull)?;
             }
+            DevCommand::Xp(xp) => self.reward(id, *xp, self.tick),
             DevCommand::Switches(switches) => {
                 seat.protected = switches.safe;
                 seat.holds_enemies = switches.still;

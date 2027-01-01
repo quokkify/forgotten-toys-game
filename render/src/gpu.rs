@@ -435,7 +435,9 @@ impl Painter {
             ..Default::default()
         });
         let (low, inside) = (field.origin, size - 2 * field.origin);
-        pass.set_scissor_rect(low.x, low.y, inside.x, inside.y);
+        // Up to the panel, and rather into it than with a gap before it.
+        let width = (2.0 * field.half.x * field.scale).ceil() as u32;
+        pass.set_scissor_rect(low.x, low.y, width.min(inside.x), inside.y);
         pass.set_pipeline(&self.pipeline);
         pass.set_vertex_buffer(0, self.buffer.slice(..));
         for (page, run) in runs {

@@ -37,4 +37,12 @@
     attic: (
         players: 50,
     ),
+    levels: (
+        max: 20,
+        xp_first: 60,
+        xp_step: 80,
+        kill_share: 0.08,
+        prize_share: 0.4,
+        xp_radius: 16.0,
+    ),
 )

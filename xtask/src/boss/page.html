@@ -266,12 +266,10 @@ const stand = (name, [x, y], radius) => {
     pen.arc(x, y, radius, 0, 2 * Math.PI);
     pen.fillStyle = '#b3a7ae';
     pen.fill();
-    return y - radius;
+    return;
   }
   const [width, height] = picture.size;
-  const top = y + 0.4 - height;
-  pen.drawImage(picture.image, x - width / 2, top, width, height);
-  return top;
+  pen.drawImage(picture.image, x - width / 2, y + 0.4 - height, width, height);
 };
 
 const drawFigure = (figure, at, now, pixel) => {
@@ -287,17 +285,12 @@ const drawFigure = (figure, at, now, pixel) => {
   } else {
     ring(x, y, radius, '#f1e8d866', pixel);
   }
-  const top = stand(name, at, radius);
+  stand(name, at, radius);
   const attack = latest(figure.attacks, now);
   if (attack && now < attack[1]) {
     const first = firstVolley(attack);
     const left = Math.max(0, (first - now) / (first - attack[0]));
     if (left > 0) ring(x, y, radius + 0.2 + 2 * left, '#ff8a4a', 2.5 * pixel);
-    const sign = pictures[data.warning];
-    if (sign?.image.naturalWidth) {
-      const size = Math.max(sign.size[0] * 0.8, 15 * pixel);
-      pen.drawImage(sign.image, x - size / 2, top - size, size, size);
-    }
   }
   if (invulnerable) {
     pen.font = `600 ${13 * pixel}px system-ui, sans-serif`;

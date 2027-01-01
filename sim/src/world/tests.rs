@@ -6,9 +6,10 @@ use rand::RngExt;
 
 use super::*;
 use crate::bullets::Emission;
-use crate::character::Item;
+use crate::character::{Item, effective_stats};
 use crate::defs::{Action, Aim, ItemDefId, ItemKind, LootId, PatternId, Slot, StatBonus, Tier};
 use crate::inventory::{Done, InvAction, InvReject};
+use crate::levels;
 use crate::loot::{BAG_REACH, Bag, BagId};
 use crate::math::{Angle, secs};
 use crate::player::{ABILITY, HEAL, SHOOT};
@@ -617,7 +618,11 @@ fn leaving_before_the_hit_keeps_the_character() {
 
 #[test]
 fn death_is_reported_once() {
-    let mut w = arena_with(frail());
+    let seasoned = Character {
+        level: 7,
+        ..frail()
+    };
+    let mut w = arena_with(seasoned.clone());
     let t = w.tick() + 1;
     let bullet = drop_bullet(&mut w, "dot", t);
     silence(&mut w, 3);
@@ -627,9 +632,10 @@ fn death_is_reported_once() {
     }
     let death = Death {
         id: ME,
-        character: frail(),
+        character: seasoned,
         killer: EnemyDefId("mouse".to_owned()),
         rounds: 3,
+        level: 7,
     };
     let hit = Hit {
         emission: bullet,
@@ -1406,9 +1412,8 @@ fn everyone_sees_only_their_own_boss_bag() {
         assert!(bag.has_any());
     }
     // To everyone else, it is as if there was none.
-    for action in [InvAction::Take(theirs.id, 0), InvAction::TakeAll(theirs.id)] {
-        assert_eq!(w.inventory(ME, action), Err(InvReject::Nothing));
-    }
+    let take = InvAction::Take(theirs.id, 0);
+    assert_eq!(w.inventory(ME, take), Err(InvReject::Nothing));
     assert_eq!(bag_of(&w, OTHER), Some(theirs));
     assert_eq!(w.bags_for(EntityId(3)), []);
 }
@@ -1513,10 +1518,10 @@ fn only_what_is_seen_can_be_taken() {
     assert_eq!(bag_of(&w, OTHER).unwrap().items[0], None);
     let take = InvAction::Take(full.id, 0);
     assert_eq!(w.inventory(OTHER, take), Err(InvReject::Nothing));
-    assert_eq!(
-        w.inventory(OTHER, InvAction::TakeAll(full.id)),
-        Ok(Done::default())
-    );
+    for place in 1..4 {
+        let seen = w.inventory(OTHER, InvAction::Take(full.id, place));
+        assert_eq!(seen, Ok(Done::default()));
+    }
     assert_eq!(w.bags_for(OTHER), []);
     assert_eq!(w.inventory(OTHER, take), Err(InvReject::Nothing));
     let left = bag_of(&w, ME).unwrap().items;
@@ -1550,17 +1555,20 @@ fn below_five_percent_gets_nothing() {
     for id in [little, away, back] {
         assert_eq!(w.bags_for(id), []);
         for bag in [mine.id, theirs.id] {
-            let refused = w.inventory(id, InvAction::TakeAll(bag));
+            let refused = w.inventory(id, InvAction::Take(bag, 0));
             assert_eq!(refused, Err(InvReject::Nothing));
         }
     }
     // To each their own.
     let uids = |bag: &Bag| Vec::from_iter(bag.items.iter().flatten().map(|item| item.uid));
     assert!(uids(&mine).iter().all(|uid| !uids(&theirs).contains(uid)));
-    let take_all = InvAction::TakeAll(theirs.id);
-    assert_eq!(w.inventory(enough, take_all), Ok(Done::default()));
+    for place in 0..4 {
+        let one = w.inventory(enough, InvAction::Take(theirs.id, place));
+        assert_eq!(one, Ok(Done::default()));
+    }
     assert_eq!((bag_of(&w, enough), bag_of(&w, ME)), (None, Some(mine)));
-    assert_eq!(w.inventory(enough, take_all), Err(InvReject::Nothing));
+    let again = w.inventory(enough, InvAction::Take(theirs.id, 0));
+    assert_eq!(again, Err(InvReject::Nothing));
     let theirs = w.character(enough).unwrap();
     assert_eq!((theirs.bag.iter().flatten().count(), theirs.heals), (3, 3));
     assert_eq!(w.player(enough).unwrap().heals, 3);
@@ -1613,7 +1621,7 @@ fn a_bag_can_be_reached_from_one_and_a_half_tiles() {
         w.players.get_mut(&ME).unwrap().state.pos = bag.pos + Vec2::new(0.0, away);
     };
     go(&mut w, 1.51);
-    for action in [take(0), InvAction::TakeAll(bag.id), take(99)] {
+    for action in [take(0), take(99)] {
         assert_eq!(w.inventory(ME, action), Err(InvReject::TooFar));
     }
     assert_eq!(bag_of(&w, ME).as_ref(), Some(&bag));
@@ -1735,7 +1743,6 @@ fn a_new_weapon_counts_from_the_next_tick() {
 fn whoever_is_not_there_has_no_hands() {
     let everything = [
         InvAction::Take(BagId(0), 0),
-        InvAction::TakeAll(BagId(0)),
         InvAction::Use(0),
         InvAction::Equip(1),
         InvAction::Unequip(Slot::Weapon),
@@ -1883,11 +1890,10 @@ fn a_keepsake_stays_its_owners() {
     // Whatever is on disk.
     w.settle(bag.id, 114);
     assert_eq!(w.bags_for(OTHER), []);
-    for action in [InvAction::Take(bag.id, 0), InvAction::TakeAll(bag.id)] {
-        assert_eq!(w.inventory(OTHER, action), Err(InvReject::Nothing));
-    }
+    let take = InvAction::Take(bag.id, 0);
+    assert_eq!(w.inventory(OTHER, take), Err(InvReject::Nothing));
     assert_eq!(w.character(OTHER), Some(&trader(OTHER)));
-    let back = w.inventory(ME, InvAction::Take(bag.id, 0));
+    let back = w.inventory(ME, take);
     assert_eq!(back, Ok(Done::default()));
     assert_eq!(w.character(ME), Some(&trader(ME)));
 }
@@ -1899,9 +1905,7 @@ fn an_unsettled_thing_is_its_droppers_only() {
     assert_eq!(seen(&w, ME, bag), [Some(110)]);
     assert_eq!(w.bags_for(OTHER), []);
     let take = InvAction::Take(bag, 0);
-    for action in [take, InvAction::TakeAll(bag)] {
-        assert_eq!(w.inventory(OTHER, action), Err(InvReject::Nothing));
-    }
+    assert_eq!(w.inventory(OTHER, take), Err(InvReject::Nothing));
     // Who has put it down may have thought better of it.
     assert_eq!(w.inventory(ME, take), Ok(Done::default()));
     assert_eq!(w.character(ME), Some(&trader(ME)));
@@ -2173,47 +2177,103 @@ fn numbers(c: &Character) -> Vec<u64> {
 
 #[test]
 fn a_taken_thing_gets_a_number_of_its_own() {
-    for all in [false, true] {
-        let mut w = market(&[ME, OTHER]);
-        // What the other one has on and carries has the numbers of what lies there.
-        let theirs = &mut w.players.get_mut(&OTHER).unwrap().character;
-        theirs.gear[0] = thing(110, "musket");
-        theirs.bag[0] = thing(111, "skates");
-        let before = theirs.clone();
-        let bag = drop_common(&mut w, ME, 110);
-        for uid in [111, 113] {
-            drop_common(&mut w, ME, uid);
-        }
-        for uid in [110, 111, 113] {
-            w.settle(bag, uid);
-        }
-        if all {
-            let all = w.inventory(OTHER, InvAction::TakeAll(bag));
-            assert_eq!(all, Ok(Done::default()));
-        } else {
-            for place in 0..3 {
-                let one = w.inventory(OTHER, InvAction::Take(bag, place));
-                assert_eq!(one, Ok(Done::default()));
-            }
-        }
-        let after = w.character(OTHER).unwrap();
-        // What was there has kept its number, and so has what nothing else is like.
-        assert_eq!(
-            (&after.gear, &after.bag[..5]),
-            (&before.gear, &before.bag[..5])
-        );
-        let taken = after.bag[5..].iter().flatten();
-        let taken: Vec<_> = taken.map(|item| (&*item.def.0, item.uid == 113)).collect();
-        assert_eq!(
-            taken,
-            [("skates", false), ("pot_atk", false), ("lost", true)]
-        );
-        let mut all = numbers(after);
-        all.extend([0]);
-        all.sort_unstable();
-        all.dedup();
-        assert_eq!(all.len(), 2 + 5 + 3 + 1);
+    let mut w = market(&[ME, OTHER]);
+    // What the other one has on and carries has the numbers of what lies there.
+    let theirs = &mut w.players.get_mut(&OTHER).unwrap().character;
+    theirs.gear[0] = thing(110, "musket");
+    theirs.bag[0] = thing(111, "skates");
+    let before = theirs.clone();
+    let bag = drop_common(&mut w, ME, 110);
+    for uid in [111, 113] {
+        drop_common(&mut w, ME, uid);
     }
+    for uid in [110, 111, 113] {
+        w.settle(bag, uid);
+    }
+    for place in 0..3 {
+        let one = w.inventory(OTHER, InvAction::Take(bag, place));
+        assert_eq!(one, Ok(Done::default()));
+    }
+    let after = w.character(OTHER).unwrap();
+    // What was there has kept its number, and so has what nothing else is like.
+    assert_eq!(
+        (&after.gear, &after.bag[..5]),
+        (&before.gear, &before.bag[..5])
+    );
+    let taken = after.bag[5..].iter().flatten();
+    let taken: Vec<_> = taken.map(|item| (&*item.def.0, item.uid == 113)).collect();
+    assert_eq!(
+        taken,
+        [("skates", false), ("pot_atk", false), ("lost", true)]
+    );
+    let mut all = numbers(after);
+    all.extend([0]);
+    all.sort_unstable();
+    all.dedup();
+    assert_eq!(all.len(), 2 + 5 + 3 + 1);
+}
+
+#[test]
+fn take_to_reaches_only_what_the_player_may_see() {
+    let mut w = market(&[ME, OTHER]);
+    #[track_caller]
+    fn refused(w: &mut World, bag: BagId, place: u8, reason: InvReject) {
+        let before = (w.character(OTHER).cloned(), w.bags[&bag].clone());
+        let refused = w.inventory(OTHER, InvAction::TakeTo(bag, place, 6));
+        assert_eq!(refused, Err(reason));
+        assert_eq!((w.character(OTHER).cloned(), w.bags[&bag].clone()), before);
+    }
+    // A keepsake is in a bag that is only its owner's.
+    assert_eq!(w.inventory(ME, InvAction::Drop(114)), Ok(Done::default()));
+    let own = bag_of(&w, ME).unwrap().id;
+    refused(&mut w, own, 0, InvReject::Nothing);
+    // The second of these is not saved yet.
+    let bag = drop_common(&mut w, ME, 110);
+    drop_common(&mut w, ME, 111);
+    w.settle(bag, 110);
+    refused(&mut w, bag, 1, InvReject::Nothing);
+    let here = w.map.spawn;
+    go(&mut w, OTHER, here + Vec2::X * (BAG_REACH + 0.1));
+    refused(&mut w, bag, 0, InvReject::TooFar);
+    go(&mut w, OTHER, here);
+    let take = InvAction::TakeTo(bag, 0, 6);
+    assert_eq!(w.inventory(OTHER, take), Ok(Done::default()));
+    assert_eq!(w.character(OTHER).unwrap().bag[6], thing(110, "skates"));
+    assert_eq!(seen(&w, ME, bag), [None, Some(111)]);
+}
+
+#[test]
+fn a_thing_taken_to_a_place_gets_a_number_of_its_own() {
+    let mut w = market(&[ME, OTHER]);
+    w.players.get_mut(&OTHER).unwrap().character.gear[0] = thing(110, "musket");
+    let before = w.character(OTHER).unwrap().clone();
+    let bag = drop_common(&mut w, ME, 110);
+    w.settle(bag, 110);
+    let take = InvAction::TakeTo(bag, 0, 6);
+    assert_eq!(w.inventory(OTHER, take), Ok(Done::default()));
+    let after = w.character(OTHER).unwrap();
+    assert_eq!(
+        (&after.gear, &after.bag[..5]),
+        (&before.gear, &before.bag[..5])
+    );
+    let taken = after.bag[6].as_ref().unwrap();
+    assert_eq!(taken.def.0, "skates");
+    assert!(![110, 0].contains(&taken.uid));
+    let mut all = numbers(after);
+    all.sort_unstable();
+    all.dedup();
+    assert_eq!(all.len(), 2 + 5 + 1);
+}
+
+#[test]
+fn a_bag_emptied_by_take_to_is_gone() {
+    let mut w = market(&[ME]);
+    let bag = drop_common(&mut w, ME, 110);
+    let take = InvAction::TakeTo(bag, 0, 0);
+    assert_eq!(w.inventory(ME, take), Ok(Done::default()));
+    assert_eq!(w.character(ME), Some(&trader(ME)));
+    assert!(w.bags.is_empty());
+    assert_eq!(w.inventory(ME, take), Err(InvReject::Nothing));
 }
 
 #[test]
@@ -2329,6 +2389,7 @@ fn things_are_neither_lost_nor_doubled_between_players() {
     };
     let start = all(&w);
     let (mut waiting, mut taken, mut merged, mut unseen) = (Vec::new(), 0, 0, 0);
+    let mut placed = 0;
     for _ in 0..20_000 {
         let id = PLAYERS[dice.random_range(0..3)];
         let to = w.map.spawn + Vec2::new(dice.random_range(0.0..4.0), 0.0);
@@ -2337,10 +2398,16 @@ fn things_are_neither_lost_nor_doubled_between_players() {
         let bags: Vec<_> = w.bags.keys().copied().collect();
         let bag = bags.get(dice.random_range(0..=bags.len())).copied();
         let bag = bag.unwrap_or(BagId(0));
-        let action = match dice.random_range(0..8) {
+        // Mostly something that is there, or soon everything would lie on the floor for good.
+        let items = w.bags.get(&bag).map_or(&[][..], |bag| &bag.items);
+        let full = (0..=u8::MAX).zip(items).filter(|(_, item)| item.is_some());
+        let full: Vec<_> = full.map(|(place, _)| place).collect();
+        let place = full.get(dice.random_range(0..=full.len())).copied();
+        let place = place.unwrap_or_else(|| dice.random_range(0..12));
+        let action = match dice.random_range(0..9) {
             0..4 if !mine.is_empty() => InvAction::Drop(mine[dice.random_range(0..mine.len())]),
-            4..6 => InvAction::Take(bag, dice.random_range(0..12)),
-            6 => InvAction::TakeAll(bag),
+            4..7 => InvAction::Take(bag, place),
+            7 => InvAction::TakeTo(bag, place, dice.random_range(0..9)),
             _ if !waiting.is_empty() => {
                 let (_, (bag, uid)) = waiting.swap_remove(dice.random_range(0..waiting.len()));
                 w.settle(bag, uid);
@@ -2354,6 +2421,7 @@ fn things_are_neither_lost_nor_doubled_between_players() {
         waiting.extend(dropped.map(|dropped| (id, dropped)));
         unseen += hidden(&w, &waiting);
         taken += u32::from(done.is_ok() && !matches!(action, InvAction::Drop(_)));
+        placed += u32::from(done.is_ok() && matches!(action, InvAction::TakeTo(..)));
         merged += u32::from(
             w.bags
                 .values()
@@ -2367,9 +2435,233 @@ fn things_are_neither_lost_nor_doubled_between_players() {
         }
     }
     assert!(
-        taken > 1000 && merged > 1000 && unseen > 1000,
-        "{taken} taken, {merged} merged, {unseen} unseen"
+        taken > 1000 && placed > 50 && merged > 1000 && unseen > 1000,
+        "{taken} taken, {placed} placed, {merged} merged, {unseen} unseen"
     );
+}
+
+/// An enemy of the testkit, `away` from `ME`, once it has appeared.
+fn appear(w: &mut World, kind: &str, away: Vec2, hp_mul: f32) -> EntityId {
+    let place = me(w).pos + away;
+    let kind = EnemyDefId(kind.to_owned());
+    let id = w.spawn(&kind, place, hp_mul, 1.0).unwrap();
+    silence(w, PLAN_AHEAD);
+    id
+}
+
+/// `ME` kills `enemy` with one hit, and the world steps.
+fn slay(w: &mut World, enemy: EntityId) -> StepOutput {
+    w.hurt(enemy, ME, 10_000, w.tick());
+    w.step()
+}
+
+fn xp(w: &World, id: EntityId) -> (u8, u32) {
+    let c = w.character(id).unwrap();
+    (c.level, c.xp)
+}
+
+fn levelled_up(w: &World) -> Vec<(EntityId, u8)> {
+    let events = w.events_since(0).iter();
+    let ups = events.filter_map(|(_, event)| match *event {
+        CombatEvent::LevelUp { who, level, .. } => Some((who, level)),
+        _ => None,
+    });
+    ups.collect()
+}
+
+/// A soldier who needs 10 more for level 2.
+fn nearly_grown() -> Character {
+    Character {
+        xp: 50,
+        ..testkit::soldier()
+    }
+}
+
+#[test]
+fn an_enemy_that_dies_of_a_hit_gives_experience() {
+    let mut w = arena();
+    let moody = appear(&mut w, "moody", Vec2::new(3.0, 0.0), 1.0);
+    let out = slay(&mut w, moody);
+    // A share of the first level, not the whole price.
+    assert_eq!(xp(&w, ME), (1, 24));
+    assert_eq!(out.dirty, [ME]);
+    assert_eq!(levelled_up(&w), []);
+    assert_eq!(w.step().dirty, []);
+}
+
+#[test]
+fn a_new_level_grows_the_player_and_fills_health_and_mana() {
+    let mut w = arena_with(nearly_grown());
+    let moody = appear(&mut w, "moody", Vec2::new(3.0, 0.0), 1.0);
+    let seat = w.players.get_mut(&ME).unwrap();
+    (seat.state.hp, seat.state.mp) = (1.0, 0.0);
+    let died = w.tick();
+    let out = slay(&mut w, moody);
+    assert_eq!(xp(&w, ME), (2, 14));
+    assert_eq!(out.dirty, [ME]);
+    let up = CombatEvent::LevelUp {
+        who: ME,
+        level: 2,
+        tick: died,
+    };
+    assert!(w.events_since(0).iter().any(|(_, event)| *event == up));
+
+    let c = w.character(ME).unwrap();
+    assert_ne!(c.base, testkit::soldier().base);
+    let p = me(&w);
+    assert_eq!(p.stats, effective_stats(&c.base, &c.gear, &w.content));
+    assert_eq!((p.hp, p.mp), (p.stats.hp as f32, p.stats.mp as f32));
+}
+
+/// Its screen shows it elsewhere than it is until the client knows of the new pace.
+#[test]
+fn a_level_that_makes_faster_shields_until_the_client_knows_of_it() {
+    let mut w = arena_with(nearly_grown());
+    let mut content = testkit::content();
+    for class in content.classes.values_mut() {
+        class.grow.spd = (1, 1);
+    }
+    w.set_content(Arc::new(testkit::field()), Arc::new(content));
+    play(&mut w, 2);
+    let moody = appear(&mut w, "moody", Vec2::new(3.0, 0.0), 1.0);
+    play(&mut w, 2);
+    assert!(!w.players[&ME].diverged);
+    slay(&mut w, moody);
+    assert!(w.players[&ME].diverged);
+}
+
+#[test]
+fn everyone_who_is_alive_learns_the_whole_of_it() {
+    let mut w = arena();
+    w.join(OTHER, testkit::soldier()).unwrap();
+    let moody = appear(&mut w, "moody", Vec2::new(3.0, 0.0), 1.0);
+    let out = slay(&mut w, moody);
+    assert_eq!((xp(&w, ME), xp(&w, OTHER)), ((1, 24), (1, 24)));
+    assert_eq!(out.dirty, [ME, OTHER]);
+}
+
+#[test]
+fn a_player_without_health_learns_nothing() {
+    let mut w = arena();
+    w.join(OTHER, testkit::soldier()).unwrap();
+    let moody = appear(&mut w, "moody", Vec2::new(3.0, 0.0), 1.0);
+    w.players.get_mut(&OTHER).unwrap().state.hp = 0.0;
+    let out = slay(&mut w, moody);
+    assert_eq!((xp(&w, ME), xp(&w, OTHER)), ((1, 24), (1, 0)));
+    assert_eq!(out.dirty, [ME]);
+}
+
+#[test]
+fn a_player_due_in_town_learns_nothing() {
+    let mut w = arena();
+    silence(&mut w, 60);
+    w.join(OTHER, testkit::soldier()).unwrap();
+    let moody = appear(&mut w, "moody", Vec2::new(3.0, 0.0), 1.0);
+    let out = slay(&mut w, moody);
+    // Still in the world, and with all its health.
+    assert!(out.to_town.contains(&ME));
+    assert!(me(&w).hp > 0.0);
+    assert_eq!((xp(&w, ME), xp(&w, OTHER)), ((1, 0), (1, 24)));
+    assert_eq!(out.dirty, [OTHER]);
+}
+
+#[test]
+fn a_player_of_the_last_level_has_nothing_to_learn() {
+    let mut w = arena_with(Character {
+        level: 20,
+        ..testkit::soldier()
+    });
+    let moody = appear(&mut w, "moody", Vec2::new(3.0, 0.0), 1.0);
+    let out = slay(&mut w, moody);
+    assert_eq!((xp(&w, ME), out.dirty), ((20, 0), vec![]));
+}
+
+/// The kill is judged while the players are being stepped: the shot of one tick, the death of its
+/// owner on the same.
+#[test]
+fn whoever_dies_on_the_tick_of_the_kill_learns_nothing() {
+    let mut w = arena_with(frail());
+    w.join(OTHER, testkit::soldier()).unwrap();
+    // One bullet of the musket is enough.
+    appear(&mut w, "lump", POINT_BLANK, 0.1);
+    // Or the shield after the silence would still hold.
+    play(&mut w, 2);
+    let t = w.tick() + 1;
+    let bullet = drop_bullet(&mut w, "dot", t + 1);
+    let shoot = InputFrame {
+        buttons: SHOOT,
+        ..stand(t, bullet)
+    };
+    w.push_input(ME, shoot).unwrap();
+    w.step();
+    w.push_input(ME, stand(t + 1, bullet)).unwrap();
+    let out = w.step();
+    assert!(w.enemies.is_empty());
+    let [death] = &out.deaths[..] else {
+        panic!("{:?}", out.deaths);
+    };
+    assert_eq!((death.id, death.character.xp), (ME, 0));
+    assert_eq!(xp(&w, OTHER), (1, 4));
+    assert_eq!(out.dirty, [OTHER]);
+}
+
+#[test]
+fn what_nobody_has_beaten_teaches_nothing() {
+    let mut w = arena();
+    let moody = appear(&mut w, "moody", Vec2::new(3.0, 0.0), 1.0);
+    w.kill(moody, w.tick());
+    let out = w.step();
+    assert_eq!((xp(&w, ME), out.dirty), ((1, 0), vec![]));
+}
+
+#[test]
+fn only_the_master_teaches_and_not_those_who_go_with_it() {
+    let mut w = arena();
+    let moody = appear(&mut w, "moody", Vec2::new(3.0, 0.0), 1.0);
+    let lump = appear(&mut w, "lump", Vec2::new(0.0, 5.0), 1.0);
+    w.enemies.get_mut(&lump).unwrap().master = Some(moody);
+    slay(&mut w, moody);
+    assert!(w.enemies.is_empty());
+    assert_eq!(xp(&w, ME), (1, 24));
+}
+
+#[test]
+fn outside_the_arena_only_those_near_the_enemy_learn() {
+    for (kind, away, learnt) in [
+        (WorldKind::Arena, 17.0, 24),
+        (WorldKind::Town, 17.0, 0),
+        (WorldKind::Town, 15.0, 24),
+    ] {
+        let mut w = joined(kind, testkit::soldier());
+        let moody = appear(&mut w, "moody", Vec2::new(away, 0.0), 1.0);
+        slay(&mut w, moody);
+        assert_eq!(xp(&w, ME), (1, learnt), "{kind:?} at {away}");
+    }
+}
+
+#[test]
+fn the_players_learn_in_order_of_their_ids() {
+    let mut w = arena_with(nearly_grown());
+    w.join(OTHER, nearly_grown()).unwrap();
+    let moody = appear(&mut w, "moody", Vec2::new(3.0, 0.0), 1.0);
+    let mut dice = w.random.clone();
+    slay(&mut w, moody);
+    assert_eq!(levelled_up(&w), [(ME, 2), (OTHER, 2)]);
+    for id in [ME, OTHER] {
+        let mut expected = nearly_grown();
+        levels::gain(&mut expected, 24, &w.content, &mut dice);
+        assert_eq!(w.character(id).unwrap().base, expected.base, "{id:?}");
+    }
+}
+
+#[test]
+fn a_level_outside_the_rules_is_mended_on_joining() {
+    let c = Character {
+        level: 0,
+        ..testkit::soldier()
+    };
+    let w = joined(WorldKind::Town, c);
+    assert_eq!(w.character(ME).unwrap().level, 1);
 }
 
 // --- The attic -----------------------------------------------------------------------------------

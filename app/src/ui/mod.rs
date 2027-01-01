@@ -1,12 +1,15 @@
 //! Everything that egui draws. The unit is the point of the field, whatever the size of the window.
 
+mod corner;
 mod death;
 #[cfg(feature = "dev")]
 pub(crate) mod dev;
 mod hint;
-mod hud;
 mod inventory;
+mod keys;
+mod map;
 mod menu;
+mod panel;
 pub(crate) mod settings;
 mod skin;
 mod widgets;
@@ -15,14 +18,14 @@ use std::sync::Arc;
 
 use client::{Screen, ViewState};
 use egui::{
-    Color32, CursorIcon, FontData, FontDefinitions, FontFamily, FontId, Order, Rect, RichText,
-    TextStyle, Ui, vec2,
+    Color32, CursorIcon, FontData, FontDefinitions, FontFamily, FontId, Id, Order, PointerButton,
+    Pos2, Rect, RichText, TextStyle, Ui, vec2,
 };
 use epaint_default_fonts::HACK_REGULAR;
 use protocol::ClientMsg;
 use render::Viewport;
 use sim::character::Item;
-use sim::defs::{Bundle, ClassId};
+use sim::defs::{Bundle, ClassId, Ground};
 use sim::map::Map;
 
 use crate::frames::Pace;
@@ -43,12 +46,22 @@ const WARNING: Color32 = Color32::from_rgb(0xff, 0x9a, 0x86);
 const GOOD: Color32 = Color32::from_rgb(0xa9, 0xd6, 0x8c);
 
 const ARROWS: &str = "Hack";
+/// Of a mouse, as egui knows them.
+const BUTTONS: [PointerButton; 5] = [
+    PointerButton::Primary,
+    PointerButton::Secondary,
+    PointerButton::Middle,
+    PointerButton::Extra1,
+    PointerButton::Extra2,
+];
 
 /// What the panels and menus tell of.
 pub(crate) struct Shown<'a> {
     pub view: &'a ViewState,
     pub bundle: Option<&'a Bundle>,
     pub map: Option<&'a Map>,
+    /// The picture of its floor, if the server has sent one.
+    pub ground: Option<&'a Ground>,
     /// Only in the world.
     pub things: Option<Things<'a>>,
     pub hands: &'a Hands,
@@ -65,20 +78,45 @@ pub(crate) struct Shown<'a> {
     pub report: Option<&'a str>,
     /// Whether the player shoots without holding anything.
     pub auto: bool,
+    /// Whether the developer panel stands in the corner of the field.
+    pub developing: bool,
+    /// Of the camera.
+    pub angle: f32,
+    /// Where the player aims, as an angle in the world.
+    pub aim: f32,
+    /// The time of this frame, in seconds.
+    pub now: f64,
 }
 
+/// Where the player sees the world.
 pub(crate) fn field(viewport: Viewport) -> Rect {
     let corner = viewport.origin.as_vec2() / viewport.scale;
     let size = viewport.half * 2.0;
     Rect::from_min_size(corner.to_array().into(), size.to_array().into())
 }
 
-/// Whether something of the interface is at `point`, in points from the middle of the field.
+/// The field with the panel beside it.
+pub(crate) fn screen(viewport: Viewport) -> Rect {
+    let field = field(viewport);
+    field.with_max_x(field.right() + Viewport::PANEL_WIDTH)
+}
+
+/// Whether `pos` is on the panel beside the field, even where nothing stands on it, or on the black
+/// bar beyond it.
+fn is_beside(viewport: Viewport, pos: Pos2) -> bool {
+    pos.x >= field(viewport).right()
+}
+
+/// Whether the interface is at `point`, in points from the middle of the field.
 /// `egui_wants_pointer_input` is not the same: as long as any button is held, it is about that one.
 pub(crate) fn covers(ctx: &egui::Context, viewport: Viewport, point: glam::Vec2) -> bool {
-    let point = field(viewport).center() + vec2(point.x, point.y);
-    let layer = ctx.layer_id_at(point);
-    layer.is_some_and(|layer| layer.order != Order::Background)
+    let pos = field(viewport).center() + vec2(point.x, point.y);
+    is_interface(ctx, viewport, pos)
+}
+
+fn is_interface(ctx: &egui::Context, viewport: Viewport, pos: Pos2) -> bool {
+    let layer = ctx.layer_id_at(pos);
+    is_beside(viewport, pos) || layer.is_some_and(|layer| layer.order != Order::Background)
 }
 
 fn bold() -> FontFamily {
@@ -149,20 +187,23 @@ pub(crate) struct Answer {
     pub change: Option<Change>,
     /// What the player does with a thing.
     pub press: Option<Press>,
-    /// As in `render::Field`.
-    pub columns: [f32; 2],
 }
 
-pub(crate) fn show(ui: &mut Ui, field: Rect, shown: &Shown) -> Answer {
+pub(crate) fn show(ui: &mut Ui, viewport: Viewport, shown: &Shown) -> Answer {
     let skin = Skin::of(ui.ctx());
+    let screen = screen(viewport);
+    let has_mouse = has_mouse(ui, viewport);
     if shown.view.screen == Screen::World {
         skin.forget_background();
-        let mut answer = hud::show(ui, field, shown);
+        let field = field(viewport);
+        let beside = screen.with_min_x(field.right());
+        let mut answer = panel::show(ui, beside, shown);
         if let Some(open) = &shown.open {
             answer.change = settings::show(ui, field, shown, open);
+        } else if !shown.developing {
+            corner::show(ui, field, shown);
         }
-        let aims = shown.open.is_none() && !ui.ctx().egui_wants_pointer_input();
-        cursor(ui, &skin, aims);
+        cursor(ui, &skin, shown.open.is_none() && !has_mouse);
         return answer;
     }
     cursor(ui, &skin, false);
@@ -170,16 +211,43 @@ pub(crate) fn show(ui: &mut Ui, field: Rect, shown: &Shown) -> Answer {
         (_, Some(open)) => {
             widgets::background(ui, "bg_menu");
             Answer {
-                change: settings::show(ui, field, shown, open),
+                change: settings::show(ui, screen, shown, open),
                 ..Answer::default()
             }
         }
         (Screen::Dead(report), None) => Answer {
-            request: death::show(ui, field, report, shown),
+            request: death::show(ui, screen, report, shown),
             ..Answer::default()
         },
-        _ => menu::show(ui, field, shown),
+        _ => menu::show(ui, screen, shown),
     }
+}
+
+/// Whether the mouse is for the interface, and so is not a crosshair. With no button down, that goes
+/// by what it is over. The first button to go down settles it until all are up: whoever shoots may
+/// pass over the panel, and whoever has pressed the panel may leave it. If the first button goes down
+/// again, its release was lost, and that counts as a new press.
+fn has_mouse(ui: &Ui, viewport: Viewport) -> bool {
+    let id = Id::unique("first press");
+    let first = ui.data(|data| data.get_temp::<(PointerButton, bool)>(id));
+    let (first, pressed, pos) = ui.input(|input| {
+        let pointer = &input.pointer;
+        let lasts = |(button, _): &_| pointer.any_down() && !pointer.button_pressed(*button);
+        let pressed = BUTTONS.into_iter().find(|b| pointer.button_pressed(*b));
+        let pos = pointer.press_origin().or(pointer.latest_pos());
+        (first.filter(lasts), pressed, pos)
+    });
+    if let Some((_, taken)) = first {
+        return taken;
+    }
+    let taken = pos.is_some_and(|pos| is_interface(ui.ctx(), viewport, pos));
+    ui.data_mut(|data| match pressed {
+        Some(button) => {
+            data.insert_temp(id, (button, taken));
+        }
+        None => data.remove::<(PointerButton, bool)>(id),
+    });
+    taken
 }
 
 /// The system draws it, so it is never a frame late.

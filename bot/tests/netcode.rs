@@ -978,8 +978,9 @@ fn loot_is_seen_and_taken_over_a_link() {
     }
     let before = harness.client.character().unwrap().clone();
     // An impatient one.
-    harness.handle(InvAction::TakeAll(bag.id));
-    harness.handle(InvAction::TakeAll(bag.id));
+    for place in (0..bag.items.len()).flat_map(|place| [place; 2]) {
+        harness.handle(InvAction::Take(bag.id, place as u8));
+    }
     harness.run(0.5, &mut Porter(bag.pos));
     let after = harness.client.character().unwrap();
     assert_eq!(Some(after), harness.world.character(PLAYER));

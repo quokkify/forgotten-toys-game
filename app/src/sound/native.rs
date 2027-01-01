@@ -97,7 +97,7 @@ mod tests {
     use crate::sound::Sound;
 
     const SHOT: Played = Played {
-        file: 9,
+        file: 13,
         gain: 1.0,
         alone: false,
     };
@@ -115,6 +115,7 @@ mod tests {
             (Sound::Volley, 0.4, 0.47..0.55),
             (Sound::Tea, 0.42, 0.40..0.44),
             (Sound::Death, 5.2, 0.65..0.66),
+            (Sound::Bag, 0.32, 0.22..0.34),
         ] {
             for file in &files[sound.takes()] {
                 assert_eq!(file.sample_rate, 48_000);
@@ -149,7 +150,7 @@ mod tests {
         pass(&mut ready, 0.05);
         assert_eq!(goes_on(&ready), 2);
         let death = Played {
-            file: 0,
+            file: Sound::Death.takes().start,
             gain: 1.0,
             alone: true,
         };

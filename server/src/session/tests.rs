@@ -616,6 +616,7 @@ async fn whoever_goes_leaves_nothing_unsettled() {
         character,
         killer: EnemyDefId("windup_mouse".to_owned()),
         rounds: 0,
+        level: 1,
     };
     let killer = "Заводная мышь".to_owned();
     let died = WorldEvent::Died { death, killer };
@@ -658,6 +659,7 @@ async fn nothing_is_settled_for_a_character_that_is_gone() {
                 id: character.id,
                 killer: EnemyDefId("windup_mouse".to_owned()),
                 rounds: 0,
+                level: character.level,
                 gear: character.gear.clone(),
                 at: SystemTime::now(),
             };
@@ -772,6 +774,7 @@ async fn the_report_of_a_death_does_not_depend_on_newer_content() {
     let (class, def) = rules.classes.first_key_value().unwrap();
     let mut character = newcomer(class.clone(), def);
     character.id = server.store.create(profile, &character).unwrap();
+    character.level = 7;
     let mut newer = LiveContent::load(FIXED.as_ref()).unwrap();
     Arc::make_mut(&mut newer.rules).enemies.clear();
     server.content.send_replace(Arc::new(newer));
@@ -781,6 +784,7 @@ async fn the_report_of_a_death_does_not_depend_on_newer_content() {
     session.profile = Some(profile);
     let death = Death {
         id: EntityId(1),
+        level: character.level,
         character,
         killer: EnemyDefId("windup_mouse".to_owned()),
         rounds: 0,
@@ -794,7 +798,7 @@ async fn the_report_of_a_death_does_not_depend_on_newer_content() {
     let Ok(ServerMsg::Died(report)) = decode(&first) else {
         panic!("the first message must be the report");
     };
-    assert_eq!(report.killer, "Заводная мышь");
+    assert_eq!((&*report.killer, report.level), ("Заводная мышь", 7));
 }
 
 /// Takes the character for a connection of player 1 that is silent from now on.

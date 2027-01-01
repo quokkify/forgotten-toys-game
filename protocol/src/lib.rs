@@ -22,7 +22,7 @@ use sim::{EntityId, Tick};
 
 pub use parts::{ContentPart, ContentParts, MAX_CONTENT, MAX_PART, PartError};
 
-pub const PROTOCOL_VERSION: u32 = 18;
+pub const PROTOCOL_VERSION: u32 = 19;
 /// The most frames that one `ClientMsg::Inputs` may carry: about a second of them.
 pub const MAX_FRAMES: usize = 64;
 /// The most living characters a profile may have.
@@ -247,6 +247,7 @@ pub struct DeathReport {
     /// As the player knows it.
     pub killer: String,
     pub rounds: u32,
+    pub level: u8,
     pub gear: [Option<Item>; 4],
 }
 
@@ -312,6 +313,7 @@ impl Notice {
             Self::Inv(InvReject::WrongSlot) => "Так не получится: вещи надевают, а зелья пьют",
             Self::Inv(InvReject::Nothing) => "Здесь уже пусто. Выберите другую вещь",
             Self::Inv(InvReject::TooFar) => "Подойдите ближе к мешку",
+            Self::Inv(InvReject::WrongPlace) => "Сюда эту вещь не положить",
             Self::TooFast => "Слишком много действий сразу. Подождите секунду",
             #[cfg(feature = "dev")]
             Self::Dev(reject) => match reject {
@@ -435,10 +437,11 @@ fn page_size(page: &Page) -> Option<[u32; 2]> {
     Page::size(&strips?)
 }
 
-/// From the headers. There is one with the size before the pixels, `VP8L` if they are exact and
-/// `VP8 ` if not. With alpha, the latter has another one at the start of the file, `VP8X`, that must
-/// say the same. The decoder believes the first of those, so there may be no second.
-fn webp_size(file: &[u8]) -> Option<[u32; 2]> {
+/// Of a WebP file, from its headers, before anything is unpacked. There is one with the size before
+/// the pixels, `VP8L` if they are exact and `VP8 ` if not. With alpha, the latter has another one at
+/// the start of the file, `VP8X`, that must say the same. The decoder believes the first of those,
+/// so there may be no second.
+pub fn webp_size(file: &[u8]) -> Option<[u32; 2]> {
     let mut rest = file.strip_prefix(b"RIFF")?.get(4..)?;
     rest = rest.strip_prefix(b"WEBP")?;
     let mut said = None;
@@ -525,9 +528,11 @@ mod tests {
     use sim::arena::ArenaPhase;
     use sim::bullets::Emission;
     use sim::defs::{
-        ArenaRules, AtticRules, Content, EnemyDefId, ItemDefId, MAX_PAGES, MAX_STRIPS, PatternId,
-        PlayerRules, Rules, STRIP, Slot, Sprite, Stats,
+        ArenaRules, AtticRules, Content, EnemyDefId, Ground, ItemDefId, LevelRules,
+        MAX_GROUND_BYTES, MAX_GROUNDS, MAX_PAGES, MAX_STRIPS, PatternId, PlayerRules, Rules, STRIP,
+        Slot, Sprite, Stats,
     };
+    use sim::inventory::Place;
     use sim::loot::BagId;
     use sim::math::Angle;
 
@@ -617,6 +622,11 @@ mod tests {
                 by: EntityId(5),
                 damage: 26,
                 tick: 69_998,
+            },
+            CombatEvent::LevelUp {
+                who: EntityId(5),
+                level: 8,
+                tick: 70_018,
             },
             CombatEvent::EnemyDied {
                 enemy,
@@ -723,6 +733,14 @@ mod tests {
                     loot_share: 0.05,
                 },
                 attic: AtticRules { players: 50 },
+                levels: LevelRules {
+                    max: 20,
+                    xp_first: 60,
+                    xp_step: 80,
+                    kill_share: 0.08,
+                    prize_share: 0.4,
+                    xp_radius: 16.0,
+                },
             },
             classes: BTreeMap::new(),
             items: BTreeMap::new(),
@@ -740,6 +758,7 @@ mod tests {
             pages: vec![single(webp(64, 64)), single(webp(32, 56))],
             sprites: BTreeMap::from([("wood".to_owned(), sprite)]),
             maps: BTreeMap::from([("town".to_owned(), map)]),
+            grounds: BTreeMap::new(),
         }))
     }
 
@@ -752,6 +771,8 @@ mod tests {
             bag: Default::default(),
             heals: 2,
             rounds_cleared: 1,
+            level: 7,
+            xp: 180,
         }
     }
 
@@ -850,7 +871,15 @@ mod tests {
         };
         let loot = ServerMsg::Loot(vec![bag, common]);
         let notice = ServerMsg::Notice(Notice::Inv(InvReject::TooFar));
-        for message in [enter, snapshot, loot, notice, bundle(uvec2(2, 3), 6, 6)] {
+        let grown = ServerMsg::Character(character());
+        let died = ServerMsg::Died(DeathReport {
+            killer: "mouse".to_owned(),
+            rounds: 2,
+            level: 7,
+            gear: [musket(), None, None, None],
+        });
+        let content = bundle(uvec2(2, 3), 6, 6);
+        for message in [enter, snapshot, loot, notice, grown, died, content] {
             assert_eq!(decode(&encode(&message)), Ok(message));
         }
 
@@ -858,15 +887,22 @@ mod tests {
             you: EntityId(5),
             action: InvAction::Take(BagId(70_003), 3),
         };
-        let take_all = ClientMsg::Inv {
-            you: EntityId(5),
-            action: InvAction::TakeAll(BagId(70_003)),
-        };
         let drop = ClientMsg::Inv {
             you: EntityId(5),
             action: InvAction::Drop(u64::MAX - 7),
         };
-        for message in [inputs(1), take, take_all, drop] {
+        let put = ClientMsg::Inv {
+            you: EntityId(5),
+            action: InvAction::Move {
+                from: Place::Backpack(7),
+                to: Place::Worn(Slot::Ring),
+            },
+        };
+        let take_to = ClientMsg::Inv {
+            you: EntityId(5),
+            action: InvAction::TakeTo(BagId(70_003), 3, 7),
+        };
+        for message in [inputs(1), take, drop, put, take_to] {
             assert_eq!(decode(&encode(&message)), Ok(message));
         }
     }
@@ -944,6 +980,7 @@ mod tests {
             Notice::Inv(InvReject::WrongSlot),
             Notice::Inv(InvReject::Nothing),
             Notice::Inv(InvReject::TooFar),
+            Notice::Inv(InvReject::WrongPlace),
             Notice::TooFast,
             Notice::Dev(DevReject::Unknown),
             Notice::Dev(DevReject::NoBoss),
@@ -1005,8 +1042,9 @@ mod tests {
             // They come after the pages. What is left of them is a byte for each.
             bundle.sprites.clear();
             bundle.maps.clear();
+            bundle.grounds.clear();
             let mut bytes = encode(&ServerMsg::Content(bundle));
-            bytes.truncate(bytes.len() - 2);
+            bytes.truncate(bytes.len() - 3);
             bytes
         };
         let page = |strips| Page {
@@ -1016,6 +1054,35 @@ mod tests {
         check::<ServerMsg>(|pages| content(vec![page(0); pages]), MAX_PAGES);
         check::<ServerMsg>(|strips| content(vec![page(strips)]), MAX_STRIPS);
         check::<ClientMsg>(|frames| encode(&inputs(frames)), MAX_FRAMES);
+        // The grounds are the last thing of all.
+        let grounds = |count| {
+            let ServerMsg::Content(mut bundle) = bundle(uvec2(2, 3), 6, 6) else {
+                unreachable!();
+            };
+            bundle.grounds = (0..count).map(|i| (format!("{i:03}"), ground(0))).collect();
+            encode(&ServerMsg::Content(bundle))
+        };
+        check::<ServerMsg>(grounds, MAX_GROUNDS);
+    }
+
+    fn ground(bytes: usize) -> Ground {
+        Ground {
+            per_tile: 8,
+            picture: vec![0; bytes],
+        }
+    }
+
+    #[test]
+    fn content_with_a_ground_of_too_many_bytes_is_refused() {
+        let accepts = |bytes| {
+            let ServerMsg::Content(mut bundle) = bundle(uvec2(2, 3), 6, 6) else {
+                unreachable!();
+            };
+            bundle.grounds.insert("town".to_owned(), ground(bytes));
+            decode::<ServerMsg>(&encode(&ServerMsg::Content(bundle))).is_ok()
+        };
+        assert!(accepts(MAX_GROUND_BYTES));
+        assert!(!accepts(MAX_GROUND_BYTES + 1));
     }
 
     #[test]

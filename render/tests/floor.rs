@@ -29,6 +29,7 @@ fn with_sizes(sizes: &[(&str, u16, u16)]) -> Bundle {
         sprites: sprites.collect(),
         pages: Vec::new(),
         maps: BTreeMap::new(),
+        grounds: BTreeMap::new(),
     }
 }
 
@@ -116,6 +117,7 @@ fn the_tiles_of_a_floor_make_up_its_picture() {
         pages: vec![packed(&boards)],
         content: bundle().content.clone(),
         maps: BTreeMap::new(),
+        grounds: BTreeMap::new(),
     };
     let map = map(uvec2(60, 60), "boards", &[]);
     let view = alone(vec2(30.13, 29.71));

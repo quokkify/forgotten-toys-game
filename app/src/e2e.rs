@@ -42,6 +42,9 @@ struct State {
     shown: Option<Point>,
     hero: Option<Area>,
     sounds: u32,
+    level: Option<u8>,
+    /// Gathered at this level.
+    xp: Option<u32>,
 }
 
 #[derive(Serialize)]
@@ -84,6 +87,7 @@ impl Probe {
         self.count_late(at, world);
 
         let confirmed = game.confirmed();
+        let character = world.and_then(|_| game.character());
         let state = State {
             v: VERSION,
             frame: self.frame,
@@ -119,6 +123,8 @@ impl Probe {
             }),
             hero: hero(game, &picture),
             sounds,
+            level: character.map(|character| character.level),
+            xp: character.map(|character| character.xp),
         };
         serde_json::to_string(&state).expect("names and numbers always make JSON")
     }
@@ -238,12 +244,14 @@ mod tests {
             "frame",
             "hero",
             "lateFrames",
+            "level",
             "ready",
             "screen",
             "shown",
             "sounds",
             "v",
             "world",
+            "xp",
         ];
         assert_eq!(names, expected);
         assert_eq!((&state["v"], &state["frame"]), (&json!(1), &json!(1)));
@@ -258,7 +266,7 @@ mod tests {
         assert_eq!(state["screen"], "characters");
         assert_eq!(state["characters"], 1);
         assert_eq!(state["ready"], true);
-        for name in ["world", "confirmed", "shown", "hero"] {
+        for name in ["world", "confirmed", "shown", "hero", "level", "xp"] {
             assert_eq!(state[name], Value::Null, "{name}");
         }
 
@@ -307,13 +315,27 @@ mod tests {
     }
 
     #[test]
+    fn the_level_and_the_experience_are_of_the_own_character() {
+        let (mut game, line) = in_town();
+        let state = told_once(&game);
+        assert_eq!((&state["level"], &state["xp"]), (&json!(1), &json!(0)));
+
+        let mut grown = newcomer(game.bundle().unwrap());
+        (grown.level, grown.xp) = (7, 180);
+        say(&line, ServerMsg::Character(grown));
+        game.frame(1.1);
+        let state = told_once(&game);
+        assert_eq!((&state["level"], &state["xp"]), (&json!(7), &json!(180)));
+    }
+
+    #[test]
     fn the_hero_is_where_it_is_drawn() {
         let (game, _line) = in_town();
         // The second one is a Retina screen: twice the pixels on the same page.
         for (window, scale_factor) in [(WINDOW, 1.0), (WINDOW * 2, 2.0)] {
             let picture = picture(window, scale_factor);
             let state = told(&mut Probe::default(), 1.0, &game, picture);
-            let expected = json!({ "x": 619.0, "y": 448.0, "width": 42.0, "height": 48.0 });
+            let expected = json!({ "x": 469.0, "y": 448.0, "width": 42.0, "height": 48.0 });
             assert_eq!(state["hero"], expected, "{window}");
         }
     }

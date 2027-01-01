@@ -559,7 +559,7 @@ fn rejects_enemies_that_summon_their_own_kind() {
                 .iter()
                 .map(|enemy| format!("Summon(enemy: {enemy:?}, count: 1, radius: 1.0),"));
             format!(
-                "{id:?}: (name: \"x\", sprite: \"windup_mouse\", radius: 0.5, hp: 1, loot: None, \
+                "{id:?}: (name: \"x\", sprite: \"windup_mouse\", radius: 0.5, hp: 1, loot: None, xp: 1, \
                  phases: [(until_hp: 0.0, actions: [Wait(1.0), {}])]),",
                 String::from_iter(summons)
             )
@@ -638,7 +638,7 @@ fn rejects_phases_that_take_no_time() {
     fs::write(
         dir.path().join("enemies.ron"),
         r#"{"windup_mouse": (
-            name: "x", sprite: "windup_mouse", radius: 0.9, hp: 1, loot: None,
+            name: "x", sprite: "windup_mouse", radius: 0.9, hp: 1, loot: None, xp: 1,
             phases: [(until_hp: 0.0, actions: [
                 Invulnerable(true),
                 Pose("still"),

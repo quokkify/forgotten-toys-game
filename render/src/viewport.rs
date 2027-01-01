@@ -1,23 +1,25 @@
 use glam::{UVec2, Vec2, uvec2, vec2};
 use serde::{Deserialize, Serialize};
 
-/// The widest shape of a field: monitors sold as 21:9 have up to 12:5.
+/// The widest shape of the field and the panel together: monitors sold as 21:9 have up to 12:5.
 const WIDEST: UVec2 = uvec2(12, 5);
 const NARROWEST: UVec2 = uvec2(4, 3);
 
-/// Where the field is in a window.
+/// Where the field is in a window. The panel stands right of it, as high as the field.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Viewport {
     /// Pixels per point.
     pub scale: f32,
-    /// The top left corner of the field, in pixels. On the other sides, just as much is left.
+    /// The top left corner of the field, in pixels. Below it and beyond the panel, just as much is
+    /// left.
     pub origin: UVec2,
     /// The way from the middle of the field to its bottom right corner, in points.
     pub half: Vec2,
 }
 
-/// The field of a window of `window` pixels fills it, except for one of an extreme shape. Its scale
-/// is the largest that leaves room for what everyone sees. The rest of the window shows more.
+/// The field of a window of `window` pixels fills it together with the panel, except for one of an
+/// extreme shape. Its scale is the largest that leaves room for what everyone sees. The rest of the
+/// window shows more.
 pub fn viewport(window: UVec2) -> Viewport {
     // One that is folded up has no pixels at all.
     let window = window.max(UVec2::ONE);
@@ -27,19 +29,20 @@ pub fn viewport(window: UVec2) -> Viewport {
     );
     let origin = window.saturating_sub(limit) / 2;
     let size = (window - 2 * origin).as_vec2();
-    let scale = (size / (2.0 * Viewport::BASE_HALF)).min_element();
+    let panel = vec2(Viewport::PANEL_WIDTH, 0.0);
+    let scale = (size / (2.0 * Viewport::BASE_HALF + panel)).min_element();
     Viewport {
         scale,
         origin,
         // Rounding must not take anything away.
-        half: (size / (2.0 * scale)).max(Viewport::BASE_HALF),
+        half: ((size / scale - panel) / 2.0).max(Viewport::BASE_HALF),
     }
 }
 
 impl Viewport {
     /// `half` of what is seen in every window.
     pub const BASE_HALF: Vec2 = client::HALF;
-    /// The panels of the app may cover the upper corners of the field: so much of it on either side.
+    /// Of the panel of the app, in points.
     pub const PANEL_WIDTH: f32 = client::PANEL_WIDTH;
 
     /// From points from the middle of the field to pixels of the window.
@@ -70,23 +73,18 @@ pub enum Bars {
     Hidden,
 }
 
-/// A field, what the app has put over it and what the player wants to see on it.
+/// A field and what the player wants to see on it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Field {
     /// As in `Viewport`.
     pub half: Vec2,
-    /// How high the panels in the upper left and in the upper right corner are, in points. Zero for
-    /// one that is not there.
-    pub columns: [f32; 2],
     pub bars: Bars,
 }
 
-/// With nothing over it.
 impl From<Vec2> for Field {
     fn from(half: Vec2) -> Self {
         Self {
             half,
-            columns: [0.0; 2],
             bars: Bars::default(),
         }
     }
@@ -102,6 +100,6 @@ mod tests {
     fn an_upright_sprite_stands_on_its_foot() {
         let field = viewport(uvec2(1280, 720));
         let [corner, size] = field.upright(Vec2::ZERO, vec2(21.0, 24.0));
-        assert_eq!((corner, size), (vec2(619.0, 312.0), vec2(42.0, 48.0)));
+        assert_eq!((corner, size), (vec2(469.0, 312.0), vec2(42.0, 48.0)));
     }
 }

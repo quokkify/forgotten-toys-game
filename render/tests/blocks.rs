@@ -28,6 +28,7 @@ fn with_trunk() -> &'static Bundle {
             sprites,
             pages: Vec::new(),
             maps: BTreeMap::new(),
+            grounds: BTreeMap::new(),
         }
     })
 }
@@ -200,8 +201,9 @@ fn a_block_out_of_view_is_not_drawn() {
     assert_eq!(drawn(vec2(13.0, 1.0), 0.0), 7);
     assert_eq!(drawn(vec2(13.0, -0.5), 0.0), 0);
     // Only the last of its columns is in view, and its corner is not.
-    assert_eq!(drawn(vec2(13.0 + 15.5, 10.0), 0.0), 7);
-    assert_eq!(drawn(vec2(13.0 + 16.5, 10.0), 0.0), 0);
+    let reach = 3.0 + HALF.x / client::TILE;
+    assert_eq!(drawn(vec2(13.0 + reach - 0.5, 10.0), 0.0), 7);
+    assert_eq!(drawn(vec2(13.0 + reach + 0.5, 10.0), 0.0), 0);
 }
 
 #[test]
