@@ -11,7 +11,7 @@ use anyhow::{Context, anyhow, bail, ensure};
 use client::TILE;
 use glam::Vec2;
 use serde_json::{Value, json};
-use sim::defs::{Action, Aim, Bundle, EnemyDefId, OwnSprite, PatternDef, PatternId, Target};
+use sim::defs::{Action, Aim, Bundle, EnemyDefId, PatternDef, PatternId, Target};
 use sim::math::secs;
 use sim::{TICK_RATE, Tick};
 
@@ -140,7 +140,6 @@ fn build(bundle: &Bundle, options: &Options) -> anyhow::Result<(String, Vec<Stri
         "near": NEAR,
         "walk": WALK_DISTANCE,
         "player": { "picture": class.sprite, "radius": content.rules.player.radius },
-        "warning": OwnSprite::TELEGRAPH.name(),
         "pictures": pictures(bundle),
         "groups": groups,
     });
@@ -149,12 +148,11 @@ fn build(bundle: &Bundle, options: &Options) -> anyhow::Result<(String, Vec<Stri
     Ok((PAGE.replace(DATA, &data), failed))
 }
 
-/// By the name of the sprite: those of the enemies with all their poses, of the player, and the sign of
-/// a warning. The sizes are in tiles.
+/// By the name of the sprite: those of the enemies with all their poses, and of the player. The sizes are
+/// in tiles.
 fn pictures(bundle: &Bundle) -> Value {
     let content = &bundle.content;
     let mut names: BTreeSet<String> = content.classes.values().map(|c| c.sprite.clone()).collect();
-    names.insert(OwnSprite::TELEGRAPH.name().to_owned());
     for enemy in content.enemies.values() {
         names.insert(enemy.sprite.clone());
         for action in enemy.phases.iter().flat_map(|phase| &phase.actions) {
@@ -806,7 +804,7 @@ mod tests {
         let pictures = told(&html)["pictures"].clone();
         let player = &content.classes.values().next().unwrap().sprite;
         let enemies = content.enemies.values().map(|enemy| &enemy.sprite);
-        for name in enemies.chain([player, &"telegraph".to_owned()]) {
+        for name in enemies.chain([player]) {
             assert!(pictures[name]["url"].is_string(), "{name}");
         }
         for picture in pictures.as_object().unwrap().values() {

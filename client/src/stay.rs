@@ -67,6 +67,8 @@ pub(crate) struct Stay {
     heard_at: f64,
     /// Hits of this player on enemies that the next frame will tell of.
     dealt: usize,
+    /// Bags of loot that the next frame will tell of.
+    bags: usize,
     /// The attacks that are on their way and have been told of: by whom, and since when.
     warned: Vec<(EntityId, Tick)>,
     /// From the last snapshot.
@@ -82,6 +84,7 @@ pub(crate) struct News {
     pub shots: Vec<PlayerShot>,
     /// Only the server knows of these.
     pub dealt: usize,
+    pub bags: usize,
     pub warnings: usize,
     pub teas: usize,
     pub hurt: bool,
@@ -93,6 +96,7 @@ impl News {
         self.hits.clear();
         self.shots.clear();
         self.dealt = 0;
+        self.bags = 0;
         self.warnings = 0;
         self.teas = 0;
         self.hurt = false;
@@ -100,8 +104,8 @@ impl News {
     }
 }
 
-/// How near the first shot of an attack may be, as in `EnemyView::warning`, when the player is told that
-/// it reaches them.
+/// How near the first shot of an attack may be, as in `progress`, when the player is told that it
+/// reaches them.
 const LAST_CALL: f32 = 0.5;
 
 /// What `ServerMsg::Enter` tells.
@@ -143,6 +147,7 @@ impl Stay {
             offset: (Vec2::ZERO, now),
             heard_at: now,
             dealt: 0,
+            bags: 0,
             warned: Vec::new(),
             slack: 0,
             confirmed: None,
@@ -194,6 +199,12 @@ impl Stay {
     }
 
     pub fn hear_loot(&mut self, loot: Vec<Bag>) {
+        // What somebody has put down has an end. The loot of whoever goes is gone at once, so nobody
+        // finds any when they come.
+        let fallen = loot
+            .iter()
+            .filter(|bag| bag.until.is_none() && !self.loot.iter().any(|known| known.id == bag.id));
+        self.bags += fallen.count();
         self.loot = loot;
     }
 
@@ -303,6 +314,7 @@ impl Stay {
         news: &mut News,
     ) -> Vec<InputFrame> {
         news.dealt = mem::take(&mut self.dealt);
+        news.bags = mem::take(&mut self.bags);
         self.others.advance(now);
         self.clock.advance(now);
         if now - self.heard_at > MAX_BREAK {
@@ -376,8 +388,7 @@ impl Stay {
         view.phase = self.phase;
         view.lap = self.lap;
         view.enemies.clear();
-        view.enemies
-            .extend(self.enemies(tick, view.me.pos, content));
+        view.enemies.extend(self.enemies(tick));
         view.loot.clone_from(&self.loot);
         view.numbers.clear();
         view.numbers.extend(self.numbers.show(now, view.me.pos));
@@ -417,11 +428,11 @@ impl Stay {
         }
     }
 
-    /// As seen by a player who is at `me`.
-    fn enemies(&self, tick: f64, me: Vec2, content: &Content) -> impl Iterator<Item = EnemyView> {
+    fn enemies(&self, tick: f64) -> impl Iterator<Item = EnemyView> {
         let phase = self.phase;
         let enemies = self.timeline.enemies(tick).enumerate();
         enemies.map(move |(i, enemy)| EnemyView {
+            id: enemy.id,
             kind: enemy.def.clone(),
             pos: enemy.pos,
             pose: enemy.pose.to_owned(),
@@ -433,12 +444,7 @@ impl Stay {
                 ArenaPhase::Countdown { .. } => i == 0,
                 ArenaPhase::Empty | ArenaPhase::Loot { .. } => false,
             },
-            warning: enemy
-                .warning
-                .map(|warning| progress(warning, tick, enemy.def, content)),
-            reaches: enemy
-                .warning
-                .is_some_and(|warning| enemy.pos.distance(me) <= self.range(warning, content)),
+            warning: enemy.warning.is_some(),
         })
     }
 

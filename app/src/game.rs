@@ -2665,6 +2665,19 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_bag_of_loot_is_heard_once_when_it_falls() {
+        let (mut game, line) = in_world(WorldKind::Arena, "arena");
+        let fallen = bag(game.view().me.pos, vec![item(100, "armor_t2")]);
+        assert_eq!(fallen.until, None, "a boss has left it");
+        say(&line, ServerMsg::Loot(vec![fallen]));
+        let (_, heard) = hits_and_sounds(&mut game, 40);
+        let [Played { file, .. }] = heard[..] else {
+            panic!("one sound expected, got {heard:?}");
+        };
+        assert!(Sound::Bag.takes().contains(&file));
+    }
+
+    #[test]
     fn a_warning_is_heard_once() {
         let (mut game, line) = in_world(WorldKind::Arena, "arena");
         let (tick, pos) = (game.view().tick as Tick, game.view().me.pos);

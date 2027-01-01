@@ -5,7 +5,7 @@ mod decor;
 mod name;
 mod signs;
 
-use client::{BulletView, Camera, EnemyView, TILE, ViewState};
+use client::{BulletView, Camera, ENEMY_FOOT, EnemyView, TILE, ViewState};
 use glam::{UVec2, Vec2, uvec2, vec2};
 use sim::defs::{Bundle, ClassId, OwnSprite, Sprite};
 use sim::map::Map;
@@ -18,7 +18,6 @@ use signs::{HEALTH, MANA};
 
 /// How far below its point in the world a sprite ends.
 const PLAYER_FOOT: f32 = 8.0;
-const ENEMY_FOOT: f32 = 10.0;
 /// The shadow is 12 points high and lies around the feet.
 const SHADOW_FOOT: f32 = 4.0;
 /// What the picture of a hero that shoots is called after the dot. It is drawn with the weapon to
@@ -93,9 +92,7 @@ pub fn build_scene<'a>(
         half,
         columns,
         down: Vec2::from_angle(cam.angle).perp(),
-        arrow: None,
-        warnings: Vec::new(),
-        unseen: Vec::new(),
+        tick: v.tick,
         bullet: ("", Vec2::ZERO),
     };
     let me = &v.me;
@@ -105,7 +102,7 @@ pub fn build_scene<'a>(
     for enemy in &v.enemies {
         scene.enemy(enemy);
     }
-    scene.edge_signs();
+    scene.lead(v);
     for other in &v.others {
         scene.player(&other.class, other.pos, other.shooting);
         let sort = scene.depth(other.pos);
@@ -145,12 +142,8 @@ struct Scene<'a> {
     columns: [f32; 2],
     /// The way down the screen in the world.
     down: Vec2,
-    /// The middle and the size of the arrow, if there is one.
-    arrow: Option<(Vec2, Vec2)>,
-    /// Where the signs of all warnings so far stand.
-    warnings: Vec<Vec2>,
-    /// Who warns from out of sight without an arrow: how near the attack is, and where in the world.
-    unseen: Vec<(f32, Vec2)>,
+    /// As in `ViewState`.
+    tick: f64,
     /// The sprite of the last bullet and its size. Most others have the same.
     bullet: (&'a str, Vec2),
 }
@@ -317,11 +310,15 @@ impl<'a> Scene<'a> {
     }
 
     fn enemy(&mut self, enemy: &'a EnemyView) {
-        let def = self.bundle.content.enemies.get(&enemy.kind);
-        let sprite = def.map_or(&enemy.kind.0, |def| &def.sprite);
-        let sprite = self.variant(sprite.into(), &enemy.pose);
-        self.figure(sprite, enemy.pos, ENEMY_FOOT, false);
-        self.enemy_signs(enemy, self.size(sprite));
+        self.figure(self.picture(enemy), enemy.pos, ENEMY_FOOT, false);
+        self.enemy_bar(enemy);
+    }
+
+    /// The sprite of `enemy` in its pose.
+    fn picture(&self, enemy: &'a EnemyView) -> Name<'a> {
+        enemy
+            .sprite(&self.bundle.content, &self.bundle.sprites)
+            .into()
     }
 
     fn bullet(&mut self, bullet: &'a BulletView) {

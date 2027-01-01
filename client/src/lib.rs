@@ -33,7 +33,7 @@ use sim::player::{Hit, PlayerShot};
 use sim::world::{DevCommand, Switches};
 use sim::{EntityId, Tick};
 
-pub use camera::{Camera, HALF, PANEL_WIDTH, Sight, TILE};
+pub use camera::{Camera, ENEMY_FOOT, HALF, PANEL_WIDTH, Sight, TILE, in_sight};
 pub use driver::Driver;
 pub use numbers::BLOW;
 pub use socket::{FakeLag, LagQueue, Socket, SocketEvent, connect};
@@ -462,6 +462,12 @@ impl Client {
     /// One that only a correction by the server has made possible is not told.
     pub fn teas(&self) -> usize {
         self.news.teas
+    }
+
+    /// How many bags of loot have fallen for the player, as the server has told since the frame before the
+    /// last one. What somebody has put down is not loot.
+    pub fn bags(&self) -> usize {
+        self.news.bags
     }
 
     /// How many attacks have begun in the last frame whose bullets fly as far as the player, wherever they
