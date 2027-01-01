@@ -1,0 +1,18 @@
+name: Install cargo-about
+description: Puts cargo-about, which collects the licences for the canary, on the path of a Mac.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        VERSION: 0.9.3
+        SHA256: 45520df8680978a6e7c4023ace0e3f311c73efc208cd68e5a7f4ed4822fa0349
+      run: |
+        name="cargo-about-$VERSION-aarch64-apple-darwin"
+        archive="$RUNNER_TEMP/cargo-about.tar.gz"
+        curl -fsSL --retry 5 --retry-all-errors -o "$archive" \
+          "https://github.com/EmbarkStudios/cargo-about/releases/download/$VERSION/$name.tar.gz"
+        echo "$SHA256  $archive" | shasum -a 256 -c -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$archive" -C "$RUNNER_TEMP/bin" --strip-components 1 "$name/cargo-about"
+        echo "$RUNNER_TEMP/bin" >>"$GITHUB_PATH"
