@@ -650,7 +650,9 @@ fn a_mirrored_sprite_is_the_same_one_flipped() {
             panic!("one soldier expected: {scene:?}");
         };
         let picture = draw_offscreen(uvec2(1920, 1080), &scene, bundle, None).unwrap();
-        let exact = vec2(960.0, 540.0) + (foot - vec2(10.5, 24.0)) * 3.0;
+        // The pose is wider than the soldier, who is in the middle of it.
+        assert_eq!(pose.dimensions(), (45, 24));
+        let exact = vec2(960.0, 540.0) + (foot - vec2(22.5, 24.0)) * 3.0;
         let corner = (exact + 0.5).floor().as_uvec2();
         let background = *picture.get_pixel(0, 0);
         assert_drawn(&picture, expected, corner, 3, Some(background));
