@@ -1,6 +1,8 @@
 //! Everything that egui draws. The unit is the point of the field, whatever the size of the window.
 
 mod death;
+#[cfg(feature = "dev")]
+pub(crate) mod dev;
 mod hint;
 mod hud;
 mod inventory;

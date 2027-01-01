@@ -7,6 +7,8 @@ publish.workspace = true
 [features]
 # For the browser tests in `test-automation`: the page tells what it shows. Never for players.
 e2e = []
+# The developer panel, for `./play dev`. Never for players.
+dev = ["client/dev", "protocol/dev", "sim/dev"]
 
 [dependencies]
 anyhow = "1"
@@ -60,6 +62,7 @@ web-sys = { version = "0.3", features = [
 web-time = "1.1"
 
 [dev-dependencies]
+app = { path = ".", features = ["dev"] }
 bot = { path = "../bot" }
 content = { path = "../content" }
 image = { workspace = true, features = ["jpeg"] }
