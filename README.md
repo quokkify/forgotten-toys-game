@@ -144,10 +144,10 @@
 ## Запуск на новом Mac
 
 1. Инструменты командной строки: `xcode-select --install`.
-2. Rust через rustup. Нужен [Homebrew](https://brew.sh).
+2. Rust через rustup и Trunk, который собирает страницу для браузера. Нужен [Homebrew](https://brew.sh).
 
    ```sh
-   brew install rustup
+   brew install rustup trunk
    echo 'export PATH="$(brew --prefix rustup)/bin:$PATH"' >> ~/.zshrc
    ```
 
@@ -168,8 +168,10 @@
 В одном терминале:
 
 ```sh
-cargo run -p server
+cargo run -p server -- --data-dir target/alive
 ```
+
+Сохранения этого сервера лежат отдельно, в `target/alive`: ваших персонажей он не трогает.
 
 В другом бот заходит в игру на 10 секунд и печатает, что видел:
 
