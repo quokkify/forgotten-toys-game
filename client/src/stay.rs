@@ -80,6 +80,7 @@ pub(crate) struct News {
     /// Only the server knows of these.
     pub dealt: usize,
     pub warnings: usize,
+    pub teas: usize,
 }
 
 impl News {
@@ -88,6 +89,7 @@ impl News {
         self.shots.clear();
         self.dealt = 0;
         self.warnings = 0;
+        self.teas = 0;
     }
 }
 
@@ -304,9 +306,11 @@ impl Stay {
                 aim: Angle::from_radians(intent.aim),
                 buttons: intent.buttons,
             };
+            let cups = self.prediction.state.heals;
             let step = self
                 .prediction
                 .play(input, &self.timeline, map, &bundle.content);
+            news.teas += usize::from(cups.saturating_sub(self.prediction.state.heals));
             for hit in step.hits {
                 self.numbers.add(now, None, hit.damage);
                 news.hits.push((tick, hit));

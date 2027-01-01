@@ -22,7 +22,7 @@ use sim::defs::{
 use sim::inventory::InvAction;
 use sim::loot::{BAG_REACH, Bag, BagId};
 use sim::math::{Angle, secs};
-use sim::player::{InputFrame, PlayerShot, PlayerState, SHOOT, shot_def, shot_pos};
+use sim::player::{HEAL, InputFrame, PlayerShot, PlayerState, SHOOT, shot_def, shot_pos};
 use sim::world::{CombatEvent, DevCommand, FREEZE_AFTER, Switches, World, WorldKind};
 use sim::{EntityId, Tick};
 
@@ -1630,6 +1630,39 @@ fn a_warning_of_an_unknown_attack_is_at_its_height_with_the_last_shot() {
     let passed = (game.client.view().tick - f64::from(from_tick)) as f32;
     let warning = game.client.view().enemies[0].warning.unwrap();
     assert!((warning - passed / 90.0).abs() < 1e-3, "{warning}");
+}
+
+#[test]
+fn a_cup_of_tea_is_told_once_when_it_is_drunk() {
+    let thirsty = Intent {
+        buttons: HEAL,
+        ..STILL
+    };
+    let mut game = Game::start(WorldKind::Arena);
+    for _ in 0..5 {
+        game.frame(TICK, &thirsty);
+        assert_eq!(game.client.teas(), 0, "nothing is to be healed");
+    }
+    game.frame(TICK, &STILL);
+    let mut hurt = game.snapshot();
+    hurt.tick = game.client.view().tick as Tick;
+    hurt.me.tick = hurt.tick;
+    hurt.me.hp = 10.0;
+    game.tell(ServerMsg::Snapshot(hurt.clone()));
+    let mut told = Vec::new();
+    for frame in 1..=45 {
+        game.frame(TICK, &thirsty);
+        told.extend(vec![frame; game.client.teas()]);
+        if frame == 5 {
+            // For the server, the first two inputs came too late. The client drinks the cup again on
+            // the third tick, but that has been told.
+            hurt.tick += 2;
+            hurt.me.tick += 2;
+            game.tell(ServerMsg::Snapshot(hurt.clone()));
+        }
+    }
+    // The next cup has to wait for half a second.
+    assert_eq!(told, [1, 33]);
 }
 
 /// The attack of `ENEMY` that lasts from `from_tick` for half a second and comes `lump_range` far.
