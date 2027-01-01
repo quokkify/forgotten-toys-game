@@ -1,0 +1,338 @@
+use std::convert::Infallible;
+
+use futures_util::{sink, stream};
+use protocol::ContentParts;
+use sim::defs::EnemyDefId;
+use sim::inventory::InvAction;
+use tempfile::{TempDir, tempdir};
+use tokio::sync::mpsc::unbounded_channel;
+use tokio::time::sleep;
+
+use super::*;
+use crate::PONG_LIMIT;
+
+const PING_EVERY: Duration = Duration::from_secs(5);
+const MBIT: u32 = 1_000_000 / 8;
+
+fn visit() -> (TempDir, Visit) {
+    let data = tempdir().unwrap();
+    let content = LiveContent::load("../data".as_ref()).unwrap();
+    let store = Store::open(data.path()).unwrap();
+    let (shared, _threads) = Shared::new(0, store, content).unwrap();
+    (data, Shared::visit(Arc::new(shared)))
+}
+
+fn hello() -> Result<Message, Infallible> {
+    let hello = ClientMsg::Hello {
+        version: PROTOCOL_VERSION,
+        profile: "owner".to_owned(),
+    };
+    Ok(Message::Binary(encode(&hello).into()))
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_client_that_answers_no_pings_is_dropped() {
+    let (_data, visit) = visit();
+    let start = Instant::now();
+    let incoming = stream::iter([hello()]).chain(stream::pending());
+    run(incoming, sink::drain(), visit).await;
+    assert_eq!(start.elapsed().as_secs(), PONG_LIMIT.as_secs());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_client_that_answers_pings_may_stay() {
+    let (_data, visit) = visit();
+    let start = Instant::now();
+    let pongs = stream::iter(0..12).then(|_| async {
+        sleep(PING_EVERY).await;
+        Ok(Message::Pong(Bytes::new()))
+    });
+    let incoming = stream::iter([hello()])
+        .chain(Box::pin(pongs))
+        .chain(stream::pending());
+    run(incoming, sink::drain(), visit).await;
+    let expected = 12 * PING_EVERY + PONG_LIMIT;
+    assert_eq!(start.elapsed().as_secs(), expected.as_secs());
+}
+
+/// A link on which `rate` bytes a second arrive at the other end. Like the system, it takes a
+/// little more than `http::SEND_BUFFER` ahead of them.
+fn link(
+    rate: u32,
+) -> (
+    impl Sink<Message> + Unpin + Send,
+    UnboundedReceiver<Message>,
+) {
+    const AHEAD: u32 = 147_000;
+    let (sender, mut on_the_way) = unbounded_channel();
+    let near_end = sink::unfold(Instant::now(), move |free_at: Instant, message| {
+        let size = match &message {
+            Message::Binary(bytes) => bytes.len() as u32,
+            _ => 0,
+        };
+        let takes = Duration::from_secs(1) * (size + 10) / rate;
+        let free_at = free_at.max(Instant::now()) + takes;
+        let _ = sender.send((free_at, message));
+        async move {
+            sleep_until(free_at - Duration::from_secs(1) * AHEAD / rate).await;
+            Ok::<_, Infallible>(free_at)
+        }
+    });
+    let (sender, far_end) = unbounded_channel();
+    tokio::spawn(async move {
+        while let Some((at, message)) = on_the_way.recv().await {
+            sleep_until(at).await;
+            let _ = sender.send(message);
+        }
+    });
+    (Box::pin(near_end), far_end)
+}
+
+/// Everything that is in `message`, with content in one piece once its last part is there.
+fn heard(message: &Message, parts: &mut ContentParts) -> Option<ServerMsg> {
+    let Message::Binary(bytes) = message else {
+        return None;
+    };
+    match decode(bytes).unwrap() {
+        ServerMsg::Part(part) => parts.add(part).unwrap().map(ServerMsg::Content),
+        message => Some(message),
+    }
+}
+
+/// With the real content and the real patience of the server.
+#[tokio::test(start_paused = true)]
+async fn a_client_with_a_slow_link_gets_the_content() {
+    for rate in [MBIT, MBIT / 5] {
+        let (_data, visit) = visit();
+        let (near_end, mut far_end) = link(rate);
+        let (sender, answers) = unbounded_channel();
+        sender.send(hello()).unwrap();
+        let incoming = stream::unfold(answers, async |mut answers| {
+            Some((answers.recv().await?, answers))
+        });
+        let client = tokio::spawn(async move {
+            let ask = || Message::Binary(encode(&ClientMsg::Ping(1)).into());
+            let (start, mut parts) = (Instant::now(), ContentParts::default());
+            let (mut asked, mut latest) = (start, Duration::ZERO);
+            sender.send(Ok(ask())).ok()?;
+            while let Some(message) = far_end.recv().await {
+                if let Message::Ping(_) = message {
+                    sender.send(Ok(Message::Pong(Bytes::new()))).ok()?;
+                }
+                match heard(&message, &mut parts) {
+                    Some(ServerMsg::Content(_)) => return Some((start.elapsed(), latest)),
+                    Some(ServerMsg::Pong(_)) => {
+                        latest = latest.max(asked.elapsed());
+                        asked = Instant::now();
+                        sender.send(Ok(ask())).ok()?;
+                    }
+                    _ => {}
+                }
+            }
+            None
+        });
+        run(Box::pin(incoming.fuse()), near_end, visit).await;
+        let done = client.await.unwrap();
+        let (took, latest) = done.expect("the server has hung up");
+        println!("{rate} bytes/s: the content took {took:.1?}, an answer up to {latest:.1?}");
+        assert!(took > 2 * PONG_LIMIT, "{took:?} is no slow link");
+    }
+}
+
+/// Regression guard: new content held up the snapshots until so many were waiting that the player
+/// was let go.
+#[tokio::test(start_paused = true)]
+async fn new_content_holds_up_nothing() {
+    const FRAME: Duration = Duration::from_millis(33);
+    const FRAMES: u32 = 1800;
+    /// Half of the first content is through by then.
+    const NEWER_AT: u32 = 500;
+    let content = LiveContent::load("../data".as_ref()).unwrap();
+    let mut newer = LiveContent::load("../data".as_ref()).unwrap();
+    newer.version = 1;
+    let (out, parcels) = Outgoing::new();
+    let (near_end, mut far_end) = link(MBIT);
+    tokio::spawn(write(near_end, parcels, PING_EVERY));
+
+    let start = Instant::now();
+    out.send_content(&content);
+    let overflow = out.overflow.clone();
+    // One message in every frame stands for the snapshots.
+    tokio::spawn(async move {
+        for frame in 0..FRAMES {
+            sleep_until(start + FRAME * frame).await;
+            if frame == NEWER_AT {
+                out.send_content(&newer);
+            }
+            out.send(&ServerMsg::Pong(frame));
+        }
+    });
+    let (mut parts, mut begun, mut whole) = (ContentParts::default(), Vec::new(), 0);
+    let (mut frame, mut latest) = (0, Duration::ZERO);
+    while let Some(message) = far_end.recv().await {
+        if let Message::Binary(bytes) = &message
+            && let Ok(ServerMsg::Part(part)) = decode(bytes)
+            && part.start == 0
+        {
+            begun.push(frame);
+        }
+        match heard(&message, &mut parts) {
+            Some(ServerMsg::Content(_)) => whole += 1,
+            Some(ServerMsg::Pong(heard)) => {
+                assert_eq!(heard, frame);
+                latest = latest.max(start.elapsed() - FRAME * frame);
+                frame += 1;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(frame, FRAMES);
+    assert!(latest < Duration::from_secs(2), "{latest:?}");
+    // What was left of the first content did not go out, and what followed the second one did not
+    // overtake its beginning.
+    assert_eq!((begun, whole), (vec![0, NEWER_AT], 1));
+    let too_many = timeout(Duration::ZERO, overflow.notified()).await;
+    assert!(too_many.is_err(), "the queue was full");
+}
+
+#[tokio::test]
+async fn a_save_starts_when_the_one_before_it_is_finished() {
+    let (_data, visit) = visit();
+    let store = &visit.server.store;
+    let profile = store.profile("owner").unwrap();
+    let rules = visit.server.content.borrow().rules.clone();
+    let (class, def) = rules.classes.first_key_value().unwrap();
+    let mut character = newcomer(class.clone(), def);
+    character.id = store.create(profile, &character).unwrap();
+
+    let mut saves = Saves::new(store.clone());
+    for heals in [5, 4, 3] {
+        character.heals = heals;
+        saves.push(character.clone(), None);
+    }
+    for (heals, waiting) in [(5, 2), (4, 1), (3, 0)] {
+        assert_eq!((saves.is_empty(), saves.waiting.len()), (false, waiting));
+        assert_eq!(saves.next().await.unwrap().heals, heals);
+    }
+    assert!(saves.is_empty());
+    assert_eq!(store.load(profile, character.id).unwrap(), Some(character));
+}
+
+#[tokio::test]
+async fn nothing_is_written_after_a_failed_save() {
+    let (_data, visit) = visit();
+    let rules = visit.server.content.borrow().rules.clone();
+    let (class, def) = rules.classes.first_key_value().unwrap();
+    // Not in the database.
+    let character = newcomer(class.clone(), def);
+    let mut saves = Saves::new(visit.server.store.clone());
+    saves.push(character.clone(), None);
+    saves.push(character, None);
+    assert!(matches!(saves.next().await, Err(SaveError::Missing)));
+    assert!(saves.is_empty() && saves.waiting.is_empty());
+}
+
+/// Which of the messages say that the player is too fast.
+fn times_told(messages: &mut mpsc::Receiver<Parcel>) -> usize {
+    let messages = std::iter::from_fn(|| messages.try_recv().ok());
+    let too_fast = ServerMsg::Notice(Notice::TooFast);
+    messages
+        .filter(
+            |parcel| matches!(parcel, Parcel::Message(m) if decode(m).as_ref() == Ok(&too_fast)),
+        )
+        .count()
+}
+
+#[tokio::test(start_paused = true)]
+async fn actions_that_are_too_fast_or_have_no_place_do_nothing() {
+    let (_data, visit) = visit();
+    let server = &*visit.server;
+    let profile = server.store.profile("owner").unwrap();
+    let (out, mut messages) = Outgoing::new();
+    let mut session = Session::new(server, out);
+    session.profile = Some(profile);
+    let rules = server.content.borrow().rules.clone();
+    let class = rules.classes.keys().next().unwrap();
+    session.create(profile, class.clone()).await.unwrap();
+    let id = server.store.list(profile).unwrap()[0].id;
+    session.start(profile, id).await.unwrap();
+    let action = ClientMsg::Inv {
+        you: session.stay.as_ref().unwrap().id,
+        action: InvAction::Discard(0),
+    };
+
+    // The disk is far behind.
+    let places = session.actions.clone();
+    let places = places.try_acquire_many_owned(ACTION_LIMIT as u32);
+    for _ in 0..1000 {
+        session.obey(action.clone()).await.unwrap();
+    }
+    assert_eq!(times_told(&mut messages), 1);
+    sleep(TOLD_EVERY).await;
+    session.obey(action.clone()).await.unwrap();
+    assert_eq!(times_told(&mut messages), 1);
+    drop(places);
+
+    // What was refused did not count, so all of the reserve is there.
+    sleep(TOLD_EVERY).await;
+    for _ in 0..ACTION_RESERVE {
+        session.obey(action.clone()).await.unwrap();
+    }
+    assert_eq!(times_told(&mut messages), 0);
+    // The world has refused all of them, and there are places again.
+    while session.actions.available_permits() < ACTION_LIMIT {
+        std::thread::yield_now();
+    }
+    session.obey(action).await.unwrap();
+    assert_eq!(times_told(&mut messages), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn nobody_who_clicks_is_too_fast() {
+    let mut pace = Pace::new();
+    let mut granted = |tries: u32| (0..tries).filter(|_| pace.allows_one()).count();
+    assert_eq!(granted(100), 32);
+    // From there on, ten a second.
+    for _ in 0..50 {
+        sleep(Duration::from_millis(100)).await;
+        assert_eq!(granted(5), 1);
+    }
+    // Long rests do not add up.
+    sleep(Duration::from_secs(3600)).await;
+    assert_eq!(granted(100), 32);
+}
+
+/// Regression guard: a player whose killer was not in the content any more was shown its id.
+#[tokio::test]
+async fn the_report_of_a_death_does_not_depend_on_newer_content() {
+    let (_data, visit) = visit();
+    let server = &*visit.server;
+    let profile = server.store.profile("owner").unwrap();
+    let rules = server.content.borrow().rules.clone();
+    let (class, def) = rules.classes.first_key_value().unwrap();
+    let mut character = newcomer(class.clone(), def);
+    character.id = server.store.create(profile, &character).unwrap();
+    let mut newer = LiveContent::load("../data".as_ref()).unwrap();
+    Arc::make_mut(&mut newer.rules).enemies.clear();
+    server.content.send_replace(Arc::new(newer));
+
+    let (out, mut messages) = Outgoing::new();
+    let mut session = Session::new(server, out);
+    session.profile = Some(profile);
+    let death = Death {
+        id: EntityId(1),
+        character,
+        killer: EnemyDefId("windup_mouse".to_owned()),
+        rounds: 0,
+    };
+    let killer = "Заводная мышь".to_owned();
+    let died = WorldEvent::Died { death, killer };
+    session.react(Some(died)).await.unwrap();
+    let Ok(Parcel::Message(first)) = messages.try_recv() else {
+        panic!("there is no message");
+    };
+    let Ok(ServerMsg::Died(report)) = decode(&first) else {
+        panic!("the first message must be the report");
+    };
+    assert_eq!(report.killer, "Заводная мышь");
+}
