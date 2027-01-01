@@ -1,1 +1,0 @@
-13.9 кадров в секунду, длинных пауз: 1, за 0.9 с, webgl2, ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)
