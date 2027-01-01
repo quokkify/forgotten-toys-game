@@ -1172,6 +1172,30 @@ fn bag(id: u32, pos: Vec2, owner: Option<CharacterId>, until: Option<Tick>) -> B
     }
 }
 
+/// What a player has put down lies there as well, but it is no news for the ear.
+#[test]
+fn a_bag_of_loot_is_told_once_when_it_falls() {
+    let mut game = Game::start(WorldKind::Arena);
+    let mut told = |bags: &[&Bag]| {
+        let bags = bags.iter().map(|&bag| bag.clone()).collect();
+        game.tell(ServerMsg::Loot(bags));
+        [(); 2].map(|()| {
+            game.frame(TICK, &STILL);
+            game.client.bags()
+        })
+    };
+    let at = vec2(20.0, 21.0);
+    let (loot, next) = (bag(3, at, Some(7), None), bag(5, at, Some(7), None));
+    let dropped = bag(4, at, Some(7), Some(900));
+    assert_eq!(told(&[&loot]), [1, 0]);
+    assert_eq!(told(&[&loot, &dropped]), [0, 0]);
+    let mut lighter = loot.clone();
+    lighter.items[1] = None;
+    assert_eq!(told(&[&lighter, &dropped]), [0, 0], "something was taken");
+    assert_eq!(told(&[&dropped]), [0, 0]);
+    assert_eq!(told(&[&dropped, &next]), [1, 0], "of the next boss");
+}
+
 /// What the boss has left comes before what the player has put down, and that before what is for
 /// everyone, however near.
 #[test]
