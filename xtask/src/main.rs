@@ -1,6 +1,7 @@
 mod backgrounds;
 mod bench;
 mod changed;
+mod gallery;
 mod memory;
 mod pen;
 mod shot;
