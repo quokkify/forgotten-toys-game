@@ -44,6 +44,9 @@ pub struct Game {
     taken_at: f64,
     /// Since when nobody has seen the page.
     unseen_since: Option<f64>,
+    /// Whether the last picture is from before the page or the window was hidden. Whatever is
+    /// pressed until the next one is for something that may be long gone.
+    stale: bool,
     debug: bool,
     /// Shown with the debug numbers.
     report: Option<String>,
@@ -77,6 +80,7 @@ impl Game {
             now: 0.0,
             taken_at: 0.0,
             unseen_since: None,
+            stale: false,
             debug: false,
             report: None,
             frames: FrameTimes::default(),
@@ -133,6 +137,9 @@ impl Game {
     }
 
     fn press(&mut self, binding: Binding, down: bool) {
+        if down && self.stale {
+            return;
+        }
         if let Some(open) = self.open {
             if down {
                 self.press_in_settings(open, binding);
@@ -236,6 +243,7 @@ impl Game {
 
     /// The window cannot be seen any more. `frame` still has to be called to keep the connection.
     pub fn hide(&mut self) {
+        self.stale = true;
         self.focus(false);
         self.driver.send(ClientMsg::Hidden);
     }
@@ -267,8 +275,8 @@ impl Game {
         }
     }
 
-    /// Goes on to `now`, in seconds, for a picture. Nobody asks a hidden page for one, so from now
-    /// on it can be seen.
+    /// Goes on to `now`, in seconds. In a page, that is for a picture, and nobody asks a hidden one
+    /// for that: from now on it can be seen. A window also goes on like this while it is hidden.
     pub fn frame(&mut self, now: f64) {
         // It may have slept all the time.
         self.frame_unseen(now);
@@ -367,6 +375,9 @@ impl Game {
     pub fn ui(&mut self, ui: &mut egui::Ui, viewport: Viewport) {
         let answer = ui::show(ui, ui::field(viewport), &self.shown());
         self.columns = answer.columns;
+        if std::mem::take(&mut self.stale) {
+            return;
+        }
         if let Some(request) = answer.request {
             self.driver.send(request);
         }
@@ -1290,6 +1301,67 @@ pub(crate) mod tests {
         // The connection lives on.
         let last = frames.expect("no inputs");
         assert_eq!((last.mv, last.buttons), (None, 0));
+    }
+
+    /// What is pressed then is for what was there before, which may be long gone.
+    #[test]
+    fn nobody_plays_before_there_is_a_picture_again() {
+        let hide_page: fn(&mut Game) = |game| game.hide_page(1.0);
+        for hide in [hide_page, Game::hide] {
+            let (mut game, line) = in_town();
+            let page = Page::new();
+            page.draw(&mut game, Vec::new());
+            hide(&mut game);
+            line.borrow_mut().sent.clear();
+            let press_all = |game: &mut Game| {
+                for key in [KeyCode::KeyX, KeyCode::KeyR, KeyCode::Escape, KeyCode::F3] {
+                    press(game, key);
+                }
+                game.key(KeyCode::KeyW, true);
+                game.mouse_button(MouseButton::Left, true, false);
+            };
+            press_all(&mut game);
+            assert_eq!(line.borrow().sent, []);
+            assert!(!game.debug);
+            game.frame(1.1);
+            let sent = std::mem::take(&mut line.borrow_mut().sent);
+            let frames = sent.iter().find_map(|message| match message {
+                ClientMsg::Inputs { frames, .. } => Some(frames),
+                _ => None,
+            });
+            assert!(!frames.expect("no inputs").iter().any(does_something));
+
+            page.draw(&mut game, Vec::new());
+            press_all(&mut game);
+            let asked = [ClientMsg::EnterPortal, ClientMsg::Escape, ClientMsg::ToMenu];
+            assert_eq!(line.borrow().sent, asked);
+            assert!(game.debug);
+        }
+    }
+
+    #[test]
+    fn no_button_is_pressed_before_there_is_a_picture_again() {
+        let (mut game, line) = at_the_list();
+        let page = Page::new();
+        let enter = |game: &mut Game| {
+            let key = |pressed| Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            };
+            page.draw(game, vec![key(true), key(false)]);
+            std::mem::take(&mut line.borrow_mut().sent)
+        };
+        for _ in 0..3 {
+            page.draw(&mut game, Vec::new());
+        }
+        game.hide_page(1.0);
+        game.frame(1.1);
+        line.borrow_mut().sent.clear();
+        assert_eq!(enter(&mut game), []);
+        assert_eq!(enter(&mut game), [ClientMsg::Play { id: 1 }]);
     }
 
     // --- Things ------------------------------------------------------------------------------------
