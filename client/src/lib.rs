@@ -464,6 +464,12 @@ impl Client {
         self.news.teas
     }
 
+    /// How many bags of loot have fallen for the player, as the server has told since the frame before the
+    /// last one. What somebody has put down is not loot.
+    pub fn bags(&self) -> usize {
+        self.news.bags
+    }
+
     /// How many attacks have begun in the last frame whose bullets fly as far as the player, wherever they
     /// are aimed. Each is told once. One that comes that near only shortly before its first shot is not
     /// told at all.

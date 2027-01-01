@@ -67,6 +67,8 @@ pub(crate) struct Stay {
     heard_at: f64,
     /// Hits of this player on enemies that the next frame will tell of.
     dealt: usize,
+    /// Bags of loot that the next frame will tell of.
+    bags: usize,
     /// The attacks that are on their way and have been told of: by whom, and since when.
     warned: Vec<(EntityId, Tick)>,
     /// From the last snapshot.
@@ -82,6 +84,7 @@ pub(crate) struct News {
     pub shots: Vec<PlayerShot>,
     /// Only the server knows of these.
     pub dealt: usize,
+    pub bags: usize,
     pub warnings: usize,
     pub teas: usize,
     pub hurt: bool,
@@ -93,6 +96,7 @@ impl News {
         self.hits.clear();
         self.shots.clear();
         self.dealt = 0;
+        self.bags = 0;
         self.warnings = 0;
         self.teas = 0;
         self.hurt = false;
@@ -143,6 +147,7 @@ impl Stay {
             offset: (Vec2::ZERO, now),
             heard_at: now,
             dealt: 0,
+            bags: 0,
             warned: Vec::new(),
             slack: 0,
             confirmed: None,
@@ -194,6 +199,12 @@ impl Stay {
     }
 
     pub fn hear_loot(&mut self, loot: Vec<Bag>) {
+        // What somebody has put down has an end. The loot of whoever goes is gone at once, so nobody
+        // finds any when they come.
+        let fallen = loot
+            .iter()
+            .filter(|bag| bag.until.is_none() && !self.loot.iter().any(|known| known.id == bag.id));
+        self.bags += fallen.count();
         self.loot = loot;
     }
 
@@ -303,6 +314,7 @@ impl Stay {
         news: &mut News,
     ) -> Vec<InputFrame> {
         news.dealt = mem::take(&mut self.dealt);
+        news.bags = mem::take(&mut self.bags);
         self.others.advance(now);
         self.clock.advance(now);
         if now - self.heard_at > MAX_BREAK {

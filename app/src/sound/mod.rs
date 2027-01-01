@@ -20,7 +20,11 @@ pub(crate) use native::Speaker;
 pub(crate) use web::Speaker;
 
 /// Only what the owner has approved: `docs/audio/README.md` has the list.
-const FILES: [&[u8]; 25] = [
+const FILES: [&[u8]; 29] = [
+    include_bytes!("../../sounds/bag_1.ogg"),
+    include_bytes!("../../sounds/bag_2.ogg"),
+    include_bytes!("../../sounds/bag_3.ogg"),
+    include_bytes!("../../sounds/bag_4.ogg"),
     include_bytes!("../../sounds/death.ogg"),
     include_bytes!("../../sounds/hit_1.ogg"),
     include_bytes!("../../sounds/hit_2.ogg"),
@@ -61,6 +65,8 @@ pub(crate) enum Sound {
     Warning,
     /// The player has drunk a cup of tea and is better.
     Tea,
+    /// What a beaten boss has left for the player has fallen on the rug.
+    Bag,
     /// The player has used the volley.
     Volley,
     /// Of the weapon, whatever number of bullets it fires at a time.
@@ -73,13 +79,14 @@ impl Sound {
     /// Places in `FILES`.
     pub fn takes(self) -> Range<usize> {
         match self {
-            Self::Death => 0..1,
-            Self::Hit => 1..5,
-            Self::Hurt => 5..9,
-            Self::Shot => 9..13,
-            Self::Tea => 13..17,
-            Self::Volley => 17..21,
-            Self::Warning => 21..25,
+            Self::Bag => 0..4,
+            Self::Death => 4..5,
+            Self::Hit => 5..9,
+            Self::Hurt => 9..13,
+            Self::Shot => 13..17,
+            Self::Tea => 17..21,
+            Self::Volley => 21..25,
+            Self::Warning => 25..29,
         }
     }
 
@@ -92,8 +99,9 @@ impl Sound {
             Self::Hit => 0.09,
             // Half a second lies between two attacks of an enemy, and those of a swarm come anyhow.
             Self::Warning => 0.3,
-            // The weapon, the volley and the tea see to it themselves, and nobody dies twice.
-            Self::Shot | Self::Volley | Self::Tea | Self::Death => 0.0,
+            // The weapon, the volley and the tea see to it themselves. Nobody dies twice, and a boss
+            // leaves one bag.
+            Self::Shot | Self::Volley | Self::Tea | Self::Death | Self::Bag => 0.0,
         }
     }
 }
@@ -119,6 +127,7 @@ pub(crate) fn of(client: &Client) -> Vec<Sound> {
         (hurt, Sound::Hurt),
         (warned, Sound::Warning),
         (better, Sound::Tea),
+        (client.bags() > 0, Sound::Bag),
         (fired(Slot::Ability), Sound::Volley),
         (fired(Slot::Weapon), Sound::Shot),
         (hit, Sound::Hit),
@@ -210,6 +219,7 @@ mod tests {
             Sound::Hurt,
             Sound::Warning,
             Sound::Tea,
+            Sound::Bag,
             Sound::Volley,
             Sound::Shot,
             Sound::Hit,
