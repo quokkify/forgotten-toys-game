@@ -351,6 +351,20 @@ impl Client {
         self.stay.as_ref()?.confirmed()
     }
 
+    /// At the list of characters, the request of someone who plays without a menu: for the first
+    /// one, or for a new one if there is none.
+    pub fn way_in(&self) -> Option<ClientMsg> {
+        let Screen::Characters(list) = &self.view.screen else {
+            return None;
+        };
+        if let Some(character) = list.first() {
+            return Some(ClientMsg::Play { id: character.id });
+        }
+        let classes = &self.bundle.as_ref()?.content.classes;
+        let class = classes.keys().next()?.clone();
+        Some(ClientMsg::Create { class })
+    }
+
     /// The character as it is on disk, with everything it has. Only on `Screen::World`.
     pub fn character(&self) -> Option<&Character> {
         self.stay.as_ref().map(Stay::character)
