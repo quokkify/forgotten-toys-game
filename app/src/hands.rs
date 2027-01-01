@@ -143,7 +143,7 @@ impl Hands {
         if self
             .wanted
             .as_ref()
-            .is_some_and(|wanted| wanted.is_done(things))
+            .is_some_and(|wanted| wanted.is_done(things, &view.loot))
         {
             self.wanted = None;
             self.say(LEFT_OVER);
@@ -257,10 +257,13 @@ impl Waiting {
 
 impl Wanted {
     /// Whether the player has got all there is room for, and something is left. The bag and the
-    /// backpack change one after the other.
-    fn is_done(&self, things: Things) -> bool {
-        let Some(bag) = things.bag else { return false };
-        if *things.character == self.character || *bag == self.bag || bag.id != self.bag.id {
+    /// backpack change one after the other, and by then the player may have run on. So the bag is
+    /// looked for in `loot`, which has those out of reach too.
+    fn is_done(&self, things: Things, loot: &[Bag]) -> bool {
+        let Some(bag) = loot.iter().find(|bag| bag.id == self.bag.id) else {
+            return false;
+        };
+        if *things.character == self.character || *bag == self.bag {
             return false;
         }
         let (mut character, mut bag) = (things.character.clone(), bag.clone());
@@ -314,6 +317,8 @@ pub(crate) mod tests {
         hands: Hands,
         character: Character,
         bag: Option<sim::loot::Bag>,
+        /// Whether the player has walked out of the reach of the bag. It is still told of it.
+        away: bool,
         view: ViewState,
         you: EntityId,
     }
@@ -327,6 +332,7 @@ pub(crate) mod tests {
                 hands: Hands::default(),
                 character,
                 bag: (!things.is_empty()).then(|| bag(Vec2::ZERO, things)),
+                away: false,
                 view: ViewState::default(),
                 you: EntityId(1),
             }
@@ -348,10 +354,11 @@ pub(crate) mod tests {
         }
 
         fn go_on(&mut self, now: f64) {
+            self.view.loot = self.bag.iter().cloned().collect();
             let things = Things {
                 you: self.you,
                 character: &self.character,
-                bag: self.bag.as_ref(),
+                bag: self.bag.as_ref().filter(|_| !self.away),
                 content: &CONTENT,
             };
             self.hands.go_on(now, Some(things), &self.view);
@@ -362,7 +369,7 @@ pub(crate) mod tests {
             let things = Things {
                 you: self.you,
                 character: &self.character,
-                bag: self.bag.as_ref(),
+                bag: self.bag.as_ref().filter(|_| !self.away),
                 content: &CONTENT,
             };
             self.hands.press(press, things)
@@ -548,6 +555,12 @@ pub(crate) mod tests {
             world.go_on(6.2);
             assert_eq!(world.hands.notice(), None, "{room}");
         }
+        // Even if the player has run on before the answer.
+        let mut world = crowd(2);
+        world.press(1.0, Press::TakeAll);
+        world.away = true;
+        world.answer(1.1, InvAction::TakeAll(BAG));
+        assert_eq!(world.hands.notice(), Some("В мешке ещё есть вещи"));
         // The server says it itself if nothing at all has room.
         let mut world = crowd(0);
         world.press(1.0, Press::TakeAll);

@@ -129,13 +129,7 @@ impl World {
         if let Some((seen, left)) = seen.zip(left)
             && let Some(bag) = self.bags.get_mut(&seen.id)
         {
-            // What the player cannot see is still in it.
-            let places = seen.items.iter().zip(&left.items);
-            for (place, (seen, left)) in bag.items.iter_mut().zip(places) {
-                if seen != left {
-                    *place = None;
-                }
-            }
+            bag.follow(&seen, &left);
             if !bag.has_any() {
                 self.bags.remove(&seen.id);
             }

@@ -54,6 +54,17 @@ impl Bag {
         seen.pending.clear();
         seen.has_any().then_some(seen)
     }
+
+    /// Does here what has been done to `seen`, which `seen_by` has given and which is `left` now. What
+    /// is hidden there stays as it is.
+    pub(crate) fn follow(&mut self, seen: &Bag, left: &Bag) {
+        let places = seen.items.iter().zip(&left.items);
+        for (place, (seen, left)) in self.items.iter_mut().zip(places) {
+            if seen != left {
+                place.clone_from(left);
+            }
+        }
+    }
 }
 
 /// What falls out of `table` for `owner` on lap number `lap`: potions, tea, a piece of gear and, with
@@ -179,6 +190,33 @@ mod tests {
         };
         assert!(!empty.has_any());
         assert_eq!(empty.seen_by(1), None);
+    }
+
+    #[test]
+    fn a_bag_follows_what_was_done_to_what_was_seen() {
+        let thing = |uid| {
+            let def = ItemDefId("tea".to_owned());
+            Some(Item { uid, def })
+        };
+        let mut bag = Bag {
+            id: BagId(4),
+            pos: Vec2::ZERO,
+            items: vec![thing(10), thing(11), None, thing(13), thing(14)],
+            owner: None,
+            until: Some(700),
+            pending: vec![(11, 1)],
+        };
+        let seen = bag.seen_by(2).unwrap();
+        let mut left = seen.clone();
+        left.items[0] = None;
+        left.items[2] = thing(12);
+        left.items[3] = thing(15);
+        bag.follow(&seen, &left);
+        let items = [None, thing(11), thing(12), thing(15), thing(14)];
+        assert_eq!(
+            (&bag.items[..], &bag.pending[..]),
+            (&items[..], &[(11, 1)][..])
+        );
     }
 
     #[test]

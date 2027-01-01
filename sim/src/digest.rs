@@ -5,6 +5,7 @@ use glam::{Vec2, vec2};
 
 use crate::bullets::{Emission, bullet_pos};
 use crate::defs::{Action, Content, EnemyDefId, ItemKind, PatternId, Target};
+use crate::loot::Bag;
 use crate::math::Angle;
 use crate::player::{ABILITY, HEAL, InputFrame, PlayerShot, SHOOT, shot_pos};
 use crate::testkit;
@@ -15,7 +16,7 @@ use crate::{EntityId, TICK_RATE};
 pub const DIGEST_SEED: u64 = 7;
 /// What `digest(DIGEST_SEED)` has to be. It changes with the rules, and then the test tells the new
 /// one.
-pub const DIGEST: u64 = 0xbcbe_e5e8_4969_c3b8;
+pub const DIGEST: u64 = 0x9397_4051_2dae_130f;
 
 const SECS: u32 = 60;
 const PLAYERS: [EntityId; 2] = [EntityId(1), EntityId(2)];
@@ -56,9 +57,6 @@ fn play(seed: u64) -> Minute {
         deaths: 0,
         bullets: [0; 2],
         bags: 0,
-    };
-    let fold = |number: &mut u64, bits: u32| {
-        *number = (*number ^ u64::from(bits)).wrapping_mul(0x0000_0100_0000_01b3);
     };
     let mut dice = Dice(seed);
     let content = content();
@@ -165,16 +163,27 @@ fn play(seed: u64) -> Minute {
             show(bag.pos);
         }
         for bag in &bags {
-            let uids = bag.items.iter().map(|i| i.as_ref().map_or(0, |i| i.uid));
-            for number in uids.chain([bag.id.0.into()]) {
-                fold(&mut minute.number, number as u32);
-                fold(&mut minute.number, (number >> 32) as u32);
-            }
+            fold_things(&mut minute.number, bag);
         }
         minute.bags = minute.bags.max(bags.len());
         minute.bullets = [0, 1].map(|side| minute.bullets[side].max(bullets[side]));
     }
     minute
+}
+
+fn fold(number: &mut u64, bits: u32) {
+    *number = (*number ^ u64::from(bits)).wrapping_mul(0x0000_0100_0000_01b3);
+}
+
+fn fold_things(number: &mut u64, bag: &Bag) {
+    fold(number, bag.id.0);
+    for item in &bag.items {
+        let uid = item.as_ref().map_or(0, |item| item.uid);
+        fold(number, uid as u32);
+        fold(number, (uid >> 32) as u32);
+        let def = item.iter().flat_map(|item| item.def.0.bytes());
+        def.for_each(|letter| fold(number, letter.into()));
+    }
 }
 
 /// SplitMix64: the same everywhere, and it stays so whatever the libraries do.
@@ -201,12 +210,33 @@ impl Dice {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::loot::BagId;
 
     /// In the browser, `?selftest` compares with the same number.
     #[test]
     fn a_minute_of_combat_comes_to_the_known_number() {
         let number = digest(DIGEST_SEED);
         assert_eq!(number, DIGEST, "it is {number:#018x} now");
+    }
+
+    #[test]
+    fn things_of_other_kinds_come_to_another_number() {
+        let number = |def: &str| {
+            let bag = Bag {
+                id: BagId(3),
+                pos: Vec2::ZERO,
+                items: vec![None, testkit::item(def)],
+                owner: None,
+                until: None,
+                pending: Vec::new(),
+            };
+            let mut number = 1;
+            fold_things(&mut number, &bag);
+            number
+        };
+        assert_eq!(number("tea"), number("tea"));
+        assert_ne!(number("tea"), number("locket"));
+        assert_ne!(number("pot_atk"), number("pot_def"));
     }
 
     #[test]

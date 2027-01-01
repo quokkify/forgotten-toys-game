@@ -1424,6 +1424,61 @@ fn only_the_boss_bag_goes_with_its_owner() {
     }
 }
 
+/// For `ME`, as if it had put it down.
+fn put_down(w: &mut World, id: BagId) -> Bag {
+    let bag = Bag {
+        id,
+        pos: w.map.spawn,
+        items: vec![testkit::item("locket")],
+        owner: Some(1),
+        until: Some(Tick::MAX),
+        pending: Vec::new(),
+    };
+    w.bags.insert(id, bag.clone());
+    bag
+}
+
+#[test]
+fn a_countdown_takes_only_what_the_bosses_have_left() {
+    let mut content = testkit::content();
+    content.rules.arena.rounds = vec![EnemyDefId("moody".to_owned())];
+    let mut w = World::new(WorldKind::Arena, testkit::rug().into(), content.into(), 7);
+    w.join(ME, testkit::soldier()).unwrap();
+    let dropped = put_down(&mut w, BagId(77));
+    let left = Bag {
+        id: BagId(78),
+        until: None,
+        ..dropped.clone()
+    };
+    w.bags.insert(left.id, left.clone());
+    let counts = |w: &World| {
+        let mut events = w.events_since(0).iter();
+        events.any(|(_, event)| {
+            let CombatEvent::Arena { phase, .. } = event else {
+                return false;
+            };
+            matches!(phase, ArenaPhase::Countdown { .. })
+        })
+    };
+    assert_eq!(w.bags_for(ME), [dropped.clone(), left]);
+    while !counts(&w) {
+        play(&mut w, 1);
+    }
+    assert_eq!(w.bags_for(ME), [dropped]);
+}
+
+#[test]
+fn what_a_boss_leaves_does_not_join_what_was_put_down() {
+    let (mut w, boss) = hoard(&[ME]);
+    let dropped = put_down(&mut w, BagId(77));
+    finish(&mut w, boss);
+    let [loot, other] = &w.bags_for(ME)[..] else {
+        panic!("{:?}", w.bags_for(ME));
+    };
+    assert_eq!((loot.until, loot.items.len()), (None, 4));
+    assert_eq!(other, &dropped);
+}
+
 #[test]
 fn only_what_is_seen_can_be_taken() {
     let (mut w, boss) = hoard(&[ME, OTHER]);
