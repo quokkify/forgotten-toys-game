@@ -885,6 +885,7 @@ fn a_thing_fades_until_the_server_has_answered() {
             open: None,
             pace: None,
             report: None,
+            auto: false,
         };
         let output = stage.ctx.run_ui(RawInput::default(), |ui| {
             show(ui, field(window), &shown);

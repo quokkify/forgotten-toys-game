@@ -1,6 +1,7 @@
 mod backgrounds;
 mod bench;
 mod changed;
+mod gallery;
 mod memory;
 mod pen;
 mod shot;
@@ -17,6 +18,7 @@ const USAGE: &str = "usage: cargo run -p xtask -- sprites
        cargo run -p xtask -- backgrounds <folder>
        cargo run -p xtask -- changed-crates < <list of files>
        cargo run -p xtask -- content-size
+       cargo run -p xtask -- gallery [--open]
        cargo run -p xtask -- shot [--map town] [--at 24.5,30] [--angle 0] [--size 1920x1080] <out.png>
        cargo run -p xtask -- bench <app|safari|safari-webgl2> <report> <processes> <commit> <out.json>";
 
@@ -59,6 +61,7 @@ fn main() -> anyhow::Result<()> {
             println!("{}", parts.sum::<usize>());
             Ok(())
         }
+        Some("gallery") => gallery::run(&data, &args[1..]),
         Some("shot") => shot::run(&data, &args[1..]),
         Some("bench") => bench::run(&args[1..]),
         _ => bail!(USAGE),

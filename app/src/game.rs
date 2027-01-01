@@ -8,9 +8,9 @@ use glam::Vec2;
 use protocol::ClientMsg;
 use protocol::bench::SCENE;
 use render::{DrawItem, Field, Viewport, build_scene};
-use sim::Tick;
 use sim::defs::Bundle;
 use sim::world::WorldKind;
+use sim::{EntityId, Tick};
 use winit::event::MouseButton;
 use winit::keyboard::{KeyCode, ModifiersState};
 
@@ -70,6 +70,8 @@ pub struct Game {
     columns: [f32; 2],
     /// When it can ask the next time to get into the scene.
     ask_at: f64,
+    /// Who has switched the shooting on. Nobody else shoots on its own.
+    auto_for: Option<EntityId>,
 }
 
 impl Game {
@@ -100,6 +102,7 @@ impl Game {
             command_held: false,
             columns: [0.0; 2],
             ask_at: 0.0,
+            auto_for: None,
         }
     }
 
@@ -177,6 +180,10 @@ impl Game {
                     self.change(Change::Hints(!self.input.settings().hints));
                 }
                 Command::TakeAll if playing => self.handle(Press::TakeAll),
+                Command::AutoFire if playing => {
+                    self.input.toggle_auto();
+                    self.auto_for = things(&self.driver.client).map(|things| things.you);
+                }
                 Command::Sight if playing => {
                     self.change(Change::Sight(match self.input.settings().sight {
                         Sight::Ahead => Sight::Centered,
@@ -339,6 +346,10 @@ impl Game {
         self.camerawork.follow(view.me.pos);
         let client = &self.driver.client;
         self.hands.go_on(now, things(client), client.view());
+        // It was for the one who was on the screen then, and in that world.
+        if self.input.auto() && things(client).map(|things| things.you) != self.auto_for {
+            self.input.stop_auto();
+        }
         if let Some(open) = self.open
             && Place::of(self.view()) != Some(open.place)
         {
@@ -497,6 +508,7 @@ impl Game {
             open: self.open,
             pace: self.debug.then(|| self.frames.pace()),
             report: self.report.as_deref().filter(|_| self.debug),
+            auto: self.input.auto(),
         }
     }
 }
@@ -668,6 +680,82 @@ pub(crate) mod tests {
         assert_eq!(game.view().screen, Screen::World);
         line.borrow_mut().sent.clear();
         (game, line)
+    }
+
+    fn die(line: &RefCell<Line>) {
+        say(
+            line,
+            ServerMsg::Died(protocol::DeathReport {
+                killer: "Заводная мышь".to_owned(),
+                rounds: 0,
+                gear: Default::default(),
+            }),
+        );
+    }
+
+    #[test]
+    fn auto_fire_is_for_the_world_only() {
+        let (mut game, _line) = at_the_list();
+        press(&mut game, KeyCode::KeyI);
+        assert!(!game.input.auto());
+
+        let (mut game, line) = in_town();
+        press(&mut game, KeyCode::KeyI);
+        assert!(game.input.auto() && game.shown().auto);
+        game.frame(1.1);
+        assert_eq!(game.input.intent(game.camera()).buttons, SHOOT);
+        press(&mut game, KeyCode::KeyI);
+        assert!(!game.input.auto() && !game.shown().auto);
+
+        // Whoever is gone does not shoot, and the next one does not either.
+        press(&mut game, KeyCode::KeyI);
+        die(&line);
+        game.frame(1.2);
+        assert!(matches!(game.view().screen, Screen::Dead(_)));
+        assert!(!game.input.auto());
+        press(&mut game, KeyCode::KeyI);
+        assert!(!game.input.auto());
+    }
+
+    #[test]
+    fn auto_fire_ends_with_whatever_lets_go_of_the_keys() {
+        let ways: [&dyn Fn(&mut Game); 3] = [
+            &|game| {
+                game.change(Change::Open);
+                game.change(Change::Close);
+            },
+            &|game| game.focus(false),
+            &|game| {
+                game.hide();
+                game.show();
+            },
+        ];
+        for (number, way) in ways.into_iter().enumerate() {
+            let (mut game, _line) = in_town();
+            press(&mut game, KeyCode::KeyI);
+            assert!(game.input.auto());
+            way(&mut game);
+            game.frame(1.1);
+            assert!(!game.input.auto(), "{number}");
+            assert_eq!(game.input.intent(game.camera()).buttons, 0, "{number}");
+        }
+    }
+
+    #[test]
+    fn auto_fire_does_not_pass_a_portal() {
+        let (mut game, line) = in_town();
+        press(&mut game, KeyCode::KeyI);
+        game.frame(1.1);
+        assert!(game.input.auto());
+        let bundle = content::load(DATA.as_ref()).unwrap();
+        let mut arena = enter(&bundle, WorldKind::Arena, "arena");
+        if let ServerMsg::Enter { you, .. } = &mut arena {
+            *you = EntityId(2);
+        }
+        say(&line, arena);
+        game.frame(1.2);
+        assert_eq!(game.view().world, WorldKind::Arena);
+        assert!(!game.input.auto());
     }
 
     fn degrees(game: &Game) -> f32 {
@@ -2398,11 +2486,12 @@ pub(crate) mod tests {
                 }
             }
             let (debug, hints) = (game.debug, game.input.settings().hints);
+            let auto = game.input.auto();
             let asked = line.borrow().sent.clone();
             let inputs = play(&mut game, &line, 60, 0.1);
             let first = inputs[0][0];
             let Camera { angle, player, .. } = game.camera();
-            format!("{debug} {hints} {asked:?} {first:?} {angle} {player}")
+            format!("{debug} {hints} {auto} {asked:?} {first:?} {angle} {player}")
         }
         let usual = Settings::default();
         let buttons = [
