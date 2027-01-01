@@ -59,6 +59,7 @@ struct Stage {
     now: f64,
     pace: Option<Pace>,
     report: Option<String>,
+    auto: bool,
     background: Backdrop,
 }
 
@@ -133,6 +134,7 @@ impl Stage {
             view,
             pace: None,
             report: None,
+            auto: false,
             background: Backdrop::default(),
         }
     }
@@ -176,6 +178,7 @@ impl Stage {
             open: self.open,
             pace: self.pace,
             report: self.report.as_deref(),
+            auto: self.auto,
         };
         let (mut asked, mut change, mut press, mut columns) = (None, None, None, [0.0; 2]);
         // It may be laid out twice.
@@ -1136,6 +1139,21 @@ fn the_key_to_the_sight_is_told_in_the_town() {
 }
 
 /// Whoever does not turn the view is told of its keys only where they are chosen.
+#[test]
+fn auto_fire_is_told_while_it_is_on() {
+    for kind in [WorldKind::Town, WorldKind::Arena] {
+        let mut stage = Stage::new(world(kind, vec2(20.0, 15.0)));
+        assert!(!stage.settled().text().contains("авто-атака включена"));
+        stage.auto = true;
+        assert_says(&stage.settled(), &["авто-атака включена"]);
+    }
+    // Its key is in the list.
+    let town = Stage::new(world(WorldKind::Town, vec2(20.0, 15.0)));
+    let keys = right(&town);
+    let row = keys.iter().position(|text| text == "стрелять, авто");
+    assert_eq!(row.map(|row| keys[row - 1].as_str()), Some("I"), "{keys:?}");
+}
+
 #[test]
 fn keys_that_turn_the_view_are_told_only_if_they_do() {
     let words = ["Q", "E", "Z", "поворот вида", "вид прямо"];

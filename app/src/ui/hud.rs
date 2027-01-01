@@ -163,6 +163,9 @@ fn place(ui: &mut Ui, shown: &Shown) {
             way(ui, shown, Command::Escape, "вернуться домой");
         }
     }
+    if shown.auto {
+        way(ui, shown, Command::AutoFire, "авто-атака включена");
+    }
 }
 
 /// Which round it is, who the enemy is and what comes next.
@@ -248,7 +251,9 @@ fn keys(ui: &mut Ui, shown: &Shown) {
     use Command::*;
     let rows: [(&[Command], &str); 12] = [
         (&[Up, Left, Down, Right], "ходить"),
-        (&[Shoot], "стрелять"),
+        // The second one is for shooting without holding anything. A row of its own would make the
+        // column too long.
+        (&[Shoot, AutoFire], "стрелять, авто"),
         (&[Ability], "залп"),
         (&[Heal], "лечиться"),
         (&[Portal], "на ковёр"),
