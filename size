@@ -1,8 +1,18 @@
 #!/bin/sh
 # What a player of a browser downloads: every file of the page, compressed as a web server would,
 # and the content as the server sends it. Fails if that is more than the limit. `./check` runs it.
+# `./size why` tells in Russian what weighs how much, and `./size why --with art/attic` whether that
+# would fit too. It is only a question, so then too much is no failure.
 set -eu
 cd "$(dirname "$0")"
+
+case "${1-}" in
+    "" | why) ;;
+    *)
+        echo "usage: ./size [why [--all] [--with <file or folder of art/> ...]]" >&2
+        exit 2
+        ;;
+esac
 
 LIMIT=10000000
 # Not `app/dist`: a server that is running hands that one out.
@@ -35,6 +45,10 @@ fi
 page=$(wc -c <"$PACKED")
 total=$((page + content))
 
+if [ "${1-}" = why ]; then
+    shift
+    exec cargo run --locked --release --quiet -p xtask -- weight "$PAGE" "$LIMIT" "$total" "$@"
+fi
 echo "download: $total of $LIMIT bytes (page $((page)), content $content)"
 if [ "$total" -gt "$LIMIT" ]; then
     echo "size: the download is $((total - LIMIT)) bytes too large" >&2
