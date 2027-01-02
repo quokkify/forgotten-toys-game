@@ -88,7 +88,7 @@ pub(super) fn card(ui: &Ui, panel: Rect, shown: &Shown, pointed: Pointed) {
     panel_at(ui, NAME, side, corner, WIDTH, |ui| match pointed.what {
         What::Stats => stats(ui, shown),
         What::Experience => experience(ui, shown, false),
-        // A bare number has to say what it is.
+        // The label on the panel is short, so the card says the word in full.
         What::Level => experience(ui, shown, true),
         What::Zoom(closer) => zoom(ui, shown, closer),
         What::Thing(spot) => thing(ui, shown, spot),
