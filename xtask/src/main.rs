@@ -21,7 +21,7 @@ const USAGE: &str = "usage: cargo run -p xtask -- sprites
        cargo run -p xtask -- backgrounds <folder>
        cargo run -p xtask -- changed-crates < <list of files>
        cargo run -p xtask -- content-size
-       cargo run -p xtask -- weight <check | page limit total> [--all] [--with <path> ...]
+       cargo run -p xtask -- weight <check | page limit pack-limit total> [--all] [--with <path> ...]
        cargo run -p xtask -- gallery [--open]
        cargo run -p xtask -- boss [<enemy> ...] [--seconds 30] [--seed 1] [--open]
        cargo run -p xtask -- shot [--map town] [--at 24.5,30] [--angle 0] [--size 1920x1080] <out.png>
@@ -57,11 +57,13 @@ fn main() -> anyhow::Result<()> {
             println!("{}", changed::tests(&members, files.lines()));
             Ok(())
         }
-        // The bytes of all messages with the content, for `./size`.
+        // For `./size`.
         Some("content-size") => {
             let bundle =
                 content::load(&data).map_err(|errors| anyhow!("invalid content: {errors:?}"))?;
-            println!("{}", weight::content_size(&bundle));
+            let weight::ContentSize { first, heaviest } = weight::content_size(&bundle);
+            let (map, bytes) = heaviest;
+            println!("{first} {bytes} {map}");
             Ok(())
         }
         // For `./size why`. What goes wrong is told to the owner, and not in the way of Rust.
