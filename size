@@ -41,6 +41,15 @@ sizes=$(cargo run --locked --release --quiet -p xtask -- content-size)
 read -r content heaviest map <<SIZES
 $sizes
 SIZES
+# Below, a number that is not there would pass for a small one.
+for number in "$content" "$heaviest"; do
+    case "$number" in
+        '' | *[!0-9]*)
+            echo "size: xtask content-size has not told the sizes, but \"$sizes\"" >&2
+            exit 1
+            ;;
+    esac
+done
 
 # Without one of them there is no game, however little the rest weighs.
 for name in index.html '*.js' '*.wasm' '*.webp'; do
