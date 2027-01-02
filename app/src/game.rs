@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use client::{Camera, Client, Driver, Screen, Sight, Socket, ViewState, nearest_bag};
+use client::{Camera, Client, Driver, Screen, Shelf, Sight, Socket, ViewState, nearest_bag};
 use glam::Vec2;
 use protocol::ClientMsg;
 use protocol::bench::SCENE;
@@ -23,7 +23,7 @@ use crate::camerawork::Camerawork;
 use crate::frames::FrameTimes;
 use crate::hands::{Hands, Press, Things};
 use crate::input::InputState;
-use crate::settings::{Binding, Command, MouseKey, Settings, Turning};
+use crate::settings::{Binding, Command, MapView, MouseKey, Settings, Turning};
 use crate::sound::{self, Mixer, Played};
 use crate::ui::settings::{Change, Choosing, Open, Page, Place};
 use crate::ui::{self, Shown};
@@ -88,9 +88,10 @@ impl Game {
         (settings, trouble): (Settings, Option<String>),
         save: Save,
         connect: Box<dyn FnMut() -> Box<dyn Socket>>,
+        shelf: Box<dyn Shelf>,
     ) -> Self {
         Self {
-            driver: Driver::new(profile, connect),
+            driver: Driver::new(profile, connect, shelf),
             camerawork: Camerawork::new(settings.sight),
             input: InputState::new(settings),
             hands: Hands::default(),
@@ -232,6 +233,8 @@ impl Game {
                     self.input.toggle_auto();
                     self.auto_for = things(&self.driver.client).map(|things| things.you);
                 }
+                Command::MapCloser if playing => self.zoom_map(1),
+                Command::MapFarther if playing => self.zoom_map(-1),
                 Command::Sight if playing => {
                     self.change(Change::Sight(match self.input.settings().sight {
                         Sight::Ahead => Sight::Centered,
@@ -240,6 +243,17 @@ impl Game {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// By a key. Nobody would see it while the map is hidden.
+    fn zoom_map(&mut self, by: i32) {
+        let settings = self.input.settings();
+        if settings.map != MapView::Hidden
+            && let Some(map) = self.driver.client.map()
+            && let Some(zoom) = ui::zoomed(map, settings.map_zoom, by)
+        {
+            self.change(Change::MapZoom(zoom));
         }
     }
 
@@ -294,6 +308,7 @@ impl Game {
             Change::Sight(sight) => settings.sight = sight,
             Change::Turning(turning) => settings.turning = turning,
             Change::Map(map) => settings.map = map,
+            Change::MapZoom(zoom) => settings.map_zoom = zoom,
             Change::Volume(volume) => settings.volume = volume,
         }
         if settings == *self.input.settings() {
@@ -518,6 +533,11 @@ impl Game {
         self.driver.client.character()
     }
 
+    #[cfg(any(test, all(feature = "e2e", target_arch = "wasm32")))]
+    pub fn packs_wanted(&self) -> u32 {
+        self.driver.client.wanted()
+    }
+
     /// For a field with this way from its middle to its bottom right corner. Empty without a world.
     pub fn scene(&self, half: Vec2) -> Vec<DrawItem<'_>> {
         let field = Field {
@@ -640,11 +660,11 @@ pub(crate) mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use client::SocketEvent;
+    use client::{NoShelf, SocketEvent};
     use egui::{Event, Modifiers, PointerButton, Pos2, Rect, Shape};
     use glam::vec2;
     use protocol::bench::{BULLETS, Display, ENEMIES};
-    use protocol::{ContentPart, Notice, Refusal, ServerMsg, Snapshot, decode, encode};
+    use protocol::{Notice, Pack, PackPart, Refusal, ServerMsg, Snapshot, cut, decode, encode};
     use sim::EntityId;
     use sim::bullets::Emission;
     use sim::character::{Character, CharacterSummary, Item};
@@ -659,7 +679,7 @@ pub(crate) mod tests {
     use crate::bench::{Bench, Frame};
     use crate::hands::tests::{BAG, bag};
     use crate::settings::tests::{FORBIDDEN, kept};
-    use crate::settings::{MapView, USUAL_PROFILE, Volume};
+    use crate::settings::{MapView, MapZoom, USUAL_PROFILE, Volume};
     use crate::sound::Sound;
     use crate::ui::settings;
 
@@ -671,13 +691,25 @@ pub(crate) mod tests {
         events: Vec<SocketEvent>,
         sent: Vec<ClientMsg>,
         attempts: usize,
+        /// Each of them comes when the client asks for it.
+        packs: Vec<Pack>,
     }
 
     struct LineSocket(Rc<RefCell<Line>>);
 
     impl Socket for LineSocket {
         fn send(&mut self, bytes: Vec<u8>) {
-            self.0.borrow_mut().sent.push(decode(&bytes).unwrap());
+            let message = decode(&bytes).unwrap();
+            if let ClientMsg::Want(hash) = message {
+                let line = self.0.borrow();
+                let pack = line.packs.iter().find(|pack| pack.info.hash == hash);
+                let parts = PackPart::split(pack.expect("the pack is on the list"));
+                drop(line);
+                parts
+                    .into_iter()
+                    .for_each(|part| say(&self.0, ServerMsg::Part(part)));
+            }
+            self.0.borrow_mut().sent.push(message);
         }
 
         fn poll(&mut self) -> Vec<SocketEvent> {
@@ -694,7 +726,14 @@ pub(crate) mod tests {
             Box::new(LineSocket(end.clone())) as Box<dyn Socket>
         });
         let save = Box::new(|_: &Settings| Ok(()));
-        let mut game = Game::new("player".to_owned(), Default::default(), save, connect);
+        let shelf = Box::new(NoShelf::default());
+        let mut game = Game::new(
+            "player".to_owned(),
+            Default::default(),
+            save,
+            connect,
+            shelf,
+        );
         game.frame(1.0);
         (game, line)
     }
@@ -743,7 +782,7 @@ pub(crate) mod tests {
         };
         say_content(&line, bundle);
         say(&line, list);
-        game.frame(1.0);
+        download(&mut game, &line);
         assert!(matches!(game.view().screen, Screen::Characters(_)));
         line.borrow_mut().sent.clear();
         (game, line)
@@ -756,9 +795,16 @@ pub(crate) mod tests {
     }
 
     fn say_content(line: &RefCell<Line>, bundle: Bundle) {
-        let content = encode(&ServerMsg::Content(Box::new(bundle)));
-        for part in ContentPart::split(&content).unwrap() {
-            say(line, ServerMsg::Part(part));
+        let packs = cut(&bundle).unwrap();
+        let list = packs.iter().map(|pack| pack.info.clone()).collect();
+        line.borrow_mut().packs = packs;
+        say(line, ServerMsg::Packs(list));
+    }
+
+    /// The game gets everything that it wants, one second after the start.
+    fn download(game: &mut Game, line: &RefCell<Line>) {
+        while !line.borrow().events.is_empty() {
+            game.frame(1.0);
         }
     }
 
@@ -796,6 +842,7 @@ pub(crate) mod tests {
         let (mut game, line) = connected();
         let enter = enter(&bundle, world, map);
         say_content(&line, bundle);
+        download(&mut game, &line);
         say(&line, enter);
         game.frame(1.0);
         assert_eq!(game.view().screen, Screen::World);
@@ -927,7 +974,8 @@ pub(crate) mod tests {
             }
             let sent = line.borrow().sent.clone();
             let asked = sent.into_iter().filter(|message| {
-                !matches!(message, ClientMsg::Inputs { .. } | ClientMsg::Ping { .. })
+                use ClientMsg::{Have, Inputs, Ping, Want};
+                !matches!(message, Inputs { .. } | Ping(_) | Want(_) | Have(_))
             });
             Vec::from_iter(asked)
         };
@@ -1383,7 +1431,8 @@ pub(crate) mod tests {
         };
         let connect = Box::new(|| Box::new(LineSocket(Rc::default())) as Box<dyn Socket>);
         let save = Box::new(|_: &Settings| Ok(()));
-        let mut game = Game::new("player".to_owned(), (settings, None), save, connect);
+        let shelf = Box::new(NoShelf::default());
+        let mut game = Game::new("player".to_owned(), (settings, None), save, connect, shelf);
         game.frame(0.01);
         assert_eq!(sees(&game), centered);
     }
@@ -1662,6 +1711,58 @@ pub(crate) mod tests {
         assert_eq!(intent.buttons, 0);
         let asked = [ClientMsg::EnterPortal, ClientMsg::Escape];
         assert!(!line.borrow().sent.iter().any(|m| asked.contains(m)));
+    }
+
+    #[test]
+    fn on_the_way_to_a_map_the_player_sees_how_far_it_is_and_can_do_nothing() {
+        let (mut game, line) = in_town();
+        let says = |game: &mut Game| -> Vec<String> {
+            let texts = Page::new().draw(game, Vec::new()).into_iter();
+            texts.map(|(text, _)| text).collect()
+        };
+        // Held all the while.
+        game.key(KeyCode::KeyW, true);
+        assert!(!play(&mut game, &line, 60, 0.1).is_empty());
+
+        let mut bundle = content::load(DATA.as_ref()).unwrap();
+        bundle.maps.get_mut("attic").unwrap().spawn += 1.0;
+        let attic = enter(&bundle, WorldKind::Attic, "attic");
+        say_content(&line, bundle);
+        let map = "attic".to_owned();
+        say(&line, ServerMsg::Awaited { map });
+        game.frame(1.2);
+        let mut parts = std::mem::take(&mut line.borrow_mut().events);
+        assert!(parts.len() > 2, "the map is on its way");
+        assert_eq!(says(&mut game), ["Загрузка: 0 %"]);
+
+        let rest = parts.split_off(parts.len() / 2);
+        for (parts, least) in [(parts, 1), (rest, 100)] {
+            line.borrow_mut().events = parts;
+            game.frame(game.now + 0.1);
+            let percent = match &game.view().screen {
+                Screen::Loading { percent, .. } => *percent,
+                other => panic!("{other:?}"),
+            };
+            assert!((least..=100).contains(&percent));
+            assert_eq!(says(&mut game), [format!("Загрузка: {percent} %")]);
+
+            line.borrow_mut().sent.clear();
+            tap(&mut game);
+            for key in [KeyCode::KeyX, KeyCode::KeyR, KeyCode::KeyI, KeyCode::Escape] {
+                press(&mut game, key);
+            }
+            assert_eq!(line.borrow().sent, []);
+            assert!(play(&mut game, &line, 60, 0.5).is_empty());
+            assert_eq!(degrees(&game), 0.0);
+            assert!(!game.input.auto());
+        }
+
+        // What is held still counts there, and what was tapped does not.
+        say(&line, attic);
+        let inputs = play(&mut game, &line, 60, 0.5).concat();
+        assert_eq!(game.view().world, WorldKind::Attic);
+        assert!(inputs.iter().any(|input| input.mv.is_some()));
+        assert!(inputs.iter().all(|input| input.buttons == 0));
     }
 
     #[test]
@@ -2745,7 +2846,9 @@ pub(crate) mod tests {
                     Binding::Key(key) => game.key(key, true),
                     Binding::Mouse(_) => page.click_at(&mut game, corner, MouseButton::Left),
                 }
-                let inputs = play(&mut game, &line, 60, 0.034);
+                // One frame: the server says nothing here, and the client does not run far ahead
+                // of it.
+                let inputs = play(&mut game, &line, 50, 0.02);
                 assert!(!inputs.is_empty(), "the connection lives on");
                 assert!(!inputs.iter().flatten().any(does_something), "{command:?}");
                 if let Binding::Key(key) = binding {
@@ -3277,13 +3380,35 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn keys_bring_the_map_closer_and_farther() {
+        let (mut game, _line) = in_town();
+        let zoom = |game: &Game| game.input.settings().map_zoom;
+        // All of the town is there already.
+        press(&mut game, KeyCode::Minus);
+        assert_eq!(zoom(&game), MapZoom::Usual);
+        for expected in [MapZoom::Near, MapZoom::Nearest, MapZoom::Nearest] {
+            press(&mut game, KeyCode::Equal);
+            assert_eq!(zoom(&game), expected);
+        }
+        press(&mut game, KeyCode::Minus);
+        assert_eq!(zoom(&game), MapZoom::Near);
+        // Nobody would see it.
+        game.change(Change::Map(MapView::Hidden));
+        press(&mut game, KeyCode::Equal);
+        assert_eq!(zoom(&game), MapZoom::Near);
+    }
+
+    #[test]
     fn a_mouse_button_can_do_any_command() {
         /// Everything that a command can change, right after a press and after a few frames.
         fn effect(settings: &Settings, command: Command, binding: Binding) -> String {
             let (mut game, line) = in_town();
             put_down(&mut game, &line, &["pot_def"]);
             assert_eq!(settings.keys[&command], binding);
-            game.input.set_settings(settings.clone());
+            // Or the map could not go farther.
+            let mut settings = settings.clone();
+            settings.map_zoom = MapZoom::Near;
+            game.input.set_settings(settings);
             game.camerawork.turn(1.0);
             match binding {
                 Binding::Key(key) => game.key(key, true),
@@ -3301,11 +3426,12 @@ pub(crate) mod tests {
             let (debug, hints) = (game.debug, game.input.settings().hints);
             let auto = game.input.auto();
             let open = game.open.is_some();
+            let zoom = game.input.settings().map_zoom;
             let asked = line.borrow().sent.clone();
             let inputs = play(&mut game, &line, 60, 0.1);
             let first = inputs[0][0];
             let Camera { angle, player, .. } = game.camera();
-            format!("{debug} {hints} {auto} {open} {asked:?} {first:?} {angle} {player}")
+            format!("{debug} {hints} {auto} {open} {zoom:?} {asked:?} {first:?} {angle} {player}")
         }
         let usual = Settings::default();
         let buttons = [

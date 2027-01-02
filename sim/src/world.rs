@@ -56,6 +56,17 @@ pub enum WorldKind {
     Attic,
 }
 
+impl WorldKind {
+    /// The name of its map, a key of `Bundle::maps`.
+    pub const fn map(self) -> &'static str {
+        match self {
+            Self::Town => "town",
+            Self::Arena => "arena",
+            Self::Attic => "attic",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JoinError {
     AlreadyHere,

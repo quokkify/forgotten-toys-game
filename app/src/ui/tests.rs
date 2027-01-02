@@ -231,7 +231,7 @@ impl Stage {
     /// What the line of text on the panel says, from left to right.
     fn line(&self, painted: &Painted) -> Vec<String> {
         let corner = self.panel().min.to_vec2();
-        let place = Rect::from_min_max(Pos2::new(31.0, 277.0), Pos2::new(141.0, 287.0));
+        let place = Rect::from_min_max(Pos2::new(31.0, 283.0), Pos2::new(141.0, 293.0));
         let place = place.translate(corner);
         let mut texts: Vec<_> = painted.texts.iter().collect();
         texts.retain(|(_, rect)| place.contains(rect.center()));
@@ -622,25 +622,25 @@ fn everything_on_the_panel_is_in_its_place() {
             ("stat_mp", 0, [15.5, 341.0 + more, 12.0, 12.0]),
             ("map_frame", 0, [27.0, 7.0, 118.0, 118.0]),
             ("bar", 0, [31.0, 136.0, 110.0, 12.0]),
-            ("bar_xp", 0, [31.0, 180.0, 110.0, 3.0]),
-            ("slot", 0, [31.0, 184.0, 26.0, 26.0]),
-            ("slot", 3, [115.0, 184.0, 26.0, 26.0]),
-            ("slot", 4, [31.0, 217.0, 26.0, 26.0]),
-            ("slot", 11, [115.0, 245.0, 26.0, 26.0]),
+            ("bar_xp", 0, [64.0, 182.0, 77.0, 6.0]),
+            ("slot", 0, [31.0, 192.0, 26.0, 26.0]),
+            ("slot", 3, [115.0, 192.0, 26.0, 26.0]),
+            ("slot", 4, [31.0, 224.0, 26.0, 26.0]),
+            ("slot", 11, [115.0, 252.0, 26.0, 26.0]),
         ];
         let stats = [
-            ("stat_hp", 1, [41.0, 292.0, 12.0, 12.0]),
-            ("stat_mp", 1, [92.0, 292.0, 12.0, 12.0]),
-            ("stat_atk", 0, [41.0, 306.0, 12.0, 12.0]),
-            ("stat_def", 0, [92.0, 306.0, 12.0, 12.0]),
-            ("stat_spd", 0, [41.0, 320.0, 12.0, 12.0]),
-            ("stat_dex", 0, [92.0, 320.0, 12.0, 12.0]),
-            ("stat_vit", 0, [41.0, 334.0, 12.0, 12.0]),
-            ("stat_wis", 0, [92.0, 334.0, 12.0, 12.0]),
+            ("stat_hp", 1, [41.0, 297.0, 12.0, 12.0]),
+            ("stat_mp", 1, [92.0, 297.0, 12.0, 12.0]),
+            ("stat_atk", 0, [41.0, 311.0, 12.0, 12.0]),
+            ("stat_def", 0, [92.0, 311.0, 12.0, 12.0]),
+            ("stat_spd", 0, [41.0, 325.0, 12.0, 12.0]),
+            ("stat_dex", 0, [92.0, 325.0, 12.0, 12.0]),
+            ("stat_vit", 0, [41.0, 339.0, 12.0, 12.0]),
+            ("stat_wis", 0, [92.0, 339.0, 12.0, 12.0]),
         ];
         let bag = [
-            ("slot", 12, [31.0, 292.0, 26.0, 26.0]),
-            ("slot", 19, [115.0, 320.0, 26.0, 26.0]),
+            ("slot", 12, [31.0, 297.0, 26.0, 26.0]),
+            ("slot", 19, [115.0, 325.0, 26.0, 26.0]),
         ];
         for (painted, more) in [(&without_bag, &stats[..]), (&with_bag, &bag[..])] {
             for (name, number, [x, y, width, height]) in same.iter().chain(more) {
@@ -727,7 +727,7 @@ fn nothing_on_the_panel_overlaps() {
                 stage.settings.keys.insert(command, key.into());
             }
             assert_panel_is_tidy(&stage, &stage.settled());
-            // The most that the numbers and the level between them take.
+            // The most that the numbers and the level take.
             stage.character.level = stage.bundle.content.rules.levels.max;
             (stage.view.me.hp, stage.view.me.max_hp) = (999.0, 999.0);
             (stage.view.me.mp, stage.view.me.max_mp) = (999.0, 999.0);
@@ -740,7 +740,7 @@ fn nothing_on_the_panel_overlaps() {
                 (stage.auto, stage.window) = (auto, window);
                 let painted = stage.settled();
                 assert_panel_is_tidy(&stage, &painted);
-                assert_level_between_the_numbers(&stage, &painted, "20");
+                assert_level_stands_apart(&stage, &painted, "Ур. 20");
             }
         }
     }
@@ -1443,44 +1443,75 @@ fn experienced(level: u8, xp: u32) -> Stage {
 }
 
 /// The bar of experience, in points from the corner of the panel.
-const EXPERIENCE: egui::Vec2 = egui::vec2(86.0, 181.5);
+const EXPERIENCE: egui::Vec2 = egui::vec2(102.0, 185.0);
 
-/// In its own place in the row of the numbers, apart from everything else in it.
+/// On the left of the bar of experience, below the numbers and apart from every other text.
 #[track_caller]
-fn assert_level_between_the_numbers(stage: &Stage, painted: &Painted, level: &str) {
+fn assert_level_stands_apart(stage: &Stage, painted: &Painted, level: &str) {
     let corner = stage.panel().min.to_vec2();
     let place = painted.find(level).translate(-corner);
-    assert!((place.right() - 103.0).abs() < 1.0, "{place}");
-    assert!(place.left() >= 90.5, "{place}");
-    assert!((place.center().y - 174.0).abs() < 2.0, "{place}");
+    assert!((place.left() - 31.0).abs() < 1.5, "{place}");
+    assert!(place.right() <= 63.0, "{place}");
+    assert!((place.center().y - 185.0).abs() < 2.0, "{place}");
     let place = place.translate(corner);
     let others = painted.texts.iter().filter(|(text, _)| text != level);
     for (text, other) in others {
-        assert!(!place.expand(1.0).intersects(*other), "{text:?} at {other}");
+        assert!(!place.expand(0.5).intersects(*other), "{text:?} at {other}");
+    }
+}
+
+/// Regression guard: it was a bare number between health and mana, and the owner did not see a level
+/// in it.
+#[test]
+fn the_level_says_that_it_is_one() {
+    let max = bundle().content.rules.levels.max;
+    let mut stage = experienced(max, 0);
+    (stage.view.me.hp, stage.view.me.max_hp) = (999.0, 999.0);
+    (stage.view.me.mp, stage.view.me.max_mp) = (999.0, 999.0);
+    stage.auto = true;
+    for window in [uvec2(640, 360), uvec2(1280, 720), uvec2(1003, 1400)] {
+        stage.window = window;
+        let painted = stage.settled();
+        let level = painted.find(&format!("Ур. {max}"));
+        assert_eq!(painted.colour(&format!("Ур. {max}")), ACCENT);
+        for text in ["999/999", "авто"] {
+            let mut found = painted.texts.iter().filter(|(other, _)| other == text);
+            assert!(found.clone().count() > 0, "{text}");
+            assert!(
+                found.all(|(_, rect)| !rect.intersects(level)),
+                "{text} {level}"
+            );
+        }
+        assert_level_stands_apart(&stage, &painted, &format!("Ур. {max}"));
+        assert_panel_is_tidy(&stage, &painted);
+        // Its picture is drawn pixel for pixel, so the height is that of whole pixels.
+        let pixel = 1.0 / viewport(window).scale;
+        let height = stage.on_panel(&painted, "bar_xp")[0].height();
+        assert!(
+            (height - 6.0).abs() <= pixel / 2.0 + 0.01,
+            "{height} in {window}"
+        );
     }
 }
 
 #[test]
-fn the_level_stands_between_the_numbers_whether_auto_fire_is_on() {
+fn the_level_stands_where_it_is_whether_auto_fire_is_on() {
     let mut stage = experienced(7, 180);
-    let before = stage.settled().find("7");
-    assert_level_between_the_numbers(&stage, &stage.settled(), "7");
-    assert_eq!(stage.settled().colour("7"), TEXT);
+    let before = stage.settled().find("Ур. 7");
+    assert_level_stands_apart(&stage, &stage.settled(), "Ур. 7");
     stage.auto = true;
-    let painted = stage.settled();
-    assert_eq!(painted.find("7"), before);
-    assert!(painted.find("авто").right() + 1.0 < before.left());
+    assert_eq!(stage.settled().find("Ур. 7"), before);
 }
 
 #[test]
-fn the_number_of_the_level_tells_of_the_experience_too() {
+fn the_level_tells_of_the_experience_too() {
     let max = bundle().content.rules.levels.max;
     for (level, xp, told) in [
         (7, 180, "Уровень 7 · Опыт: 180/540"),
         (max, 0, "Уровень 20"),
     ] {
         let stage = experienced(level, xp);
-        let place = stage.settled().find(&level.to_string());
+        let place = stage.settled().find(&format!("Ур. {level}"));
         stage.pass(vec![Event::PointerMoved(place.center())]);
         stage.settled().find(told);
         stage.pass(vec![Event::PointerMoved(stage.field().center())]);
@@ -1489,22 +1520,15 @@ fn the_number_of_the_level_tells_of_the_experience_too() {
 }
 
 #[test]
-fn auto_stays_where_it_was_unless_the_numbers_need_the_room() {
+fn auto_stays_in_the_middle_of_the_numbers() {
     let mut stage = experienced(7, 180);
     stage.auto = true;
-    let middle = stage.settled().find("авто").center().x - stage.panel().left();
-    assert!((middle - 86.0).abs() < 1.0, "{middle}");
-
-    stage.character.level = stage.bundle.content.rules.levels.max;
-    (stage.view.me.hp, stage.view.me.max_hp) = (999.0, 999.0);
-    (stage.view.me.mp, stage.view.me.max_mp) = (999.0, 999.0);
-    let painted = stage.settled();
-    let mut numbers = painted.texts.iter().filter(|(text, _)| text == "999/999");
-    let [health, mana] = [numbers.next(), numbers.next()].map(|found| found.unwrap().1);
-    let [auto, level] = ["авто", "20"].map(|text| painted.find(text));
-    assert!(auto.left() - health.right() > 1.0, "{health} {auto}");
-    assert!(level.left() - auto.right() > 1.0, "{auto} {level}");
-    assert!(level.right() < mana.left(), "{level} {mana}");
+    for most in [200.0, 999.0] {
+        (stage.view.me.hp, stage.view.me.max_hp) = (most, most);
+        (stage.view.me.mp, stage.view.me.max_mp) = (most, most);
+        let middle = stage.settled().find("авто").center().x - stage.panel().left();
+        assert!((middle - 86.0).abs() < 1.0, "{middle}");
+    }
 }
 
 #[test]
@@ -1523,8 +1547,8 @@ fn the_panel_tells_of_the_experience() {
     let stage = experienced(7, 180);
     let painted = stage.settled();
     let fill = stage.on_panel(&painted, "bar_xp")[0];
-    assert!((fill.left() - 31.0).abs() < 0.5, "{fill}");
-    assert!((fill.width() - 110.0 / 3.0).abs() < 0.6, "{fill}");
+    assert!((fill.left() - 64.0).abs() < 0.5, "{fill}");
+    assert!((fill.width() - 77.0 / 3.0).abs() < 0.6, "{fill}");
     assert!(!painted.text().contains("180"), "{}", painted.text());
     let corner = stage.panel().min;
     stage.pass(vec![Event::PointerMoved(corner + EXPERIENCE)]);
@@ -1539,7 +1563,7 @@ fn on_the_last_level_the_bar_is_full_and_there_are_no_numbers() {
     let stage = experienced(max, 0);
     let painted = stage.settled();
     let fill = stage.on_panel(&painted, "bar_xp")[0];
-    assert!((fill.width() - 110.0).abs() < 0.5, "{fill}");
+    assert!((fill.width() - 77.0).abs() < 0.5, "{fill}");
     let corner = stage.panel().min;
     stage.pass(vec![Event::PointerMoved(corner + EXPERIENCE)]);
     let painted = stage.settled();
@@ -1701,7 +1725,7 @@ fn the_line_tells_what_matters_most() {
                 let first = painted.find(expected[0]).left() - stage.panel().left();
                 for sign in signs {
                     assert!((sign.left() - 31.0).abs() < 1.0, "{sign}");
-                    assert!((sign.center().y - 282.0).abs() < 1.0, "{sign}");
+                    assert!((sign.center().y - 288.0).abs() < 1.0, "{sign}");
                     assert!(sign.right() < first, "{sign} {first}");
                 }
             }
@@ -2469,6 +2493,8 @@ fn every_command_but_the_way_to_the_characters_has_a_row() {
         ("H", Command::Hints),
         ("C", Command::Sight),
         ("F3", Command::Debug),
+        ("=", Command::MapCloser),
+        ("-", Command::MapFarther),
         ("O", Command::Settings),
     ];
     for (key, command) in rows {
@@ -3040,6 +3066,28 @@ fn trouble_with_the_server_is_explained() {
     );
 }
 
+/// It stands on the same panel as the one of the connection, and nothing else is there.
+#[test]
+fn the_loading_screen_tells_how_far_it_is() {
+    let looks = |screen| {
+        let stage = Stage::new(ViewState {
+            screen,
+            ..ViewState::default()
+        });
+        let painted = stage.settled();
+        let texts = painted.texts.into_iter().map(|(text, _)| text);
+        let texts: Vec<_> = texts.collect();
+        (texts, (painted.quads, stage.background.shown()))
+    };
+    let (_, panel) = looks(Screen::Connecting);
+    for percent in [0, 42, 100] {
+        let map = "attic".to_owned();
+        let (texts, around) = looks(Screen::Loading { map, percent });
+        assert_eq!(texts, [format!("Загрузка: {percent} %")]);
+        assert!(around == panel, "{percent}");
+    }
+}
+
 fn dead() -> Stage {
     let item = |def: &str| {
         Some(Item {
@@ -3260,6 +3308,10 @@ fn screens() -> Vec<Stage> {
     };
     let mut stages = vec![
         menu(Screen::Connecting),
+        menu(Screen::Loading {
+            map: "attic".to_owned(),
+            percent: 100,
+        }),
         menu(Screen::ServerDown),
         menu(Screen::WrongVersion),
         menu(Screen::Characters(vec![soldier(1, 0), soldier(2, 3)])),

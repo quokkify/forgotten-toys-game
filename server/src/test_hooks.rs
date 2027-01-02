@@ -5,7 +5,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, ensure};
+use protocol::{ClientMsg, Held, PackInfo, PackKind, PackPart, PackParts};
 use sim::defs::Bundle;
+use sim::world::WorldKind;
 
 use crate::{PONG_LIMIT, ServerConfig};
 
@@ -65,6 +67,50 @@ impl ServerConfig {
             test: TestHooks::default(),
         }
     }
+}
+
+/// The content on its way to a client that a test plays. Like the game, it wants one pack after
+/// another, and confirms each. Those that it needs to be shown its characters come first.
+#[derive(Default)]
+pub struct Download {
+    held: Option<Held>,
+    parts: PackParts,
+}
+
+impl Download {
+    /// Returns what the client has to send when it is told of `list`.
+    pub fn begin(&mut self, list: Vec<PackInfo>) -> Option<ClientMsg> {
+        let held = Held::new(list).expect("the list is sound");
+        want_next(self.held.insert(held))
+    }
+
+    /// Returns what the client has to send, and with the last part of the last pack the list and what
+    /// its packs make up.
+    pub fn add(&mut self, part: PackPart) -> (Vec<ClientMsg>, Option<(Vec<PackInfo>, Bundle)>) {
+        let Some((hash, packed)) = self.parts.add(part).expect("the part fits") else {
+            return (Vec::new(), None);
+        };
+        let held = self.held.as_mut().expect("the list comes first");
+        held.add(&packed).expect("the pack is sound");
+        let have = ClientMsg::Have(hash);
+        match want_next(held) {
+            Some(want) => (vec![have, want], None),
+            None => {
+                let bundle = held.bundle().expect("every pack is there");
+                (vec![have], Some((held.list().to_vec(), bundle)))
+            }
+        }
+    }
+}
+
+/// `None` if every pack is there.
+fn want_next(held: &Held) -> Option<ClientMsg> {
+    let is_for_later =
+        |kind: &PackKind| matches!(kind, PackKind::Map(map) if map != WorldKind::Town.map());
+    let missing = held.list().iter().filter(|info| !held.has(&info.kind));
+    // The list has the numbers first.
+    let next = missing.min_by_key(|info| is_for_later(&info.kind))?;
+    Some(ClientMsg::Want(next.hash))
 }
 
 /// Puts a copy of `content` into `dir` and replaces some texts: each edit is a file, what it says and

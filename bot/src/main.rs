@@ -2,18 +2,20 @@
 //! and does what its brain wants.
 
 use std::num::NonZeroUsize;
+use std::path::PathBuf;
 use std::str::FromStr;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
 use bot::{Brain, RandomWalk};
-use client::{Driver, FakeLag, Intent, Screen, connect};
+use client::{DiskShelf, Driver, FakeLag, Intent, NoShelf, Screen, Shelf, connect};
 use protocol::ClientMsg;
 use sim::world::WorldKind;
 
 const USAGE: &str = "usage: bot --url ws://HOST:PORT/ws [--profile NAME] [--count NUMBER] \
-                     [--arena] [--brain walk] [--secs SECONDS] [--lag MS] [--jitter MS]";
+                     [--arena] [--brain walk] [--secs SECONDS] [--lag MS] [--jitter MS] \
+                     [--shelf FOLDER]";
 const FRAME: Duration = Duration::from_nanos(1_000_000_000 / 60);
 /// How often a bot at the list of characters asks to play.
 const ASK_EVERY: Duration = Duration::from_secs(1);
@@ -30,6 +32,8 @@ struct Options {
     /// Endless without it.
     secs: Option<f64>,
     lag: Option<FakeLag>,
+    /// Where the bots find and keep what they download. Without it, each connection starts with nothing.
+    shelf: Option<PathBuf>,
 }
 
 impl Options {
@@ -57,8 +61,12 @@ fn main() -> anyhow::Result<()> {
     let bots = options.profiles().into_iter().zip(1..);
     let mut bots = Vec::from_iter(bots.map(|(profile, seed)| {
         let (url, lag) = (options.url.clone(), options.lag);
+        let shelf: Box<dyn Shelf> = match &options.shelf {
+            Some(dir) => Box::new(DiskShelf::new(dir.clone())),
+            None => Box::new(NoShelf::default()),
+        };
         Bot {
-            driver: Driver::new(profile, Box::new(move || connect(&url, lag))),
+            driver: Driver::new(profile, Box::new(move || connect(&url, lag)), shelf),
             brain: (options.brain)(seed),
             arena: options.arena,
             next_ask: start,
@@ -143,6 +151,7 @@ fn options(mut args: impl Iterator<Item = String>) -> anyhow::Result<Options> {
     let mut brain = "walk".to_owned();
     let mut secs = None;
     let mut lag = FakeLag::default();
+    let mut shelf = None;
     while let Some(flag) = args.next() {
         if flag == "--arena" {
             arena = true;
@@ -158,6 +167,7 @@ fn options(mut args: impl Iterator<Item = String>) -> anyhow::Result<Options> {
             "--secs" => secs = Some(number(&flag, &value)?),
             "--lag" => lag.rtt_ms = number(&flag, &value)?,
             "--jitter" => lag.jitter_ms = number(&flag, &value)?,
+            "--shelf" => shelf = Some(PathBuf::from(value)),
             _ => bail!("unknown argument {flag}\n{USAGE}"),
         }
     }
@@ -173,6 +183,7 @@ fn options(mut args: impl Iterator<Item = String>) -> anyhow::Result<Options> {
         brain,
         secs,
         lag: (lag != FakeLag::default()).then_some(lag),
+        shelf,
     })
 }
 
@@ -197,9 +208,10 @@ mod tests {
         assert_eq!((&*plain.url, &*plain.profile), ("ws://a/ws", "bot"));
         assert_eq!((plain.secs, plain.lag), (None, None));
         assert_eq!((plain.count, plain.arena), (1, false));
+        assert_eq!(plain.shelf, None);
 
         let all = "--url u --profile bot1 --arena --brain walk --count 8 --secs 1.5 --lag 100 \
-                   --jitter 20";
+                   --jitter 20 --shelf packs";
         let all = parse(all).unwrap();
         let lag = FakeLag {
             rtt_ms: 100,
@@ -209,6 +221,7 @@ mod tests {
         assert_eq!((&*all.profile, all.secs), ("bot1", Some(1.5)));
         assert_eq!(all.lag, Some(lag));
         assert_eq!((all.count, all.arena), (8, true));
+        assert_eq!(all.shelf, Some("packs".into()));
     }
 
     #[test]

@@ -183,7 +183,7 @@ impl Stay {
         &self.character
     }
 
-    /// The client has the content for everything it has heard of.
+    /// The client has the content for everything it has heard of, and has predicted with it.
     pub fn confirm_events(&mut self) {
         self.confirmed_event = self.seen_event;
     }

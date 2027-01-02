@@ -1,5 +1,5 @@
 //! What every player chooses for themselves: the keys, how the view turns and where in it the figure
-//! stands, whether the keys are listed on the field, the bars under the figure, what the map does and
+//! stands, whether the keys are listed on the field, the bars under the figure, what the map does and how close it looks, and
 //! how loud it all is.
 //! The player changes it in the game, or in the file, or in what the browser keeps under the same
 //! name.
@@ -39,6 +39,8 @@ pub enum Command {
     Sight,
     /// Shoots on its own until it is pressed again.
     AutoFire,
+    MapCloser,
+    MapFarther,
     /// Opens the settings, and closes them.
     Settings,
 }
@@ -133,7 +135,7 @@ impl Binding {
     }
 }
 
-const KEYS: [(Command, Binding); 18] = [
+const KEYS: [(Command, Binding); 20] = [
     (Command::Up, Key(KeyCode::KeyW)),
     (Command::Down, Key(KeyCode::KeyS)),
     (Command::Left, Key(KeyCode::KeyA)),
@@ -151,15 +153,19 @@ const KEYS: [(Command, Binding); 18] = [
     (Command::Hints, Key(KeyCode::KeyH)),
     (Command::Sight, Key(KeyCode::KeyC)),
     (Command::AutoFire, Key(KeyCode::KeyI)),
+    (Command::MapCloser, Key(KeyCode::Equal)),
+    (Command::MapFarther, Key(KeyCode::Minus)),
     (Command::Settings, Key(KeyCode::KeyO)),
 ];
 /// These are younger than some files. Whoever has given their usual key to another command keeps it
 /// there.
-const NEW: [Command; 5] = [
+const NEW: [Command; 7] = [
     Command::Shoot,
     Command::Hints,
     Command::Sight,
     Command::AutoFire,
+    Command::MapCloser,
+    Command::MapFarther,
     Command::Settings,
 ];
 const ROTATE_DEG_PER_S: f32 = 140.0;
@@ -189,6 +195,18 @@ pub enum MapView {
     Still,
     /// There is none.
     Hidden,
+}
+
+/// How close the map on the panel looks, from farther to closer. `ui::map` knows which of these a
+/// map has.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum MapZoom {
+    /// Twice as many tiles from side to side.
+    Far,
+    #[default]
+    Usual,
+    Near,
+    Nearest,
 }
 
 /// In percent. Nothing is louder than `LOUDEST`, whatever the file says.
@@ -236,6 +254,7 @@ pub struct Settings {
     pub bars: Bars,
     pub sight: Sight,
     pub map: MapView,
+    pub map_zoom: MapZoom,
     pub volume: Volume,
 }
 
@@ -273,6 +292,7 @@ impl Default for Settings {
             bars: Bars::default(),
             sight: Sight::default(),
             map: MapView::default(),
+            map_zoom: MapZoom::default(),
             volume: Volume::default(),
         }
     }
@@ -924,6 +944,9 @@ pub(crate) mod tests {
         assert_eq!(expected.sight, Sight::Ahead);
         assert_eq!(expected.turning, Turning::Steps);
         assert_eq!(expected.map, MapView::Turns);
+        assert_eq!(expected.map_zoom, MapZoom::Usual);
+        assert_eq!(expected.keys[&Command::MapCloser], Key(KeyCode::Equal));
+        assert_eq!(expected.keys[&Command::MapFarther], Key(KeyCode::Minus));
         assert_eq!(expected.keys[&Command::Settings], Key(KeyCode::KeyO));
 
         // Whoever has the key of the new command keeps it, and it gets the usual one of theirs.
@@ -975,6 +998,7 @@ pub(crate) mod tests {
             sight: Sight::Centered,
             turning: Turning::Off,
             map: MapView::Still,
+            map_zoom: MapZoom::Nearest,
             volume: Volume {
                 all: 75,
                 effects: 0,
@@ -1004,6 +1028,7 @@ pub(crate) mod tests {
             "sight: Centered,",
             "turning: Off,",
             "map: Still,",
+            "map_zoom: Nearest,",
             "all: 75,",
             "effects: 0,",
         ] {

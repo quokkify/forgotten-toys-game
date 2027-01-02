@@ -58,7 +58,7 @@ fn first<'a>(shown: &Shown<'a>) -> Option<First<'a>> {
 
 fn keys(ui: &mut Ui, shown: &Shown) {
     use Command::*;
-    let rows: [(&[Command], &str); 13] = [
+    let rows: [(&[Command], &str); 14] = [
         (&[Up, Left, Down, Right], "ходить"),
         // The second one is for shooting without holding anything. A row of its own would make the
         // list too long.
@@ -72,12 +72,13 @@ fn keys(ui: &mut Ui, shown: &Shown) {
         (&[TurnLeft, TurnRight], "поворот вида"),
         (&[ResetView], "вид прямо"),
         (&[Sight], "обзор"),
+        (&[MapCloser, MapFarther], "карта"),
         (&[Debug], "отладка"),
         (&[Hints], "подсказки"),
     ];
     for (commands, what) in rows {
         // Out of the town, there is no more room above the middle.
-        if matches!(commands, [Menu | Hints | Sight | Settings])
+        if matches!(commands, [Menu | Hints | Sight | Settings | MapCloser, ..])
             && shown.view.world != WorldKind::Town
         {
             continue;

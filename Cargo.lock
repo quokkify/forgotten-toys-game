@@ -469,14 +469,17 @@ dependencies = [
  "futures-util",
  "glam",
  "js-sys",
+ "log",
  "protocol",
  "rand 0.10.5",
  "rand_pcg",
  "serde",
  "sim",
+ "tempfile",
  "tokio",
  "tokio-tungstenite 0.30.0",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
  "web-time",
 ]
@@ -2619,10 +2622,11 @@ name = "protocol"
 version = "0.1.0"
 dependencies = [
  "glam",
- "miniz_oxide 0.8.9",
+ "miniz_oxide 0.9.1",
  "postcard",
  "protocol",
  "serde",
+ "sha2",
  "sim",
  "thiserror 2.0.32",
 ]

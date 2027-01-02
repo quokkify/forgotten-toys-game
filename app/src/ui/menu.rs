@@ -82,6 +82,9 @@ fn content(ui: &mut Ui, shown: &Shown) -> Answer {
             ui.label("Игра и сервер собраны из разных версий.");
             ui.label(HOW_TO_UPDATE);
         }
+        Screen::Loading { percent, .. } => {
+            ui.label(title(format!("Загрузка: {percent} %")));
+        }
         _ => {
             ui.label(title("Подключение…"));
         }
