@@ -239,41 +239,41 @@ fn flame(mut p: Pen, x: f32, y: f32) -> Pen {
 // --- What stands by the ways in ---
 
 fn entry_horse() -> Pen {
-    let mut p = Pen::new(72, 78);
-    p.rect(hex(0x9a948c), 16.0, 24.0, 40.0, 22.0);
-    p.rect(hex(0x9a948c), 10.0, 6.0, 14.0, 24.0);
-    p.rect(hex(0x7a3a34), 30.0, 20.0, 16.0, 8.0);
-    p.rect(hex(0x9a948c), 20.0, 46.0, 6.0, 20.0);
-    p.rect(hex(0x9a948c), 46.0, 46.0, 6.0, 20.0);
-    p.ellipse(hex(0x3c5440), 36.0, 70.0, 34.0, 6.0);
+    let mut p = Pen::new(66, 72);
+    p.rect(hex(0x9a948c), 12.0, 18.0, 34.0, 18.0);
+    p.rect(hex(0x9a948c), 6.0, 4.0, 12.0, 20.0);
+    p.rect(hex(0x7a3a34), 24.0, 15.0, 13.0, 6.0);
+    p.rect(hex(0x9a948c), 16.0, 36.0, 5.0, 16.0);
+    p.rect(hex(0x9a948c), 38.0, 36.0, 5.0, 16.0);
+    p.ellipse(hex(0x3c5440), 29.0, 55.0, 27.0, 5.0);
     p.outline();
     p
 }
 
 fn entry_cage() -> Pen {
-    let mut p = Pen::new(58, 88);
-    p.disc(hex(IRON), 29.0, 6.0, 5.0);
-    p.ellipse(hex(IRON), 29.0, 34.0, 24.0, 24.0);
-    p.rect(hex(IRON), 5.0, 34.0, 48.0, 38.0);
-    p.rect(hex(0x2c5450), 3.0, 72.0, 52.0, 14.0);
+    let mut p = Pen::new(46, 68);
+    p.disc(hex(IRON), 23.0, 5.0, 4.0);
+    p.ellipse(hex(IRON), 23.0, 26.0, 19.0, 19.0);
+    p.rect(hex(IRON), 4.0, 26.0, 38.0, 30.0);
+    p.rect(hex(0x2c5450), 2.0, 56.0, 42.0, 10.0);
     p.outline();
     p
 }
 
 fn entry_clock() -> Pen {
-    let mut p = Pen::new(54, 88);
-    p.rect(hex(0x5a3a2a), 6.0, 2.0, 42.0, 84.0);
-    p.disc(hex(0xc8bc9c), 27.0, 24.0, 15.0);
-    p.rect(hex(0x2c1a12), 16.0, 48.0, 22.0, 30.0);
+    let mut p = Pen::new(42, 70);
+    p.rect(hex(0x5a3a2a), 5.0, 2.0, 32.0, 66.0);
+    p.disc(hex(0xc8bc9c), 21.0, 19.0, 12.0);
+    p.rect(hex(0x2c1a12), 12.0, 38.0, 18.0, 24.0);
     p.outline();
     p
 }
 
 fn entry_globe() -> Pen {
-    let mut p = Pen::new(52, 84);
-    p.disc(hex(0x4a6a6c), 26.0, 28.0, 24.0);
-    p.rect(hex(0x5a3a2a), 23.0, 52.0, 6.0, 22.0);
-    p.ellipse(hex(0x5a3a2a), 26.0, 78.0, 18.0, 5.0);
+    let mut p = Pen::new(40, 66);
+    p.disc(hex(0x4a6a6c), 20.0, 21.0, 18.0);
+    p.rect(hex(0x5a3a2a), 18.0, 39.0, 4.0, 17.0);
+    p.ellipse(hex(0x5a3a2a), 20.0, 59.0, 14.0, 4.0);
     p.outline();
     p
 }

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<map version="1.10" orientation="orthogonal" renderorder="right-down" width="512" height="512" tilewidth="24" tileheight="24" infinite="0" nextlayerid="6" nextobjectid="6485">
+<map version="1.10" orientation="orthogonal" renderorder="right-down" width="512" height="512" tilewidth="24" tileheight="24" infinite="0" nextlayerid="6" nextobjectid="6619">
  <tileset firstgid="1" source="tiles.tsx"/>
  <layer id="1" name="floor" width="512" height="512">
   <data encoding="csv">
@@ -34087,4219 +34087,5023 @@
    </properties>
    <point/>
   </object>
-  <object id="5782" name="decal" x="6780" y="180">
+  <object id="5782" name="decal" x="1404" y="9588">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5783" name="decal" x="132" y="6708">
+  <object id="5783" name="decal" x="8676" y="948">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5784" name="decal" x="180" y="5820">
+  <object id="5784" name="decal" x="756" y="8508">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5785" name="decal" x="156" y="7140">
+  <object id="5785" name="decal" x="5412" y="11844">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5786" name="decal" x="12108" y="5268">
+  <object id="5786" name="decal" x="10236" y="10452">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5787" name="decal" x="7908" y="780">
+  <object id="5787" name="decal" x="12036" y="6516">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5788" name="decal" x="11892" y="8196">
+  <object id="5788" name="decal" x="2820" y="10980">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5789" name="decal" x="3060" y="1212">
+  <object id="5789" name="decal" x="6732" y="132">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5790" name="decal" x="6924" y="132">
+  <object id="5790" name="decal" x="900" y="8772">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5791" name="decal" x="7164" y="348">
+  <object id="5791" name="decal" x="8436" y="11820">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5792" name="decal" x="9012" y="996">
+  <object id="5792" name="decal" x="3492" y="11364">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5793" name="decal" x="11964" y="6732">
+  <object id="5793" name="decal" x="2388" y="10740">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5794" name="decal" x="876" y="3372">
+  <object id="5794" name="decal" x="3156" y="11124">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5795" name="decal" x="11700" y="4068">
+  <object id="5795" name="decal" x="11628" y="3900">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5796" name="decal" x="7524" y="588">
+  <object id="5796" name="decal" x="1260" y="9324">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5797" name="decal" x="2580" y="10836">
+  <object id="5797" name="decal" x="4956" y="420">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5798" name="decal" x="10956" y="9804">
+  <object id="5798" name="decal" x="3420" y="11316">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5799" name="decal" x="11964" y="6372">
+  <object id="5799" name="decal" x="11556" y="3708">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5800" name="decal" x="132" y="5556">
+  <object id="5800" name="decal" x="10020" y="10620">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5801" name="decal" x="1332" y="9372">
+  <object id="5801" name="decal" x="12060" y="7692">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5802" name="decal" x="3492" y="972">
+  <object id="5802" name="decal" x="8652" y="11652">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5803" name="decal" x="5388" y="11772">
+  <object id="5803" name="decal" x="9468" y="10884">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5804" name="decal" x="8580" y="948">
+  <object id="5804" name="decal" x="6468" y="108">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5805" name="decal" x="6468" y="11820">
+  <object id="5805" name="decal" x="1884" y="2148">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5806" name="decal" x="4236" y="11820">
+  <object id="5806" name="decal" x="11724" y="4092">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5807" name="decal" x="7572" y="11964">
+  <object id="5807" name="decal" x="108" y="6444">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5808" name="decal" x="396" y="4812">
+  <object id="5808" name="decal" x="1020" y="8940">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5809" name="decal" x="900" y="8700">
+  <object id="5809" name="decal" x="492" y="4380">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5810" name="decal" x="1836" y="2364">
+  <object id="5810" name="decal" x="4836" y="444">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5811" name="decal" x="11868" y="4308">
+  <object id="5811" name="decal" x="108" y="5460">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5812" name="decal" x="9684" y="10716">
+  <object id="5812" name="decal" x="12156" y="4716">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5813" name="decal" x="8388" y="11772">
+  <object id="5813" name="decal" x="1140" y="9156">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5814" name="decal" x="9276" y="10980">
+  <object id="5814" name="decal" x="2052" y="1884">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5815" name="decal" x="2532" y="1572">
+  <object id="5815" name="decal" x="3540" y="924">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5816" name="decal" x="9612" y="10812">
+  <object id="5816" name="decal" x="12060" y="6180">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5817" name="decal" x="10020" y="1764">
+  <object id="5817" name="decal" x="4092" y="732">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5818" name="decal" x="8748" y="1020">
+  <object id="5818" name="decal" x="4356" y="612">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5819" name="decal" x="12156" y="5748">
+  <object id="5819" name="decal" x="6516" y="11892">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5820" name="decal" x="324" y="5052">
+  <object id="5820" name="decal" x="7212" y="11940">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5821" name="decal" x="11964" y="6540">
+  <object id="5821" name="decal" x="11244" y="9564">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5822" name="decal" x="12132" y="4716">
+  <object id="5822" name="decal" x="8292" y="11916">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5823" name="decal" x="11628" y="3996">
+  <object id="5823" name="decal" x="9948" y="10668">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5824" name="decal" x="756" y="3708">
+  <object id="5824" name="decal" x="11604" y="3804">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5825" name="decal" x="10548" y="10140">
+  <object id="5825" name="decal" x="10068" y="1740">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5826" name="decal" x="11460" y="9156">
+  <object id="5826" name="decal" x="5604" y="108">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5827" name="decal" x="3660" y="924">
+  <object id="5827" name="decal" x="9036" y="972">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5828" name="decal" x="1068" y="8916">
+  <object id="5828" name="decal" x="8028" y="780">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5829" name="decal" x="10356" y="2244">
+  <object id="5829" name="decal" x="2268" y="1716">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5830" name="decal" x="11772" y="8436">
+  <object id="5830" name="decal" x="4452" y="564">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5831" name="decal" x="540" y="7884">
+  <object id="5831" name="decal" x="11892" y="8268">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5832" name="decal" x="2148" y="10428">
+  <object id="5832" name="decal" x="7860" y="732">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5833" name="decal" x="8388" y="924">
+  <object id="5833" name="decal" x="12156" y="5556">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5834" name="decal" x="3108" y="11052">
+  <object id="5834" name="decal" x="1716" y="2436">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5835" name="decal" x="5580" y="11868">
+  <object id="5835" name="decal" x="12036" y="6780">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5836" name="decal" x="3660" y="11460">
+  <object id="5836" name="decal" x="12156" y="5748">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5837" name="decal" x="1884" y="2196">
+  <object id="5837" name="decal" x="11820" y="4188">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5838" name="decal" x="7476" y="11988">
+  <object id="5838" name="decal" x="11316" y="3204">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5839" name="decal" x="12084" y="5964">
+  <object id="5839" name="decal" x="8484" y="924">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5840" name="decal" x="12012" y="6876">
+  <object id="5840" name="decal" x="2244" y="10644">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5841" name="decal" x="5244" y="11748">
+  <object id="5841" name="decal" x="2340" y="1668">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5842" name="decal" x="132" y="6108">
+  <object id="5842" name="decal" x="804" y="8580">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5843" name="decal" x="12036" y="7524">
+  <object id="5843" name="decal" x="8844" y="11436">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5844" name="decal" x="7788" y="11988">
+  <object id="5844" name="decal" x="5100" y="11796">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5845" name="decal" x="7356" y="468">
+  <object id="5845" name="decal" x="156" y="7380">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5846" name="decal" x="180" y="7380">
+  <object id="5846" name="decal" x="6660" y="11868">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5847" name="decal" x="10476" y="2388">
+  <object id="5847" name="decal" x="2796" y="1356">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5848" name="decal" x="444" y="4620">
+  <object id="5848" name="decal" x="5964" y="11940">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5849" name="decal" x="324" y="7572">
+  <object id="5849" name="decal" x="4620" y="11868">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5850" name="decal" x="180" y="6996">
+  <object id="5850" name="decal" x="4188" y="11844">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5851" name="decal" x="3756" y="852">
+  <object id="5851" name="decal" x="7356" y="11988">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5852" name="decal" x="1188" y="3060">
+  <object id="5852" name="decal" x="4668" y="492">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5853" name="decal" x="516" y="4500">
+  <object id="5853" name="decal" x="10764" y="2604">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5854" name="decal" x="11364" y="9252">
+  <object id="5854" name="decal" x="10932" y="2748">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5855" name="decal" x="2484" y="10788">
+  <object id="5855" name="decal" x="12036" y="7044">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5856" name="decal" x="4020" y="780">
+  <object id="5856" name="decal" x="540" y="4188">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5857" name="decal" x="2940" y="1284">
+  <object id="5857" name="decal" x="7380" y="444">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5858" name="decal" x="6756" y="11820">
+  <object id="5858" name="decal" x="2988" y="11052">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5859" name="decal" x="4932" y="11772">
+  <object id="5859" name="decal" x="4548" y="564">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5860" name="decal" x="4524" y="11820">
+  <object id="5860" name="decal" x="3276" y="1044">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5861" name="decal" x="11964" y="4452">
+  <object id="5861" name="decal" x="708" y="3564">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5862" name="decal" x="6996" y="11868">
+  <object id="5862" name="decal" x="3420" y="996">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5863" name="decal" x="10764" y="2652">
+  <object id="5863" name="decal" x="5844" y="108">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5864" name="decal" x="1308" y="2964">
+  <object id="5864" name="decal" x="10428" y="10308">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5865" name="decal" x="11724" y="8580">
+  <object id="5865" name="decal" x="11868" y="8364">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5866" name="decal" x="5412" y="180">
+  <object id="5866" name="decal" x="11316" y="9444">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5867" name="decal" x="12060" y="7308">
+  <object id="5867" name="decal" x="5340" y="11820">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5868" name="decal" x="2412" y="1644">
+  <object id="5868" name="decal" x="10212" y="1932">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5869" name="decal" x="5532" y="156">
+  <object id="5869" name="decal" x="12156" y="5868">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5870" name="decal" x="9804" y="10692">
+  <object id="5870" name="decal" x="10308" y="2124">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5871" name="decal" x="5292" y="276">
+  <object id="5871" name="decal" x="444" y="7788">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5872" name="decal" x="9588" y="1236">
+  <object id="5872" name="decal" x="10476" y="2340">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5873" name="decal" x="2700" y="10884">
+  <object id="5873" name="decal" x="11676" y="8772">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5874" name="decal" x="612" y="4188">
+  <object id="5874" name="decal" x="2052" y="10404">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5875" name="decal" x="6396" y="180">
+  <object id="5875" name="decal" x="1260" y="2916">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5876" name="decal" x="3012" y="11004">
+  <object id="5876" name="decal" x="4812" y="11820">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5877" name="decal" x="180" y="5940">
+  <object id="5877" name="decal" x="468" y="7860">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5878" name="decal" x="9420" y="1116">
+  <object id="5878" name="decal" x="12012" y="6708">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5879" name="decal" x="9132" y="1020">
+  <object id="5879" name="decal" x="1188" y="9252">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5880" name="decal" x="4308" y="684">
+  <object id="5880" name="decal" x="2892" y="11004">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5881" name="decal" x="5724" y="180">
+  <object id="5881" name="decal" x="12180" y="5676">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5882" name="decal" x="11532" y="8964">
+  <object id="5882" name="decal" x="11580" y="8964">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5883" name="decal" x="540" y="4308">
+  <object id="5883" name="decal" x="252" y="5100">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5884" name="decal" x="7284" y="11916">
+  <object id="5884" name="decal" x="108" y="6108">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5885" name="decal" x="444" y="4716">
+  <object id="5885" name="decal" x="108" y="6996">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5886" name="decal" x="7068" y="252">
+  <object id="5886" name="decal" x="10812" y="9948">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5887" name="decal" x="6684" y="180">
+  <object id="5887" name="decal" x="7812" y="12036">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5888" name="decal" x="636" y="4020">
+  <object id="5888" name="decal" x="660" y="8316">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5889" name="decal" x="4428" y="11844">
+  <object id="5889" name="decal" x="5724" y="132">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5890" name="decal" x="7164" y="11892">
+  <object id="5890" name="decal" x="9612" y="1212">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5891" name="decal" x="8004" y="852">
+  <object id="5891" name="decal" x="9972" y="1572">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5892" name="decal" x="2388" y="10668">
+  <object id="5892" name="decal" x="7644" y="12060">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5893" name="decal" x="180" y="5676">
+  <object id="5893" name="decal" x="4980" y="11796">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5894" name="decal" x="276" y="7476">
+  <object id="5894" name="decal" x="7740" y="660">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5895" name="decal" x="10284" y="10380">
+  <object id="5895" name="decal" x="3708" y="11580">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5896" name="decal" x="8916" y="11268">
+  <object id="5896" name="decal" x="3348" y="11244">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5897" name="decal" x="10068" y="10500">
+  <object id="5897" name="decal" x="276" y="5028">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5898" name="decal" x="12036" y="7692">
+  <object id="5898" name="decal" x="11436" y="9228">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5899" name="decal" x="3420" y="11268">
+  <object id="5899" name="decal" x="6060" y="108">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5900" name="decal" x="4404" y="636">
+  <object id="5900" name="decal" x="7044" y="11892">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5901" name="decal" x="5076" y="11796">
+  <object id="5901" name="decal" x="7644" y="612">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5902" name="decal" x="12156" y="5436">
+  <object id="5902" name="decal" x="10836" y="2652">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5903" name="decal" x="9780" y="1404">
+  <object id="5903" name="decal" x="12108" y="7524">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5904" name="decal" x="9108" y="11100">
+  <object id="5904" name="decal" x="11700" y="3996">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5905" name="decal" x="4716" y="564">
+  <object id="5905" name="decal" x="324" y="7596">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5906" name="decal" x="1668" y="9852">
+  <object id="5906" name="decal" x="4380" y="11868">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5907" name="decal" x="1836" y="10068">
+  <object id="5907" name="decal" x="132" y="6684">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5908" name="decal" x="9924" y="1548">
+  <object id="5908" name="decal" x="3660" y="876">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5909" name="decal" x="3204" y="11100">
+  <object id="5909" name="decal" x="12084" y="7260">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5910" name="decal" x="996" y="8844">
+  <object id="5910" name="decal" x="10524" y="10212">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5911" name="decal" x="8124" y="11964">
+  <object id="5911" name="decal" x="5268" y="11796">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5912" name="decal" x="708" y="8268">
+  <object id="5912" name="decal" x="1548" y="9780">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5913" name="decal" x="3996" y="11748">
+  <object id="5913" name="decal" x="4092" y="11820">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5914" name="decal" x="8748" y="11508">
+  <object id="5914" name="decal" x="132" y="5868">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5915" name="decal" x="11940" y="7956">
+  <object id="5915" name="decal" x="9372" y="10956">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5916" name="decal" x="12108" y="4620">
+  <object id="5916" name="decal" x="9228" y="11052">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5917" name="decal" x="5076" y="372">
+  <object id="5917" name="decal" x="11124" y="2964">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5918" name="decal" x="6228" y="11868">
+  <object id="5918" name="decal" x="2652" y="10884">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5919" name="decal" x="756" y="3588">
+  <object id="5919" name="decal" x="132" y="5604">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5920" name="decal" x="3900" y="11676">
+  <object id="5920" name="decal" x="11412" y="3348">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5921" name="decal" x="11916" y="8076">
+  <object id="5921" name="decal" x="10236" y="2004">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5922" name="decal" x="4740" y="11820">
+  <object id="5922" name="decal" x="1692" y="9972">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5923" name="decal" x="11604" y="3828">
+  <object id="5923" name="decal" x="12084" y="7764">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5924" name="decal" x="636" y="3924">
+  <object id="5924" name="decal" x="132" y="5724">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5925" name="decal" x="3228" y="1092">
+  <object id="5925" name="decal" x="5604" y="11892">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5926" name="decal" x="180" y="6492">
+  <object id="5926" name="decal" x="8820" y="948">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5927" name="decal" x="6564" y="180">
+  <object id="5927" name="decal" x="5412" y="132">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5928" name="decal" x="1692" y="2604">
+  <object id="5928" name="decal" x="2556" y="1548">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5929" name="decal" x="5748" y="11844">
+  <object id="5929" name="decal" x="5508" y="132">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5930" name="decal" x="12156" y="5172">
+  <object id="5930" name="decal" x="276" y="4956">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5931" name="decal" x="11988" y="7836">
+  <object id="5931" name="decal" x="10644" y="10092">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5932" name="decal" x="1140" y="9036">
+  <object id="5932" name="decal" x="9036" y="11244">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5933" name="decal" x="10860" y="9876">
+  <object id="5933" name="decal" x="3828" y="11652">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5934" name="decal" x="6252" y="180">
+  <object id="5934" name="decal" x="8748" y="972">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5935" name="decal" x="9996" y="10596">
+  <object id="5935" name="decal" x="7956" y="756">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5936" name="decal" x="2052" y="1980">
+  <object id="5936" name="decal" x="9900" y="1500">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5937" name="decal" x="12036" y="6108">
+  <object id="5937" name="decal" x="2436" y="1596">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5938" name="decal" x="11628" y="8748">
+  <object id="5938" name="decal" x="5076" y="348">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5939" name="decal" x="8604" y="11652">
+  <object id="5939" name="decal" x="2580" y="10884">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5940" name="decal" x="1092" y="3132">
+  <object id="5940" name="decal" x="11508" y="3588">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5941" name="decal" x="180" y="6252">
+  <object id="5941" name="decal" x="5988" y="108">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5942" name="decal" x="180" y="5412">
+  <object id="5942" name="decal" x="180" y="5244">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5943" name="decal" x="11316" y="9372">
+  <object id="5943" name="decal" x="11988" y="7980">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5944" name="decal" x="6564" y="11868">
+  <object id="5944" name="decal" x="8796" y="11508">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5945" name="decal" x="4116" y="732">
+  <object id="5945" name="decal" x="8916" y="11340">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5946" name="decal" x="996" y="3228">
+  <object id="5946" name="decal" x="12156" y="5412">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5947" name="decal" x="11100" y="9660">
+  <object id="5947" name="decal" x="1452" y="9660">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5948" name="decal" x="12156" y="5004">
+  <object id="5948" name="decal" x="12180" y="5148">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5949" name="decal" x="4140" y="11796">
+  <object id="5949" name="decal" x="9804" y="1404">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5950" name="decal" x="252" y="5292">
+  <object id="5950" name="decal" x="12156" y="4548">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5951" name="decal" x="1212" y="9180">
+  <object id="5951" name="decal" x="588" y="8100">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5952" name="decal" x="6036" y="11892">
+  <object id="5952" name="decal" x="9132" y="1020">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5953" name="decal" x="10116" y="1836">
+  <object id="5953" name="decal" x="10404" y="2268">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5954" name="decal" x="11052" y="2940">
+  <object id="5954" name="decal" x="10092" y="10572">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5955" name="decal" x="516" y="4404">
+  <object id="5955" name="decal" x="132" y="6276">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5956" name="decal" x="3372" y="1068">
+  <object id="5956" name="decal" x="7428" y="11988">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5957" name="decal" x="2028" y="10308">
+  <object id="5957" name="decal" x="6828" y="108">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5958" name="decal" x="10668" y="10020">
+  <object id="5958" name="decal" x="12180" y="4980">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5959" name="decal" x="2244" y="10548">
+  <object id="5959" name="decal" x="9732" y="10764">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5960" name="decal" x="324" y="4956">
+  <object id="5960" name="decal" x="780" y="3396">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5961" name="decal" x="5892" y="11868">
+  <object id="5961" name="decal" x="5244" y="228">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5962" name="decal" x="8820" y="11388">
+  <object id="5962" name="decal" x="1308" y="9420">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5963" name="decal" x="2316" y="1716">
+  <object id="5963" name="decal" x="12036" y="6876">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5964" name="decal" x="8244" y="11892">
+  <object id="5964" name="decal" x="204" y="7476">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5965" name="decal" x="9468" y="10860">
+  <object id="5965" name="decal" x="12036" y="6972">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5966" name="decal" x="11412" y="3420">
+  <object id="5966" name="decal" x="2892" y="1308">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5967" name="decal" x="9036" y="11172">
+  <object id="5967" name="decal" x="9468" y="1092">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5968" name="decal" x="1428" y="9540">
+  <object id="5968" name="decal" x="348" y="4836">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5969" name="decal" x="3780" y="11532">
+  <object id="5969" name="decal" x="780" y="3492">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5970" name="decal" x="11508" y="9060">
+  <object id="5970" name="decal" x="8076" y="11988">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5971" name="decal" x="1572" y="9780">
+  <object id="5971" name="decal" x="108" y="6828">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5972" name="decal" x="6324" y="11868">
+  <object id="5972" name="decal" x="3972" y="11748">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5973" name="decal" x="3324" y="11196">
+  <object id="5973" name="decal" x="1380" y="2820">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5974" name="decal" x="7884" y="12012">
+  <object id="5974" name="decal" x="12060" y="6300">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5975" name="decal" x="252" y="5196">
+  <object id="5975" name="decal" x="12108" y="7428">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5976" name="decal" x="180" y="6876">
+  <object id="5976" name="decal" x="6876" y="11892">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5977" name="decal" x="10644" y="2532">
+  <object id="5977" name="decal" x="6276" y="132">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5978" name="decal" x="1740" y="9948">
+  <object id="5978" name="decal" x="6228" y="11892">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5979" name="decal" x="10188" y="10428">
+  <object id="5979" name="decal" x="11124" y="9684">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5980" name="decal" x="11340" y="3300">
+  <object id="5980" name="decal" x="11388" y="9300">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5981" name="decal" x="11172" y="9540">
+  <object id="5981" name="decal" x="12180" y="4788">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5982" name="decal" x="12036" y="7212">
+  <object id="5982" name="decal" x="108" y="5532">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5983" name="decal" x="11484" y="3612">
+  <object id="5983" name="decal" x="9684" y="1236">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5984" name="decal" x="8508" y="11700">
+  <object id="5984" name="decal" x="8196" y="828">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5985" name="decal" x="156" y="7236">
+  <object id="5985" name="decal" x="11964" y="8100">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5986" name="decal" x="12060" y="4500">
+  <object id="5986" name="decal" x="108" y="6348">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5987" name="decal" x="780" y="8388">
+  <object id="5987" name="decal" x="348" y="7668">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5988" name="decal" x="11244" y="9468">
+  <object id="5988" name="decal" x="10956" y="9852">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5989" name="decal" x="3924" y="828">
+  <object id="5989" name="decal" x="4548" y="11844">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5990" name="decal" x="1236" y="9276">
+  <object id="5990" name="decal" x="3852" y="804">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5991" name="decal" x="10116" y="1932">
+  <object id="5991" name="decal" x="4260" y="636">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5992" name="decal" x="10404" y="10284">
+  <object id="5992" name="decal" x="8316" y="876">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5993" name="decal" x="2844" y="10956">
+  <object id="5993" name="decal" x="1524" y="2724">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5994" name="decal" x="1956" y="2076">
+  <object id="5994" name="decal" x="12180" y="5484">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5995" name="decal" x="3516" y="11316">
+  <object id="5995" name="decal" x="9396" y="1092">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5996" name="decal" x="8292" y="876">
+  <object id="5996" name="decal" x="612" y="8220">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5997" name="decal" x="1788" y="2460">
+  <object id="5997" name="decal" x="9540" y="1140">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5998" name="decal" x="2124" y="1836">
+  <object id="5998" name="decal" x="12036" y="6396">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="5999" name="decal" x="9684" y="1284">
+  <object id="5999" name="decal" x="11076" y="2892">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6000" name="decal" x="804" y="3492">
+  <object id="6000" name="decal" x="11508" y="3492">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6001" name="decal" x="4860" y="468">
+  <object id="6001" name="decal" x="1116" y="9084">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6002" name="decal" x="5820" y="180">
+  <object id="6002" name="decal" x="516" y="7932">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6003" name="decal" x="4548" y="564">
+  <object id="6003" name="decal" x="11004" y="2844">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6004" name="decal" x="1476" y="9636">
+  <object id="6004" name="decal" x="9084" y="11172">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6005" name="decal" x="11196" y="3108">
+  <object id="6005" name="decal" x="5772" y="11892">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6006" name="decal" x="11028" y="9732">
+  <object id="6006" name="decal" x="12108" y="6036">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6007" name="decal" x="6036" y="156">
+  <object id="6007" name="decal" x="12132" y="5940">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6008" name="decal" x="1404" y="2868">
+  <object id="6008" name="decal" x="2196" y="10548">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6009" name="decal" x="828" y="8532">
+  <object id="6009" name="decal" x="12036" y="7884">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6010" name="decal" x="8100" y="876">
+  <object id="6010" name="decal" x="12036" y="7140">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6011" name="decal" x="900" y="3276">
+  <object id="6011" name="decal" x="1620" y="9852">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6012" name="decal" x="9204" y="11052">
+  <object id="6012" name="decal" x="6780" y="11892">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6013" name="decal" x="8004" y="11964">
+  <object id="6013" name="decal" x="9660" y="10812">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6014" name="decal" x="420" y="7716">
+  <object id="6014" name="decal" x="8004" y="12012">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6015" name="decal" x="12036" y="6204">
+  <object id="6015" name="decal" x="6300" y="11916">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6016" name="decal" x="7716" y="708">
+  <object id="6016" name="decal" x="108" y="7092">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6017" name="decal" x="7620" y="684">
+  <object id="6017" name="decal" x="108" y="7236">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6018" name="decal" x="708" y="3804">
+  <object id="6018" name="decal" x="3252" y="11172">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6019" name="decal" x="9972" y="1668">
+  <object id="6019" name="decal" x="876" y="8676">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6020" name="decal" x="468" y="7812">
+  <object id="6020" name="decal" x="3012" y="1212">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6021" name="decal" x="9324" y="1068">
+  <object id="6021" name="decal" x="636" y="3972">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6022" name="decal" x="11604" y="8892">
+  <object id="6022" name="decal" x="1596" y="2628">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6023" name="decal" x="5196" y="300">
+  <object id="6023" name="decal" x="8148" y="11988">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6024" name="decal" x="660" y="8124">
+  <object id="6024" name="decal" x="396" y="4740">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6025" name="decal" x="9900" y="10620">
+  <object id="6025" name="decal" x="6132" y="108">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6026" name="decal" x="8196" y="876">
+  <object id="6026" name="decal" x="10164" y="10524">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6027" name="decal" x="10788" y="9948">
+  <object id="6027" name="decal" x="6204" y="132">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6028" name="decal" x="7812" y="732">
+  <object id="6028" name="decal" x="11484" y="9156">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6029" name="decal" x="2676" y="1476">
+  <object id="6029" name="decal" x="132" y="6180">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6030" name="decal" x="12156" y="5844">
+  <object id="6030" name="decal" x="1812" y="2292">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6031" name="decal" x="2820" y="1428">
+  <object id="6031" name="decal" x="9204" y="1020">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6032" name="decal" x="1500" y="2772">
+  <object id="6032" name="decal" x="9276" y="1020">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6033" name="decal" x="6156" y="156">
+  <object id="6033" name="decal" x="876" y="3252">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6034" name="decal" x="5940" y="132">
+  <object id="6034" name="decal" x="132" y="5796">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6035" name="decal" x="12108" y="5532">
+  <object id="6035" name="decal" x="5844" y="11892">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6036" name="decal" x="8844" y="996">
+  <object id="6036" name="decal" x="108" y="6588">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6037" name="decal" x="10236" y="2100">
+  <object id="6037" name="decal" x="612" y="3900">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6038" name="decal" x="7260" y="420">
+  <object id="6038" name="decal" x="11748" y="8580">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6039" name="decal" x="7692" y="12036">
+  <object id="6039" name="decal" x="420" y="4644">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6040" name="decal" x="588" y="7980">
+  <object id="6040" name="decal" x="7500" y="540">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6041" name="decal" x="1932" y="10164">
+  <object id="6041" name="decal" x="11916" y="8196">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6042" name="decal" x="10908" y="2820">
+  <object id="6042" name="decal" x="948" y="8844">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6043" name="decal" x="11460" y="3516">
+  <object id="6043" name="decal" x="10140" y="1860">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6044" name="decal" x="6852" y="11820">
+  <object id="6044" name="decal" x="10716" y="10020">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6045" name="decal" x="10572" y="2460">
+  <object id="6045" name="decal" x="6540" y="108">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6046" name="decal" x="11772" y="4164">
+  <object id="6046" name="decal" x="732" y="8436">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6047" name="decal" x="1596" y="2676">
+  <object id="6047" name="decal" x="7236" y="324">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6048" name="decal" x="7428" y="564">
+  <object id="6048" name="decal" x="2004" y="1956">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6049" name="decal" x="11532" y="3756">
+  <object id="6049" name="decal" x="8580" y="948">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6050" name="decal" x="7380" y="11940">
+  <object id="6050" name="decal" x="7740" y="12060">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6051" name="decal" x="4980" y="468">
+  <object id="6051" name="decal" x="636" y="3828">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6052" name="decal" x="2220" y="1764">
+  <object id="6052" name="decal" x="12156" y="5220">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6053" name="decal" x="180" y="6612">
+  <object id="6053" name="decal" x="516" y="4284">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6054" name="decal" x="12132" y="5628">
+  <object id="6054" name="decal" x="12036" y="6636">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6055" name="decal" x="11268" y="3228">
+  <object id="6055" name="decal" x="7092" y="204">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6056" name="decal" x="8484" y="972">
+  <object id="6056" name="decal" x="11604" y="8892">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6057" name="decal" x="12012" y="7116">
+  <object id="6057" name="decal" x="1356" y="9516">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6058" name="decal" x="11844" y="8316">
+  <object id="6058" name="decal" x="2604" y="1476">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6059" name="decal" x="12012" y="6972">
+  <object id="6059" name="decal" x="1980" y="10284">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6060" name="decal" x="4212" y="732">
+  <object id="6060" name="decal" x="444" y="4548">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6061" name="decal" x="12156" y="4836">
+  <object id="6061" name="decal" x="1116" y="3012">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6062" name="decal" x="6660" y="11844">
+  <object id="6062" name="decal" x="708" y="3636">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6063" name="decal" x="5628" y="180">
+  <object id="6063" name="decal" x="12084" y="7620">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6064" name="decal" x="11124" y="3012">
+  <object id="6064" name="decal" x="3084" y="1140">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6065" name="decal" x="5484" y="11844">
+  <object id="6065" name="decal" x="4692" y="11844">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6066" name="decal" x="10212" y="2004">
+  <object id="6066" name="decal" x="1812" y="10116">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6067" name="decal" x="9372" y="10932">
+  <object id="6067" name="decal" x="6660" y="132">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6068" name="decal" x="12012" y="6636">
+  <object id="6068" name="decal" x="12012" y="4404">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6069" name="decal" x="10476" y="10212">
+  <object id="6069" name="decal" x="2196" y="1764">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6070" name="decal" x="12012" y="7404">
+  <object id="6070" name="decal" x="132" y="5988">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6071" name="decal" x="11700" y="8676">
+  <object id="6071" name="decal" x="11172" y="9612">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6072" name="decal" x="9516" y="1164">
+  <object id="6072" name="decal" x="6948" y="108">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6073" name="decal" x="4332" y="11796">
+  <object id="6073" name="decal" x="1764" y="2364">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6074" name="decal" x="9852" y="1476">
+  <object id="6074" name="decal" x="2124" y="1812">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6075" name="decal" x="10836" y="2748">
+  <object id="6075" name="decal" x="9828" y="10692">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6076" name="decal" x="6132" y="11868">
+  <object id="6076" name="decal" x="10572" y="2436">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6077" name="decal" x="1356" y="9468">
+  <object id="6077" name="decal" x="4740" y="516">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6078" name="decal" x="180" y="6348">
+  <object id="6078" name="decal" x="8532" y="11748">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6079" name="decal" x="900" y="8604">
+  <object id="6079" name="decal" x="5172" y="11820">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6080" name="decal" x="3156" y="1188">
+  <object id="6080" name="decal" x="3732" y="828">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6081" name="decal" x="2292" y="10644">
+  <object id="6081" name="decal" x="2508" y="10836">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6082" name="decal" x="8676" y="11580">
+  <object id="6082" name="decal" x="12060" y="7356">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6083" name="decal" x="4836" y="11772">
+  <object id="6083" name="decal" x="6372" y="108">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6084" name="decal" x="4644" y="11820">
+  <object id="6084" name="decal" x="6948" y="11892">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6085" name="decal" x="9228" y="1044">
+  <object id="6085" name="decal" x="8724" y="11556">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6086" name="decal" x="3588" y="11388">
+  <object id="6086" name="decal" x="3348" y="1020">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6087" name="decal" x="12036" y="6300">
+  <object id="6087" name="decal" x="12084" y="6108">
    <properties>
     <property name="sprite" value="gloom"/>
    </properties>
    <point/>
   </object>
-  <object id="6088" name="decal" x="6057.6" y="2268">
+  <object id="6088" name="decal" x="4260" y="11868">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6089" name="decal" x="1956" y="2052">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6090" name="decal" x="11868" y="4260">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6091" name="decal" x="8964" y="996">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6092" name="decal" x="3636" y="11484">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6093" name="decal" x="11028" y="9780">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6094" name="decal" x="12180" y="4644">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6095" name="decal" x="12084" y="4500">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6096" name="decal" x="180" y="5316">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6097" name="decal" x="3156" y="1092">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6098" name="decal" x="8220" y="11964">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6099" name="decal" x="1452" y="2772">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6100" name="decal" x="9588" y="10836">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6101" name="decal" x="2316" y="10692">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6102" name="decal" x="12156" y="4884">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6103" name="decal" x="7164" y="300">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6104" name="decal" x="7284" y="11940">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6105" name="decal" x="3996" y="756">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6106" name="decal" x="11532" y="9060">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6107" name="decal" x="2100" y="10476">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6108" name="decal" x="11724" y="8676">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6109" name="decal" x="6132" y="11940">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6110" name="decal" x="7572" y="612">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6111" name="decal" x="5316" y="204">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6112" name="decal" x="1332" y="2892">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6113" name="decal" x="11196" y="3012">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6114" name="decal" x="132" y="6924">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6115" name="decal" x="1044" y="3108">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6116" name="decal" x="852" y="3324">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6117" name="decal" x="5172" y="276">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6118" name="decal" x="11364" y="9372">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6119" name="decal" x="7884" y="12060">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6120" name="decal" x="6444" y="11892">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6121" name="decal" x="5508" y="11844">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6122" name="decal" x="9300" y="11004">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6123" name="decal" x="10380" y="2196">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6124" name="decal" x="3084" y="11100">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6125" name="decal" x="108" y="6516">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6126" name="decal" x="8364" y="11844">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6127" name="decal" x="12156" y="5292">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6128" name="decal" x="684" y="3732">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6129" name="decal" x="1668" y="2556">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6130" name="decal" x="2700" y="1428">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6131" name="decal" x="4452" y="11844">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6132" name="decal" x="5916" y="108">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6133" name="decal" x="1764" y="10044">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6134" name="decal" x="948" y="3204">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6135" name="decal" x="7140" y="11892">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6136" name="decal" x="132" y="5388">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6137" name="decal" x="11364" y="3276">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6138" name="decal" x="1884" y="10212">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6139" name="decal" x="10884" y="9876">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6140" name="decal" x="252" y="7548">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6141" name="decal" x="12156" y="5052">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6142" name="decal" x="10020" y="1644">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6143" name="decal" x="108" y="6756">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6144" name="decal" x="3924" y="756">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6145" name="decal" x="588" y="4092">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6146" name="decal" x="4164" y="660">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6147" name="decal" x="4884" y="11844">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6148" name="decal" x="8124" y="804">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6149" name="decal" x="108" y="7308">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6150" name="decal" x="10356" y="10380">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6151" name="decal" x="7428" y="516">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6152" name="decal" x="3564" y="11412">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6153" name="decal" x="228" y="5172">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6154" name="decal" x="8388" y="900">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6155" name="decal" x="11460" y="3420">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6156" name="decal" x="11244" y="3108">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6157" name="decal" x="11796" y="8484">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6158" name="decal" x="10644" y="2508">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6159" name="decal" x="8892" y="972">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6160" name="decal" x="7548" y="12036">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6161" name="decal" x="6588" y="11868">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6162" name="decal" x="1188" y="2988">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6163" name="decal" x="9156" y="11124">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6164" name="decal" x="1068" y="9012">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6165" name="decal" x="7284" y="396">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6166" name="decal" x="11940" y="4332">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6167" name="decal" x="6036" y="11916">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6168" name="decal" x="1836" y="2220">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6169" name="decal" x="2724" y="10932">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6170" name="decal" x="5676" y="11892">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6171" name="decal" x="564" y="8028">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6172" name="decal" x="10596" y="10164">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6173" name="decal" x="492" y="4452">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6174" name="decal" x="132" y="7164">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6175" name="decal" x="3900" y="11700">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6176" name="decal" x="6372" y="11892">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6177" name="decal" x="9780" y="1332">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6178" name="decal" x="7020" y="156">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6179" name="decal" x="10284" y="10428">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6180" name="decal" x="396" y="7764">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6181" name="decal" x="588" y="4020">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6182" name="decal" x="2940" y="1284">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6183" name="decal" x="708" y="8364">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6184" name="decal" x="8580" y="11724">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6185" name="decal" x="11556" y="3636">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6186" name="decal" x="2028" y="10356">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6187" name="decal" x="9540" y="10884">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6188" name="decal" x="11844" y="8412">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6189" name="decal" x="9324" y="1044">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6190" name="decal" x="3780" y="852">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6191" name="decal" x="12036" y="7788">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6192" name="decal" x="10260" y="2076">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6193" name="decal" x="11772" y="4164">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6194" name="decal" x="8964" y="11292">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6195" name="decal" x="5892" y="11940">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6196" name="decal" x="7812" y="708">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6197" name="decal" x="4596" y="540">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6198" name="decal" x="1668" y="9924">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6199" name="decal" x="9852" y="1452">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6200" name="decal" x="2436" y="10788">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6201" name="decal" x="10476" y="10236">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6202" name="decal" x="10524" y="2364">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6203" name="decal" x="996" y="3156">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6204" name="decal" x="324" y="4932">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6205" name="decal" x="2484" y="1548">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6206" name="decal" x="3444" y="948">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6207" name="decal" x="9732" y="1284">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6208" name="decal" x="10716" y="2556">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6209" name="decal" x="10116" y="1788">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6210" name="decal" x="3780" y="11604">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6211" name="decal" x="4044" y="11796">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6212" name="decal" x="11292" y="9492">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6213" name="decal" x="1500" y="9732">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6214" name="decal" x="5028" y="396">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6215" name="decal" x="11628" y="8844">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6216" name="decal" x="10884" y="2700">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6217" name="decal" x="11076" y="9708">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6218" name="decal" x="12036" y="7212">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6219" name="decal" x="4884" y="468">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6220" name="decal" x="3228" y="1092">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6221" name="decal" x="7500" y="11988">
+   <properties>
+    <property name="sprite" value="gloom"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6222" name="decal" x="6057.6" y="2268">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6089" name="decal" x="6201.6" y="2268">
+  <object id="6223" name="decal" x="6201.6" y="2268">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6090" name="decal" x="5985.6" y="2364">
+  <object id="6224" name="decal" x="5985.6" y="2364">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6091" name="decal" x="6129.6" y="2364">
+  <object id="6225" name="decal" x="6129.6" y="2364">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6092" name="decal" x="6081.6" y="2460">
+  <object id="6226" name="decal" x="6081.6" y="2460">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6093" name="decal" x="6225.6" y="2460">
+  <object id="6227" name="decal" x="6225.6" y="2460">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6094" name="decal" x="8025.6" y="2460">
+  <object id="6228" name="decal" x="8025.6" y="2460">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6095" name="decal" x="8169.6" y="2460">
+  <object id="6229" name="decal" x="8169.6" y="2460">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6096" name="decal" x="5793.6" y="2676">
+  <object id="6230" name="decal" x="5793.6" y="2676">
    <properties>
     <property name="sprite" value="shade_chimney"/>
    </properties>
    <point/>
   </object>
-  <object id="6097" name="decal" x="5889.6" y="2676">
+  <object id="6231" name="decal" x="5889.6" y="2676">
    <properties>
     <property name="sprite" value="shade_chimney"/>
    </properties>
    <point/>
   </object>
-  <object id="6098" name="decal" x="5793.6" y="2772">
+  <object id="6232" name="decal" x="5793.6" y="2772">
    <properties>
     <property name="sprite" value="shade_chimney"/>
    </properties>
    <point/>
   </object>
-  <object id="6099" name="decal" x="5889.6" y="2772">
+  <object id="6233" name="decal" x="5889.6" y="2772">
    <properties>
     <property name="sprite" value="shade_chimney"/>
    </properties>
    <point/>
   </object>
-  <object id="6100" name="decal" x="8097.6" y="2964">
+  <object id="6234" name="decal" x="8097.6" y="2964">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6101" name="decal" x="8241.6" y="2964">
+  <object id="6235" name="decal" x="8241.6" y="2964">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6102" name="decal" x="5985.6" y="3012">
+  <object id="6236" name="decal" x="5985.6" y="3012">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6103" name="decal" x="6129.6" y="3012">
+  <object id="6237" name="decal" x="6129.6" y="3012">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6104" name="decal" x="4833.6" y="3060">
+  <object id="6238" name="decal" x="4833.6" y="3060">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6105" name="decal" x="8121.6" y="3060">
+  <object id="6239" name="decal" x="8121.6" y="3060">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6106" name="decal" x="6033.6" y="3108">
+  <object id="6240" name="decal" x="6033.6" y="3108">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6107" name="decal" x="6177.6" y="3108">
+  <object id="6241" name="decal" x="6177.6" y="3108">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6108" name="decal" x="4833.6" y="3156">
+  <object id="6242" name="decal" x="4833.6" y="3156">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6109" name="decal" x="4977.6" y="3156">
+  <object id="6243" name="decal" x="4977.6" y="3156">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6110" name="decal" x="3345.6" y="3180">
+  <object id="6244" name="decal" x="3345.6" y="3180">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6111" name="decal" x="3489.6" y="3180">
+  <object id="6245" name="decal" x="3489.6" y="3180">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6112" name="decal" x="4329.6" y="3684">
+  <object id="6246" name="decal" x="4329.6" y="3684">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6113" name="decal" x="9825.6" y="4500">
+  <object id="6247" name="decal" x="9825.6" y="4500">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6114" name="decal" x="9969.6" y="4500">
+  <object id="6248" name="decal" x="9969.6" y="4500">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6115" name="decal" x="2913.6" y="4788">
+  <object id="6249" name="decal" x="2913.6" y="4788">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6116" name="decal" x="3057.6" y="4788">
+  <object id="6250" name="decal" x="3057.6" y="4788">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6117" name="decal" x="9753.6" y="4860">
+  <object id="6251" name="decal" x="9753.6" y="4860">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6118" name="decal" x="9897.6" y="4860">
+  <object id="6252" name="decal" x="9897.6" y="4860">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6119" name="decal" x="10041.6" y="4860">
+  <object id="6253" name="decal" x="10041.6" y="4860">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6120" name="decal" x="2913.6" y="4884">
+  <object id="6254" name="decal" x="2913.6" y="4884">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6121" name="decal" x="3057.6" y="4884">
+  <object id="6255" name="decal" x="3057.6" y="4884">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6122" name="decal" x="5289.6" y="5124">
+  <object id="6256" name="decal" x="5289.6" y="5124">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6123" name="decal" x="5649.6" y="5124">
+  <object id="6257" name="decal" x="5649.6" y="5124">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6124" name="decal" x="4509.6" y="6456">
+  <object id="6258" name="decal" x="4509.6" y="6456">
    <properties>
     <property name="sprite" value="shade_tower"/>
    </properties>
    <point/>
   </object>
-  <object id="6125" name="decal" x="4341.6" y="6504">
+  <object id="6259" name="decal" x="4341.6" y="6504">
    <properties>
     <property name="sprite" value="shade_tower"/>
    </properties>
    <point/>
   </object>
-  <object id="6126" name="decal" x="4677.6" y="6528">
+  <object id="6260" name="decal" x="4677.6" y="6528">
    <properties>
     <property name="sprite" value="shade_tower"/>
    </properties>
    <point/>
   </object>
-  <object id="6127" name="decal" x="4413.6" y="6672">
+  <object id="6261" name="decal" x="4413.6" y="6672">
    <properties>
     <property name="sprite" value="shade_tower"/>
    </properties>
    <point/>
   </object>
-  <object id="6128" name="decal" x="4605.6" y="6696">
+  <object id="6262" name="decal" x="4605.6" y="6696">
    <properties>
     <property name="sprite" value="shade_tower"/>
    </properties>
    <point/>
   </object>
-  <object id="6129" name="decal" x="7785.6" y="7716">
+  <object id="6263" name="decal" x="7785.6" y="7716">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6130" name="decal" x="7929.6" y="7716">
+  <object id="6264" name="decal" x="7929.6" y="7716">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6131" name="decal" x="8145.6" y="7764">
+  <object id="6265" name="decal" x="8145.6" y="7764">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6132" name="decal" x="7857.6" y="7812">
+  <object id="6266" name="decal" x="7857.6" y="7812">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6133" name="decal" x="2529.6" y="8004">
+  <object id="6267" name="decal" x="2529.6" y="8004">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6134" name="decal" x="2673.6" y="8004">
+  <object id="6268" name="decal" x="2673.6" y="8004">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6135" name="decal" x="8937.6" y="8268">
+  <object id="6269" name="decal" x="8937.6" y="8268">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6136" name="decal" x="8241.6" y="8484">
+  <object id="6270" name="decal" x="8241.6" y="8484">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6137" name="decal" x="8193.6" y="8580">
+  <object id="6271" name="decal" x="8193.6" y="8580">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6138" name="decal" x="8337.6" y="8580">
+  <object id="6272" name="decal" x="8337.6" y="8580">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6139" name="decal" x="8193.6" y="8676">
+  <object id="6273" name="decal" x="8193.6" y="8676">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6140" name="decal" x="8337.6" y="8676">
+  <object id="6274" name="decal" x="8337.6" y="8676">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6141" name="decal" x="9273.6" y="9012">
+  <object id="6275" name="decal" x="9273.6" y="9012">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6142" name="decal" x="4377.6" y="9444">
+  <object id="6276" name="decal" x="4377.6" y="9444">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6143" name="decal" x="4521.6" y="9444">
+  <object id="6277" name="decal" x="4521.6" y="9444">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6144" name="decal" x="7329.6" y="9516">
+  <object id="6278" name="decal" x="7329.6" y="9516">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6145" name="decal" x="7473.6" y="9516">
+  <object id="6279" name="decal" x="7473.6" y="9516">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6146" name="decal" x="4401.6" y="9540">
+  <object id="6280" name="decal" x="4401.6" y="9540">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6147" name="decal" x="4545.6" y="9540">
+  <object id="6281" name="decal" x="4545.6" y="9540">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6148" name="decal" x="7329.6" y="9612">
+  <object id="6282" name="decal" x="7329.6" y="9612">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6149" name="decal" x="7473.6" y="9612">
+  <object id="6283" name="decal" x="7473.6" y="9612">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6150" name="decal" x="4425.6" y="9636">
+  <object id="6284" name="decal" x="4425.6" y="9636">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6151" name="decal" x="4569.6" y="9636">
+  <object id="6285" name="decal" x="4569.6" y="9636">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6152" name="decal" x="8577.6" y="9660">
+  <object id="6286" name="decal" x="8577.6" y="9660">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6153" name="decal" x="8721.6" y="9660">
+  <object id="6287" name="decal" x="8721.6" y="9660">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6154" name="decal" x="7353.6" y="9708">
+  <object id="6288" name="decal" x="7353.6" y="9708">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6155" name="decal" x="8625.6" y="9756">
+  <object id="6289" name="decal" x="8625.6" y="9756">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6156" name="decal" x="8769.6" y="9756">
+  <object id="6290" name="decal" x="8769.6" y="9756">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6157" name="decal" x="6897.6" y="10140">
+  <object id="6291" name="decal" x="6897.6" y="10140">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6158" name="decal" x="7041.6" y="10140">
+  <object id="6292" name="decal" x="7041.6" y="10140">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6159" name="decal" x="7857.6" y="10164">
+  <object id="6293" name="decal" x="7857.6" y="10164">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6160" name="decal" x="7857.6" y="10260">
+  <object id="6294" name="decal" x="7857.6" y="10260">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6161" name="decal" x="7881.6" y="10356">
+  <object id="6295" name="decal" x="7881.6" y="10356">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6162" name="decal" x="8025.6" y="10356">
+  <object id="6296" name="decal" x="8025.6" y="10356">
    <properties>
     <property name="sprite" value="shade_trunk"/>
    </properties>
    <point/>
   </object>
-  <object id="6163" name="decal" x="2208" y="2640">
+  <object id="6297" name="decal" x="2208" y="2640">
    <properties>
     <property name="sprite" value="moon_dormer"/>
    </properties>
    <point/>
   </object>
-  <object id="6164" name="decal" x="10176" y="2400">
+  <object id="6298" name="decal" x="10176" y="2400">
    <properties>
     <property name="sprite" value="moon_dormer"/>
    </properties>
    <point/>
   </object>
-  <object id="6165" name="decal" x="10320" y="9792">
+  <object id="6299" name="decal" x="10320" y="9792">
    <properties>
     <property name="sprite" value="moon_dormer"/>
    </properties>
    <point/>
   </object>
-  <object id="6166" name="decal" x="2064" y="9648">
+  <object id="6300" name="decal" x="2064" y="9648">
    <properties>
     <property name="sprite" value="moon_dormer"/>
    </properties>
    <point/>
   </object>
-  <object id="6167" name="decal" x="8364" y="1284">
+  <object id="6301" name="decal" x="4044" y="10380">
    <properties>
     <property name="sprite" value="moon_round"/>
    </properties>
    <point/>
   </object>
-  <object id="6168" name="decal" x="6204" y="11244">
+  <object id="6302" name="decal" x="9132" y="9948">
    <properties>
     <property name="sprite" value="moon_slit"/>
    </properties>
    <point/>
   </object>
-  <object id="6169" name="decal" x="6204" y="876">
+  <object id="6303" name="decal" x="1884" y="6708">
+   <properties>
+    <property name="sprite" value="moon_slit"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6304" name="decal" x="2412" y="8604">
    <properties>
     <property name="sprite" value="moon_round"/>
    </properties>
    <point/>
   </object>
-  <object id="6170" name="decal" x="3420" y="1956">
-   <properties>
-    <property name="sprite" value="moon_slit"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6171" name="decal" x="3228" y="10596">
+  <object id="6305" name="decal" x="10956" y="5172">
    <properties>
     <property name="sprite" value="moon_round"/>
    </properties>
    <point/>
   </object>
-  <object id="6172" name="decal" x="11124" y="4188">
+  <object id="6306" name="decal" x="5292" y="11460">
    <properties>
     <property name="sprite" value="moon_slit"/>
    </properties>
    <point/>
   </object>
-  <object id="6173" name="decal" x="1044" y="4788">
+  <object id="6307" name="decal" x="6156" y="1428">
    <properties>
     <property name="sprite" value="moon_round"/>
    </properties>
    <point/>
   </object>
-  <object id="6174" name="decal" x="1812" y="8436">
+  <object id="6308" name="decal" x="10692" y="7788">
    <properties>
     <property name="sprite" value="moon_slit"/>
    </properties>
    <point/>
   </object>
-  <object id="6175" name="decal" x="8460" y="10020">
+  <object id="6309" name="decal" x="1260" y="8196">
    <properties>
     <property name="sprite" value="moon_round"/>
    </properties>
    <point/>
   </object>
-  <object id="6176" name="decal" x="4980" y="1356">
+  <object id="6310" name="decal" x="1356" y="4716">
    <properties>
     <property name="sprite" value="moon_slit"/>
    </properties>
    <point/>
   </object>
-  <object id="6177" name="decal" x="7620" y="11508">
+  <object id="6311" name="decal" x="11028" y="3756">
    <properties>
     <property name="sprite" value="moon_round"/>
    </properties>
    <point/>
   </object>
-  <object id="6178" name="decal" x="1860" y="7332">
+  <object id="6312" name="decal" x="11100" y="8724">
    <properties>
     <property name="sprite" value="moon_slit"/>
    </properties>
    <point/>
   </object>
-  <object id="6179" name="decal" x="564" y="6708">
+  <object id="6313" name="decal" x="612" y="6396">
    <properties>
     <property name="sprite" value="moon_round"/>
    </properties>
    <point/>
   </object>
-  <object id="6180" name="decal" x="11340" y="5508">
+  <object id="6314" name="decal" x="4260" y="1500">
    <properties>
     <property name="sprite" value="moon_slit"/>
    </properties>
    <point/>
   </object>
-  <object id="6181" name="decal" x="4212" y="10548">
+  <object id="6315" name="decal" x="9156" y="1596">
    <properties>
     <property name="sprite" value="moon_round"/>
    </properties>
    <point/>
   </object>
-  <object id="6182" name="decal" x="11580" y="8028">
+  <object id="6316" name="decal" x="11556" y="6228">
    <properties>
     <property name="sprite" value="moon_slit"/>
    </properties>
    <point/>
   </object>
-  <object id="6183" name="decal" x="10476" y="8316">
+  <object id="6317" name="decal" x="8292" y="11460">
    <properties>
     <property name="sprite" value="moon_round"/>
    </properties>
    <point/>
   </object>
-  <object id="6184" name="decal" x="5172" y="11460">
-   <properties>
-    <property name="sprite" value="moon_slit"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6185" name="decal" x="1188" y="3540">
+  <object id="6318" name="decal" x="5412" y="516">
    <properties>
     <property name="sprite" value="moon_round"/>
    </properties>
    <point/>
   </object>
-  <object id="6186" name="decal" x="7404" y="1596">
+  <object id="6319" name="decal" x="11796" y="7500">
    <properties>
     <property name="sprite" value="moon_slit"/>
    </properties>
    <point/>
   </object>
-  <object id="6187" name="decal" x="11172" y="9036">
+  <object id="6320" name="decal" x="7692" y="1500">
+   <properties>
+    <property name="sprite" value="moon_slit"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6321" name="decal" x="7260" y="11124">
    <properties>
     <property name="sprite" value="moon_round"/>
    </properties>
    <point/>
   </object>
-  <object id="6188" name="decal" x="9012" y="2604">
+  <object id="6322" name="decal" x="3252" y="4524">
    <properties>
     <property name="sprite" value="moon_slit"/>
    </properties>
    <point/>
   </object>
-  <object id="6189" name="decal" x="10932" y="6900">
-   <properties>
-    <property name="sprite" value="moon_slit"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6190" name="decal" x="9372" y="10572">
+  <object id="6323" name="decal" x="5124" y="10476">
    <properties>
     <property name="sprite" value="moon_round"/>
    </properties>
    <point/>
   </object>
-  <object id="6191" name="decal" x="8460" y="11556">
+  <object id="6324" name="decal" x="9828" y="3492">
+   <properties>
+    <property name="sprite" value="moon_round"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6325" name="decal" x="9156" y="4812">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6192" name="decal" x="3132" y="4644">
+  <object id="6326" name="decal" x="9972" y="8052">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6193" name="decal" x="2532" y="8748">
+  <object id="6327" name="decal" x="10596" y="6108">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6194" name="decal" x="3564" y="1500">
+  <object id="6328" name="decal" x="8892" y="9468">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6195" name="decal" x="6732" y="6396">
+  <object id="6329" name="decal" x="1020" y="8076">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6196" name="decal" x="6924" y="10668">
+  <object id="6330" name="decal" x="1908" y="7140">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6197" name="decal" x="3780" y="4836">
+  <object id="6331" name="decal" x="6996" y="8868">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6198" name="decal" x="7764" y="876">
+  <object id="6332" name="decal" x="2412" y="4620">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6199" name="decal" x="5100" y="6180">
+  <object id="6333" name="decal" x="3420" y="2316">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6200" name="decal" x="9516" y="10284">
+  <object id="6334" name="decal" x="7500" y="2916">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6201" name="decal" x="11172" y="6492">
+  <object id="6335" name="decal" x="10548" y="9276">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6202" name="decal" x="8052" y="5700">
+  <object id="6336" name="decal" x="10452" y="4476">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6203" name="decal" x="9348" y="7620">
+  <object id="6337" name="decal" x="10140" y="5628">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6204" name="decal" x="2940" y="3180">
+  <object id="6338" name="decal" x="4644" y="2820">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6205" name="decal" x="3612" y="6108">
+  <object id="6339" name="decal" x="6324" y="4236">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6206" name="decal" x="6780" y="11628">
+  <object id="6340" name="decal" x="5100" y="6180">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6207" name="decal" x="9564" y="3588">
+  <object id="6341" name="decal" x="8052" y="5700">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6208" name="decal" x="5268" y="8964">
+  <object id="6342" name="decal" x="9348" y="7620">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6209" name="decal" x="5652" y="6900">
+  <object id="6343" name="decal" x="5220" y="9852">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6210" name="decal" x="636" y="4020">
+  <object id="6344" name="decal" x="3612" y="6108">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6211" name="decal" x="9540" y="1452">
+  <object id="6345" name="decal" x="5988" y="276">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6212" name="decal" x="1692" y="3060">
+  <object id="6346" name="decal" x="9564" y="3588">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6213" name="decal" x="7812" y="5052">
+  <object id="6347" name="decal" x="5292" y="5628">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6214" name="decal" x="7020" y="588">
+  <object id="6348" name="decal" x="3492" y="7548">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6215" name="decal" x="2700" y="6660">
+  <object id="6349" name="decal" x="8100" y="4164">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6216" name="decal" x="1092" y="7380">
+  <object id="6350" name="decal" x="12156" y="5556">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6217" name="decal" x="2892" y="4020">
+  <object id="6351" name="decal" x="8364" y="8940">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6218" name="decal" x="8364" y="8940">
+  <object id="6352" name="decal" x="4884" y="2172">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6219" name="decal" x="4740" y="780">
+  <object id="6353" name="decal" x="7452" y="2100">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6220" name="decal" x="7980" y="10092">
+  <object id="6354" name="decal" x="4596" y="4452">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6221" name="decal" x="7476" y="8412">
+  <object id="6355" name="decal" x="6012" y="10788">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6222" name="decal" x="7452" y="2100">
+  <object id="6356" name="decal" x="11676" y="6108">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6223" name="decal" x="4212" y="7764">
+  <object id="6357" name="decal" x="8412" y="7404">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6224" name="decal" x="4668" y="6732">
+  <object id="6358" name="decal" x="8388" y="6540">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6225" name="decal" x="8388" y="6540">
+  <object id="6359" name="decal" x="996" y="8796">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6226" name="decal" x="10692" y="7548">
+  <object id="6360" name="decal" x="5700" y="6156">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6227" name="decal" x="6324" y="7764">
+  <object id="6361" name="decal" x="10356" y="8724">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6228" name="decal" x="8724" y="4428">
+  <object id="6362" name="decal" x="5676" y="7668">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6229" name="decal" x="4764" y="3732">
+  <object id="6363" name="decal" x="8724" y="4428">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6230" name="decal" x="5316" y="11172">
+  <object id="6364" name="decal" x="10116" y="5004">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6231" name="decal" x="7860" y="10764">
+  <object id="6365" name="decal" x="6180" y="3276">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6232" name="decal" x="5220" y="2820">
+  <object id="6366" name="decal" x="2700" y="2580">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6233" name="decal" x="11124" y="9588">
+  <object id="6367" name="decal" x="156" y="7140">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6234" name="decal" x="11652" y="8796">
+  <object id="6368" name="decal" x="6156" y="2700">
    <properties>
     <property name="sprite" value="ember_glow"/>
    </properties>
    <point/>
   </object>
-  <object id="6235" name="prop" x="9156" y="4812">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6236" name="prop" x="9228" y="6204">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6237" name="prop" x="4572" y="10740">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6238" name="prop" x="3924" y="11676">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6239" name="prop" x="9972" y="8052">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6240" name="prop" x="5748" y="9396">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6241" name="prop" x="11364" y="7524">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6242" name="prop" x="1644" y="8724">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6243" name="prop" x="10164" y="3516">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6244" name="prop" x="9684" y="2988">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6245" name="prop" x="2076" y="3996">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6246" name="prop" x="6972" y="3300">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6247" name="prop" x="11028" y="4164">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6248" name="prop" x="7308" y="4380">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6249" name="prop" x="8172" y="8364">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6250" name="prop" x="7812" y="7044">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6251" name="prop" x="9924" y="6180">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6252" name="prop" x="9516" y="9060">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6253" name="prop" x="2916" y="9804">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6254" name="prop" x="5364" y="4404">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6255" name="prop" x="4668" y="11316">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6256" name="prop" x="2796" y="5196">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6257" name="prop" x="10596" y="6108">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6258" name="prop" x="5388" y="468">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6259" name="prop" x="8892" y="9468">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6260" name="prop" x="8460" y="11556">
+  <object id="6369" name="prop" x="9156" y="4812">
    <properties>
     <property name="sprite" value="oil_lamp_lit"/>
    </properties>
    <point/>
   </object>
-  <object id="6261" name="prop" x="4500" y="8580">
+  <object id="6370" name="prop" x="9228" y="6204">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6371" name="prop" x="4572" y="10740">
    <properties>
     <property name="sprite" value="ink_bottle"/>
    </properties>
    <point/>
   </object>
-  <object id="6262" name="prop" x="6804" y="1764">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6263" name="prop" x="3132" y="4644">
-   <properties>
-    <property name="sprite" value="oil_lamp_lit"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6264" name="prop" x="3756" y="3828">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6265" name="prop" x="2292" y="6132">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6266" name="prop" x="9492" y="2124">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6267" name="prop" x="1020" y="8076">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6268" name="prop" x="4236" y="1116">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6269" name="prop" x="1908" y="7140">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6270" name="prop" x="2532" y="8748">
-   <properties>
-    <property name="sprite" value="oil_lamp_lit"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6271" name="prop" x="4332" y="1812">
+  <object id="6372" name="prop" x="3924" y="11676">
    <properties>
     <property name="sprite" value="candle_stub"/>
    </properties>
    <point/>
   </object>
-  <object id="6272" name="prop" x="10476" y="2508">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6273" name="prop" x="3180" y="10380">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6274" name="prop" x="3564" y="1500">
-   <properties>
-    <property name="sprite" value="oil_lamp_lit"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6275" name="prop" x="6996" y="8868">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6276" name="prop" x="2412" y="4620">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6277" name="prop" x="3108" y="11076">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6278" name="prop" x="3420" y="2316">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6279" name="prop" x="7500" y="2916">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6280" name="prop" x="6708" y="2532">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6281" name="prop" x="8412" y="10932">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6282" name="prop" x="8412" y="1020">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6283" name="prop" x="6732" y="6396">
-   <properties>
-    <property name="sprite" value="oil_lamp_lit"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6284" name="prop" x="540" y="4980">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6285" name="prop" x="10548" y="9276">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6286" name="prop" x="6924" y="10668">
+  <object id="6373" name="prop" x="9972" y="8052">
    <properties>
     <property name="sprite" value="candle_lit"/>
    </properties>
    <point/>
   </object>
-  <object id="6287" name="prop" x="2268" y="2076">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6288" name="prop" x="9876" y="4212">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6289" name="prop" x="4356" y="5028">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6290" name="prop" x="10620" y="6780">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6291" name="prop" x="10452" y="4476">
+  <object id="6374" name="prop" x="5748" y="9396">
    <properties>
     <property name="sprite" value="oil_lamp"/>
    </properties>
    <point/>
   </object>
-  <object id="6292" name="prop" x="11124" y="5700">
+  <object id="6375" name="prop" x="11364" y="7524">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6376" name="prop" x="1644" y="8724">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6377" name="prop" x="10164" y="3516">
    <properties>
     <property name="sprite" value="candle_stub"/>
    </properties>
    <point/>
   </object>
-  <object id="6293" name="prop" x="3780" y="4836">
+  <object id="6378" name="prop" x="9684" y="2988">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6379" name="prop" x="2076" y="3996">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6380" name="prop" x="6972" y="3300">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6381" name="prop" x="11028" y="4164">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6382" name="prop" x="7308" y="4380">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6383" name="prop" x="8172" y="8364">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6384" name="prop" x="7812" y="7044">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6385" name="prop" x="9924" y="6180">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6386" name="prop" x="9516" y="9060">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6387" name="prop" x="2916" y="9804">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6388" name="prop" x="5364" y="4404">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6389" name="prop" x="4668" y="11316">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6390" name="prop" x="2796" y="5196">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6391" name="prop" x="10596" y="6108">
+   <properties>
+    <property name="sprite" value="oil_lamp_lit"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6392" name="prop" x="5388" y="468">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6393" name="prop" x="8892" y="9468">
    <properties>
     <property name="sprite" value="candle_lit"/>
    </properties>
    <point/>
   </object>
-  <object id="6294" name="prop" x="10140" y="5628">
+  <object id="6394" name="prop" x="8460" y="11556">
    <properties>
     <property name="sprite" value="oil_lamp"/>
    </properties>
    <point/>
   </object>
-  <object id="6295" name="prop" x="4644" y="2820">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6296" name="prop" x="10092" y="10188">
+  <object id="6395" name="prop" x="4500" y="8580">
    <properties>
     <property name="sprite" value="ink_bottle"/>
    </properties>
    <point/>
   </object>
-  <object id="6297" name="prop" x="11484" y="8220">
+  <object id="6396" name="prop" x="6804" y="1764">
    <properties>
     <property name="sprite" value="oil_lamp"/>
    </properties>
    <point/>
   </object>
-  <object id="6298" name="prop" x="7716" y="7836">
+  <object id="6397" name="prop" x="3132" y="4644">
    <properties>
     <property name="sprite" value="oil_lamp"/>
    </properties>
    <point/>
   </object>
-  <object id="6299" name="prop" x="7764" y="876">
+  <object id="6398" name="prop" x="3756" y="3828">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6399" name="prop" x="2292" y="6132">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6400" name="prop" x="9492" y="2124">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6401" name="prop" x="1020" y="8076">
    <properties>
     <property name="sprite" value="oil_lamp_lit"/>
    </properties>
    <point/>
   </object>
-  <object id="6300" name="prop" x="4140" y="2460">
+  <object id="6402" name="prop" x="4236" y="1116">
    <properties>
-    <property name="sprite" value="ink_bottle"/>
+    <property name="sprite" value="oil_lamp"/>
    </properties>
    <point/>
   </object>
-  <object id="6301" name="prop" x="6324" y="4236">
+  <object id="6403" name="prop" x="1908" y="7140">
+   <properties>
+    <property name="sprite" value="oil_lamp_lit"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6404" name="prop" x="2532" y="8748">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6405" name="prop" x="4332" y="1812">
    <properties>
     <property name="sprite" value="candle_stub"/>
    </properties>
    <point/>
   </object>
-  <object id="6302" name="prop" x="5100" y="6180">
+  <object id="6406" name="prop" x="10476" y="2508">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6407" name="prop" x="3180" y="10380">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6408" name="prop" x="3564" y="1500">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6409" name="prop" x="6996" y="8868">
    <properties>
     <property name="sprite" value="candle_lit"/>
    </properties>
    <point/>
   </object>
-  <object id="6303" name="prop" x="396" y="5916">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6304" name="prop" x="9516" y="10284">
+  <object id="6410" name="prop" x="2412" y="4620">
    <properties>
     <property name="sprite" value="oil_lamp_lit"/>
    </properties>
    <point/>
   </object>
-  <object id="6305" name="prop" x="2844" y="7380">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6306" name="prop" x="11100" y="9012">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6307" name="prop" x="1788" y="9900">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6308" name="prop" x="11172" y="6492">
-   <properties>
-    <property name="sprite" value="oil_lamp_lit"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6309" name="prop" x="5268" y="3396">
+  <object id="6411" name="prop" x="3108" y="11076">
    <properties>
     <property name="sprite" value="ink_bottle"/>
    </properties>
    <point/>
   </object>
-  <object id="6310" name="prop" x="8052" y="5700">
+  <object id="6412" name="prop" x="3420" y="2316">
+   <properties>
+    <property name="sprite" value="oil_lamp_lit"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6413" name="prop" x="7500" y="2916">
    <properties>
     <property name="sprite" value="candle_lit"/>
    </properties>
    <point/>
   </object>
-  <object id="6311" name="prop" x="10116" y="7092">
+  <object id="6414" name="prop" x="6708" y="2532">
    <properties>
-    <property name="sprite" value="candle_stub"/>
+    <property name="sprite" value="ink_bottle"/>
    </properties>
    <point/>
   </object>
-  <object id="6312" name="prop" x="5100" y="1596">
+  <object id="6415" name="prop" x="8412" y="10932">
    <properties>
-    <property name="sprite" value="candle_stub"/>
+    <property name="sprite" value="ink_bottle"/>
    </properties>
    <point/>
   </object>
-  <object id="6313" name="prop" x="9348" y="7620">
+  <object id="6416" name="prop" x="8412" y="1020">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6417" name="prop" x="6732" y="6396">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6418" name="prop" x="540" y="4980">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6419" name="prop" x="10548" y="9276">
    <properties>
     <property name="sprite" value="oil_lamp_lit"/>
    </properties>
    <point/>
   </object>
-  <object id="6314" name="prop" x="2268" y="3060">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6315" name="prop" x="5220" y="9852">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6316" name="prop" x="11580" y="5076">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6317" name="prop" x="3900" y="6708">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6318" name="prop" x="6996" y="9732">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6319" name="prop" x="6708" y="7068">
+  <object id="6420" name="prop" x="6924" y="10668">
    <properties>
     <property name="sprite" value="candle_stub"/>
    </properties>
    <point/>
   </object>
-  <object id="6320" name="prop" x="2940" y="1380">
+  <object id="6421" name="prop" x="2268" y="2076">
    <properties>
     <property name="sprite" value="candle_stub"/>
    </properties>
    <point/>
   </object>
-  <object id="6321" name="prop" x="5700" y="11628">
+  <object id="6422" name="prop" x="9876" y="4212">
    <properties>
     <property name="sprite" value="ink_bottle"/>
    </properties>
    <point/>
   </object>
-  <object id="6322" name="prop" x="2940" y="3180">
+  <object id="6423" name="prop" x="4356" y="5028">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6424" name="prop" x="10620" y="6780">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6425" name="prop" x="10452" y="4476">
+   <properties>
+    <property name="sprite" value="oil_lamp_lit"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6426" name="prop" x="11124" y="5700">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6427" name="prop" x="3780" y="4836">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6428" name="prop" x="10140" y="5628">
+   <properties>
+    <property name="sprite" value="oil_lamp_lit"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6429" name="prop" x="4644" y="2820">
+   <properties>
+    <property name="sprite" value="oil_lamp_lit"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6430" name="prop" x="10092" y="10188">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6431" name="prop" x="11484" y="8220">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6432" name="prop" x="7716" y="7836">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6433" name="prop" x="7764" y="876">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6434" name="prop" x="4140" y="2460">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6435" name="prop" x="6324" y="4236">
    <properties>
     <property name="sprite" value="candle_lit"/>
    </properties>
    <point/>
   </object>
-  <object id="6323" name="prop" x="9084" y="6996">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6324" name="prop" x="3612" y="6108">
+  <object id="6436" name="prop" x="5100" y="6180">
    <properties>
     <property name="sprite" value="candle_lit"/>
    </properties>
    <point/>
   </object>
-  <object id="6325" name="prop" x="5988" y="276">
+  <object id="6437" name="prop" x="396" y="5916">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6438" name="prop" x="9516" y="10284">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6439" name="prop" x="2844" y="7380">
    <properties>
     <property name="sprite" value="candle_stub"/>
    </properties>
    <point/>
   </object>
-  <object id="6326" name="prop" x="6780" y="11628">
+  <object id="6440" name="prop" x="11100" y="9012">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6441" name="prop" x="1788" y="9900">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6442" name="prop" x="11172" y="6492">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6443" name="prop" x="5268" y="3396">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6444" name="prop" x="8052" y="5700">
    <properties>
     <property name="sprite" value="candle_lit"/>
    </properties>
    <point/>
   </object>
-  <object id="6327" name="prop" x="4452" y="9804">
+  <object id="6445" name="prop" x="10116" y="7092">
    <properties>
-    <property name="sprite" value="ink_bottle"/>
+    <property name="sprite" value="candle_stub"/>
    </properties>
    <point/>
   </object>
-  <object id="6328" name="prop" x="7908" y="1716">
+  <object id="6446" name="prop" x="5100" y="1596">
    <properties>
-    <property name="sprite" value="oil_lamp"/>
+    <property name="sprite" value="candle_stub"/>
    </properties>
    <point/>
   </object>
-  <object id="6329" name="prop" x="996" y="6108">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6330" name="prop" x="9564" y="3588">
+  <object id="6447" name="prop" x="9348" y="7620">
    <properties>
     <property name="sprite" value="oil_lamp_lit"/>
    </properties>
    <point/>
   </object>
-  <object id="6331" name="prop" x="5292" y="5628">
+  <object id="6448" name="prop" x="2268" y="3060">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6449" name="prop" x="5220" y="9852">
+   <properties>
+    <property name="sprite" value="oil_lamp_lit"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6450" name="prop" x="11580" y="5076">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6451" name="prop" x="3900" y="6708">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6452" name="prop" x="6996" y="9732">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6453" name="prop" x="6708" y="7068">
    <properties>
     <property name="sprite" value="candle_stub"/>
    </properties>
    <point/>
   </object>
-  <object id="6332" name="prop" x="3492" y="7548">
+  <object id="6454" name="prop" x="2940" y="1380">
    <properties>
     <property name="sprite" value="candle_stub"/>
    </properties>
    <point/>
   </object>
-  <object id="6333" name="prop" x="5268" y="8964">
+  <object id="6455" name="prop" x="5700" y="11628">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6456" name="prop" x="2940" y="3180">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6457" name="prop" x="9084" y="6996">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6458" name="prop" x="3612" y="6108">
    <properties>
     <property name="sprite" value="candle_lit"/>
    </properties>
    <point/>
   </object>
-  <object id="6334" name="prop" x="7356" y="11172">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6335" name="prop" x="5652" y="6900">
-   <properties>
-    <property name="sprite" value="oil_lamp_lit"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6336" name="prop" x="636" y="4020">
+  <object id="6459" name="prop" x="5988" y="276">
    <properties>
     <property name="sprite" value="candle_lit"/>
    </properties>
    <point/>
   </object>
-  <object id="6337" name="prop" x="8940" y="10620">
+  <object id="6460" name="prop" x="6780" y="11628">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6461" name="prop" x="4452" y="9804">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6462" name="prop" x="7908" y="1716">
    <properties>
     <property name="sprite" value="oil_lamp"/>
    </properties>
    <point/>
   </object>
-  <object id="6338" name="prop" x="1020" y="5412">
+  <object id="6463" name="prop" x="996" y="6108">
    <properties>
-    <property name="sprite" value="ink_bottle"/>
+    <property name="sprite" value="oil_lamp"/>
    </properties>
    <point/>
   </object>
-  <object id="6339" name="prop" x="1308" y="9348">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6340" name="prop" x="9540" y="1452">
+  <object id="6464" name="prop" x="9564" y="3588">
    <properties>
     <property name="sprite" value="oil_lamp_lit"/>
    </properties>
    <point/>
   </object>
-  <object id="6341" name="prop" x="2100" y="8340">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6342" name="prop" x="10812" y="8148">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6343" name="prop" x="1692" y="3060">
+  <object id="6465" name="prop" x="5292" y="5628">
    <properties>
     <property name="sprite" value="candle_lit"/>
    </properties>
    <point/>
   </object>
-  <object id="6344" name="prop" x="7812" y="5052">
-   <properties>
-    <property name="sprite" value="oil_lamp_lit"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6345" name="prop" x="7476" y="6132">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6346" name="prop" x="1908" y="9252">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6347" name="prop" x="8628" y="5508">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6348" name="prop" x="8292" y="2844">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6349" name="prop" x="1788" y="4956">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6350" name="prop" x="3900" y="3156">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6351" name="prop" x="8100" y="4164">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6352" name="prop" x="4020" y="9060">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6353" name="prop" x="11796" y="6924">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6354" name="prop" x="7020" y="588">
-   <properties>
-    <property name="sprite" value="oil_lamp_lit"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6355" name="prop" x="2700" y="6660">
-   <properties>
-    <property name="sprite" value="oil_lamp_lit"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6356" name="prop" x="1092" y="7380">
+  <object id="6466" name="prop" x="3492" y="7548">
    <properties>
     <property name="sprite" value="candle_lit"/>
    </properties>
    <point/>
   </object>
-  <object id="6357" name="prop" x="12156" y="5556">
+  <object id="6467" name="prop" x="5268" y="8964">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6468" name="prop" x="7356" y="11172">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6469" name="prop" x="5652" y="6900">
    <properties>
     <property name="sprite" value="oil_lamp"/>
    </properties>
    <point/>
   </object>
-  <object id="6358" name="prop" x="6276" y="5604">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6359" name="prop" x="7092" y="5052">
+  <object id="6470" name="prop" x="636" y="4020">
    <properties>
     <property name="sprite" value="candle_stub"/>
    </properties>
    <point/>
   </object>
-  <object id="6360" name="prop" x="3708" y="10932">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6361" name="prop" x="11556" y="3732">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6362" name="prop" x="2964" y="8364">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6363" name="prop" x="7812" y="9204">
+  <object id="6471" name="prop" x="8940" y="10620">
    <properties>
     <property name="sprite" value="oil_lamp"/>
    </properties>
    <point/>
   </object>
-  <object id="6364" name="prop" x="2892" y="4020">
+  <object id="6472" name="prop" x="1020" y="5412">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6473" name="prop" x="1308" y="9348">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6474" name="prop" x="9540" y="1452">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6475" name="prop" x="2100" y="8340">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6476" name="prop" x="10812" y="8148">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6477" name="prop" x="1692" y="3060">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6478" name="prop" x="7812" y="5052">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6479" name="prop" x="7476" y="6132">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6480" name="prop" x="1908" y="9252">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6481" name="prop" x="8628" y="5508">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6482" name="prop" x="8292" y="2844">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6483" name="prop" x="1788" y="4956">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6484" name="prop" x="3900" y="3156">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6485" name="prop" x="8100" y="4164">
+   <properties>
+    <property name="sprite" value="oil_lamp_lit"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6486" name="prop" x="4020" y="9060">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6487" name="prop" x="11796" y="6924">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6488" name="prop" x="7020" y="588">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6489" name="prop" x="2700" y="6660">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6490" name="prop" x="1092" y="7380">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6491" name="prop" x="12156" y="5556">
+   <properties>
+    <property name="sprite" value="oil_lamp_lit"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6492" name="prop" x="6276" y="5604">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6493" name="prop" x="7092" y="5052">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6494" name="prop" x="3708" y="10932">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6495" name="prop" x="11556" y="3732">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6496" name="prop" x="2964" y="8364">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6497" name="prop" x="7812" y="9204">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6498" name="prop" x="2892" y="4020">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6499" name="prop" x="6084" y="1380">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6500" name="prop" x="6780" y="8268">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6501" name="prop" x="900" y="6708">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6502" name="prop" x="8364" y="8940">
+   <properties>
+    <property name="sprite" value="oil_lamp_lit"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6503" name="prop" x="3444" y="9300">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6504" name="prop" x="1620" y="6156">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6505" name="prop" x="7572" y="11916">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6506" name="prop" x="4980" y="7836">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6507" name="prop" x="180" y="6564">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6508" name="prop" x="6060" y="10188">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6509" name="prop" x="4740" y="780">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6510" name="prop" x="5484" y="10548">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6511" name="prop" x="8412" y="3492">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6512" name="prop" x="7980" y="10092">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6513" name="prop" x="10836" y="4980">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6514" name="prop" x="4884" y="2172">
+   <properties>
+    <property name="sprite" value="oil_lamp_lit"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6515" name="prop" x="3372" y="5532">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6516" name="prop" x="7452" y="10356">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6517" name="prop" x="5628" y="2388">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6518" name="prop" x="1236" y="4308">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6519" name="prop" x="7476" y="8412">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6520" name="prop" x="8748" y="2172">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6521" name="prop" x="7452" y="2100">
    <properties>
     <property name="sprite" value="candle_lit"/>
    </properties>
    <point/>
   </object>
-  <object id="6365" name="prop" x="6084" y="1380">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6366" name="prop" x="6780" y="8268">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6367" name="prop" x="900" y="6708">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6368" name="prop" x="8364" y="8940">
+  <object id="6522" name="prop" x="4596" y="4452">
    <properties>
     <property name="sprite" value="oil_lamp_lit"/>
    </properties>
    <point/>
   </object>
-  <object id="6369" name="prop" x="3444" y="9300">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6370" name="prop" x="1620" y="6156">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6371" name="prop" x="7572" y="11916">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6372" name="prop" x="4980" y="7836">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6373" name="prop" x="180" y="6564">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6374" name="prop" x="6060" y="10188">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6375" name="prop" x="4740" y="780">
+  <object id="6523" name="prop" x="6012" y="10788">
    <properties>
     <property name="sprite" value="oil_lamp_lit"/>
    </properties>
    <point/>
   </object>
-  <object id="6376" name="prop" x="5484" y="10548">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6377" name="prop" x="8412" y="3492">
+  <object id="6524" name="prop" x="11028" y="3300">
    <properties>
     <property name="sprite" value="oil_lamp"/>
    </properties>
    <point/>
   </object>
-  <object id="6378" name="prop" x="7980" y="10092">
+  <object id="6525" name="prop" x="6156" y="6516">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6526" name="prop" x="4212" y="7764">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6527" name="prop" x="8700" y="8100">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6528" name="prop" x="6612" y="9300">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6529" name="prop" x="4668" y="6732">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6530" name="prop" x="11676" y="6108">
+   <properties>
+    <property name="sprite" value="oil_lamp_lit"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6531" name="prop" x="4692" y="5556">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6532" name="prop" x="3828" y="8484">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6533" name="prop" x="8412" y="7404">
+   <properties>
+    <property name="sprite" value="oil_lamp_lit"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6534" name="prop" x="9036" y="3876">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6535" name="prop" x="1164" y="3300">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6536" name="prop" x="2316" y="9660">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6537" name="prop" x="492" y="7668">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6538" name="prop" x="8388" y="6540">
    <properties>
     <property name="sprite" value="candle_lit"/>
    </properties>
    <point/>
   </object>
-  <object id="6379" name="prop" x="10836" y="4980">
+  <object id="6539" name="prop" x="5748" y="8532">
    <properties>
-    <property name="sprite" value="oil_lamp"/>
+    <property name="sprite" value="candle_stub"/>
    </properties>
    <point/>
   </object>
-  <object id="6380" name="prop" x="4884" y="2172">
+  <object id="6540" name="prop" x="5772" y="3732">
    <properties>
-    <property name="sprite" value="oil_lamp"/>
+    <property name="sprite" value="candle_stub"/>
    </properties>
    <point/>
   </object>
-  <object id="6381" name="prop" x="3372" y="5532">
+  <object id="6541" name="prop" x="7164" y="1260">
    <properties>
-    <property name="sprite" value="oil_lamp"/>
+    <property name="sprite" value="candle_stub"/>
    </properties>
    <point/>
   </object>
-  <object id="6382" name="prop" x="7452" y="10356">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6383" name="prop" x="5628" y="2388">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6384" name="prop" x="1236" y="4308">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6385" name="prop" x="7476" y="8412">
-   <properties>
-    <property name="sprite" value="oil_lamp_lit"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6386" name="prop" x="8748" y="2172">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6387" name="prop" x="7452" y="2100">
+  <object id="6542" name="prop" x="996" y="8796">
    <properties>
     <property name="sprite" value="candle_lit"/>
    </properties>
    <point/>
   </object>
-  <object id="6388" name="prop" x="4596" y="4452">
+  <object id="6543" name="prop" x="8628" y="10092">
    <properties>
     <property name="sprite" value="oil_lamp"/>
    </properties>
    <point/>
   </object>
-  <object id="6389" name="prop" x="6012" y="10788">
+  <object id="6544" name="prop" x="10692" y="7548">
    <properties>
     <property name="sprite" value="oil_lamp"/>
    </properties>
    <point/>
   </object>
-  <object id="6390" name="prop" x="11028" y="3300">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6391" name="prop" x="6156" y="6516">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6392" name="prop" x="4212" y="7764">
-   <properties>
-    <property name="sprite" value="oil_lamp_lit"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6393" name="prop" x="8700" y="8100">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6394" name="prop" x="6612" y="9300">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6395" name="prop" x="4668" y="6732">
-   <properties>
-    <property name="sprite" value="oil_lamp_lit"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6396" name="prop" x="11676" y="6108">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6397" name="prop" x="4692" y="5556">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6398" name="prop" x="3828" y="8484">
+  <object id="6545" name="prop" x="6300" y="4812">
    <properties>
     <property name="sprite" value="candle_stub"/>
    </properties>
    <point/>
   </object>
-  <object id="6399" name="prop" x="8412" y="7404">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6400" name="prop" x="9036" y="3876">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6401" name="prop" x="1164" y="3300">
+  <object id="6546" name="prop" x="8652" y="1548">
    <properties>
     <property name="sprite" value="candle_stub"/>
    </properties>
    <point/>
   </object>
-  <object id="6402" name="prop" x="2316" y="9660">
+  <object id="6547" name="prop" x="6900" y="7692">
    <properties>
     <property name="sprite" value="ink_bottle"/>
    </properties>
    <point/>
   </object>
-  <object id="6403" name="prop" x="492" y="7668">
+  <object id="6548" name="prop" x="3780" y="9900">
    <properties>
     <property name="sprite" value="oil_lamp"/>
    </properties>
    <point/>
   </object>
-  <object id="6404" name="prop" x="8388" y="6540">
+  <object id="6549" name="prop" x="2604" y="10692">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6550" name="prop" x="5700" y="6156">
    <properties>
     <property name="sprite" value="candle_lit"/>
    </properties>
    <point/>
   </object>
-  <object id="6405" name="prop" x="5748" y="8532">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6406" name="prop" x="5772" y="3732">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6407" name="prop" x="7164" y="1260">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6408" name="prop" x="996" y="8796">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6409" name="prop" x="8628" y="10092">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6410" name="prop" x="10692" y="7548">
-   <properties>
-    <property name="sprite" value="oil_lamp_lit"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6411" name="prop" x="6300" y="4812">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6412" name="prop" x="8652" y="1548">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6413" name="prop" x="6900" y="7692">
+  <object id="6551" name="prop" x="9108" y="2676">
    <properties>
     <property name="sprite" value="ink_bottle"/>
    </properties>
    <point/>
   </object>
-  <object id="6414" name="prop" x="3780" y="9900">
+  <object id="6552" name="prop" x="7644" y="3732">
    <properties>
     <property name="sprite" value="oil_lamp"/>
    </properties>
    <point/>
   </object>
-  <object id="6415" name="prop" x="2604" y="10692">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6416" name="prop" x="5700" y="6156">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6417" name="prop" x="9108" y="2676">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6418" name="prop" x="7644" y="3732">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6419" name="prop" x="10356" y="8724">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6420" name="prop" x="6324" y="7764">
-   <properties>
-    <property name="sprite" value="oil_lamp_lit"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6421" name="prop" x="9444" y="8364">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6422" name="prop" x="11724" y="4452">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6423" name="prop" x="5676" y="7668">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6424" name="prop" x="4932" y="7260">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6425" name="prop" x="8724" y="4428">
+  <object id="6553" name="prop" x="10356" y="8724">
    <properties>
     <property name="sprite" value="candle_lit"/>
    </properties>
    <point/>
   </object>
-  <object id="6426" name="prop" x="5340" y="5004">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6427" name="prop" x="10116" y="5004">
+  <object id="6554" name="prop" x="6324" y="7764">
    <properties>
     <property name="sprite" value="oil_lamp"/>
    </properties>
    <point/>
   </object>
-  <object id="6428" name="prop" x="6252" y="2124">
+  <object id="6555" name="prop" x="9444" y="8364">
    <properties>
     <property name="sprite" value="ink_bottle"/>
    </properties>
    <point/>
   </object>
-  <object id="6429" name="prop" x="6180" y="3276">
+  <object id="6556" name="prop" x="11724" y="4452">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6557" name="prop" x="5676" y="7668">
+   <properties>
+    <property name="sprite" value="oil_lamp_lit"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6558" name="prop" x="4932" y="7260">
    <properties>
     <property name="sprite" value="oil_lamp"/>
    </properties>
    <point/>
   </object>
-  <object id="6430" name="prop" x="2196" y="7692">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6431" name="prop" x="2076" y="5580">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6432" name="prop" x="4188" y="5868">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6433" name="prop" x="7884" y="11412">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6434" name="prop" x="6444" y="828">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6435" name="prop" x="9540" y="5412">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6436" name="prop" x="1572" y="7764">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6437" name="prop" x="4764" y="3732">
+  <object id="6559" name="prop" x="8724" y="4428">
    <properties>
     <property name="sprite" value="candle_lit"/>
    </properties>
    <point/>
   </object>
-  <object id="6438" name="prop" x="11964" y="7716">
+  <object id="6560" name="prop" x="5340" y="5004">
    <properties>
     <property name="sprite" value="ink_bottle"/>
    </properties>
    <point/>
   </object>
-  <object id="6439" name="prop" x="10020" y="9540">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6440" name="prop" x="9036" y="1092">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6441" name="prop" x="5580" y="1092">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6442" name="prop" x="4020" y="10428">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6443" name="prop" x="5316" y="11172">
+  <object id="6561" name="prop" x="10116" y="5004">
    <properties>
     <property name="sprite" value="oil_lamp_lit"/>
    </properties>
    <point/>
   </object>
-  <object id="6444" name="prop" x="6348" y="8772">
+  <object id="6562" name="prop" x="6252" y="2124">
    <properties>
     <property name="sprite" value="ink_bottle"/>
    </properties>
    <point/>
   </object>
-  <object id="6445" name="prop" x="12132" y="4860">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6446" name="prop" x="8916" y="8652">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6447" name="prop" x="4620" y="9156">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6448" name="prop" x="10644" y="9996">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6449" name="prop" x="7044" y="5676">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6450" name="prop" x="3324" y="6780">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6451" name="prop" x="1788" y="2484">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6452" name="prop" x="8964" y="11220">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6453" name="prop" x="2844" y="2004">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6454" name="prop" x="8292" y="9540">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6455" name="prop" x="10044" y="1836">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6456" name="prop" x="2868" y="6084">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6457" name="prop" x="2700" y="2580">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6458" name="prop" x="6588" y="180">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6459" name="prop" x="2508" y="3588">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6460" name="prop" x="6252" y="11364">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6461" name="prop" x="156" y="7140">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6462" name="prop" x="3612" y="924">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6463" name="prop" x="9444" y="9684">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6464" name="prop" x="5028" y="11772">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6465" name="prop" x="8988" y="3300">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6466" name="prop" x="8004" y="2316">
-   <properties>
-    <property name="sprite" value="candle_stub"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6467" name="prop" x="1572" y="3708">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6468" name="prop" x="5148" y="8388">
-   <properties>
-    <property name="sprite" value="oil_lamp"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6469" name="prop" x="7860" y="10764">
+  <object id="6563" name="prop" x="6180" y="3276">
    <properties>
     <property name="sprite" value="oil_lamp_lit"/>
    </properties>
    <point/>
   </object>
-  <object id="6470" name="prop" x="5700" y="1812">
+  <object id="6564" name="prop" x="2196" y="7692">
    <properties>
     <property name="sprite" value="oil_lamp"/>
    </properties>
    <point/>
   </object>
-  <object id="6471" name="prop" x="7020" y="3876">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6472" name="prop" x="6156" y="2700">
+  <object id="6565" name="prop" x="2076" y="5580">
    <properties>
     <property name="sprite" value="oil_lamp"/>
    </properties>
    <point/>
   </object>
-  <object id="6473" name="prop" x="7212" y="6732">
+  <object id="6566" name="prop" x="4188" y="5868">
    <properties>
     <property name="sprite" value="ink_bottle"/>
    </properties>
    <point/>
   </object>
-  <object id="6474" name="prop" x="5220" y="2820">
+  <object id="6567" name="prop" x="7884" y="11412">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6568" name="prop" x="6444" y="828">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6569" name="prop" x="9540" y="5412">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6570" name="prop" x="1572" y="7764">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6571" name="prop" x="4764" y="3732">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6572" name="prop" x="11964" y="7716">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6573" name="prop" x="10020" y="9540">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6574" name="prop" x="9036" y="1092">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6575" name="prop" x="5580" y="1092">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6576" name="prop" x="4020" y="10428">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6577" name="prop" x="5316" y="11172">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6578" name="prop" x="6348" y="8772">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6579" name="prop" x="12132" y="4860">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6580" name="prop" x="8916" y="8652">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6581" name="prop" x="4620" y="9156">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6582" name="prop" x="10644" y="9996">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6583" name="prop" x="7044" y="5676">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6584" name="prop" x="3324" y="6780">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6585" name="prop" x="1788" y="2484">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6586" name="prop" x="8964" y="11220">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6587" name="prop" x="2844" y="2004">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6588" name="prop" x="8292" y="9540">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6589" name="prop" x="10044" y="1836">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6590" name="prop" x="2868" y="6084">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6591" name="prop" x="2700" y="2580">
+   <properties>
+    <property name="sprite" value="oil_lamp_lit"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6592" name="prop" x="6588" y="180">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6593" name="prop" x="2508" y="3588">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6594" name="prop" x="6252" y="11364">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6595" name="prop" x="156" y="7140">
    <properties>
     <property name="sprite" value="candle_lit"/>
    </properties>
    <point/>
   </object>
-  <object id="6475" name="prop" x="11124" y="9588">
-   <properties>
-    <property name="sprite" value="oil_lamp_lit"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6476" name="prop" x="2076" y="10404">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6477" name="prop" x="8388" y="4980">
-   <properties>
-    <property name="sprite" value="ink_bottle"/>
-   </properties>
-   <point/>
-  </object>
-  <object id="6478" name="prop" x="2868" y="9228">
+  <object id="6596" name="prop" x="3612" y="924">
    <properties>
     <property name="sprite" value="candle_stub"/>
    </properties>
    <point/>
   </object>
-  <object id="6479" name="prop" x="9468" y="10884">
+  <object id="6597" name="prop" x="9444" y="9684">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6598" name="prop" x="5028" y="11772">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6599" name="prop" x="8988" y="3300">
    <properties>
     <property name="sprite" value="ink_bottle"/>
    </properties>
    <point/>
   </object>
-  <object id="6480" name="prop" x="11652" y="8796">
+  <object id="6600" name="prop" x="8004" y="2316">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6601" name="prop" x="1572" y="3708">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6602" name="prop" x="5148" y="8388">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6603" name="prop" x="7860" y="10764">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6604" name="prop" x="5700" y="1812">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6605" name="prop" x="7020" y="3876">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6606" name="prop" x="6156" y="2700">
    <properties>
     <property name="sprite" value="oil_lamp_lit"/>
    </properties>
    <point/>
   </object>
-  <object id="6481" name="prop" x="2350" y="2619">
+  <object id="6607" name="prop" x="7212" y="6732">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6608" name="prop" x="5220" y="2820">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6609" name="prop" x="11124" y="9588">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6610" name="prop" x="2076" y="10404">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6611" name="prop" x="8388" y="4980">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6612" name="prop" x="2868" y="9228">
+   <properties>
+    <property name="sprite" value="candle_stub"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6613" name="prop" x="9468" y="10884">
+   <properties>
+    <property name="sprite" value="ink_bottle"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6614" name="prop" x="11652" y="8796">
+   <properties>
+    <property name="sprite" value="oil_lamp"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="6615" name="prop" x="2350" y="2619">
    <properties>
     <property name="sprite" value="entry_horse"/>
    </properties>
    <point/>
   </object>
-  <object id="6482" name="prop" x="10183" y="2544">
+  <object id="6616" name="prop" x="10183" y="2544">
    <properties>
     <property name="sprite" value="entry_cage"/>
    </properties>
    <point/>
   </object>
-  <object id="6483" name="prop" x="10178" y="9814">
+  <object id="6617" name="prop" x="10178" y="9814">
    <properties>
     <property name="sprite" value="entry_clock"/>
    </properties>
    <point/>
   </object>
-  <object id="6484" name="prop" x="2062" y="9504">
+  <object id="6618" name="prop" x="2062" y="9504">
    <properties>
     <property name="sprite" value="entry_globe"/>
    </properties>

@@ -197,21 +197,50 @@ fn moonlight_lies_all_round_the_ring() {
     }
 }
 
-/// Wax must stay red, and what is under an obstacle is loaded for nothing.
+/// The tiles whose middle a lying picture covers, and how much of each, of 255.
+fn covered(map: &Map, picture: &RgbaImage, pixels: u32, place: Vec2) -> Vec<(UVec2, u8)> {
+    let per_tile = 24.0 * pixels as f32;
+    let size = vec2(picture.width() as f32, picture.height() as f32) / per_tile;
+    let corner = place - size / 2.0;
+    let from = corner.floor().as_ivec2().max(IVec2::ZERO);
+    let to = (corner + size).ceil().as_ivec2().min(map.size.as_ivec2());
+    let mut tiles = Vec::new();
+    for y in from.y..to.y {
+        for x in from.x..to.x {
+            let at = ((vec2(x as f32, y as f32) + 0.5 - corner) * per_tile).as_ivec2();
+            let inside = at.cmpge(IVec2::ZERO).all()
+                && at.x < picture.width() as i32
+                && at.y < picture.height() as i32;
+            if inside {
+                let cover = picture.get_pixel(at.x as u32, at.y as u32)[3];
+                tiles.push((UVec2::new(x as u32, y as u32), cover));
+            }
+        }
+    }
+    tiles
+}
+
+/// Wax must stay red, and what is under an obstacle is loaded for nothing. The five old patches
+/// of the middle lay across the moat before: they are the owner's, and stay.
 #[test]
 fn light_and_shadow_keep_off_the_wax_and_from_under_obstacles() {
     let map = &*ATTIC;
-    let names: Vec<&str> = MOON.into_iter().chain(["gloom", GLOW]).collect();
-    for picture in named(&map.decals, &names) {
-        let tile = picture.pos.floor().as_ivec2();
-        let Picture { sprite, pos, .. } = picture;
-        assert!(!map.is_solid(tile), "{sprite} at {pos} is under something");
-        assert_ne!(map.name(tile.as_uvec2()), WAX, "{sprite} at {pos}");
-        assert_ne!(
-            map.name(tile.as_uvec2()),
-            "",
-            "{sprite} at {pos} is off the floor"
-        );
+    let names: Vec<&str> = MOON[1..].iter().copied().chain(["gloom", GLOW]).collect();
+    for name in names {
+        let (picture, pixels) = drawn(name);
+        for pos in places(&map.decals, name) {
+            let tile = pos.floor().as_ivec2();
+            assert!(!map.is_solid(tile), "{name} at {pos} is under something");
+            assert_ne!(
+                map.name(tile.as_uvec2()),
+                "",
+                "{name} at {pos} is off the floor"
+            );
+            for (tile, cover) in covered(map, &picture, pixels, pos) {
+                let on_wax = cover > 8 && map.name(tile) == WAX;
+                assert!(!on_wax, "{name} at {pos} lies on the wax of {tile}");
+            }
+        }
     }
 }
 
@@ -273,23 +302,9 @@ fn darkness(map: &Map) -> Vec<f32> {
     let mut seen = vec![1.0_f32; (map.size.x * map.size.y) as usize];
     for name in SHADE {
         let (picture, pixels) = drawn(name);
-        let per_tile = 24.0 * pixels as f32;
-        let size = vec2(picture.width() as f32, picture.height() as f32) / per_tile;
         for place in places(&map.decals, name) {
-            let corner = place - size / 2.0;
-            let from = corner.floor().as_ivec2().max(IVec2::ZERO);
-            let to = (corner + size).ceil().as_ivec2().min(map.size.as_ivec2());
-            for y in from.y..to.y {
-                for x in from.x..to.x {
-                    let at = ((vec2(x as f32, y as f32) + 0.5 - corner) * per_tile).as_ivec2();
-                    let inside = at.cmpge(IVec2::ZERO).all()
-                        && at.x < picture.width() as i32
-                        && at.y < picture.height() as i32;
-                    if inside {
-                        let cover = f32::from(picture.get_pixel(at.x as u32, at.y as u32)[3]);
-                        seen[(y as u32 * map.size.x + x as u32) as usize] *= 1.0 - cover / 255.0;
-                    }
-                }
+            for (tile, cover) in covered(map, &picture, pixels, place) {
+                seen[(tile.y * map.size.x + tile.x) as usize] *= 1.0 - f32::from(cover) / 255.0;
             }
         }
     }
@@ -311,6 +326,62 @@ fn shadows_do_not_pile_up() {
         let floor = !map.solid[index] && !map.name(tile).is_empty();
         assert!(!floor || dark <= DARKEST_TOGETHER, "{tile} is {dark} dark");
     }
+}
+
+/// Which tiles are the wall around the attic: the beams that reach the border of the map. A
+/// cross of beams in the middle of the floor is not the slope of the roof.
+fn outer_wall(map: &Map) -> Vec<bool> {
+    let size = map.size.as_ivec2();
+    let index = |tile: IVec2| (tile.y * size.x + tile.x) as usize;
+    let beam = |tile: IVec2| map.name(tile.as_uvec2()) == "beam";
+    let mut outer = vec![false; (size.x * size.y) as usize];
+    let border = (0..size.x).flat_map(|x| [IVec2::new(x, 0), IVec2::new(x, size.y - 1)]);
+    let border =
+        border.chain((0..size.y).flat_map(|y| [IVec2::new(0, y), IVec2::new(size.x - 1, y)]));
+    let mut next: Vec<IVec2> = border.filter(|tile| beam(*tile)).collect();
+    while let Some(tile) = next.pop() {
+        if std::mem::replace(&mut outer[index(tile)], true) {
+            continue;
+        }
+        for side in SIDES {
+            let near = tile + side;
+            let inside = near.cmpge(IVec2::ZERO).all() && near.cmplt(size).all();
+            if inside && !outer[index(near)] && beam(near) {
+                next.push(near);
+            }
+        }
+    }
+    outer
+}
+
+const SIDES: [IVec2; 4] = [IVec2::X, IVec2::NEG_X, IVec2::Y, IVec2::NEG_Y];
+
+/// The dark under the slope of the roof is a band along the wall, and not a row of blots.
+#[test]
+fn the_edge_of_the_attic_is_dark_all_along() {
+    let map = &*ATTIC;
+    let darkness = darkness(map);
+    let outer = outer_wall(map);
+    let size = map.size.as_ivec2();
+    let index = |tile: IVec2| (tile.y * size.x + tile.x) as usize;
+    let mut dark = Vec::new();
+    for y in 1..size.y - 1 {
+        for x in 1..size.x - 1 {
+            let tile = IVec2::new(x, y);
+            let floor = !map.is_solid(tile) && !map.name(tile.as_uvec2()).is_empty();
+            if floor && SIDES.iter().any(|side| outer[index(tile + *side)]) {
+                dark.push(darkness[index(tile)]);
+            }
+        }
+    }
+    assert!(dark.len() > 1000, "{} tiles by the wall", dark.len());
+    let mean = dark.iter().sum::<f32>() / dark.len() as f32;
+    let shaded = dark.iter().filter(|dark| **dark >= 0.08).count() as f32 / dark.len() as f32;
+    assert!(mean >= 0.18, "the floor by the wall is {mean} dark");
+    assert!(
+        shaded >= 0.98,
+        "only {shaded} of the floor by the wall is in the dark"
+    );
 }
 
 /// The light came to a map that people know: nothing that was there has moved, and what burns
