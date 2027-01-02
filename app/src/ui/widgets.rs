@@ -252,15 +252,13 @@ pub(super) fn bar(ui: &Ui, fill: &str, share: f32, rect: Rect) {
     ui.painter().add(stretched(ui, "bar", rect, BAR_ENDS));
 }
 
-/// A bar too thin for a frame: `fill` is as large as it, and `share` of it is shown.
+/// A bar too thin for a frame: `fill` is stretched over it, and `share` of it is shown.
 pub(super) fn strip(ui: &Ui, fill: Option<&TextureHandle>, share: f32, rect: Rect) {
     let rect = snap(ui, rect);
-    let size = fill.map_or(rect.size(), |fill| size_of(ui, fill));
-    let rect = Rect::from_min_size(rect.min, size);
     ui.painter().rect_filled(rect, 0.0, BAR_BACK);
-    if let Some((fill, full)) = fill.zip(filled(ui, share, size.x)) {
+    if let Some((fill, full)) = fill.zip(filled(ui, share, rect.width())) {
         let mut mesh = Mesh::with_texture(fill.id());
-        let uv = WHOLE.with_max_x(full / size.x);
+        let uv = WHOLE.with_max_x(full / rect.width());
         mesh.add_rect_with_uv(rect.with_max_x(rect.left() + full), uv, Color32::WHITE);
         ui.painter().add(mesh);
     }
