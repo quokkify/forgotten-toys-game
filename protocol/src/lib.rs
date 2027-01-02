@@ -2,15 +2,17 @@
 //! `PROTOCOL_VERSION` tells apart builds that would not understand each other.
 
 pub mod bench;
+mod packs;
 mod parts;
 
+use std::collections::BTreeMap;
 use std::mem;
 
 use glam::Vec2;
 use serde::de::{DeserializeOwned, Error as _};
 use serde::{Deserialize, Deserializer, Serialize};
 use sim::character::{Character, CharacterId, CharacterSummary, Item};
-use sim::defs::{Bundle, ClassId, MAX_PAGE_PIXELS, MAX_PAGE_SIDE, Page, at_most};
+use sim::defs::{Bundle, ClassId, MAX_PAGE_PIXELS, MAX_PAGE_SIDE, Page, Sprite, at_most};
 use sim::inventory::{InvAction, InvReject};
 use sim::loot::Bag;
 use sim::map::{BLOCK, Block, MAX_BLOCK_SIDE, Map, Picture};
@@ -20,6 +22,7 @@ use sim::world::{CombatEvent, World, WorldKind};
 use sim::world::{DevCommand, DevReject};
 use sim::{EntityId, Tick};
 
+pub use packs::{Held, MAX_PACKS, Pack, PackError, PackHash, PackInfo, PackKind, cut};
 pub use parts::{ContentPart, ContentParts, MAX_CONTENT, MAX_PART, PartError};
 
 pub const PROTOCOL_VERSION: u32 = 20;
@@ -380,32 +383,12 @@ pub fn is_profile_name(name: &str) -> bool {
 /// renderer looks for every sprite on its page.
 fn sound_bundle<'de, D: Deserializer<'de>>(d: D) -> Result<Box<Bundle>, D::Error> {
     let bundle = Box::<Bundle>::deserialize(d)?;
-    if !bundle.maps.values().all(has_all_tiles) {
-        return Err(D::Error::custom("a map has unsound tiles"));
-    }
-    if !bundle.maps.values().all(has_sorted_pictures) {
-        return Err(D::Error::custom("the pictures of a map are out of order"));
+    for map in bundle.maps.values() {
+        sound_map(map).map_err(D::Error::custom)?;
     }
     let sizes: Option<Vec<_>> = bundle.pages.iter().map(page_size).collect();
     let sizes = sizes.ok_or_else(|| D::Error::custom("a page is not made of strips"))?;
-    if sizes
-        .as_flattened()
-        .iter()
-        .any(|side| *side > MAX_PAGE_SIDE)
-    {
-        return Err(D::Error::custom("a page is too large"));
-    }
-    let pixels = sizes.iter().map(|[w, h]| u64::from(*w) * u64::from(*h));
-    if pixels.sum::<u64>() > MAX_PAGE_PIXELS {
-        return Err(D::Error::custom("the pages are too large together"));
-    }
-    if !bundle
-        .sprites
-        .values()
-        .all(|sprite| sprite.is_sound(&sizes))
-    {
-        return Err(D::Error::custom("a sprite is not on its page"));
-    }
+    sound_pages(&sizes, &bundle.sprites).map_err(D::Error::custom)?;
     if !every_page_has_its_map(&bundle) {
         return Err(D::Error::custom("a page is for a map that is not there"));
     }
@@ -415,20 +398,58 @@ fn sound_bundle<'de, D: Deserializer<'de>>(d: D) -> Result<Box<Bundle>, D::Error
     Ok(bundle)
 }
 
+/// Whether the tiles, blocks and pictures of a map are as `sim` and the renderer expect them.
+fn sound_map(map: &Map) -> Result<(), &'static str> {
+    if !has_all_tiles(map) {
+        return Err("a map has unsound tiles");
+    }
+    if !has_sorted_pictures(map) {
+        return Err("the pictures of a map are out of order");
+    }
+    Ok(())
+}
+
+/// Whether pages of these sizes fit into textures, and every sprite is on one of them.
+fn sound_pages(sizes: &[[u32; 2]], sprites: &BTreeMap<String, Sprite>) -> Result<(), &'static str> {
+    if sizes
+        .as_flattened()
+        .iter()
+        .any(|side| *side > MAX_PAGE_SIDE)
+    {
+        return Err("a page is too large");
+    }
+    let pixels = sizes.iter().map(|[w, h]| u64::from(*w) * u64::from(*h));
+    if pixels.sum::<u64>() > MAX_PAGE_PIXELS {
+        return Err("the pages are too large together");
+    }
+    if !sprites.values().all(|sprite| sprite.is_sound(sizes)) {
+        return Err("a sprite is not on its page");
+    }
+    Ok(())
+}
+
 fn every_page_has_its_map(bundle: &Bundle) -> bool {
     let mut maps = bundle.pages.iter().filter_map(|page| page.map.as_ref());
     maps.all(|map| bundle.maps.contains_key(map))
 }
 
-/// Whether every sprite that a map names is on a common page or on one of this map. Those that are
-/// on no page at all are not looked at.
 fn every_map_has_its_pages(bundle: &Bundle) -> bool {
-    bundle.maps.iter().all(|(name, map)| {
-        let names = map.sprites();
-        let sprites = names.iter().filter_map(|name| bundle.sprites.get(name));
-        let mut pages = sprites.filter_map(|sprite| bundle.pages.get(usize::from(sprite.page)));
-        pages.all(|page| page.map.as_ref().is_none_or(|other| other == name))
-    })
+    let page_map = |page: u8| bundle.pages.get(usize::from(page))?.map.as_deref();
+    let mut maps = bundle.maps.iter();
+    maps.all(|(name, map)| has_its_pages(name, map, &bundle.sprites, page_map))
+}
+
+/// Whether every sprite that a map names is on a common page or on one of this map. Those that are
+/// on no page at all are not looked at. `page_map` says which map a page is the only one for.
+fn has_its_pages<'a>(
+    name: &str,
+    map: &Map,
+    sprites: &BTreeMap<String, Sprite>,
+    page_map: impl Fn(u8) -> Option<&'a str>,
+) -> bool {
+    let names = map.sprites();
+    let mut used = names.iter().filter_map(|name| sprites.get(name));
+    used.all(|sprite| page_map(sprite.page).is_none_or(|other| other == name))
 }
 
 /// `None` if a strip is no WebP file or does not fit to the others.

@@ -2623,6 +2623,7 @@ dependencies = [
  "postcard",
  "protocol",
  "serde",
+ "sha2",
  "sim",
  "thiserror 2.0.32",
 ]

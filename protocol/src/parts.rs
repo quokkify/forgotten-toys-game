@@ -59,7 +59,7 @@ impl ContentPart {
 
 /// The length of `content`, which is at most `MAX_CONTENT`, and then its bytes as DEFLATE writes
 /// them.
-fn pack(content: &[u8]) -> Vec<u8> {
+pub(crate) fn pack(content: &[u8]) -> Vec<u8> {
     let length = content.len() as u32;
     let mut packed = length.to_le_bytes().to_vec();
     packed.extend(compress_to_vec(content, EFFORT));
@@ -68,7 +68,7 @@ fn pack(content: &[u8]) -> Vec<u8> {
 
 /// What `pack` was given. Whoever sent `packed` may have made it anything: memory is taken only for
 /// as many bytes as it says, and never for more than `MAX_CONTENT`.
-fn unpack(packed: &[u8]) -> Result<Vec<u8>, PartError> {
+pub(crate) fn unpack(packed: &[u8]) -> Result<Vec<u8>, PartError> {
     let (length, stream) = packed.split_first_chunk().ok_or(PartError::Unpacked)?;
     let length: [u8; LENGTH] = *length;
     let length = u32::from_le_bytes(length);
