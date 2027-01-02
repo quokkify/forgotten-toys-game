@@ -8,7 +8,7 @@ use sim::defs::Ground;
 
 use super::super::skin::{LONGEST_GROUND, unpacked};
 use super::*;
-use crate::settings::MapView;
+use crate::settings::{MapView, MapZoom};
 
 /// Of the window of the map, in points from the corner of the panel.
 const MIDDLE: egui::Vec2 = egui::vec2(86.0, 66.0);
@@ -296,7 +296,10 @@ fn a_hidden_map_leaves_its_frame_and_its_name() {
         assert_eq!(grounds(&stage).len(), 1);
         let frame = |painted: &Painted| stage.on_panel(painted, "map_frame");
         assert_eq!(frame(&hidden), frame(&shown));
-        assert_eq!(hidden.texts, shown.texts);
+        // But for the signs on its buttons.
+        let mut words = shown.texts;
+        words.retain(|(text, _)| text != "+" && text != "−");
+        assert_eq!(hidden.texts, words);
     }
 }
 
@@ -524,4 +527,89 @@ fn only_what_turns_is_smoothed() {
     }
     smooth.sort_unstable();
     assert_eq!(smooth, ["ground", "map_me"]);
+}
+
+/// Over the middle of the map, or anywhere else.
+fn wheel(stage: &Stage, at: egui::Vec2, unit: egui::MouseWheelUnit, way: f32) -> Option<Change> {
+    stage.settled();
+    stage.pass(vec![Event::PointerMoved(stage.panel().min + at)]);
+    let turned = Event::MouseWheel {
+        unit,
+        delta: egui::vec2(0.0, way),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: Modifiers::NONE,
+    };
+    stage.pass(vec![turned]).change
+}
+
+#[test]
+fn the_wheel_over_the_map_brings_it_closer_and_farther() {
+    use egui::MouseWheelUnit::{Line, Point};
+    let mut stage = town();
+    let closer = Some(Change::MapZoom(MapZoom::Near));
+    assert_eq!(wheel(&stage, MIDDLE, Line, 1.0), closer);
+    // There is no farther than the whole town.
+    assert_eq!(wheel(&stage, MIDDLE, Line, -1.0), None);
+    stage.settings.map_zoom = MapZoom::Near;
+    let farther = Some(Change::MapZoom(MapZoom::Usual));
+    assert_eq!(wheel(&stage, MIDDLE, Line, -1.0), farther);
+    // A pad tells of many small ways, and a little one is not a step yet.
+    assert_eq!(wheel(&stage, MIDDLE, Point, -5.0), None);
+    assert_eq!(wheel(&stage, MIDDLE, Point, -40.0), farther);
+}
+
+#[test]
+fn the_wheel_anywhere_else_leaves_the_map() {
+    use egui::MouseWheelUnit::Line;
+    let mut stage = town();
+    let field = egui::vec2(-200.0, 100.0);
+    for at in [field, egui::vec2(86.0, 250.0)] {
+        assert_eq!(wheel(&stage, at, Line, 1.0), None, "{at}");
+    }
+    stage.settings.map = MapView::Hidden;
+    assert_eq!(wheel(&stage, MIDDLE, Line, 1.0), None);
+}
+
+#[test]
+fn the_buttons_of_the_map_bring_it_closer_and_farther() {
+    let mut stage = town();
+    stage.settings.map_zoom = MapZoom::Near;
+    assert_eq!(stage.change("+"), Some(Change::MapZoom(MapZoom::Nearest)));
+    stage.wait();
+    assert_eq!(stage.change("−"), Some(Change::MapZoom(MapZoom::Usual)));
+    // At an end, one of them cannot be pressed.
+    stage.settings.map_zoom = MapZoom::Usual;
+    stage.wait();
+    assert_eq!(stage.change("−"), None);
+
+    let painted = stage.settled();
+    let corner = stage.panel().min.to_vec2();
+    let name = painted.find("Кукольный дом");
+    for sign in ["+", "−"] {
+        let place = painted.find(sign).translate(-corner);
+        let window = Rect::from_min_max(Pos2::new(31.0, 11.0), Pos2::new(141.0, 110.6));
+        assert!(window.contains_rect(place), "{sign} at {place}");
+        assert!(!painted.find(sign).intersects(name));
+    }
+    assert_panel_is_tidy(&stage, &painted);
+
+    stage.settings.map = MapView::Hidden;
+    let hidden = stage.settled();
+    assert!(
+        hidden
+            .texts
+            .iter()
+            .all(|(text, _)| text != "+" && text != "−")
+    );
+}
+
+#[test]
+fn the_buttons_of_the_map_tell_what_they_do() {
+    let stage = town();
+    for (sign, told) in [("+", "Карта ближе"), ("−", "Карта дальше")] {
+        let place = stage.settled().find(sign).center();
+        stage.pass(vec![Event::PointerMoved(place)]);
+        stage.settled().find(told);
+    }
 }

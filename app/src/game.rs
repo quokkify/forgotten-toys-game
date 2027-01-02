@@ -23,7 +23,7 @@ use crate::camerawork::Camerawork;
 use crate::frames::FrameTimes;
 use crate::hands::{Hands, Press, Things};
 use crate::input::InputState;
-use crate::settings::{Binding, Command, MouseKey, Settings, Turning};
+use crate::settings::{Binding, Command, MapView, MouseKey, Settings, Turning};
 use crate::sound::{self, Mixer, Played};
 use crate::ui::settings::{Change, Choosing, Open, Page, Place};
 use crate::ui::{self, Shown};
@@ -231,6 +231,8 @@ impl Game {
                     self.input.toggle_auto();
                     self.auto_for = things(&self.driver.client).map(|things| things.you);
                 }
+                Command::MapCloser if playing => self.zoom_map(1),
+                Command::MapFarther if playing => self.zoom_map(-1),
                 Command::Sight if playing => {
                     self.change(Change::Sight(match self.input.settings().sight {
                         Sight::Ahead => Sight::Centered,
@@ -239,6 +241,17 @@ impl Game {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// By a key. Nobody would see it while the map is hidden.
+    fn zoom_map(&mut self, by: i32) {
+        let settings = self.input.settings();
+        if settings.map != MapView::Hidden
+            && let Some(map) = self.driver.client.map()
+            && let Some(zoom) = ui::zoomed(map, settings.map_zoom, by)
+        {
+            self.change(Change::MapZoom(zoom));
         }
     }
 
@@ -289,6 +302,7 @@ impl Game {
             Change::Sight(sight) => settings.sight = sight,
             Change::Turning(turning) => settings.turning = turning,
             Change::Map(map) => settings.map = map,
+            Change::MapZoom(zoom) => settings.map_zoom = zoom,
             Change::Volume(volume) => settings.volume = volume,
         }
         if settings == *self.input.settings() {
@@ -654,7 +668,7 @@ pub(crate) mod tests {
     use crate::bench::{Bench, Frame};
     use crate::hands::tests::{BAG, bag};
     use crate::settings::tests::{FORBIDDEN, kept};
-    use crate::settings::{MapView, USUAL_PROFILE, Volume};
+    use crate::settings::{MapView, MapZoom, USUAL_PROFILE, Volume};
     use crate::sound::Sound;
     use crate::ui::settings;
 
@@ -2739,7 +2753,9 @@ pub(crate) mod tests {
                     Binding::Key(key) => game.key(key, true),
                     Binding::Mouse(_) => page.click_at(&mut game, corner, MouseButton::Left),
                 }
-                let inputs = play(&mut game, &line, 60, 0.034);
+                // One frame: the server says nothing here, and the client does not run far ahead
+                // of it.
+                let inputs = play(&mut game, &line, 50, 0.02);
                 assert!(!inputs.is_empty(), "the connection lives on");
                 assert!(!inputs.iter().flatten().any(does_something), "{command:?}");
                 if let Binding::Key(key) = binding {
@@ -3214,13 +3230,35 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn keys_bring_the_map_closer_and_farther() {
+        let (mut game, _line) = in_town();
+        let zoom = |game: &Game| game.input.settings().map_zoom;
+        // All of the town is there already.
+        press(&mut game, KeyCode::Minus);
+        assert_eq!(zoom(&game), MapZoom::Usual);
+        for expected in [MapZoom::Near, MapZoom::Nearest, MapZoom::Nearest] {
+            press(&mut game, KeyCode::Equal);
+            assert_eq!(zoom(&game), expected);
+        }
+        press(&mut game, KeyCode::Minus);
+        assert_eq!(zoom(&game), MapZoom::Near);
+        // Nobody would see it.
+        game.change(Change::Map(MapView::Hidden));
+        press(&mut game, KeyCode::Equal);
+        assert_eq!(zoom(&game), MapZoom::Near);
+    }
+
+    #[test]
     fn a_mouse_button_can_do_any_command() {
         /// Everything that a command can change, right after a press and after a few frames.
         fn effect(settings: &Settings, command: Command, binding: Binding) -> String {
             let (mut game, line) = in_town();
             put_down(&mut game, &line, &["pot_def"]);
             assert_eq!(settings.keys[&command], binding);
-            game.input.set_settings(settings.clone());
+            // Or the map could not go farther.
+            let mut settings = settings.clone();
+            settings.map_zoom = MapZoom::Near;
+            game.input.set_settings(settings);
             game.camerawork.turn(1.0);
             match binding {
                 Binding::Key(key) => game.key(key, true),
@@ -3237,11 +3275,12 @@ pub(crate) mod tests {
             }
             let (debug, hints) = (game.debug, game.input.settings().hints);
             let auto = game.input.auto();
+            let zoom = game.input.settings().map_zoom;
             let asked = line.borrow().sent.clone();
             let inputs = play(&mut game, &line, 60, 0.1);
             let first = inputs[0][0];
             let Camera { angle, player, .. } = game.camera();
-            format!("{debug} {hints} {auto} {asked:?} {first:?} {angle} {player}")
+            format!("{debug} {hints} {auto} {zoom:?} {asked:?} {first:?} {angle} {player}")
         }
         let usual = Settings::default();
         let buttons = [
