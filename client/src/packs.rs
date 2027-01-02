@@ -206,11 +206,15 @@ impl Packs {
 
     /// The server waits until this map is confirmed, perhaps for the second time.
     pub fn await_map(&mut self, map: String) {
-        self.place = Place::Before(map);
-        if let Some(hash) = self.awaited()
-            && let Some(step @ Step::Confirmed) = self.steps.get_mut(&hash)
-        {
-            *step = Step::Here;
+        self.place = Place::Before(map.clone());
+        match self.awaited() {
+            Some(hash) => {
+                if let Some(step @ Step::Confirmed) = self.steps.get_mut(&hash) {
+                    *step = Step::Here;
+                }
+            }
+            // The player sees only that it does not go on.
+            None => log::warn!("the server waits for {map:?}, but that map is not on its list"),
         }
         self.go_on();
     }
@@ -303,6 +307,7 @@ mod tests {
     use protocol::{Pack, cut};
 
     use super::*;
+    use crate::logged;
 
     fn list(packs: &[Pack]) -> Vec<PackInfo> {
         packs.iter().map(|pack| pack.info.clone()).collect()
@@ -350,6 +355,26 @@ mod tests {
         packs.on_shelf(undone.info.hash, None);
         packs.on_part(half_of(undone)).unwrap();
         assert_eq!(packs.wanted(), 5);
+    }
+
+    /// Nothing else says why the loading screen stays at 0 %.
+    #[test]
+    fn a_map_that_is_awaited_but_not_listed_is_logged_once() {
+        logged::listen();
+        let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../content/tests/data");
+        let bundle = content::load(data.as_ref()).unwrap();
+        let mut packs = Packs::default();
+        packs.on_list(list(&cut(&bundle).unwrap())).unwrap();
+        packs.await_map("attic".to_owned());
+        assert_eq!(packs.percent(), Some(0));
+        packs.await_map("cellar".to_owned());
+        for _ in 0..3 {
+            assert_eq!(packs.percent(), None);
+            assert!(packs.news().is_none());
+        }
+        let logged = logged::lines_with("the server waits for");
+        assert_eq!(logged.len(), 1, "{logged:?}");
+        assert!(logged[0].contains("cellar"), "{logged:?}");
     }
 
     /// Nobody else can see it, but a pack may have megabytes.

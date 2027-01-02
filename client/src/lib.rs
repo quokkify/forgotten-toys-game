@@ -8,6 +8,8 @@ mod clock;
 mod dev;
 mod driver;
 mod fired;
+#[cfg(test)]
+mod logged;
 mod numbers;
 mod others;
 mod packs;

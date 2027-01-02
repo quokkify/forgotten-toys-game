@@ -212,13 +212,12 @@ impl Shelf for DiskShelf {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
     use std::time::{Duration, SystemTime};
 
-    use log::{LevelFilter, Log, Metadata, Record};
     use tempfile::tempdir;
 
     use super::*;
+    use crate::logged;
 
     const BYTES: usize = 100;
 
@@ -338,27 +337,9 @@ mod tests {
         assert_eq!(has(&mut shelf), [true, false, true, true]);
     }
 
-    /// Of all tests that run at the same time.
-    static LOGGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
-
-    struct Logger;
-
-    impl Log for Logger {
-        fn enabled(&self, _: &Metadata) -> bool {
-            true
-        }
-
-        fn log(&self, record: &Record) {
-            LOGGED.lock().unwrap().push(record.args().to_string());
-        }
-
-        fn flush(&self) {}
-    }
-
     #[test]
     fn a_folder_that_cannot_be_written_is_no_shelf() {
-        log::set_logger(&Logger).unwrap();
-        log::set_max_level(LevelFilter::Warn);
+        logged::listen();
         let temp = tempdir().unwrap();
         let dir = temp.path().join("server");
         fs::write(&dir, "a file").unwrap();
@@ -370,9 +351,8 @@ mod tests {
             assert_eq!(found(&mut shelf, hash), None);
         }
         assert_eq!(fs::read(&dir).unwrap(), b"a file");
-        let logged = LOGGED.lock().unwrap().clone();
-        let about_it = |line: &&String| line.contains(&*dir.to_string_lossy());
-        assert_eq!(logged.iter().filter(about_it).count(), 1, "{logged:?}");
+        let logged = logged::lines_with(&dir.to_string_lossy());
+        assert_eq!(logged.len(), 1, "{logged:?}");
     }
 
     /// The client waits for every answer before it asks the server.
