@@ -317,9 +317,11 @@ fn sudden_latency_keeps_the_player() {
 #[test]
 fn hits_match_across_content_reloads() {
     for (rtt, seed) in [(0, 1), (0, 2), (50, 1), (50, 2), (150, 1), (150, 2)] {
-        // All packs come again, one after another, in three and a half round trips. At 150 ms that is
-        // longer than the world waits for anybody to confirm what it has told, which costs some ticks.
-        // And the player is safe for so long each time that more of it would get it sent to town.
+        // Temporary: 6 reloads and up to 15 lost ticks at 150 ms. All packs come again, one after
+        // another, in three and a half round trips. That is longer than the world waits for anybody to
+        // confirm what it has told, and the player is safe for so long each time that more of it would
+        // get it sent to town. Once the client keeps the packs that have not changed, this has to be 20
+        // reloads, 1 s apart, without a lost tick, as at the other latencies.
         let (reloads, secs, most_frozen) = match rtt {
             150 => (6, 3.0, 15),
             _ => (20, 1.0, 0),

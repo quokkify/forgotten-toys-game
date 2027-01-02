@@ -841,6 +841,33 @@ fn a_pack_that_was_asked_for_before_the_list_has_changed_does_no_harm() {
     }
 }
 
+/// What comes between two frames is heard before anything is sent. By then the server has other packs,
+/// and what the client has of the old ones, it asks for again.
+#[test]
+fn what_was_not_sent_before_a_new_list_is_not_sent_at_all() {
+    let old = cut(&small_bundle()).unwrap();
+    let mut newer = small_bundle();
+    newer.content.rules.player.speed_base = 2.0;
+    let new = cut(&newer).unwrap();
+    assert_ne!(old[0].info, new[0].info);
+    assert_eq!(old[1].info, new[1].info);
+
+    // From two lists in a row to a download that was over.
+    for there in 0..=old.len() {
+        let mut client = open();
+        hear(&mut client, list_of(&old)).unwrap();
+        for pack in &old[..there] {
+            hear_pack(&mut client, pack);
+        }
+        hear(&mut client, list_of(&new)).unwrap();
+        assert_eq!(asks(&mut client), [want(&new[0])], "{there} packs");
+        for pack in &new {
+            hear_pack(&mut client, pack);
+        }
+        assert!(**client.bundle().unwrap() == newer);
+    }
+}
+
 /// With a new list, the server drops what is left of a pack. If the pack is on that list too, it comes
 /// again from its beginning.
 #[test]

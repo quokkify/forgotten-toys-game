@@ -745,7 +745,7 @@ mod tests {
         let mut packs = cut(&two_maps()).unwrap();
         // It is the pack that the list names, and it says that it is longer than it is.
         let common = &mut packs[1];
-        common.packed[0] += 1;
+        common.packed[0] = common.packed[0].wrapping_add(1);
         common.info.hash = PackHash::of(&common.packed);
         let mut held = held(&packs, &[PackKind::Numbers]);
         assert_eq!(held.add(&packs[1].packed), Err(PackError::Unpacked));

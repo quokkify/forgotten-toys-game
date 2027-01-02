@@ -103,7 +103,7 @@ struct Download {
     parts: PackParts,
     /// The pack that has to come next, `None` while nothing is missing.
     wanted: Option<PackHash>,
-    /// Every pack that this connection has asked for. One of an older list may come after a new one.
+    /// Every pack that this connection has wanted. One of an older list may come after a new one.
     asked: BTreeSet<PackHash>,
     /// What the next frame has to send.
     messages: Vec<ClientMsg>,
@@ -112,6 +112,9 @@ struct Download {
 impl Download {
     fn begin(&mut self, list: Vec<PackInfo>) -> Result<(), PackError> {
         self.held = Some(Held::new(list)?);
+        // Not sent yet, so it is about an older list. Nor may a `Have` go out for a pack that is on both:
+        // it is not held any more.
+        self.messages.clear();
         self.want_next();
         Ok(())
     }
