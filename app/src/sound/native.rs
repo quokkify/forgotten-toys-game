@@ -1,6 +1,7 @@
 //! Through the system. Without a device for sound, or on a system for which the game is not made yet,
 //! nothing is heard and everything else goes on.
 
+use std::collections::BTreeSet;
 use std::fmt::Debug;
 use std::io::Cursor;
 use std::time::Duration;
@@ -28,6 +29,8 @@ struct Ready<B: Backend = DefaultBackend> {
     tune: Option<Tune>,
     /// Whether a sound could not be played. The next ones will not be better off.
     failed: bool,
+    /// What the device has complained of so far.
+    told: BTreeSet<String>,
 }
 
 struct Tune {
@@ -54,8 +57,14 @@ impl Speaker {
 
     /// For every frame.
     pub fn music(&mut self, music: Music) {
-        if let Some(error) = self.0.as_mut().and_then(|ready| ready.music(music)) {
+        let Some(ready) = &mut self.0 else {
+            return;
+        };
+        if let Some(error) = ready.music(music) {
             log::warn!("the music is not played: {error:#}");
+        }
+        for complaint in ready.complaints(complaint) {
+            log::warn!("the device for sound: {complaint}");
         }
     }
 }
@@ -73,6 +82,7 @@ where
             tune: None,
             manager: manager.map_err(|error| anyhow!("no device: {error:?}"))?,
             failed: false,
+            told: BTreeSet::new(),
         })
     }
 
@@ -107,13 +117,15 @@ where
                 None
             }
             (Music::Plays { gain }, Some(tune)) => {
-                if let Some(handle) = &mut tune.handle
-                    && tune.gain != gain
-                {
-                    handle.set_volume(decibels(gain), within(HUSH));
+                let mut trouble = None;
+                if let Some(handle) = &mut tune.handle {
+                    if tune.gain != gain {
+                        handle.set_volume(decibels(gain), within(HUSH));
+                    }
+                    trouble = handle.pop_error();
                 }
                 tune.gain = gain;
-                None
+                self.once(trouble)
             }
             (Music::Plays { gain }, None) => {
                 let (handle, trouble) = match self.begin(gain) {
@@ -134,9 +146,32 @@ where
         self.manager.play(sound).map_err(|error| anyhow!("{error}"))
     }
 
+    /// Takes everything out of `next` and returns what the device has not said before.
+    fn complaints(&mut self, mut next: impl FnMut(&mut B) -> Option<String>) -> Vec<String> {
+        let mut new = Vec::new();
+        while let Some(complaint) = next(self.manager.backend_mut()) {
+            if self.told.insert(complaint.clone()) {
+                new.push(complaint);
+            }
+        }
+        new
+    }
+
     fn once(&mut self, trouble: Option<anyhow::Error>) -> Option<anyhow::Error> {
         trouble.filter(|_| !std::mem::replace(&mut self.failed, true))
     }
+}
+
+/// The oldest one that nobody has asked for yet: the device is gone, say, or the sound goes to another.
+#[cfg(target_os = "macos")]
+fn complaint(backend: &mut DefaultBackend) -> Option<String> {
+    backend.pop_error().map(|error| error.to_string())
+}
+
+/// Elsewhere there is no device.
+#[cfg(not(target_os = "macos"))]
+fn complaint(_: &mut DefaultBackend) -> Option<String> {
+    None
 }
 
 fn within(seconds: f32) -> Tween {
@@ -160,7 +195,11 @@ fn decoded() -> anyhow::Result<Vec<StaticSoundData>> {
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
+
+    use kira::Frame;
     use kira::backend::mock::MockBackend;
+    use kira::sound::streaming::Decoder;
 
     use super::*;
     use crate::sound::{LEAVE, Sound};
@@ -258,6 +297,82 @@ mod tests {
             assert_eq!(pass(silent, still), 1, "{time}");
             assert_eq!(pass(silent, over), 0, "{time}");
         }
+    }
+
+    /// `tape.rs` proves that one round goes into the next. Here it is that there is a next one.
+    #[test]
+    fn after_a_round_the_music_goes_on_with_the_beginning() {
+        let mut ready = Ready::<MockBackend>::new().unwrap();
+        // So few frames a second that a round is over at once.
+        ready.manager.backend_mut().set_sample_rate(240);
+        // Goes on until the music is at such a place, in seconds.
+        let mut pass = |is_there: fn(f64) -> bool| {
+            loop {
+                assert!(ready.music(Music::Plays { gain: 1.0 }).is_none());
+                let backend = ready.manager.backend_mut();
+                backend.on_start_processing();
+                backend.process();
+                let handle = ready.tune.as_ref().and_then(|tune| tune.handle.as_ref());
+                let handle = handle.unwrap();
+                assert_eq!(handle.state(), PlaybackState::Playing);
+                if is_there(handle.position()) {
+                    break;
+                }
+                // It is unpacked on another thread.
+                thread::sleep(Duration::from_millis(1));
+            }
+        };
+        pass(|position| position > 160.0);
+        pass(|position| position < 80.0);
+    }
+
+    #[test]
+    fn a_recording_that_breaks_off_is_told_of_once() {
+        struct Torn;
+        impl Decoder for Torn {
+            type Error = anyhow::Error;
+
+            fn sample_rate(&self) -> u32 {
+                48_000
+            }
+
+            fn num_frames(&self) -> usize {
+                48_000
+            }
+
+            fn decode(&mut self) -> anyhow::Result<Vec<Frame>> {
+                Err(anyhow!("torn"))
+            }
+
+            fn seek(&mut self, _: usize) -> anyhow::Result<usize> {
+                Ok(0)
+            }
+        }
+
+        let mut ready = Ready::<MockBackend>::new().unwrap();
+        let sound = StreamingSoundData::from_decoder(Torn);
+        let handle = Some(ready.manager.play(sound).unwrap());
+        ready.tune = Some(Tune { handle, gain: 1.0 });
+        // It is unpacked on another thread.
+        let told = (0..200).filter_map(|_| {
+            thread::sleep(Duration::from_millis(1));
+            ready.music(Music::Plays { gain: 1.0 })
+        });
+        let told: Vec<_> = told.map(|error| error.to_string()).collect();
+        assert_eq!(told, ["torn"]);
+    }
+
+    /// It may say the same many times a second.
+    #[test]
+    fn what_the_device_complains_of_is_told_once() {
+        let mut ready = Ready::<MockBackend>::new().unwrap();
+        let mut told = |complaints: &[&str]| {
+            let mut complaints = complaints.iter();
+            ready.complaints(|_| complaints.next().map(ToString::to_string))
+        };
+        assert!(told(&[]).is_empty());
+        assert_eq!(told(&["late", "late", "gone"]), ["late", "gone"]);
+        assert_eq!(told(&["gone", "late", "other"]), ["other"]);
     }
 
     #[test]
