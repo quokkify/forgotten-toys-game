@@ -684,6 +684,7 @@ async fn the_wait_goes_on_for_the_map_of_new_content() {
     let changed = guest.gets(newer).await;
     assert_eq!(changed, std::slice::from_ref(&arena));
     guest.hear_awaited(WorldKind::Arena).await;
+    first_packs().iter().for_each(|kind| guest.has(kind));
     guest.say(ClientMsg::Have(old));
     guest.hear_nothing().await;
     guest.has(&arena);
@@ -703,7 +704,7 @@ async fn whoever_flees_waits_for_the_map_too() {
     guest.say(ClientMsg::Escape);
     guest.hear_awaited(WorldKind::Town).await;
     guest.hear_nothing().await;
-    guest.has(&map_of("town"));
+    first_packs().iter().for_each(|kind| guest.has(kind));
     assert_eq!(guest.entered().await, WorldKind::Town);
 }
 
@@ -1034,6 +1035,33 @@ async fn nobody_goes_by_a_list_that_is_out_of_date() {
         matches!(&told[..], [.., Parcel::List(_), Parcel::Message(last)] if *last == awaited),
         "{told:?}"
     );
+}
+
+/// Regression guard: after new content, the map alone let the character in, and the client showed a
+/// world without its numbers or its pictures.
+#[tokio::test]
+async fn a_world_needs_more_than_its_map() {
+    let newer = other_numbers();
+    let needed = [PackKind::Numbers, PackKind::Common, map_of("arena")];
+    for last in &needed {
+        let (_data, visit, [mut town, mut arena, _attic]) = visit_still_worlds();
+        let (mut session, character, _events) = in_town(&visit.server, &mut town).await;
+        visit.server.content.send_replace(newer.clone());
+        session.stay.as_mut().unwrap().wants_portal = true;
+        let to = WorldKind::Arena;
+        let left = WorldEvent::Left { character, to };
+        session.react(Some(left)).await.unwrap();
+        session.finish_saves().await.unwrap();
+        session.move_on();
+        let others = needed.iter().filter(|kind| *kind != last);
+        for kind in others.chain([last]) {
+            assert!(arena.try_recv().is_err(), "{last:?} is not there");
+            let hash = newer.pack(kind).unwrap().hash;
+            session.obey(ClientMsg::Have(hash)).await.unwrap();
+            session.move_on();
+        }
+        assert!(matches!(arena.try_recv(), Ok((Command::Join { .. }, _))));
+    }
 }
 
 /// A world tells its guests of new content before the sessions know of it, and the client answers at
@@ -1517,8 +1545,10 @@ async fn a_boss_that_is_called_waits_for_the_map() {
         if turns_back {
             session.obey(ClientMsg::Escape).await.unwrap();
         }
-        let map = newer.pack(&map_of(map)).unwrap().hash;
-        session.obey(ClientMsg::Have(map)).await.unwrap();
+        for kind in [PackKind::Numbers, PackKind::Common, map_of(map)] {
+            let pack = newer.pack(&kind).unwrap().hash;
+            session.obey(ClientMsg::Have(pack)).await.unwrap();
+        }
         session.move_on();
         let Ok((Command::Join { id, .. }, _)) = world.try_recv() else {
             panic!("nobody has come");

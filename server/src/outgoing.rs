@@ -137,19 +137,18 @@ impl Outgoing {
     /// Whether the client has confirmed what nobody can do without: to be shown a character and to
     /// go to town with it.
     pub fn has_first_packs(&self) -> bool {
-        let town = PackKind::Map(WorldKind::Town.map().to_owned());
-        let first = [PackKind::Numbers, PackKind::Common, town];
-        let told = self.told();
-        first.iter().all(|kind| told.has(kind))
+        self.lacks_packs_of(WorldKind::Town).is_none()
     }
 
-    /// `None` if the client has confirmed the map of `world`. Otherwise the version of the content that
-    /// it was told of last: it has to confirm the map of that one.
-    pub fn lacks_map(&self, world: WorldKind) -> Option<u32> {
+    /// `None` if the client has confirmed all that it needs in `world`: the numbers, the common pages
+    /// and the map. Otherwise the version of the content that it was told of last: it has to confirm
+    /// the packs of that one.
+    pub fn lacks_packs_of(&self, world: WorldKind) -> Option<u32> {
+        let map = PackKind::Map(world.map().to_owned());
+        let needed = [PackKind::Numbers, PackKind::Common, map];
         let told = self.told();
         let version = told.content.as_ref().map_or(0, |c| c.version);
-        let map = PackKind::Map(world.map().to_owned());
-        (!told.has(&map)).then_some(version)
+        (!needed.iter().all(|kind| told.has(kind))).then_some(version)
     }
 
     /// The client has this pack. Of an older list, that says nothing any more.

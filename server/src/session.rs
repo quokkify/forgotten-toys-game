@@ -592,7 +592,7 @@ impl<'a> Session<'a> {
     }
 
     /// Takes a character that has left its world to the next one, if it is on disk and the client has
-    /// the map. Until then it is in no world, where nothing can hurt it.
+    /// the packs for it. Until then it is in no world, where nothing can hurt it.
     fn move_on(&mut self) {
         // Told here, because this follows every step that may have changed it.
         let goal = self.stay.as_ref().map(Stay::goal);
@@ -607,9 +607,9 @@ impl<'a> Session<'a> {
             return;
         };
         let to = stay.goal();
-        // A world may have newer content already, and then the map has to be that one.
+        // A world may have newer content already, and then the packs have to be those.
         self.out.send_content(&self.server.content.borrow());
-        if let Some(version) = self.out.lacks_map(to) {
+        if let Some(version) = self.out.lacks_packs_of(to) {
             if stay.awaited.replace((to, version)) != Some((to, version)) {
                 let map = to.map().to_owned();
                 self.out.send(&ServerMsg::Awaited { map });

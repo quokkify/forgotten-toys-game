@@ -114,9 +114,10 @@ pub enum ServerMsg {
     Pong(u32),
     /// Of a pack that the client wants. All of it would be too large for one message.
     Part(PackPart),
-    /// The character is on its way to this map and the server waits for `Have` of its pack. That may be
-    /// while the client shows the list of characters. Each new list that comes meanwhile is followed by
-    /// another one of these, and it can also come twice for the same map and list.
+    /// The character is on its way to this map and the server waits for `Have` of its pack, of the
+    /// numbers and of the common pages. That may be while the client shows the list of characters. Each
+    /// new list that comes meanwhile is followed by another one of these, and it can also come twice for
+    /// the same map and list.
     Awaited {
         map: String,
     },
