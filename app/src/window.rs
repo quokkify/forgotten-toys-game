@@ -30,6 +30,8 @@ const UNSEEN_FRAME: Duration = Duration::from_millis(50);
 pub struct AppOptions {
     pub profile: String,
     pub settings_dir: PathBuf,
+    /// With the packs of all servers.
+    pub shelf_dir: PathBuf,
     /// For how many seconds in the world to measure the frames, on the whole screen. Then the report
     /// is printed. The game goes on: for the server, the minute ends only when it gets the report,
     /// and until then everyone has to be there.
@@ -41,7 +43,7 @@ pub fn run(url: String, opts: AppOptions) -> anyhow::Result<()> {
     let (profile, dir) = (opts.profile.clone(), opts.settings_dir);
     let settings = Settings::load(&dir, &profile);
     let save = Box::new(move |settings: &Settings| settings.save(&dir, &profile));
-    let shelf: Box<dyn Shelf> = match DiskShelf::of_server(&url) {
+    let shelf: Box<dyn Shelf> = match DiskShelf::of_server(&opts.shelf_dir, &url) {
         Some(shelf) => Box::new(shelf),
         None => Box::new(NoShelf::default()),
     };

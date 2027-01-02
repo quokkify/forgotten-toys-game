@@ -466,7 +466,6 @@ version = "0.1.0"
 dependencies = [
  "client",
  "content",
- "directories",
  "futures-util",
  "glam",
  "js-sys",

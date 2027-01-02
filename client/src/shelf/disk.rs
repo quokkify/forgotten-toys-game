@@ -1,12 +1,11 @@
 //! The shelf of the app and the bot: a folder with one file for every pack.
 
 use std::collections::VecDeque;
-use std::fs::{self, DirEntry};
-use std::io::{self, ErrorKind};
-use std::path::PathBuf;
+use std::fs::{self, DirEntry, File};
+use std::io::{self, ErrorKind, Read};
+use std::path::{Path, PathBuf};
 use std::process;
 
-use directories::ProjectDirs;
 use protocol::{MAX_CONTENT, PackHash};
 use tokio_tungstenite::tungstenite::http::Uri;
 
@@ -14,6 +13,8 @@ use super::Shelf;
 
 /// What the name of a file ends with until all of it is there.
 const UNFINISHED: &str = ".new";
+/// The folder of a host whose own name cannot be one.
+const NAMELESS: &str = "server";
 
 /// It reads and writes at once: for a pack of 2 MB, that takes about a millisecond. Nothing waits until
 /// the bytes are on the disk itself. If the power fails before that, the pack is downloaded again.
@@ -42,13 +43,12 @@ impl DiskShelf {
         }
     }
 
-    /// The one in the player's folder for caches. `None` if there is no such folder, or `url` is none.
-    pub fn of_server(url: &str) -> Option<Self> {
+    /// The one in `shelves`, the folder with those of all hosts. `None` if `url` is none. The port does
+    /// not count: some servers get another one at every start, and nobody would ever need their packs
+    /// again. Two servers of one host may forget the packs of each other, which costs only downloads.
+    pub fn of_server(shelves: &Path, url: &str) -> Option<Self> {
         let url: Uri = url.parse().ok()?;
-        let (host, port) = (url.host()?, url.port_u16().unwrap_or(80));
-        let dirs = ProjectDirs::from("", "", "forgotten-toys")?;
-        let packs = dirs.cache_dir().join("packs");
-        Some(Self::new(packs.join(format!("{host}_{port}"))))
+        Some(Self::new(shelves.join(folder_name(url.host()?))))
     }
 
     fn file(&self, hash: PackHash) -> PathBuf {
@@ -57,20 +57,27 @@ impl DiskShelf {
 
     fn read(&self, hash: PackHash) -> io::Result<Option<Vec<u8>>> {
         let file = self.file(hash);
-        let bytes = match fs::metadata(&file) {
-            Ok(about) => about.len(),
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error),
+        // Not of what a link leads to. To open a pipe could take forever.
+        let Some(about) = unless_gone(fs::symlink_metadata(&file))? else {
+            return Ok(None);
         };
-        if bytes > self.limit {
+        if !about.is_file() {
+            return Err(io::Error::other("something else has the name of a pack"));
+        }
+        let Some(file) = unless_gone(File::open(file))? else {
+            return Ok(None);
+        };
+        let mut packed = Vec::new();
+        file.take(self.limit + 1).read_to_end(&mut packed)?;
+        if packed.len() as u64 > self.limit {
             return Err(ErrorKind::FileTooLarge.into());
         }
-        fs::read(file).map(Some)
+        Ok(Some(packed))
     }
 
     fn write(&self, hash: PackHash, packed: &[u8]) -> io::Result<()> {
         fs::create_dir_all(&self.dir)?;
-        self.make_room(hash, packed.len() as u64)?;
+        self.make_room(self.entries()?, hash, packed.len() as u64)?;
         // Another game may be writing the same pack.
         let unfinished = format!("{hash}.{}{UNFINISHED}", process::id());
         let unfinished = self.dir.join(unfinished);
@@ -84,12 +91,13 @@ impl DiskShelf {
     }
 
     /// Removes the oldest packs until one of so many bytes fits in.
-    fn make_room(&self, hash: PackHash, bytes: u64) -> io::Result<()> {
+    fn make_room(&self, entries: Vec<DirEntry>, hash: PackHash, bytes: u64) -> io::Result<()> {
         let mut others = Vec::new();
-        for entry in self.entries()? {
+        for entry in entries {
             // The new file takes the place of the old one.
-            if entry.file_name() != *hash.to_string() {
-                let about = entry.metadata()?;
+            if entry.file_name() != *hash.to_string()
+                && let Some(about) = unless_gone(entry.metadata())?
+            {
                 others.push((about.modified()?, about.len(), entry.path()));
             }
         }
@@ -99,34 +107,24 @@ impl DiskShelf {
             if total <= self.limit {
                 break;
             }
-            fs::remove_file(file)?;
+            unless_gone(fs::remove_file(file))?;
             total -= bytes;
-        }
-        Ok(())
-    }
-
-    fn forget_others(&self, hashes: &[PackHash]) -> io::Result<()> {
-        let kept = Vec::from_iter(hashes.iter().map(PackHash::to_string));
-        for entry in self.entries()? {
-            if !kept.iter().any(|name| entry.file_name() == **name) {
-                fs::remove_file(entry.path())?;
-            }
         }
         Ok(())
     }
 
     /// The files of packs, whole or not. Nothing else in the folder is touched.
     fn entries(&self) -> io::Result<Vec<DirEntry>> {
-        let entries = match fs::read_dir(&self.dir) {
-            Ok(entries) => entries,
+        let Some(entries) = unless_gone(fs::read_dir(&self.dir))? else {
             // Nothing has been put yet.
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return Err(error),
+            return Ok(Vec::new());
         };
         let mut ours = Vec::new();
         for entry in entries {
             let entry = entry?;
-            if entry.file_name().to_str().is_some_and(is_ours) && entry.file_type()?.is_file() {
+            if entry.file_name().to_str().is_some_and(is_ours)
+                && unless_gone(entry.file_type())?.is_some_and(|kind| kind.is_file())
+            {
                 ours.push(entry);
             }
         }
@@ -148,14 +146,45 @@ impl DiskShelf {
     }
 }
 
-/// Whether a file of this name is a pack, or what is there of one.
-fn is_ours(name: &str) -> bool {
-    let unfinished = name.strip_suffix(UNFINISHED);
-    let hash = match unfinished.and_then(|name| name.split_once('.')) {
-        Some((hash, _)) => hash,
-        None => name,
+fn forget_others(entries: Vec<DirEntry>, hashes: &[PackHash]) -> io::Result<()> {
+    let kept = Vec::from_iter(hashes.iter().map(PackHash::to_string));
+    for entry in entries {
+        if !kept.iter().any(|name| entry.file_name() == **name) {
+            unless_gone(fs::remove_file(entry.path()))?;
+        }
+    }
+    Ok(())
+}
+
+/// `None` if there is no such file, or not any more: another game may use the same folder.
+fn unless_gone<T>(done: io::Result<T>) -> io::Result<Option<T>> {
+    match done {
+        Ok(done) => Ok(Some(done)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Some hosts could lead out of the folder, and those of IPv6 have signs that not every disk takes.
+fn folder_name(host: &str) -> String {
+    let safe = |c: char| match c {
+        'a'..='z' | 'A'..='Z' | '0'..='9' | '.' | '-' => c,
+        _ => '_',
     };
-    hash.len() == 64 && hash.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+    match host.trim_matches('.') {
+        "" => NAMELESS.to_owned(),
+        _ => host.chars().map(safe).collect(),
+    }
+}
+
+/// Whether a file of this name is a pack, or what is there of one. `write` gives no other names.
+fn is_ours(name: &str) -> bool {
+    let (hash, rest) = name.split_at_checked(64).unwrap_or((name, ""));
+    let is_hash = hash.len() == 64 && hash.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'));
+    let process = rest.strip_prefix('.');
+    let process = process.and_then(|rest| rest.strip_suffix(UNFINISHED));
+    let is_process = |id: &str| !id.is_empty() && id.bytes().all(|c| c.is_ascii_digit());
+    is_hash && (rest.is_empty() || process.is_some_and(is_process))
 }
 
 impl Shelf for DiskShelf {
@@ -169,7 +198,8 @@ impl Shelf for DiskShelf {
     }
 
     fn keep(&mut self, hashes: &[PackHash]) {
-        let done = self.forget_others(hashes);
+        let entries = self.entries();
+        let done = entries.and_then(|entries| forget_others(entries, hashes));
         self.note(done);
     }
 
@@ -182,8 +212,6 @@ impl Shelf for DiskShelf {
 
 #[cfg(test)]
 mod tests {
-    use std::fs::File;
-    use std::path::Path;
     use std::sync::Mutex;
     use std::time::{Duration, SystemTime};
 
@@ -259,6 +287,10 @@ mod tests {
             "notes".to_owned(),
             "settings.ron.new".to_owned(),
             format!("{b}.txt"),
+            format!("{b}.new"),
+            format!("{b}..new"),
+            format!("{b}.old.new"),
+            format!("{b}.17.18.new"),
             format!("{b}0"),
             b.to_string().replace(|c: char| c.is_ascii_digit(), "x"),
         ];
@@ -366,11 +398,14 @@ mod tests {
             assert!(shelf.poll().is_none(), "too many answers");
             answers
         };
-        // That does not stop the administrator of the system, so this is no test for them.
         allow(0);
+        // The administrator of the system can read it all the same.
+        let is_closed = fs::read_dir(temp.path()).is_err();
         let unread = answers();
         allow(0o700);
-        assert_eq!(unread, packs.each_ref().map(|(hash, _)| (*hash, None)));
+        if is_closed {
+            assert_eq!(unread, packs.each_ref().map(|(hash, _)| (*hash, None)));
+        }
         let there = packs
             .each_ref()
             .map(|(hash, packed)| (*hash, Some(packed.clone())));
@@ -400,14 +435,81 @@ mod tests {
         assert_eq!(found(&mut shelf, hash), Some(packed));
     }
 
+    /// Another program may use the same folder.
     #[test]
-    fn every_server_has_a_folder_of_its_own() {
-        let dir = |url| DiskShelf::of_server(url).map(|shelf| shelf.dir);
-        let here = dir("ws://127.0.0.1:7777/ws").unwrap();
-        assert!(here.ends_with("packs/127.0.0.1_7777"), "{here:?}");
-        let named = dir("ws://toys.example/ws").unwrap();
-        assert!(named.ends_with("packs/toys.example_80"), "{named:?}");
-        assert_eq!(here.parent(), named.parent());
+    fn a_file_that_is_gone_meanwhile_stops_nothing() {
+        let temp = tempdir().unwrap();
+        let shelf = DiskShelf::with_limit(temp.path().to_owned(), 2 * BYTES as u64);
+        let packs = [pack(1), pack(2), pack(3)];
+        let fill = || {
+            for (hash, packed) in &packs {
+                fs::write(shelf.file(*hash), packed).unwrap();
+            }
+            let entries = shelf.entries().unwrap();
+            assert_eq!(entries.len(), packs.len());
+            fs::remove_file(entries[0].path()).unwrap();
+            entries
+        };
+        shelf.make_room(fill(), pack(4).0, BYTES as u64).unwrap();
+        assert_eq!(names(temp.path()).len(), 1);
+        forget_others(fill(), &[]).unwrap();
+        assert_eq!(names(temp.path()), [""; 0]);
+    }
+
+    /// Whoever opens a pipe waits until somebody writes into it.
+    #[cfg(unix)]
+    #[test]
+    fn what_is_no_file_is_not_opened() {
+        use std::os::unix::fs::symlink;
+        use std::process::Command;
+        use std::sync::mpsc;
+        use std::thread;
+        let temp = tempdir().unwrap();
+        let dir = temp.path().join("server");
+        let [(pipe, _), (link, packed)] = [pack(1), pack(2)];
+        fs::create_dir(&dir).unwrap();
+        let pipe_at = dir.join(pipe.to_string());
+        let made = Command::new("mkfifo").arg(pipe_at).status().unwrap();
+        assert!(made.success());
+        let outside = temp.path().join("outside");
+        fs::write(&outside, &packed).unwrap();
+        symlink(&outside, dir.join(link.to_string())).unwrap();
+        let (tell, told) = mpsc::channel();
+        thread::spawn(move || {
+            let mut shelf = DiskShelf::new(dir);
+            tell.send([pipe, link].map(|hash| found(&mut shelf, hash)))
+        });
+        let answers = told.recv_timeout(Duration::from_secs(10));
+        assert_eq!(answers, Ok([None, None]));
+    }
+
+    #[test]
+    fn every_host_has_a_folder_of_its_own() {
+        let shelves = Path::new("shelves");
+        let dir = |url| DiskShelf::of_server(shelves, url).map(|shelf| shelf.dir);
+        for (url, name) in [
+            ("ws://127.0.0.1:7777/ws", "127.0.0.1"),
+            ("ws://toys.example/ws", "toys.example"),
+            ("ws://Toys-2.example:80/ws", "Toys-2.example"),
+            ("ws://[::1]:7777/ws", "___1_"),
+            // These would be other folders.
+            ("ws://../ws", "server"),
+            ("ws://.:7777/ws", "server"),
+        ] {
+            assert_eq!(dir(url), Some(shelves.join(name)), "{url}");
+        }
         assert_eq!(dir("not a url"), None);
+    }
+
+    /// A server with `--port 0` has another port every time.
+    #[test]
+    fn a_server_finds_its_packs_behind_another_port() {
+        let temp = tempdir().unwrap();
+        let at = |url| DiskShelf::of_server(temp.path(), url).unwrap();
+        let (hash, packed) = pack(1);
+        at("ws://127.0.0.1:50001/ws").put(hash, packed.clone());
+        let mut later = at("ws://127.0.0.1:50002/ws");
+        assert_eq!(found(&mut later, hash), Some(packed));
+        assert_eq!(names(temp.path()).len(), 1);
     }
 }

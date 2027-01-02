@@ -67,16 +67,18 @@ fn options(mut args: impl Iterator<Item = OsString>) -> anyhow::Result<(String, 
         is_profile_name(&profile),
         "имя профиля – от 1 до 32 букв, цифр, «-» и «_», а не «{profile}»"
     );
-    let settings_dir = match settings_dir {
-        Some(dir) => dir,
-        None => ProjectDirs::from("", "", "forgotten-toys")
-            .context("не найдена домашняя папка, укажите --settings-dir")?
-            .config_dir()
-            .to_owned(),
+    let (settings_dir, shelf_dir) = match settings_dir {
+        Some(dir) => (dir.clone(), dir.join("shelf")),
+        None => {
+            let dirs = ProjectDirs::from("", "", "forgotten-toys")
+                .context("не найдена домашняя папка, укажите --settings-dir")?;
+            (dirs.config_dir().to_owned(), dirs.cache_dir().join("packs"))
+        }
     };
     let opts = AppOptions {
         profile,
         settings_dir,
+        shelf_dir,
         bench,
     };
     Ok((url, opts))
@@ -105,6 +107,8 @@ mod tests {
         let (url, opts) = parse(&[]).unwrap();
         assert_eq!((&*url, &*opts.profile), (URL, "player"));
         assert!(opts.settings_dir.ends_with("forgotten-toys"));
+        assert!(opts.shelf_dir.ends_with("packs"));
+        assert!(!opts.shelf_dir.starts_with(opts.settings_dir));
         assert_eq!(opts.bench, None);
 
         let args = "--url ws://a/ws --profile друг --settings-dir d --bench 60";
@@ -112,6 +116,8 @@ mod tests {
         let (url, opts) = parse(&args).unwrap();
         assert_eq!((&*url, &*opts.profile), ("ws://a/ws", "друг"));
         assert_eq!(opts.settings_dir, Path::new("d"));
+        // A measurement in a folder of its own leaves nothing anywhere else.
+        assert_eq!(opts.shelf_dir, Path::new("d/shelf"));
         assert_eq!(opts.bench, Some(60));
     }
 
