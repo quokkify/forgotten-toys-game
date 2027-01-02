@@ -2447,7 +2447,7 @@ fn keys_have_short_names() {
     }
 }
 
-const PLACES: [Place; 2] = [Place::List, Place::Town];
+const PLACES: [Place; 3] = [Place::List, Place::Town, Place::Field];
 
 #[test]
 fn every_command_but_the_way_to_the_characters_has_a_row() {
