@@ -163,8 +163,6 @@ pub enum PackError {
     NotListed,
     #[error("the pack is not the one that the list names")]
     WrongHash,
-    #[error("the pack of the numbers has to come first")]
-    TooEarly,
     #[error("the pack cannot be unpacked, or is not as long as it says")]
     Unpacked,
     #[error("the pack is unsound: {0}")]
@@ -208,17 +206,41 @@ impl Held {
         })
     }
 
+    /// Goes on with a newer list. What is there and is named by both stays: one hash never means two
+    /// packs. So a client has to download only what has changed, and need not keep any pack as it came.
+    pub fn renew(self, list: Vec<PackInfo>) -> Result<Self, PackError> {
+        let mut new = Self::new(list)?;
+        new.numbers = self.numbers;
+        new.common = self.common;
+        new.maps = self.maps;
+        new.unpacked = self.unpacked;
+        for info in self.list.iter().filter(|info| !new.list.contains(info)) {
+            new.unpacked.remove(&info.kind);
+            match &info.kind {
+                PackKind::Numbers => new.numbers = None,
+                PackKind::Common => new.common = None,
+                PackKind::Map(name) => drop(new.maps.remove(name)),
+            }
+        }
+        if let Some(numbers) = &new.numbers {
+            new.check_numbers(numbers)?;
+        }
+        Ok(new)
+    }
+
     pub fn list(&self) -> &[PackInfo] {
         &self.list
     }
 
+    /// Before Numbers are there too, nobody knows whether it fits them.
     pub fn has(&self, kind: &PackKind) -> bool {
         self.unpacked.contains_key(kind)
     }
 
     /// `packed` must be a pack of the list: its hash and length are checked before it is unpacked,
-    /// then its content against the numbers. Numbers must be added first. No client can forget these
-    /// checks here: `sim` indexes maps without any, and the renderer looks for every sprite on its page.
+    /// then its content against the numbers. What comes before the numbers is checked when they are
+    /// added. No client can forget these checks here: `sim` indexes maps without any, and the renderer
+    /// looks for every sprite on its page.
     pub fn add(&mut self, packed: &[u8]) -> Result<PackKind, PackError> {
         let hash = PackHash::of(packed);
         let length = |info: &PackInfo| info.bytes as usize == packed.len();
@@ -231,9 +253,6 @@ impl Held {
             }
             _ => return Err(PackError::NotListed),
         };
-        if kind != PackKind::Numbers && self.numbers.is_none() {
-            return Err(PackError::TooEarly);
-        }
         let body = unpack(packed).map_err(|_| PackError::Unpacked)?;
         let others = self.unpacked.iter().filter(|(other, _)| **other != kind);
         if body.len() + others.map(|(_, bytes)| bytes).sum::<usize>() > MAX_CONTENT {
@@ -243,11 +262,19 @@ impl Held {
             PackKind::Numbers => {
                 let numbers = read(&body)?;
                 self.check_numbers(&numbers)?;
+                if let Some(pages) = &self.common {
+                    numbers.check_pages(&PackKind::Common, pages)?;
+                }
+                for pack in self.maps.values() {
+                    numbers.check_map(pack)?;
+                }
                 self.numbers = Some(numbers);
             }
             PackKind::Common => {
                 let Common { pages } = read(&body)?;
-                self.check_pages(&kind, &pages)?;
+                if let Some(numbers) = &self.numbers {
+                    numbers.check_pages(&kind, &pages)?;
+                }
                 self.common = Some(pages);
             }
             PackKind::Map(name) => {
@@ -256,8 +283,9 @@ impl Held {
                     return Err(PackError::Unsound("the pack is of another map"));
                 }
                 sound_map(&pack.map).map_err(PackError::Unsound)?;
-                self.check_pages(&kind, &pack.pages)?;
-                self.check_sprites(name, &pack.map)?;
+                if let Some(numbers) = &self.numbers {
+                    numbers.check_map(&pack)?;
+                }
                 self.maps.insert(name.clone(), pack);
             }
         }
@@ -316,11 +344,12 @@ impl Held {
         }
         Ok(())
     }
+}
 
+impl Numbers {
     /// Whether these are the pages that the numbers expect in the pack of `kind`.
     fn check_pages(&self, kind: &PackKind, pages: &[Page]) -> Result<(), PackError> {
-        let numbers = self.numbers.as_ref().ok_or(PackError::TooEarly)?;
-        let slots: Vec<_> = numbers.pages.iter().filter(|s| s.kind == *kind).collect();
+        let slots: Vec<_> = self.pages.iter().filter(|s| s.kind == *kind).collect();
         if pages.len() != slots.len() {
             return Err(PackError::Unsound(
                 "a pack has not as many pages as the numbers say",
@@ -344,13 +373,16 @@ impl Held {
         Ok(())
     }
 
-    fn check_sprites(&self, name: &str, map: &Map) -> Result<(), PackError> {
-        let numbers = self.numbers.as_ref().ok_or(PackError::TooEarly)?;
-        let page_map = |page: u8| match &numbers.pages.get(usize::from(page))?.kind {
+    fn check_map(&self, pack: &MapPack) -> Result<(), PackError> {
+        let MapPack {
+            name, map, pages, ..
+        } = pack;
+        self.check_pages(&PackKind::Map(name.clone()), pages)?;
+        let page_map = |page: u8| match &self.pages.get(usize::from(page))?.kind {
             PackKind::Map(other) => Some(other.as_str()),
             _ => None,
         };
-        if has_its_pages(name, map, &numbers.sprites, page_map) {
+        if has_its_pages(name, map, &self.sprites, page_map) {
             Ok(())
         } else {
             Err(PackError::Unsound("a map needs the page of another one"))
@@ -501,17 +533,84 @@ mod tests {
         assert_eq!(part.pages[3], bundle.pages[3]);
     }
 
+    /// A shelf gives the packs in any order.
     #[test]
-    fn the_numbers_come_first() {
+    fn what_comes_before_the_numbers_is_checked_with_them() {
+        let bundle = two_maps();
+        let packs = cut(&bundle).unwrap();
+        let early = [map("attic"), PackKind::Common, map("town")];
+        let mut whole = held(&packs, &early);
+        assert!(early.iter().all(|kind| whole.has(kind)));
+        assert_eq!(whole.bundle(), None);
+        let numbers = &pack(&packs, &PackKind::Numbers).packed;
+        assert_eq!(whole.add(numbers), Ok(PackKind::Numbers));
+        assert_eq!(whole.bundle(), Some(bundle));
+
+        let refused = |packs: &[Pack], why| {
+            let mut held = held(packs, &early);
+            let numbers = held.add(&pack(packs, &PackKind::Numbers).packed);
+            assert_eq!(numbers, Err(PackError::Unsound(why)));
+            assert!(!held.has(&PackKind::Numbers));
+            assert_eq!(held.bundle(), None);
+        };
+        let mut other = two_maps();
+        other.pages[3] = single(webp(8, 9));
+        let mut mixed = packs;
+        mixed[1] = cut(&other).unwrap().swap_remove(1);
+        refused(&mixed, "a page is not as large as the numbers say");
+        let borrowed = cut(&borrowed_page()).unwrap();
+        refused(&borrowed, "a map needs the page of another one");
+    }
+
+    #[test]
+    fn what_a_newer_list_names_too_stays() {
+        let (old, mut new) = (cut(&two_maps()).unwrap(), two_maps());
+        new.pages.push(page_of("attic", 4, 4));
+        let all = [
+            PackKind::Numbers,
+            PackKind::Common,
+            map("attic"),
+            map("town"),
+        ];
+        let packs = cut(&new).unwrap();
+        let mut held = held(&old, &all).renew(list(&packs)).unwrap();
+        assert_eq!(held.list(), list(&packs));
+        assert_eq!(
+            all.clone().map(|kind| held.has(&kind)),
+            [false, true, false, true]
+        );
+        assert_eq!(held.bundle(), None);
+        held.add(&packs[0].packed).unwrap();
+        assert!(held.bundle().unwrap().maps.keys().eq(["town"]));
+        held.add(&packs[2].packed).unwrap();
+        assert_eq!(held.bundle().as_ref(), Some(&new));
+        // Nothing has changed.
+        let held = held.renew(list(&packs)).unwrap();
+        assert_eq!(held.bundle(), Some(new));
+    }
+
+    #[test]
+    fn what_stays_has_to_fit_the_newer_list() {
         let packs = cut(&two_maps()).unwrap();
-        let mut held = held(&packs, &[]);
-        for kind in [PackKind::Common, map("town")] {
-            assert_eq!(
-                held.add(&pack(&packs, &kind).packed),
-                Err(PackError::TooEarly)
-            );
-            assert!(!held.has(&kind));
-        }
+        let numbers = || held(&packs, &[PackKind::Numbers]);
+        let without = |kind: PackKind| {
+            let mut list = list(&packs);
+            list.retain(|info| info.kind != kind);
+            numbers().renew(list).err()
+        };
+        assert_eq!(without(PackKind::Common), Some(PackError::BadList));
+        let lost = PackError::Unsound("a page is for a pack that is not listed");
+        assert_eq!(without(map("attic")), Some(lost));
+
+        // The new numbers are for another pack of the town.
+        let mut other = two_maps();
+        other.pages.push(page_of("town", 4, 4));
+        let mut mixed = packs.clone();
+        mixed[0] = cut(&other).unwrap().swap_remove(0);
+        let mut held = held(&packs, &[PackKind::Numbers, map("town")]);
+        held = held.renew(list(&mixed)).unwrap();
+        let why = "a pack has not as many pages as the numbers say";
+        assert_eq!(held.add(&mixed[0].packed), Err(PackError::Unsound(why)));
     }
 
     #[test]
@@ -631,8 +730,8 @@ mod tests {
         assert!(!held.has(&PackKind::Common));
     }
 
-    #[test]
-    fn a_map_that_needs_the_page_of_another_one_is_refused() {
+    /// The wood of both maps is on a page of the attic.
+    fn borrowed_page() -> Bundle {
         let mut bundle = two_maps();
         let wood = Sprite {
             page: 2,
@@ -640,7 +739,12 @@ mod tests {
             density: 8,
         };
         bundle.sprites.insert("wood".to_owned(), wood);
-        let packs = cut(&bundle).unwrap();
+        bundle
+    }
+
+    #[test]
+    fn a_map_that_needs_the_page_of_another_one_is_refused() {
+        let packs = cut(&borrowed_page()).unwrap();
         let mut held = held(&packs, &[PackKind::Numbers, map("attic")]);
         assert_eq!(
             held.add(&pack(&packs, &map("town")).packed),

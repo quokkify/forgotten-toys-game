@@ -99,6 +99,7 @@ impl Probe {
                 Screen::ServerDown => "server-down",
                 Screen::WrongVersion => "wrong-version",
                 Screen::Characters(_) => "characters",
+                Screen::Loading { .. } => "loading",
                 Screen::World => "world",
                 Screen::Dead(_) => "dead",
             },

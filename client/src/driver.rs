@@ -1,7 +1,7 @@
 use protocol::{ClientMsg, encode};
 
 use crate::clock::MAX_BREAK;
-use crate::{Client, Intent, Socket, SocketEvent};
+use crate::{Client, Intent, ShelfAsk, Socket, SocketEvent};
 
 /// Seconds from one attempt to connect to the next.
 const RETRY_EVERY: f64 = 1.0;
@@ -65,8 +65,18 @@ impl Driver {
         if self.waited.is_some_and(|secs| secs >= CONNECT_LIMIT) {
             self.hang_up();
         }
+        self.answer_for_the_shelf();
         for message in self.client.frame(now, intent) {
             self.send(message);
+        }
+    }
+
+    /// There is no shelf: nothing is kept, and whatever the client looks for is not there.
+    fn answer_for_the_shelf(&mut self) {
+        for ask in self.client.shelf_asks() {
+            if let ShelfAsk::Look(hash) = ask {
+                self.client.on_shelf(hash, None);
+            }
         }
     }
 

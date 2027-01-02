@@ -83,6 +83,8 @@ pub enum PartError {
     OtherPack,
     #[error("the part is one of {total} bytes, but the first one was of {first}")]
     OtherTotal { total: u32, first: u32 },
+    #[error("the part is one of {total} bytes, but the list says {listed}")]
+    NotAsListed { total: u32, listed: u32 },
     #[error("the part begins at byte {start}, but {known} bytes are there")]
     OutOfOrder { start: u32, known: usize },
     #[error("the part goes beyond the {0} bytes of the pack")]

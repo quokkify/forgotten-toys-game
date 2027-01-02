@@ -1,10 +1,10 @@
 //! A world and a client in one thread and in virtual time, with a made-up network between them. It
 //! stands in for the server: greets the client, lets its character in and sends the snapshots.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use client::{Client, FakeLag, Intent, LagQueue, Screen, ViewState};
+use client::{Client, FakeLag, Intent, LagQueue, Screen, ShelfAsk, ViewState};
 use protocol::{ClientMsg, Feed, Notice, Pack, PackHash, PackPart, ServerMsg, cut, encode};
 use rand::{RngExt, SeedableRng};
 use rand_pcg::Pcg32;
@@ -12,7 +12,7 @@ use sim::character::Character;
 use sim::defs::{Bundle, Content, EnemyDefId};
 use sim::inventory::InvAction;
 use sim::player::{Hit, InputFrame};
-use sim::world::{CombatEvent, InputReject, World};
+use sim::world::{CombatEvent, InputReject, World, WorldKind};
 use sim::{EntityId, TICK_RATE, Tick};
 
 use crate::Brain;
@@ -22,8 +22,8 @@ pub const PLAYER: EntityId = EntityId(1);
 
 const SNAPSHOT_EVERY: Tick = 2;
 const TICK: f64 = 1.0 / TICK_RATE as f64;
-/// The only map there is.
-const MAP: &str = "map";
+/// The only map there is, whatever the world. No client goes on without one of this name.
+const MAP: &str = WorldKind::Town.map();
 /// How many ticks the way into the world may take, however bad the link.
 const PATIENCE: u32 = 60 * TICK_RATE;
 
@@ -70,6 +70,10 @@ pub struct Harness {
     pub to_client: LagQueue<ServerMsg>,
     /// Of the content that the client was last told of.
     packs: Vec<Pack>,
+    /// Those that it has confirmed since.
+    confirmed: BTreeSet<PackHash>,
+    /// Whether it has been shown its characters.
+    is_welcome: bool,
     /// `None` until the player comes in.
     feed: Option<Feed>,
     /// The client is ahead, so some are not in a report yet.
@@ -96,6 +100,8 @@ impl Harness {
             to_server: LagQueue::new(lag, random.random()),
             to_client: LagQueue::new(lag, random.random()),
             packs: Vec::new(),
+            confirmed: BTreeSet::new(),
+            is_welcome: false,
             feed: None,
             client_hits: Vec::new(),
             settled: 0,
@@ -191,6 +197,12 @@ impl Harness {
                 heard.expect("the client is of the same version");
             }
         }
+        // It has no shelf.
+        for ask in self.client.shelf_asks() {
+            if let ShelfAsk::Look(hash) = ask {
+                self.client.on_shelf(hash, None);
+            }
+        }
         let intent = brain.think(self.client.view());
         for message in self.client.frame(now, &intent) {
             self.to_server.push(now, message);
@@ -244,12 +256,9 @@ impl Harness {
 
     fn obey(&mut self, now: f64, message: ClientMsg) {
         match message {
-            ClientMsg::Hello { .. } => {
-                let characters = vec![newcomer(self.world.content()).into()];
-                self.to_client.push(now, ServerMsg::Welcome { characters });
-                self.send_content(now);
-            }
+            ClientMsg::Hello { .. } => self.send_content(now),
             ClientMsg::Want(hash) => self.send_pack(now, hash),
+            ClientMsg::Have(hash) => self.confirm(now, hash),
             ClientMsg::Play { .. } => self.let_in(now),
             ClientMsg::Ping(number) => self.to_client.push(now, ServerMsg::Pong(number)),
             ClientMsg::Inputs { frames, .. } => self.take_inputs(frames),
@@ -268,6 +277,7 @@ impl Harness {
             grounds: BTreeMap::new(),
         };
         self.packs = cut(&bundle).expect("a client takes what has no pictures");
+        self.confirmed.clear();
         let list = self.packs.iter().map(|pack| pack.info.clone()).collect();
         self.to_client.push(now, ServerMsg::Packs(list));
     }
@@ -276,6 +286,17 @@ impl Harness {
         let pack = self.packs.iter().find(|pack| pack.info.hash == hash);
         for part in PackPart::split(pack.expect("the client wants what it was told of")) {
             self.to_client.push(now, ServerMsg::Part(part));
+        }
+    }
+
+    /// The characters come after the last one of the first packs, and there are no others.
+    fn confirm(&mut self, now: f64, hash: PackHash) {
+        self.confirmed.insert(hash);
+        let has_all = (self.packs.iter()).all(|pack| self.confirmed.contains(&pack.info.hash));
+        if has_all && !self.is_welcome {
+            self.is_welcome = true;
+            let characters = vec![newcomer(self.world.content()).into()];
+            self.to_client.push(now, ServerMsg::Welcome { characters });
         }
     }
 

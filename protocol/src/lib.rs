@@ -67,7 +67,8 @@ pub enum ClientMsg {
     Ping(u32),
     /// The client lacks this pack of the last list.
     Want(PackHash),
-    /// The client has this pack, and nothing is wrong with it.
+    /// The client has this pack, and nothing is wrong with it. The server stops sending what is left of
+    /// that pack.
     Have(PackHash),
     /// The last one, so that every other has the same number in a game for players, which is built
     /// without it.

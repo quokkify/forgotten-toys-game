@@ -639,7 +639,7 @@ pub(crate) mod tests {
     use egui::{Event, Modifiers, PointerButton, Pos2, Rect, Shape};
     use glam::vec2;
     use protocol::bench::{BULLETS, Display, ENEMIES};
-    use protocol::{Notice, PackPart, Refusal, ServerMsg, Snapshot, cut, decode, encode};
+    use protocol::{Notice, Pack, PackPart, Refusal, ServerMsg, Snapshot, cut, decode, encode};
     use sim::EntityId;
     use sim::bullets::Emission;
     use sim::character::{Character, CharacterSummary, Item};
@@ -666,13 +666,25 @@ pub(crate) mod tests {
         events: Vec<SocketEvent>,
         sent: Vec<ClientMsg>,
         attempts: usize,
+        /// Each of them comes when the client asks for it.
+        packs: Vec<Pack>,
     }
 
     struct LineSocket(Rc<RefCell<Line>>);
 
     impl Socket for LineSocket {
         fn send(&mut self, bytes: Vec<u8>) {
-            self.0.borrow_mut().sent.push(decode(&bytes).unwrap());
+            let message = decode(&bytes).unwrap();
+            if let ClientMsg::Want(hash) = message {
+                let line = self.0.borrow();
+                let pack = line.packs.iter().find(|pack| pack.info.hash == hash);
+                let parts = PackPart::split(pack.expect("the pack is on the list"));
+                drop(line);
+                parts
+                    .into_iter()
+                    .for_each(|part| say(&self.0, ServerMsg::Part(part)));
+            }
+            self.0.borrow_mut().sent.push(message);
         }
 
         fn poll(&mut self) -> Vec<SocketEvent> {
@@ -738,7 +750,7 @@ pub(crate) mod tests {
         };
         say_content(&line, bundle);
         say(&line, list);
-        game.frame(1.0);
+        download(&mut game, &line);
         assert!(matches!(game.view().screen, Screen::Characters(_)));
         line.borrow_mut().sent.clear();
         (game, line)
@@ -750,13 +762,17 @@ pub(crate) mod tests {
         line.borrow_mut().events.push(event);
     }
 
-    /// The list, and each pack right when the client asks for it.
     fn say_content(line: &RefCell<Line>, bundle: Bundle) {
         let packs = cut(&bundle).unwrap();
         let list = packs.iter().map(|pack| pack.info.clone()).collect();
+        line.borrow_mut().packs = packs;
         say(line, ServerMsg::Packs(list));
-        for part in packs.iter().flat_map(PackPart::split) {
-            say(line, ServerMsg::Part(part));
+    }
+
+    /// The game gets everything that it wants, one second after the start.
+    fn download(game: &mut Game, line: &RefCell<Line>) {
+        while !line.borrow().events.is_empty() {
+            game.frame(1.0);
         }
     }
 
@@ -794,6 +810,7 @@ pub(crate) mod tests {
         let (mut game, line) = connected();
         let enter = enter(&bundle, world, map);
         say_content(&line, bundle);
+        download(&mut game, &line);
         say(&line, enter);
         game.frame(1.0);
         assert_eq!(game.view().screen, Screen::World);

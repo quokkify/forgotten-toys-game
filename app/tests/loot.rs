@@ -8,7 +8,7 @@ use app::{Game, Settings, set_style};
 use client::{Screen, Socket, SocketEvent};
 use egui::{Event, Modifiers, PointerButton, Pos2, Shape};
 use glam::{UVec2, Vec2};
-use protocol::{ClientMsg, Feed, Notice, PackPart, ServerMsg, cut, decode, encode};
+use protocol::{ClientMsg, Feed, Notice, Pack, PackKind, PackPart, ServerMsg, cut, decode, encode};
 use sim::EntityId;
 use sim::character::Character;
 use sim::defs::{Bundle, ItemDefId, Slot};
@@ -24,6 +24,7 @@ const PRIZE: &str = "musket_t4";
 struct Server {
     world: World,
     bundle: Bundle,
+    packs: Vec<Pack>,
     feed: Option<Feed>,
     out: Vec<SocketEvent>,
     /// Of every hit on a boss so far.
@@ -39,22 +40,21 @@ impl Server {
     fn hear(&mut self, message: ClientMsg) {
         match message {
             ClientMsg::Hello { .. } => {
-                let packs = cut(&self.bundle).unwrap();
-                let list = packs.iter().map(|pack| pack.info.clone()).collect();
-                self.say(ServerMsg::Packs(list));
-                for part in packs.iter().flat_map(PackPart::split) {
+                let list = self.packs.iter().map(|pack| pack.info.clone());
+                self.say(ServerMsg::Packs(list.collect()));
+            }
+            ClientMsg::Want(hash) => {
+                let pack = self.packs.iter().find(|pack| pack.info.hash == hash);
+                for part in PackPart::split(pack.unwrap()) {
                     self.say(ServerMsg::Part(part));
                 }
-                let (class, def) = self.bundle.content.classes.first_key_value().unwrap();
-                let mut uid = 0;
-                let character = Character::new(class.clone(), def, || {
-                    uid += 1;
-                    uid
-                });
-                self.world.join(ME, character).unwrap();
-                let (feed, enter) = Feed::start(&self.world, ME, "arena").unwrap();
-                self.feed = Some(feed);
-                self.say(enter);
+            }
+            ClientMsg::Have(hash) => {
+                let arena = PackKind::Map("arena".to_owned());
+                let mut packs = self.packs.iter();
+                if packs.any(|pack| pack.info.hash == hash && pack.info.kind == arena) {
+                    self.let_in();
+                }
             }
             ClientMsg::Inputs { frames, .. } => {
                 for frame in frames {
@@ -75,6 +75,19 @@ impl Server {
             ClientMsg::Ping(number) => self.say(ServerMsg::Pong(number)),
             _ => {}
         }
+    }
+
+    fn let_in(&mut self) {
+        let (class, def) = self.bundle.content.classes.first_key_value().unwrap();
+        let mut uid = 0;
+        let character = Character::new(class.clone(), def, || {
+            uid += 1;
+            uid
+        });
+        self.world.join(ME, character).unwrap();
+        let (feed, enter) = Feed::start(&self.world, ME, "arena").unwrap();
+        self.feed = Some(feed);
+        self.say(enter);
     }
 
     fn step(&mut self) {
@@ -135,6 +148,7 @@ impl Player {
         let world = World::new(WorldKind::Arena, map, content.clone().into(), 7);
         let server = Rc::new(RefCell::new(Server {
             world,
+            packs: cut(&bundle).unwrap(),
             bundle,
             feed: None,
             out: vec![SocketEvent::Open],
@@ -154,7 +168,7 @@ impl Player {
             ctx,
             now: 1.0,
         };
-        player.wait(5);
+        player.wait(10);
         assert_eq!(player.game.view().screen, Screen::World);
         player
     }

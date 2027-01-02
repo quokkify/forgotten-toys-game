@@ -153,13 +153,17 @@ fn hits_match_across_pauses() {
         assert_eq!(r.secs, secs);
         assert!(harness.world.player(PLAYER).is_some());
     };
+    // Half a second off: whoever comes in over 150 ms sends its pings just before a whole one. With a slow
+    // start, pauses that hold up a ping cost so much that 14 of them in a minute may send it to town.
     let every = |secs: u32, pause: f64| {
-        let starts = (secs..60).step_by(secs as usize).map(f64::from);
+        let starts = (secs..60).step_by(secs as usize);
+        let starts = starts.map(|start| f64::from(start) + 0.5);
         starts.map(|start| start..start + pause).collect()
     };
     for slow_start in [false, true] {
         check(50, every(10, 0.2), 60.0, 7, slow_start);
-        // Any longer with a slow start, and it depends on the moment whether the player is sent to town.
+        // Any longer with a slow start, and it depends on the moment whether the player is sent to town: with
+        // 0.9 s it is at 2 moments of 40.
         let end = if slow_start { 8.85 } else { 8.9 };
         for seed in 1..=5 {
             check(50, vec![8.0..end], 20.0, seed, slow_start);
@@ -317,15 +321,9 @@ fn sudden_latency_keeps_the_player() {
 #[test]
 fn hits_match_across_content_reloads() {
     for (rtt, seed) in [(0, 1), (0, 2), (50, 1), (50, 2), (150, 1), (150, 2)] {
-        // Temporary: 6 reloads and up to 15 lost ticks at 150 ms. All packs come again, one after
-        // another, in three and a half round trips. That is longer than the world waits for anybody to
-        // confirm what it has told, and the player is safe for so long each time that more of it would
-        // get it sent to town. Once the client keeps the packs that have not changed, this has to be 20
-        // reloads, 1 s apart, without a lost tick, as at the other latencies.
-        let (reloads, secs, most_frozen) = match rtt {
-            150 => (6, 3.0, 15),
-            _ => (20, 1.0, 0),
-        };
+        // Nothing hurts the player until the client has asked for the new numbers, got them and confirmed
+        // a snapshot. At 150 ms that takes 22 ticks, and 360 of them in a minute get it sent to town.
+        let reloads = if rtt == 150 { 15 } else { 20 };
         let mut harness = ring_storm(rtt, 0, seed);
         let mut brain = RandomWalk::new(seed);
         let old = harness.world.content().as_ref().clone();
@@ -336,9 +334,8 @@ fn hits_match_across_content_reloads() {
         let (mut hits, mut lost) = (0, Vec::new());
         for content in [new, old].into_iter().cycle().take(reloads) {
             harness.reload(content);
-            let r = harness.run(secs, &mut brain);
-            assert_eq!(r.secs, secs);
-            assert!(r.frozen_ticks <= most_frozen, "{} ticks", r.frozen_ticks);
+            let r = harness.run(1.0, &mut brain);
+            assert_eq!((r.secs, r.frozen_ticks), (1.0, 0));
             hits += r.server_hits.len();
             lost.extend(missing(&r.server_hits, &r.client_hits));
         }
