@@ -39,7 +39,8 @@ public class GamePage implements Page {
   private static final String PAGE_WIDTH = "return window.innerWidth;";
   private static final String PACKS_KEPT = """
       const tell = arguments[arguments.length - 1];
-      caches.open('packs').then(cache => cache.keys()).then(packs => tell(packs.length));
+      caches.open('packs').then(cache => cache.keys()).then(packs => tell(packs.length))
+          .catch(error => tell(String(error)));
       """;
 
   public void open(String baseUri) {
@@ -57,8 +58,11 @@ public class GamePage implements Page {
 
   /** How many parts of the content the browser has for the next visit. */
   public int packsKept() {
-    Number packs = Selenide.executeAsyncJavaScript(PACKS_KEPT);
-    return Objects.requireNonNull(packs, "the browser does not count the packs").intValue();
+    Object packs = Selenide.executeAsyncJavaScript(PACKS_KEPT);
+    if (packs instanceof Number number) {
+      return number.intValue();
+    }
+    throw new IllegalStateException("The browser does not count the packs: " + packs);
   }
 
   /** Empty until the first frame, and always in the page of the players. */
