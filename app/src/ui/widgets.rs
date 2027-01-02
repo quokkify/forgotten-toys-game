@@ -41,6 +41,8 @@ const KEY_ENDS: Vec2 = vec2(6.0, 0.0);
 const KEY_SIZE: f32 = 16.0;
 const KEY_MARGIN: f32 = 7.0;
 const KEY_FONT: f32 = 7.5;
+/// Of a whole key, for `sign_button`.
+const SIGN_KEY: f32 = 0.8;
 const KEY_TEXT: Color32 = Color32::from_rgb(0xf3, 0xe4, 0xc6);
 /// The smallest letters that can be read.
 const LEAST: f32 = 6.0;
@@ -229,6 +231,25 @@ fn button_at(ui: &Ui, id: Id, rect: Rect, text: Arc<Galley>, down: bool) -> Resp
     let corner = rect.center() - text.size() / 2.0;
     ui.painter()
         .galley_with_override_text_color(corner, text, colour);
+    button
+}
+
+/// A cap of a key with a sign, for a button that is too small for `button`. Pale if it is disabled.
+pub(super) fn sign_button(ui: &Ui, rect: Rect, sign: &str) -> Response {
+    let button = ui.interact(rect, ui.make_persistent_id(sign), Sense::click());
+    button.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), sign));
+    let colour = match (ui.is_enabled(), button.hovered() || button.has_focus()) {
+        (false, _) => DISABLED_TEXT,
+        (true, true) => TITLE,
+        (true, false) => KEY_TEXT,
+    };
+    let key = piece_sized(ui, "key", SIGN_KEY);
+    ui.painter()
+        .add(stretched_piece(ui, &key, rect, KEY_ENDS * SIGN_KEY));
+    let font = FontId::new(KEY_FONT, bold());
+    let text = ui.painter().layout_no_wrap(sign.to_owned(), font, colour);
+    let corner = snap(ui, rect).center() - text.size() / 2.0;
+    ui.painter().galley(corner, text, colour);
     button
 }
 

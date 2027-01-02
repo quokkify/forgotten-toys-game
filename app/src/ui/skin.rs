@@ -118,7 +118,7 @@ impl Skin {
 
     /// A sprite of the game, as large as it can be in `room`, which is in points. None if `bundle`
     /// has no such item or figure, or if `cut` leaves it out. After a change of the bundle, call
-    /// `forget_sprites`.
+    /// `forget_sprites`, unless the two have the same icons: `has_same_icons`.
     pub fn sprite(
         &self,
         ctx: &Context,
@@ -295,20 +295,35 @@ impl Shelf {
     }
 }
 
-/// All sprites that the interface may show, but none beyond `LARGEST_ICON` and `ALL_ICONS`. A page
-/// that is broken is reported by the renderer.
-pub(super) fn cut(bundle: &Bundle) -> HashMap<String, RgbaImage> {
+/// The names of all sprites that the interface may show.
+fn icons(bundle: &Bundle) -> BTreeSet<&str> {
     let content = &bundle.content;
     let items = content.items.values().map(|item| &*item.sprite);
     let classes = content.classes.values().map(|class| &*class.sprite);
-    let names: BTreeSet<&str> = items
+    items
         .chain(classes)
         .chain([TEA, OwnSprite::XP_BAR.name()])
-        .collect();
+        .collect()
+}
+
+/// Whether `cut` makes the same of both, without the time that it takes.
+pub(crate) fn has_same_icons(old: &Bundle, new: &Bundle) -> bool {
+    let names = icons(new);
+    let sprites = names.iter().filter_map(|name| new.sprites.get(*name));
+    // Many icons share a page.
+    let pages: BTreeSet<_> = sprites.map(|sprite| usize::from(sprite.page)).collect();
+    icons(old) == names
+        && (names.iter()).all(|name| old.sprites.get(*name) == new.sprites.get(*name))
+        && (pages.iter()).all(|page| old.pages.get(*page) == new.pages.get(*page))
+}
+
+/// The pictures of all `icons`, but none beyond `LARGEST_ICON` and `ALL_ICONS`. A page that is broken
+/// is reported by the renderer.
+pub(super) fn cut(bundle: &Bundle) -> HashMap<String, RgbaImage> {
     // By the strips that they are on: each is unpacked once, and never two at a time.
     let mut strips: BTreeMap<_, Vec<_>> = BTreeMap::new();
     let (mut room, mut too_large) = (ALL_ICONS, Vec::new());
-    for name in names {
+    for name in icons(bundle) {
         let Some(sprite) = bundle.sprites.get(name) else {
             continue;
         };

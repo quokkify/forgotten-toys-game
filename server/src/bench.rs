@@ -23,9 +23,9 @@ use sim::world::WorldKind;
 use tokio::sync::oneshot;
 use tokio::task::spawn_blocking;
 
+use crate::Shared;
 use crate::http::is_own_origin;
 use crate::world_thread::Command;
-use crate::{LiveContent, Shared};
 
 /// The shipped enemy that there is a crowd of, and its shipped pattern.
 const CROWD: &str = "cotton_lump";
@@ -96,7 +96,7 @@ pub(crate) fn scene(mut bundle: Bundle) -> anyhow::Result<Bundle> {
 }
 
 fn map(bundle: &mut Bundle, kind: WorldKind) -> anyhow::Result<&mut Map> {
-    let name = LiveContent::map_name(kind);
+    let name = kind.map();
     let map = bundle.maps.get_mut(name);
     map.with_context(|| format!("there is no map {name}"))
 }

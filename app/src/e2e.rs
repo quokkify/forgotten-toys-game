@@ -54,6 +54,8 @@ struct State {
     level: Option<u8>,
     /// Gathered at this level.
     xp: Option<u32>,
+    /// How many packs of the content this connection has asked the server for.
+    packs_wanted: u32,
 }
 
 #[derive(Serialize)]
@@ -107,6 +109,7 @@ impl Probe {
                 Screen::ServerDown => "server-down",
                 Screen::WrongVersion => "wrong-version",
                 Screen::Characters(_) => "characters",
+                Screen::Loading { .. } => "loading",
                 Screen::World => "world",
                 Screen::Dead(_) => "dead",
             },
@@ -134,6 +137,7 @@ impl Probe {
             music: heard.music,
             level: character.map(|character| character.level),
             xp: character.map(|character| character.xp),
+            packs_wanted: game.packs_wanted(),
         };
         serde_json::to_string(&state).expect("names and numbers always make JSON")
     }
@@ -259,6 +263,7 @@ mod tests {
             "lateFrames",
             "level",
             "music",
+            "packsWanted",
             "ready",
             "screen",
             "shown",
@@ -291,6 +296,16 @@ mod tests {
         };
         let state = told(&mut Probe::default(), 1.0, &game, unfocused);
         assert_eq!(state["ready"], false);
+    }
+
+    #[test]
+    fn packs_count_when_the_server_is_asked_for_them() {
+        let (game, _line) = connected();
+        assert_eq!(told_once(&game)["packsWanted"], 0);
+        // Nothing is on the shelf.
+        let (game, _line) = in_town();
+        let packs = game.bundle().unwrap().maps.len() + 2;
+        assert_eq!(told_once(&game)["packsWanted"], packs);
     }
 
     /// The list may come first, but nobody can play before the content is there.

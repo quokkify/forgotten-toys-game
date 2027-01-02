@@ -12,12 +12,12 @@ use std::time::{Duration, Instant};
 use futures_util::{SinkExt, StreamExt};
 use protocol::bench::{ClientReport, Count, Display, Report, SCENE, Times};
 use protocol::{
-    ClientMsg, ContentParts, DeathReport, MAX_FRAMES, MAX_SERVER_MESSAGE, Notice, PROTOCOL_VERSION,
-    Refusal, ServerMsg, Snapshot, decode, encode,
+    ClientMsg, DeathReport, MAX_FRAMES, MAX_SERVER_MESSAGE, Notice, PROTOCOL_VERSION, Refusal,
+    ServerMsg, Snapshot, decode, encode,
 };
 use rusqlite::Connection;
 use server::{
-    FIXED, RunningServer, SHIPPED, ServerConfig, StopReason, TestHooks, copy_content,
+    Download, FIXED, RunningServer, SHIPPED, ServerConfig, StopReason, TestHooks, copy_content,
     drop_pictures, edit_content,
 };
 use sim::arena::ArenaPhase;
@@ -263,12 +263,13 @@ struct Client {
     /// How long it waits for anything.
     patience: Duration,
     /// Of the content that is on its way.
-    parts: ContentParts,
+    download: Download,
+    /// The last that is complete.
+    bundle: Option<Bundle>,
     /// How long it has taken so far to decode what came.
     decoding: Duration,
-    /// How often new content has begun to come, and whether any has come to its end.
+    /// How often it has been told of new content.
     begun: u32,
-    up_to_date: bool,
     /// From the last `Enter`.
     you: EntityId,
     /// The number of the last event seen.
@@ -296,10 +297,10 @@ impl Client {
         Self {
             ws,
             patience: WAIT,
-            parts: ContentParts::default(),
+            download: Download::default(),
+            bundle: None,
             decoding: Duration::ZERO,
             begun: 0,
-            up_to_date: false,
             you: EntityId(0),
             seen: 0,
             sent: 0,
@@ -334,7 +335,7 @@ impl Client {
 
     /// The game shows no characters to play before it has the content.
     async fn play_as(&mut self, id: CharacterId) -> Entered {
-        if !self.up_to_date {
+        if self.bundle.is_none() {
             self.content().await;
         }
         self.send(&ClientMsg::Play { id }).await;
@@ -383,16 +384,19 @@ impl Client {
             .unwrap();
     }
 
-    /// `None` once the connection is closed. The parts of the content are one message, which comes
-    /// with the last of them.
+    /// `None` once the connection is closed. The list of the packs comes when the last of them is
+    /// there, and `bundle` is what they make up.
     async fn recv(&mut self) -> Option<ServerMsg> {
         let message = within(self.patience, "any message", async {
             loop {
                 match self.ws.next().await {
                     Some(Ok(Message::Binary(bytes))) => {
                         let start = Instant::now();
-                        let message = self.unpack(&bytes);
+                        let (answers, message) = self.unpack(&bytes);
                         self.decoding += start.elapsed();
+                        if !answers.is_empty() {
+                            self.send_together(answers).await;
+                        }
                         if message.is_some() {
                             return message;
                         }
@@ -412,17 +416,22 @@ impl Client {
         message
     }
 
-    /// `None` if it is a part of the content, but not the last one.
-    fn unpack(&mut self, bytes: &[u8]) -> Option<ServerMsg> {
+    /// What has to be sent for the packs, and what the test is told.
+    fn unpack(&mut self, bytes: &[u8]) -> (Vec<ClientMsg>, Option<ServerMsg>) {
         match decode(bytes).unwrap() {
-            ServerMsg::Part(part) => {
-                self.begun += u32::from(part.start == 0);
-                let bundle = self.parts.add(part).unwrap()?;
-                self.up_to_date = true;
-                Some(ServerMsg::Content(bundle))
+            ServerMsg::Packs(list) => {
+                self.begun += 1;
+                (Vec::from_iter(self.download.begin(list)), None)
             }
-            ServerMsg::Content(_) => panic!("the content came in one piece"),
-            message => Some(message),
+            ServerMsg::Part(part) => {
+                let (answers, whole) = self.download.add(part);
+                let list = whole.map(|(list, bundle)| {
+                    self.bundle = Some(bundle);
+                    ServerMsg::Packs(list)
+                });
+                (answers, list)
+            }
+            message => (Vec::new(), Some(message)),
         }
     }
 
@@ -448,12 +457,13 @@ impl Client {
         .await
     }
 
-    async fn content(&mut self) -> Box<Bundle> {
-        self.find("content", |m| match m {
-            ServerMsg::Content(bundle) => Some(bundle),
-            _ => None,
+    /// New content, once all of it is there.
+    async fn content(&mut self) -> Bundle {
+        self.find("content", |m| {
+            matches!(m, ServerMsg::Packs(_)).then_some(())
         })
-        .await
+        .await;
+        self.bundle.clone().unwrap()
     }
 
     async fn refusal(&mut self) -> Refusal {
@@ -755,9 +765,12 @@ async fn hello_create_play_reaches_town() {
         panic!("the first message must be the list of characters");
     };
     assert_eq!(characters, []);
-    let Some(ServerMsg::Content(bundle)) = client.recv().await else {
-        panic!("the second message must be the content");
-    };
+    let second = client.recv().await;
+    assert!(
+        matches!(second, Some(ServerMsg::Packs(_))),
+        "the second message must be the content"
+    );
+    let bundle = client.bundle.clone().unwrap();
 
     client.send(&create("soldier")).await;
     let characters = client.welcome().await;
@@ -1260,15 +1273,17 @@ async fn a_slow_link_still_gets_in() {
     .unwrap();
     let mut client = Client::open(slow_link(server.addr, RATE).await).await;
     client.patience = Duration::from_secs(90);
-    client.introduce("owner").await;
+    client.send(&hello(PROTOCOL_VERSION, "owner")).await;
 
     // Asks again and again how late an answer comes.
     let start = Instant::now();
     let (mut number, mut asked, mut latest) = (0, start, Duration::ZERO);
     client.send(&ClientMsg::Ping(number)).await;
+    let mut shown = None;
     loop {
         match client.recv().await.expect("closed before the content") {
-            ServerMsg::Content(_) => break,
+            ServerMsg::Packs(_) => break,
+            ServerMsg::Welcome { .. } => shown = Some(start.elapsed()),
             ServerMsg::Pong(heard) => {
                 assert_eq!(heard, number);
                 latest = latest.max(asked.elapsed());
@@ -1279,7 +1294,11 @@ async fn a_slow_link_still_gets_in() {
         }
     }
     let took = start.elapsed();
-    println!("the content took {took:.1?}, an answer up to {latest:.1?}, {number} answers");
+    let shown = shown.expect("there are no characters");
+    println!(
+        "the characters took {shown:.1?}, the content {took:.1?}, an answer up to {latest:.1?}, \
+         {number} answers"
+    );
     assert!(took > pong_limit, "the content came in {took:?}");
 
     let id = client.create().await;

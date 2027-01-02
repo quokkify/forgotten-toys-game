@@ -10,12 +10,13 @@ use std::process::Command;
 use anyhow::{Context, anyhow, bail, ensure};
 use content::{Alone, Drawn, LARGEST, Picture, Quality};
 use image::ImageReader;
-use protocol::{ContentPart, ServerMsg, encode};
+use protocol::{PackKind, PackPart, ServerMsg, cut, encode};
 use sim::defs::{Bundle, Page, Sprite};
+use sim::world::WorldKind;
 
 const USAGE: &str = "Как спросить: ./size why [--all] [--with <файл или папка из art/> ...]
   --all    показать все картинки, а не только самые тяжёлые
-  --with   посчитать, сколько станет вместе с этими картинками";
+  --with   посчитать, в какие пакеты попадут эти картинки и сколько станет вместе с ними";
 /// The music of the attic. It comes only when the player gets there for the first time, so it is not
 /// within the limit. `./size` leaves it out, too.
 const LATER: &str = "music/attic.ogg";
@@ -25,16 +26,28 @@ const HEAVIEST: usize = 20;
 /// those no other font has. All of it is not to be found: long zeros are left out of the program.
 const START: usize = 64;
 
-/// `weight <page> <limit> <total> [--all] [--with <path> ...]`, where `./size` has counted `total`.
-/// All of it is only an answer: whether it fits or not, this is no error. `weight check [--all] ...`
-/// only refuses wrong options, so that nobody waits for the page to hear of them.
+/// The most bytes that `./size` allows.
+struct Limits {
+    /// Of the page and all that a client needs before it can go to town.
+    first: i64,
+    /// Of every other pack.
+    pack: i64,
+}
+
+/// `weight <page> <limit> <limit of a pack> <total> [--all] [--with <path> ...]`, where `./size` has
+/// counted `total`. All of it is only an answer: whether it fits or not, this is no error.
+/// `weight check [--all] ...` only refuses wrong options, so that nobody waits for the page to hear of
+/// them.
 pub fn run(data: &Path, args: &[String]) -> anyhow::Result<()> {
-    let (page, limit, total, options) = match args {
+    let (page, first, pack, total, options) = match args {
         [check, options @ ..] if check == "check" => return Options::read(options).map(drop),
-        [page, limit, total, options @ ..] => (page, limit, total, options),
+        [page, first, pack, total, options @ ..] => (page, first, pack, total, options),
         _ => bail!(USAGE),
     };
-    let limit: i64 = limit.parse().context("limit")?;
+    let limits = Limits {
+        first: first.parse().context("limit")?,
+        pack: pack.parse().context("limit of a pack")?,
+    };
     let counted: i64 = total.parse().context("total")?;
     let Options { all, with } = Options::read(options)?;
 
@@ -43,30 +56,61 @@ pub fn run(data: &Path, args: &[String]) -> anyhow::Result<()> {
     // It is packed as it is, and hardly gets any smaller.
     let later = fs::metadata(page.join(LATER)).context(LATER)?.len() as i64;
     let now = Weight::of(data, &[]).context("папка data не загружается")?;
-    let total = sum(&files) + now.content;
+    let total = sum(&files) + now.first();
     ensure!(
         total == counted,
         "разбор насчитал {total} байт, а ./size – {counted}"
     );
-    print!("{}", report(&files, later, &now, limit, all));
+    print!("{}", report(&files, later, &now, &limits, all));
     if !with.is_empty() {
         let drawn = || with.iter().flat_map(|named| &named.drawn);
         let then = Weight::with(data, drawn())?;
         let added = added(&now, &then, drawn());
-        let total = total - now.content + then.content;
-        print!("\n{}", answer(&with, &added, &now, total, limit));
+        let answer = answer(&with, &added, &now, &then, sum(&files), &limits);
+        print!("\n{answer}");
     }
     Ok(())
 }
 
-/// The bytes of all messages with the content.
-pub fn content_size(bundle: Bundle) -> usize {
-    let whole = encode(&ServerMsg::Content(Box::new(bundle)));
-    let parts = ContentPart::split(&whole).expect("content that a client takes");
-    let parts = parts
-        .into_iter()
-        .map(|part| encode(&ServerMsg::Part(part)).len());
-    parts.sum()
+/// What a client downloads of the content, in bytes of the messages.
+pub struct ContentSize {
+    /// Before it can go to town: the list of the packs, the numbers, the common pages and the town.
+    pub first: usize,
+    /// The map of the largest other pack, and that pack.
+    pub heaviest: (String, usize),
+}
+
+pub fn content_size(bundle: &Bundle) -> ContentSize {
+    let (list, packs) = messages(bundle);
+    let (mut first, mut heaviest) = (list, (String::new(), 0));
+    for (kind, bytes) in packs {
+        match other_map(&kind) {
+            None => first += bytes,
+            Some(map) if bytes > heaviest.1 => heaviest = (map.to_owned(), bytes),
+            Some(_) => {}
+        }
+    }
+    ContentSize { first, heaviest }
+}
+
+/// The map of a pack that comes only when the character is in town already.
+fn other_map(kind: &PackKind) -> Option<&str> {
+    match kind {
+        PackKind::Map(map) if map != WorldKind::Town.map() => Some(map),
+        _ => None,
+    }
+}
+
+/// The bytes of the message with the list, and of all those with each pack.
+fn messages(bundle: &Bundle) -> (usize, Vec<(PackKind, usize)>) {
+    let packs = cut(bundle).expect("content that a client takes");
+    let size = |message| encode(&message).len();
+    let list = packs.iter().map(|pack| pack.info.clone()).collect();
+    let packs = packs.iter().map(|pack| {
+        let parts = PackPart::split(pack).into_iter().map(ServerMsg::Part);
+        (pack.info.kind.clone(), parts.map(size).sum())
+    });
+    (size(ServerMsg::Packs(list)), packs.collect())
 }
 
 struct Options {
@@ -189,6 +233,8 @@ fn draw(file: &Path) -> anyhow::Result<Drawn> {
 /// The messages with the content, taken apart. In bytes.
 struct Weight {
     content: i64,
+    /// In the order of the list, which is the rest of `content`.
+    packs: Vec<(PackKind, i64)>,
     /// The pages of the atlas, the heaviest first.
     sheets: Vec<Sheet>,
     /// The heaviest first.
@@ -248,11 +294,15 @@ impl Weight {
             }));
         }
         pictures.sort_by_key(|picture| Reverse(picture.bytes));
+        let (list, packs) = messages(&bundle);
+        let packs = packs.into_iter().map(|(kind, bytes)| (kind, bytes as i64));
+        let packs: Vec<_> = packs.collect();
         Ok(Self {
             sheets: sheets.into_iter().map(|(sheet, _)| sheet).collect(),
             pictures,
             alone,
-            content: content_size(bundle) as i64,
+            content: list as i64 + packs.iter().map(|(_, bytes)| bytes).sum::<i64>(),
+            packs,
         })
     }
 
@@ -261,6 +311,20 @@ impl Weight {
             "С этими картинками игра не соберётся. Обычно это значит, что им не хватает места на листах. \
              Подробнее",
         )
+    }
+
+    /// What a client needs before it can go to town.
+    fn first(&self) -> i64 {
+        let others = self.packs.iter();
+        let others = others.filter(|(kind, _)| other_map(kind).is_some());
+        self.content - others.map(|(_, bytes)| bytes).sum::<i64>()
+    }
+
+    /// Where a picture is.
+    fn pack_of(&self, picture: &str) -> PackKind {
+        let found = self.pictures.iter().find(|p| p.name == picture);
+        let map = found.and_then(|picture| self.sheets[picture.sheet].map.clone());
+        map.map_or(PackKind::Common, PackKind::Map)
     }
 
     /// What is not a picture.
@@ -458,22 +522,37 @@ fn pieces(program: &[u8]) -> Vec<i64> {
 }
 
 /// `later` is the size of the file `LATER`.
-fn report(files: &[File], later: i64, now: &Weight, limit: i64, all: bool) -> String {
+fn report(files: &[File], later: i64, now: &Weight, limits: &Limits, all: bool) -> String {
+    let first = sum(files) + now.first();
     let total = sum(files) + now.content;
     let mut text = format!(
-        "Сколько байт скачивает игрок браузера\n\
+        "Сколько байт скачивает игрок браузера, чтобы войти в город\n\
          {}{}{}{}{}\n\
-         Файлы страницы\n",
+         Контент: пакеты. Остальные карты приходят, когда в город уже можно войти\n",
         line("файлы страницы", sum(files)),
-        line("контент: картинки мира, карты, числа", now.content),
-        line("всего", total),
-        line("предел", limit),
-        if total <= limit {
-            line("осталось", limit - total)
+        line("контент: всё, что нужно для входа", now.first()),
+        line("всего", first),
+        line("предел", limits.first),
+        if first <= limits.first {
+            line("осталось", limits.first - first)
         } else {
-            line("лишних", total - limit)
+            line("лишних", first - limits.first)
         },
     );
+    let list = now.content - now.packs.iter().map(|(_, bytes)| bytes).sum::<i64>();
+    for (kind, bytes) in &now.packs {
+        let note = match other_map(kind) {
+            None => "для входа".to_owned(),
+            Some(_) if *bytes > limits.pack => format!("лишних {}", number(bytes - limits.pack)),
+            Some(_) => String::new(),
+        };
+        text += &noted(name_of(kind), *bytes, &note);
+    }
+    text += &noted("список пакетов", list, "для входа");
+    text += &line("предел для каждой из остальных карт", limits.pack);
+    text += &line("страница и все карты вместе", total);
+
+    text += "\nФайлы страницы\n";
     for file in files {
         text += &line(&file.name, file.bytes);
         for part in &file.inside {
@@ -488,12 +567,9 @@ fn report(files: &[File], later: i64, now: &Weight, limit: i64, all: bool) -> St
 
     text += "\nЛисты: игра склеивает картинки в большие листы и сжимает каждый лист целиком\n";
     for (number, sheet) in (1..).zip(&now.sheets) {
-        let place = match sheet.map.as_deref() {
-            None => "нужен везде",
-            Some("arena") => "только ковёр",
-            Some("town") => "только город",
-            Some("attic") => "только чердак",
-            Some(map) => map,
+        let place = match &sheet.map {
+            None => "нужен везде".to_owned(),
+            Some(map) => format!("только {}", name_of_map(map)),
         };
         let quality = match sheet.quality {
             Quality::Exact => "без потерь",
@@ -506,7 +582,7 @@ fn report(files: &[File], later: i64, now: &Weight, limit: i64, all: bool) -> St
     }
     text += &line("не картинки: числа, карты, служебное", now.rest());
 
-    text += "\nКартинки: имя, байты, доля всей загрузки, номер листа\n\
+    text += "\nКартинки: имя, байты, доля страницы и всех карт вместе, номер листа\n\
              (это расчёт, а не замер: вес листа поделён по тому, сколько картинка заняла бы одна)\n";
     let share = |bytes: i64| {
         let share = format!("{:.1} %", 100.0 * bytes as f64 / total as f64);
@@ -531,14 +607,23 @@ fn report(files: &[File], later: i64, now: &Weight, limit: i64, all: bool) -> St
     text
 }
 
-/// What the pictures after `--with` add, and whether that fits.
-fn answer(with: &[Named], added: &[i64], now: &Weight, total: i64, limit: i64) -> String {
+/// What the pictures after `--with` add, to which packs, and whether that fits. `page` are the bytes
+/// of its files.
+fn answer(
+    with: &[Named],
+    added: &[i64],
+    now: &Weight,
+    then: &Weight,
+    page: i64,
+    limits: &Limits,
+) -> String {
     let signed = |bytes: i64| {
         let plus = if bytes > 0 { "+" } else { "" };
         format!("{plus}{}", number(bytes))
     };
     let mut text = "Если добавить\n".to_owned();
     let mut added = added.iter();
+    let mut grown = BTreeSet::new();
     for named in with {
         let pictures: Vec<_> = named.drawn.iter().zip(added.by_ref()).collect();
         // A single file has nothing below it.
@@ -549,17 +634,20 @@ fn answer(with: &[Named], added: &[i64], now: &Weight, total: i64, limit: i64) -
         for (drawn, bytes) in pictures {
             let name = &drawn.picture.name;
             let known = now.pictures.iter().any(|picture| picture.name == *name);
-            let note = match (known, bytes) {
+            let known = match (known, bytes) {
                 (false, _) => "",
-                (true, 0) => "  уже есть в игре",
-                (true, _) => "  уже есть в игре, размер не сверен с заглушкой",
+                (true, 0) => ", уже есть в игре",
+                (true, _) => ", уже есть в игре, размер не сверен с заглушкой",
             };
+            let pack = then.pack_of(name);
+            let note = format!("{}{known}", name_of(&pack));
+            grown.insert(pack);
             let what = if named.is_folder {
                 format!("    {name}")
             } else {
                 named.path.clone()
             };
-            text += &format!("  {what:<46}{:>11}{note}\n", signed(*bytes));
+            text += &format!("  {what:<46}{:>11}  {note}\n", signed(*bytes));
         }
         if !named.skipped.is_empty() {
             let skipped = named.skipped.join(", ");
@@ -567,22 +655,50 @@ fn answer(with: &[Named], added: &[i64], now: &Weight, total: i64, limit: i64) -
                 &format!("      не посчитано, картинка игры – файл вида box@8x.png: {skipped}\n");
         }
     }
-    let verdict = if total <= limit {
-        format!("влезает, останется {}", number(limit - total))
-    } else {
-        format!("не влезает, лишних {}", number(total - limit))
+    let verdict = |bytes: i64, limit: i64| {
+        let verdict = if bytes <= limit {
+            format!("влезает, останется {}", number(limit - bytes))
+        } else {
+            format!("не влезает, лишних {}", number(bytes - limit))
+        };
+        format!("{} из {}: {verdict}.\n", number(bytes), number(limit))
     };
-    text + &format!(
-        "Станет {} из {}: {verdict}.\n\
-         Вся прибавка измерена, а между картинками поделена расчётом.\n\
-         Карты, числа и код, которые этим картинкам понадобятся, сюда не входят.\n",
-        number(total),
-        number(limit)
-    )
+    text += "Для входа в город станет ";
+    text += &verdict(page + then.first(), limits.first);
+    for (kind, bytes) in &then.packs {
+        if other_map(kind).is_some() && grown.contains(kind) {
+            text += &format!("Пакет «{}» станет ", name_of(kind));
+            text += &verdict(*bytes, limits.pack);
+        }
+    }
+    text + "Вся прибавка измерена, а между картинками поделена расчётом.\n\
+            Карты, числа и код, которые этим картинкам понадобятся, сюда не входят.\n"
+}
+
+fn name_of(pack: &PackKind) -> &str {
+    match pack {
+        PackKind::Numbers => "числа",
+        PackKind::Common => "общие листы",
+        PackKind::Map(map) => name_of_map(map),
+    }
+}
+
+fn name_of_map(map: &str) -> &str {
+    match map {
+        "arena" => "ковёр",
+        "town" => "город",
+        "attic" => "чердак",
+        _ => map,
+    }
 }
 
 fn line(what: &str, bytes: i64) -> String {
-    format!("  {what:<46}{:>11}\n", number(bytes))
+    noted(what, bytes, "")
+}
+
+fn noted(what: &str, bytes: i64, note: &str) -> String {
+    let line = format!("  {what:<46}{:>11}  {note}", number(bytes));
+    format!("{}\n", line.trim_end())
 }
 
 /// «9 521 713».
@@ -600,6 +716,8 @@ fn number(bytes: i64) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::iter;
+
     use image::{Rgba, RgbaImage};
     use tempfile::TempDir;
 
@@ -677,6 +795,60 @@ mod tests {
         }
     }
 
+    /// The content of the tests without its pictures, so that nothing is heavy but a page of this many
+    /// bytes for each of these maps.
+    fn heavy(pages: &[(&str, usize)]) -> Bundle {
+        let mut bundle = content::load(&data().join("../content/tests/data")).unwrap();
+        // Nothing that could be packed any smaller.
+        let mut number = 1_u32;
+        let mut noise = || {
+            number ^= number << 13;
+            number ^= number >> 17;
+            number ^= number << 5;
+            number as u8
+        };
+        let pages = pages.iter().map(|(map, bytes)| Page {
+            map: Some(map.to_string()),
+            strips: vec![iter::repeat_with(&mut noise).take(*bytes).collect()],
+        });
+        bundle.pages = pages.collect();
+        bundle
+    }
+
+    /// The bytes of every message with the content.
+    fn all(bundle: &Bundle) -> i64 {
+        let (list, packs) = messages(bundle);
+        (list + packs.iter().map(|(_, bytes)| bytes).sum::<usize>()) as i64
+    }
+
+    #[test]
+    fn the_first_entry_is_the_numbers_the_common_pages_and_the_town() {
+        let bundle = heavy(&[("town", 200_000), ("arena", 300_000)]);
+        let (list, packs) = messages(&bundle);
+        let bytes = |kind: PackKind| packs.iter().find(|(k, _)| *k == kind).unwrap().1;
+        let town = bytes(PackKind::Map("town".to_owned()));
+        // With what the messages have around the pack.
+        assert!((200_000..250_000).contains(&town), "{town}");
+        let expected = list + bytes(PackKind::Numbers) + bytes(PackKind::Common) + town;
+        assert_eq!(content_size(&bundle).first, expected);
+
+        // Nobody waits longer for a map that comes later. Only the numbers say how large its page is,
+        // and the list how large its pack.
+        let heavier = heavy(&[("town", 200_000), ("arena", 900_000)]);
+        let first = content_size(&heavier).first;
+        assert!(first.abs_diff(expected) < 50, "{first} {expected}");
+    }
+
+    #[test]
+    fn the_heaviest_other_map_is_named() {
+        for (arena, attic, heaviest) in [(600_000, 300_000, "arena"), (300_000, 600_000, "attic")] {
+            let maps = [("town", 900_000), ("arena", arena), ("attic", attic)];
+            let (name, bytes) = content_size(&heavy(&maps)).heaviest;
+            assert_eq!(name, heaviest);
+            assert!((600_000..750_000).contains(&bytes), "{bytes}");
+        }
+    }
+
     #[test]
     fn the_pictures_make_up_their_pages_and_the_pages_the_content() {
         let small = small_content();
@@ -695,8 +867,9 @@ mod tests {
                 assert_eq!(on_it.map(|p| p.bytes).sum::<i64>(), *page);
             }
 
-            let content = content_size(bundle.clone()) as i64;
+            let content = all(&bundle);
             assert_eq!(weight.content, content);
+            assert_eq!(weight.first(), content_size(&bundle).first as i64);
             assert_eq!(pages.iter().sum::<i64>() + weight.rest(), content);
             // The rest has the content without its pictures, packed as it is sent, and little more or
             // less: a few bytes for every strip and every message, and what packing makes of the
@@ -709,7 +882,7 @@ mod tests {
             for page in &mut bundle.pages {
                 page.strips.clear();
             }
-            let bare = content_size(bundle) as i64;
+            let bare = all(&bundle);
             let frames = 5 * count + 16 * (content / protocol::MAX_PART as i64 + 1);
             let near = frames + pages.iter().sum::<i64>() / 50;
             let rest = weight.rest();
@@ -1002,8 +1175,17 @@ mod tests {
             sheet: number % 2,
             bytes: 100,
         });
+        let map = |name: &str| PackKind::Map(name.to_owned());
         Weight {
+            // Of that, 10 are the list.
             content: 2_600,
+            packs: vec![
+                (PackKind::Numbers, 40),
+                (PackKind::Common, 1_310),
+                (map("arena"), 30),
+                (map("town"), 1_210),
+                (map("attic"), 0),
+            ],
             sheets: vec![
                 sheet(None, 1_300),
                 sheet(Some("town"), 1_200),
@@ -1025,15 +1207,20 @@ mod tests {
                 note: Some("нашлось 2 из 3".to_owned()),
             }],
         }];
-        let text = report(&files, 3_456, &weight(), 12_000, false);
+        let limits = Limits {
+            first: 12_000,
+            pack: 29,
+        };
+        let text = report(&files, 3_456, &weight(), &limits, false);
         let later = text.lines().find(|line| line.contains(LATER)).unwrap();
         assert!(later.ends_with(" 3 456"), "{later}");
         for part in [
             "7 400",
-            "2 600",
-            "10 000",
+            "2 570",
+            "9 970",
             "12 000",
-            "2 000",
+            "2 030",
+            "10 000",
             "app.wasm",
             "шрифты",
             "примерно",
@@ -1050,11 +1237,29 @@ mod tests {
         ] {
             assert!(text.contains(part), "no {part} in:\n{text}");
         }
+        let line = |start: &str| {
+            let mut lines = text.lines().map(str::trim);
+            lines.find(|line| line.starts_with(start)).unwrap()
+        };
+        for (name, bytes) in [
+            ("числа", "40"),
+            ("общие листы", "1 310"),
+            ("город", "1 210"),
+            ("список пакетов", "10"),
+        ] {
+            assert!(
+                line(name).ends_with(&format!(" {bytes}  для входа")),
+                "{text}"
+            );
+        }
+        // The limit itself would pass.
+        assert!(line("ковёр").ends_with(" 30  лишних 1"), "{text}");
+        assert!(line("чердак").ends_with(" 0"), "{text}");
         assert_eq!(text.matches("toy_").count(), 20);
         let rest = text.lines().find(|line| line.contains("--all")).unwrap();
         assert!(rest.contains("ещё 5") && rest.contains("500"), "{rest}");
 
-        let text = report(&files, 3_456, &weight(), 12_000, true);
+        let text = report(&files, 3_456, &weight(), &limits, true);
         assert_eq!(text.matches("toy_").count(), 25);
         assert!(!text.contains("--all"));
     }
@@ -1067,44 +1272,73 @@ mod tests {
         figure(&art, "heroes/sheet.png", 16, 16);
         let folder = art.path().join("heroes");
         let with = [Named::read(folder.to_str().unwrap()).unwrap()];
-        let text = answer(&with, &[700, 300], &weight(), 11_000, 12_000);
+        let mut then = weight();
+        // The cat is for the attic alone.
+        for (name, bytes, pack, sheet) in [("probe_cat", 300, 4, 2), ("probe_dog", 700, 1, 0)] {
+            then.content += bytes;
+            then.packs[pack].1 += bytes;
+            let name = name.to_owned();
+            then.pictures.push(Shared { name, sheet, bytes });
+        }
+        let answer = |first, pack| {
+            let limits = Limits { first, pack };
+            answer(&with, &[300, 700], &weight(), &then, 7_400, &limits)
+        };
+        let text = answer(12_000, 1_000);
         for part in [
             "heroes",
             "+1 000",
-            "dog",
-            "+700",
-            "cat",
-            "+300",
+            "+700  общие листы\n",
+            "+300  чердак\n",
             "sheet.png",
-            "11 000",
-            "влезает, останется 1 000",
+            "Для входа в город станет 10 670 из 12 000: влезает, останется 1 330.",
+            "Пакет «чердак» станет 300 из 1 000: влезает, останется 700.",
         ] {
             assert!(text.contains(part), "no {part} in:\n{text}");
         }
-        assert!(!text.contains("не влезает"), "{text}");
-        // `./size` lets the limit itself pass too.
-        for (total, verdict) in [
-            (12_000, " влезает, останется 0."),
-            (12_001, " не влезает, лишних 1."),
+        // Nothing has been added to that one.
+        assert!(!text.contains("ковёр"), "{text}");
+        // `./size` lets the limits themselves pass too.
+        for (first, pack, verdicts) in [
+            (10_670, 300, [" влезает, останется 0."; 2]),
+            (
+                10_669,
+                300,
+                [" не влезает, лишних 1.", " влезает, останется 0."],
+            ),
+            (
+                10_670,
+                299,
+                [" влезает, останется 0.", " не влезает, лишних 1."],
+            ),
         ] {
-            let text = answer(&with, &[700, 300], &weight(), total, 12_000);
-            assert!(text.contains(verdict), "{text}");
+            let text = answer(first, pack);
+            let lines = text.lines().filter(|line| line.contains("влезает"));
+            assert_eq!(lines.clone().count(), 2, "{text}");
+            for (line, verdict) in lines.zip(verdicts) {
+                assert!(line.ends_with(verdict), "{text}");
+            }
         }
     }
+
     #[test]
     fn a_picture_that_the_game_has_is_marked() {
         let art = TempDir::new().unwrap();
         figure(&art, "town.png/toy_1@8x.png", 160, 192);
         // A folder, whatever its name looks like.
         let with = [Named::read(&folder(&art, "town.png")).unwrap()];
-        let text = answer(&with, &[-50], &weight(), 11_000, 12_000);
+        let limits = Limits {
+            first: 12_000,
+            pack: 1_000,
+        };
+        let text = answer(&with, &[-50], &weight(), &weight(), 7_400, &limits);
         let line = |name: &str| text.lines().find(|line| line.contains(name)).unwrap();
         assert!(line("town.png").contains("−50"), "{text}");
         let toy = line("    toy_1");
-        assert!(toy.contains("−50  уже есть в игре"), "{text}");
+        assert!(toy.contains("−50  город, уже есть в игре"), "{text}");
         // The game refuses another size than that of its placeholder.
         assert!(toy.contains("размер не сверен"), "{text}");
-        let text = answer(&with, &[0], &weight(), 10_000, 12_000);
+        let text = answer(&with, &[0], &weight(), &weight(), 7_400, &limits);
         assert!(text.contains("уже есть в игре"), "{text}");
         assert!(!text.contains("размер"), "{text}");
     }

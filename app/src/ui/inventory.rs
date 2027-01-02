@@ -144,6 +144,8 @@ pub(super) enum What {
     Stats,
     Experience,
     Level,
+    /// A button of the map: the one for closer, or the other one.
+    Zoom(bool),
     Thing(Spot),
 }
 

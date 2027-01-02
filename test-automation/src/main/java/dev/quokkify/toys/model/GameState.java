@@ -20,7 +20,8 @@ public record GameState(
     int sounds,
     boolean music,
     Integer level,
-    Integer xp) {
+    Integer xp,
+    int packsWanted) {
 
   /** Where the hero is as the server has it, after a tick of the hero's own. In tiles. */
   public record Confirmed(long tick, double x, double y) {

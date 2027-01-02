@@ -45,6 +45,33 @@ public class GamePageSteps extends PageSteps<GamePageSteps, GamePageVerification
     return this;
   }
 
+  @Step("Открыть тестовую страницу, когда герой уже есть")
+  public GamePageSteps openTestPageWithHero() {
+    page.open(ToysConfig.TEST_PAGE_URI);
+    awaitListWithHero(LOADING);
+    return this;
+  }
+
+  /**
+   * What has come from the server is kept a moment later, and the next part is asked for at once. So the kept ones are
+   * counted before the state is read: one that came in between would otherwise look like the last.
+   */
+  @Step("Дождаться, пока браузер сохранит всё скачанное")
+  public GamePageSteps waitUntilPacksAreKept() {
+    awaitInWorld("Браузер сохранил всё, что скачал", before -> {
+      int kept = page.packsKept();
+      return kept > 0 && page.state().filter(now -> now.packsWanted() == kept).isPresent();
+    });
+    return this;
+  }
+
+  @Step("Загрузить страницу снова")
+  public GamePageSteps reloadPage() {
+    page.reload();
+    awaitListWithHero(LOADING);
+    return this;
+  }
+
   /** It tells nothing of its state, so nothing but the message on it can be waited for. */
   @Step("Открыть страницу для игрока")
   public GamePageSteps openGamePage() {
@@ -61,7 +88,7 @@ public class GamePageSteps extends PageSteps<GamePageSteps, GamePageVerification
   @Step("Создать героя")
   public GamePageSteps createHero() {
     pressEnter();
-    await("В списке один герой, кнопка «Играть» в фокусе", REACTION, state -> isListOf(1, state));
+    awaitListWithHero(REACTION);
     return this;
   }
 
@@ -126,6 +153,10 @@ public class GamePageSteps extends PageSteps<GamePageSteps, GamePageVerification
   /** The first frame in which the hero stands again. */
   public GameState after() {
     return after;
+  }
+
+  private void awaitListWithHero(Duration limit) {
+    await("В списке один герой, кнопка «Играть» в фокусе", limit, state -> isListOf(1, state));
   }
 
   private static boolean isListOf(int characters, GameState state) {

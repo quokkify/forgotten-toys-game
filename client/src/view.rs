@@ -18,6 +18,11 @@ pub enum Screen {
     ServerDown,
     WrongVersion,
     Characters(Vec<CharacterSummary>),
+    /// The character gets to this map as soon as the client has it.
+    Loading {
+        map: String,
+        percent: u8,
+    },
     World,
     Dead(DeathReport),
 }

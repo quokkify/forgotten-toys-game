@@ -569,9 +569,9 @@ fn shadow() -> Pen {
 
 /// The fill of the bar of experience, with light from above.
 fn bar_xp() -> Pen {
-    let mut p = Pen::new(110, 3);
-    for (y, colour) in [0xcdb4ff, 0x9a70e0, 0x6a46a8].into_iter().enumerate() {
-        p.rect(hex(colour), 0.0, y as f32, 110.0, 1.0);
+    let mut p = Pen::new(77, 6);
+    for (band, colour) in [0xcdb4ff, 0x9a70e0, 0x6a46a8].into_iter().enumerate() {
+        p.rect(hex(colour), 0.0, 2.0 * band as f32, 77.0, 2.0);
     }
     p
 }

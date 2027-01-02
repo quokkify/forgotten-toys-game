@@ -39,6 +39,11 @@ const MANA_SIGN: Rect = place(15.5, 341.0, 12.0, 12.0);
 const MAP_FRAME: Rect = place(27.0, 7.0, 118.0, 118.0);
 /// The window of the frame.
 pub(super) const MAP: Rect = place(31.0, 11.0, 110.0, 110.0);
+/// In the upper right corner of the map: closer, and below it farther.
+pub(super) const MAP_BUTTONS: [Rect; 2] = [
+    place(127.0, 13.0, 13.0, 13.0),
+    place(127.0, 28.0, 13.0, 13.0),
+];
 /// The name of the map and the round, on the map.
 const WHERE: Rect = place(31.0, 110.6, 110.0, 11.0);
 /// The name of the boss, or when it comes.
@@ -46,15 +51,14 @@ const BOSS: Rect = place(31.0, 127.0, 110.0, 9.0);
 const BOSS_BAR: Rect = place(31.0, 136.0, 110.0, 12.0);
 const CHARACTER: Rect = place(31.0, 150.0, 110.0, 16.0);
 const NUMBERS: Rect = place(31.0, 169.0, 110.0, 10.0);
-/// In the middle of the numbers, at its right end: «авто» has what is left of it.
-/// Numbers of four digits and a level of two do not fit together; today's caps cannot reach that.
-const LEVEL: Rect = place(91.0, 169.0, 12.0, 10.0);
-const XP: Rect = place(31.0, 180.0, 110.0, 3.0);
-const WORN: Rect = place(31.0, 184.0, 110.0, 26.0);
-const BACKPACK: Rect = place(31.0, 217.0, 110.0, 54.0);
-const LINE: Rect = place(31.0, 277.0, 110.0, 10.0);
+/// Below the numbers, where it has a row to itself with the bar beside it.
+const LEVEL: Rect = place(31.0, 179.0, 31.0, 12.0);
+const XP: Rect = place(64.0, 182.0, 77.0, 6.0);
+const WORN: Rect = place(31.0, 192.0, 110.0, 26.0);
+const BACKPACK: Rect = place(31.0, 224.0, 110.0, 54.0);
+const LINE: Rect = place(31.0, 283.0, 110.0, 10.0);
 /// Or the bag if there is one near by.
-const LOWEST: Rect = place(31.0, 292.0, 110.0, 54.0);
+const LOWEST: Rect = place(31.0, 297.0, 110.0, 54.0);
 /// In the place of the boss.
 const BUTTONS: [Rect; 2] = [
     place(31.0, 127.0, 54.0, 20.0),
@@ -76,6 +80,7 @@ const MANA_NUMBER: Color32 = Color32::from_rgb(0x9c, 0xc8, 0xff);
 
 const NAME_FONT: f32 = 12.5;
 const NUMBER_FONT: f32 = 9.0;
+const LEVEL_FONT: f32 = 9.0;
 const TEA_FONT: f32 = 7.5;
 const STAT_FONT: f32 = 8.0;
 /// No letter of a long name is smaller.
@@ -118,6 +123,8 @@ pub(super) fn show(ui: &Ui, at: Rect, shown: &Shown) -> Answer {
             draw_at(ui, &piece(ui, name), Align2::CENTER_CENTER, sign);
         }
         map(ui, shown, to(MAP), to(WHERE), to(MAP_FRAME));
+        let corner = at.min.to_vec2();
+        let (zoom, zoom_asked) = super::map::controls(ui, shown, to(MAP), corner);
         let (request, change) = match shown.view.world {
             WorldKind::Town => buttons(ui, shown, BUTTONS.map(to)),
             WorldKind::Arena => {
@@ -128,14 +135,18 @@ pub(super) fn show(ui: &Ui, at: Rect, shown: &Shown) -> Answer {
             WorldKind::Attic => (None, None),
         };
         let name = character(ui, shown, to(CHARACTER));
+        numbers(ui, shown, to(NUMBERS));
+        let level = level(ui, shown, to(LEVEL));
         let experience = experience(ui, shown, to(XP));
-        let level = numbers(ui, shown, to(NUMBERS), to(LEVEL));
         let mut asked = asks_at(ui, name, What::Stats);
         for (place, what) in [(experience, What::Experience), (level, What::Level)] {
             if let Some(place) = place {
                 asked = asked.or(asks_at(ui, place, what));
             }
         }
+
+        let change = change.or(zoom);
+        asked = asked.or(zoom_asked);
 
         let mut in_bag = None;
         let mut touched = Touched::default();
@@ -184,7 +195,7 @@ pub(super) fn show(ui: &Ui, at: Rect, shown: &Shown) -> Answer {
 
 /// `what` if the player wants to know more of it at `place`. Whoever holds a button may be shooting
 /// and only passes it.
-fn asks_at(ui: &Ui, place: Rect, what: What) -> Option<Pointed> {
+pub(super) fn asks_at(ui: &Ui, place: Rect, what: What) -> Option<Pointed> {
     let held = ui.input(|input| input.pointer.any_down());
     (ui.rect_contains_pointer(place) && !held).then_some(Pointed {
         what,
@@ -274,7 +285,7 @@ fn experience(ui: &Ui, shown: &Shown, at: Rect) -> Option<Rect> {
     let fill = bundle
         .and_then(|bundle| skin.sprite(ui.ctx(), bundle, OwnSprite::XP_BAR.name(), at.size()));
     strip(ui, fill.as_ref(), share, at);
-    // It is too thin to point at.
+    // It is thin to point at.
     Some(at.expand2(vec2(0.0, 1.0)))
 }
 
@@ -303,9 +314,16 @@ fn character(ui: &mut Ui, shown: &Shown, at: Rect) -> Rect {
     galley_at(ui, room, Align2::LEFT_CENTER, name)
 }
 
+/// The level of the character at `at`. Returns where it can be pointed at.
+fn level(ui: &Ui, shown: &Shown, at: Rect) -> Option<Rect> {
+    let level = format!("Ур. {}", shown.things?.character.level);
+    let font = FontId::new(LEVEL_FONT, bold());
+    let level = ui.painter().layout_no_wrap(level, font, ACCENT);
+    Some(galley_at(ui, at, Align2::LEFT_CENTER, level).expand(1.0))
+}
+
 /// The last bit of health is not nothing, but mana is only worth what it can pay for.
-/// Between them is the level. Returns where it can be pointed at.
-fn numbers(ui: &Ui, shown: &Shown, at: Rect, level_at: Rect) -> Option<Rect> {
+fn numbers(ui: &Ui, shown: &Shown, at: Rect) {
     let me = &shown.view.me;
     let health = format!("{}/{}", me.hp.ceil(), me.max_hp);
     let mana = format!("{}/{}", me.mp.floor(), me.max_mp);
@@ -318,25 +336,16 @@ fn numbers(ui: &Ui, shown: &Shown, at: Rect, level_at: Rect) -> Option<Rect> {
         let number = ui.painter().layout_no_wrap(number, font, colour);
         galley_at(ui, at, side, number)
     });
-    let level = shown.things.map(|things| {
-        let font = FontId::new(NUMBER_FONT, bold());
-        let level = things.character.level.to_string();
-        let level = ui.painter().layout_no_wrap(level, font, TEXT);
-        galley_at(ui, level_at, Align2::RIGHT_CENTER, level)
-    });
     if shown.auto {
         let font = FontId::new(TextStyle::Body.resolve(ui.style()).size, bold());
         let auto = ui.painter().layout_no_wrap("авто".to_owned(), font, ACCENT);
         // In the middle, unless the numbers need the room.
-        let right = level.map_or(mana.left(), |level| level.left().min(mana.left()));
-        let room = Rect::from_x_y_ranges(health.right()..=right, at.y_range());
+        let room = Rect::from_x_y_ranges(health.right()..=mana.left(), at.y_range());
         let free = (room.width() - auto.size().x - 2.0 * GAP).max(0.0) / 2.0;
         let middle = at.center().x - room.center().x;
         let room = room.translate(vec2(middle.clamp(-free, free), 0.0));
         galley_at(ui, room, Align2::CENTER_CENTER, auto);
     }
-    // Not all of its place: «авто» may reach into that.
-    level.map(|level| level.expand(1.0))
 }
 
 /// The sign of a bad link, and beside it what matters most, or how to get on from here. Returns a

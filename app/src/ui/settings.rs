@@ -12,7 +12,7 @@ use sim::world::WorldKind;
 use super::keys::name_of;
 use super::widgets::{button, choice, divider, key, panel_at, row};
 use super::{ACCENT, DIM, Shown, WARNING, title};
-use crate::settings::{Binding, Command, LOUDEST, MapView, MouseKey, Turning, Volume};
+use crate::settings::{Binding, Command, LOUDEST, MapView, MapZoom, MouseKey, Turning, Volume};
 
 /// The settings while they are open.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -65,6 +65,7 @@ pub(crate) enum Change {
     Sight(Sight),
     Turning(Turning),
     Map(MapView),
+    MapZoom(MapZoom),
     Volume(Volume),
 }
 
@@ -109,6 +110,7 @@ const COMMANDS: [&[(Command, &str)]; 2] = [
         (Command::AutoFire, "Авто-атака"),
         (Command::Ability, "Залп"),
         (Command::Heal, "Лечиться"),
+        (Command::MapCloser, "Карта ближе"),
     ],
     &[
         (Command::Portal, "Войти в дверцу"),
@@ -119,6 +121,7 @@ const COMMANDS: [&[(Command, &str)]; 2] = [
         (Command::Sight, "Обзор"),
         (Command::Hints, "Подсказки"),
         (Command::Debug, "Отладка"),
+        (Command::MapFarther, "Карта дальше"),
     ],
 ];
 

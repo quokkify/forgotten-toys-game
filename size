@@ -1,7 +1,8 @@
 #!/bin/sh
-# What a player of a browser downloads: every file of the page, compressed as a web server would,
-# and the content as the server sends it. Fails if that is more than the limit. `./check` runs it.
-# The music of the attic is told apart and does not count.
+# What a player of a browser downloads before the town: every file of the page, compressed as a web
+# server would, and the packs of the content for the town as the server sends them. Every other map
+# comes later and has a limit of its own. Fails if one of the two is exceeded. `./check` runs it.
+# The music of the attic comes later, too. It is told apart and does not count.
 # `./size why` tells in Russian what weighs how much, and `./size why --with art/attic` whether that
 # would fit too. It is only a question, so then too much is no failure.
 set -eu
@@ -16,6 +17,7 @@ case "${1-}" in
 esac
 
 LIMIT=10000000
+PACK_LIMIT=2000000
 # Comes only when the player gets to the attic for the first time. `xtask weight` leaves it out, too.
 LATER=music/attic.ogg
 # Not `app/dist`: a server that is running hands that one out.
@@ -38,7 +40,19 @@ if ! command -v trunk >/dev/null 2>&1; then
 fi
 
 (cd app && trunk build --quiet --release --dist "$PAGE")
-content=$(cargo run --locked --release --quiet -p xtask -- content-size)
+sizes=$(cargo run --locked --release --quiet -p xtask -- content-size)
+read -r content heaviest map <<SIZES
+$sizes
+SIZES
+# Below, a number that is not there would pass for a small one.
+for number in "$content" "$heaviest"; do
+    case "$number" in
+        '' | *[!0-9]*)
+            echo "size: xtask content-size has not told the sizes, but \"$sizes\"" >&2
+            exit 1
+            ;;
+    esac
+done
 
 # Without one of them there is no game, however little the rest weighs.
 for name in index.html '*.js' '*.wasm' '*.webp'; do
@@ -62,11 +76,19 @@ later=$(wc -c <"$PAGE/$LATER")
 total=$((page + content))
 
 if [ -n "$why" ]; then
-    exec cargo run --locked --release --quiet -p xtask -- weight "$PAGE" "$LIMIT" "$total" "$@"
+    exec cargo run --locked --release --quiet -p xtask -- \
+        weight "$PAGE" "$LIMIT" "$PACK_LIMIT" "$total" "$@"
 fi
-echo "download: $total of $LIMIT bytes (page $((page)), content $content)"
+echo "download: $total of $LIMIT bytes (page $((page)), content $content);" \
+    "heaviest map: $map $heaviest of $PACK_LIMIT"
 echo "later, not within the limit: $((later)) bytes of $LATER"
+failed=
 if [ "$total" -gt "$LIMIT" ]; then
-    echo "size: the download is $((total - LIMIT)) bytes too large" >&2
-    exit 1
+    echo "size: the download has $total bytes, $((total - LIMIT)) too many" >&2
+    failed=1
 fi
+if [ "$heaviest" -gt "$PACK_LIMIT" ]; then
+    echo "size: the map $map has $heaviest bytes, $((heaviest - PACK_LIMIT)) too many" >&2
+    failed=1
+fi
+[ -z "$failed" ]

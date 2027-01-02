@@ -8,10 +8,14 @@ mod clock;
 mod dev;
 mod driver;
 mod fired;
+#[cfg(test)]
+mod logged;
 mod numbers;
 mod others;
+mod packs;
 mod ping;
 mod predict;
+mod shelf;
 mod socket;
 mod stay;
 mod view;
@@ -21,7 +25,7 @@ use std::sync::Arc;
 
 use glam::Vec2;
 use protocol::{
-    ClientMsg, ContentParts, DecodeError, MAX_SERVER_MESSAGE, Notice, PROTOCOL_VERSION, Refusal,
+    ClientMsg, DecodeError, MAX_SERVER_MESSAGE, Notice, PROTOCOL_VERSION, PackHash, Refusal,
     ServerMsg, decode,
 };
 use sim::character::{Character, CharacterSummary};
@@ -36,11 +40,18 @@ use sim::{EntityId, Tick};
 pub use camera::{Camera, ENEMY_FOOT, HALF, PANEL_WIDTH, Sight, TILE, in_sight};
 pub use driver::Driver;
 pub use numbers::BLOW;
+pub use packs::ShelfAsk;
+#[cfg(not(target_arch = "wasm32"))]
+pub use shelf::DiskShelf;
+#[cfg(target_arch = "wasm32")]
+pub use shelf::PageShelf;
+pub use shelf::{NoShelf, Shelf, use_shelf};
 pub use socket::{FakeLag, LagQueue, Socket, SocketEvent, connect};
 pub use view::{
     BulletView, EnemyView, MeView, NumberView, OtherView, Screen, ViewState, nearest_bag,
 };
 
+use packs::{Packs, Place};
 use ping::Pings;
 use stay::{Entry, News, Stay};
 
@@ -96,12 +107,12 @@ impl Link {
 pub struct Client {
     profile: String,
     link: Link,
-    /// The last content that is complete, perhaps from an earlier connection.
+    /// The last content with everything that the character has needed, perhaps from an earlier
+    /// connection.
     bundle: Option<Arc<Bundle>>,
-    /// Of newer content.
-    parts: ContentParts,
+    packs: Packs,
     /// Whether this connection has brought its content. Before that, nobody can play.
-    up_to_date: bool,
+    can_play: bool,
     /// The characters, if they have come before that.
     early_list: Option<Vec<CharacterSummary>>,
     pings: Pings,
@@ -124,8 +135,8 @@ impl Client {
             profile,
             link: Link::Awaited,
             bundle: None,
-            parts: ContentParts::default(),
-            up_to_date: false,
+            packs: Packs::default(),
+            can_play: false,
             early_list: None,
             pings: Pings::default(),
             stay: None,
@@ -142,8 +153,7 @@ impl Client {
     /// A connection is there. Returns what has to be sent first.
     pub fn on_open(&mut self) -> Vec<ClientMsg> {
         self.link = Link::Open;
-        self.parts = ContentParts::default();
-        self.up_to_date = false;
+        self.can_play = false;
         self.early_list = None;
         self.pings = Pings::default();
         #[cfg(feature = "dev")]
@@ -181,6 +191,7 @@ impl Client {
             self.link = link;
         }
         self.stay = None;
+        self.packs.on_end();
         self.turn_to(self.link.screen());
     }
 
@@ -235,17 +246,24 @@ impl Client {
                 if self.stay.take().is_some() {
                     self.view.notice = None;
                 }
-                if self.up_to_date {
-                    self.turn_to(Screen::Characters(characters));
-                } else {
-                    self.early_list = Some(characters);
-                }
+                self.packs.go_to(Place::Nowhere);
+                self.early_list = Some(characters);
+                self.learn();
             }
-            ServerMsg::Content(_) => return Err(DecodeError::WholeContent),
+            ServerMsg::Packs(list) => {
+                self.packs.on_list(list)?;
+                self.learn();
+            }
             ServerMsg::Part(part) => {
-                if let Some(bundle) = self.parts.add(part)? {
-                    self.learn(bundle);
-                }
+                self.packs.on_part(part)?;
+                self.learn();
+            }
+            ServerMsg::Awaited { map } => {
+                // The character has left its world already.
+                self.stay = None;
+                self.packs.await_map(map.clone());
+                self.turn_to(Screen::Loading { map, percent: 0 });
+                self.learn();
             }
             ServerMsg::Refused(Refusal::Version { .. }) => self.end(Link::WrongVersion),
             ServerMsg::Refused(refusal) => {
@@ -265,6 +283,8 @@ impl Client {
                 events,
                 seen_event,
             } => {
+                self.packs.go_to(Place::In(map.clone()));
+                self.learn();
                 let entry = Entry {
                     world,
                     map,
@@ -283,11 +303,17 @@ impl Client {
                 self.show(now, &Intent::NOTHING);
             }
             ServerMsg::Snapshot(snapshot) => {
-                if let (Some(stay), Some(bundle)) = (&mut self.stay, &self.bundle)
-                    && let Some(level) = stay.hear(now, snapshot, self.pings.middle(), bundle)
-                {
-                    let text = format!("Новый уровень: {level}");
-                    self.notify_for(now, &text, LEVEL_UP_TIME);
+                if let (Some(stay), Some(bundle)) = (&mut self.stay, &self.bundle) {
+                    let level = stay.hear(now, snapshot, self.pings.middle(), bundle);
+                    // News may be about something that is still on its way. Once it is there, the
+                    // player is where the old rules have put it until the next snapshot.
+                    if self.packs.is_up_to_date() {
+                        stay.confirm_events();
+                    }
+                    if let Some(level) = level {
+                        let text = format!("Новый уровень: {level}");
+                        self.notify_for(now, &text, LEVEL_UP_TIME);
+                    }
                 }
             }
             ServerMsg::Loot(loot) => {
@@ -302,6 +328,7 @@ impl Client {
             }
             ServerMsg::Died(report) => {
                 self.stay = None;
+                self.packs.go_to(Place::Nowhere);
                 self.view.notice = None;
                 self.turn_to(Screen::Dead(report));
                 self.died = true;
@@ -311,11 +338,38 @@ impl Client {
         Ok(())
     }
 
-    fn learn(&mut self, bundle: Box<Bundle>) {
-        self.bundle = Some(Arc::from(bundle));
-        self.up_to_date = true;
-        if let Some(characters) = self.early_list.take() {
+    /// What the shelf has for the hash of a `ShelfAsk::Look`. `None` if it has nothing, or if there is no
+    /// shelf.
+    pub fn on_shelf(&mut self, hash: PackHash, packed: Option<Vec<u8>>) {
+        self.packs.on_shelf(hash, packed);
+        self.learn();
+    }
+
+    /// What has to be done on the shelf, in this order. Each is told once.
+    pub fn shelf_asks(&mut self) -> Vec<ShelfAsk> {
+        mem::take(&mut self.packs.shelf_asks)
+    }
+
+    /// How many packs this connection has asked the server for.
+    pub fn wanted(&self) -> u32 {
+        self.packs.wanted()
+    }
+
+    /// Makes use of the packs that are there now.
+    fn learn(&mut self) {
+        if let Some(bundle) = self.packs.news() {
+            self.bundle = Some(Arc::new(bundle));
+        }
+        self.can_play |= self.packs.is_up_to_date();
+        if self.can_play
+            && let Some(characters) = self.early_list.take()
+        {
             self.turn_to(Screen::Characters(characters));
+        }
+        if let Screen::Loading { percent, .. } = &mut self.view.screen
+            && let Some(now) = self.packs.percent()
+        {
+            *percent = now;
         }
     }
 
@@ -326,13 +380,10 @@ impl Client {
         self.news.died = mem::take(&mut self.died);
         let mut messages = Vec::new();
         if self.link == Link::Open {
+            messages.append(&mut self.packs.messages);
             messages.extend(self.pings.due(now).map(ClientMsg::Ping));
         }
         if let (Some(stay), Some(bundle)) = (&mut self.stay, &self.bundle) {
-            // News may be about something that is still on its way.
-            if !self.parts.is_underway() {
-                stay.confirm_events();
-            }
             #[cfg(feature = "dev")]
             {
                 messages.extend(self.wishes.renew(stay.you()));

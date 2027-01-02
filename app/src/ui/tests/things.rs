@@ -327,7 +327,7 @@ fn a_click_tells_which_place_it_was() {
     }
     // Nothing takes more than one of them: what is said of the bag is no button.
     for x in [35.0, 110.0, 135.0] {
-        let line = stage.panel().min + egui::vec2(x, 282.0);
+        let line = stage.panel().min + egui::vec2(x, 288.0);
         assert_eq!(stage.click_at(line).press, None);
     }
     // Neither Space nor Enter does anything there, whatever was clicked last.
