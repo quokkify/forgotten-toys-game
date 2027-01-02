@@ -130,6 +130,19 @@ fn staged(map: &Map) -> ViewState {
     view
 }
 
+/// What the client has before the packs of the other maps are there.
+fn only(map: &str) -> Bundle {
+    let mut bundle = bundle().clone();
+    bundle.maps.retain(|name, _| name == map);
+    bundle.grounds.retain(|name, _| name == map);
+    for page in &mut bundle.pages {
+        if page.map.as_ref().is_some_and(|other| other != map) {
+            page.strips.clear();
+        }
+    }
+    bundle
+}
+
 /// The player has only a part of the pages, and must not see that.
 #[test]
 fn a_place_looks_as_if_all_pages_were_there() {
@@ -138,9 +151,10 @@ fn a_place_looks_as_if_all_pages_were_there() {
         let view = staged(map);
         for degrees in [0.0, 37.0] {
             let scene = build_scene(&view, map, bundle, &camera(map.spawn, degrees), HALF);
-            let draw = |bundle, map| draw_offscreen(uvec2(1280, 720), &scene, bundle, map).unwrap();
+            let draw = |b: &Bundle, map| draw_offscreen(uvec2(1280, 720), &scene, b, map).unwrap();
             let expected = draw(&everything, None);
             assert!(draw(bundle, Some(name)) == expected, "{name}");
+            assert!(draw(&only(name), Some(name)) == expected, "only {name}");
             assert!(draw(bundle, None) != expected, "nothing is only in {name}");
         }
     }
@@ -155,7 +169,6 @@ fn what_is_only_in_another_place_is_left_out() {
         let map = &bundle.maps[name];
         let view = staged(map);
         let scene = build_scene(&view, map, bundle, &camera(map.spawn, 0.0), HALF);
-        let picture = draw_offscreen(window, &scene, bundle, Some(other)).unwrap();
         let mut rest = scene.clone();
         rest.retain(|item| {
             let page = usize::from(bundle.sprites[item.sprite].page);
@@ -163,7 +176,10 @@ fn what_is_only_in_another_place_is_left_out() {
         });
         assert!(rest.len() > 10 && rest.len() < scene.len());
         let expected = draw_offscreen(window, &rest, &everything, None).unwrap();
-        assert!(picture == expected, "{name} with the pages of {other}");
+        for there in [bundle, &only(other)] {
+            let picture = draw_offscreen(window, &scene, there, Some(other)).unwrap();
+            assert!(picture == expected, "{name} with the pages of {other}");
+        }
     }
 }
 

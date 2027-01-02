@@ -201,18 +201,29 @@ impl Painter {
     /// Loads the pages of `b` that every place needs and those of `map`. Any others go first, so that
     /// two places are never there together. Pages that stay the same keep their textures.
     ///
+    /// The client may not have the other maps yet. Their pages have no strips then, and that is no
+    /// error.
+    ///
     /// If `b` is broken at first sight, nothing changes. A page that turns out to be broken only when
     /// it is unpacked is missing then, and the others are there.
     pub fn load(&mut self, b: &Bundle, map: Option<&str>) -> anyhow::Result<()> {
         let max_side = self.device.limits().max_texture_dimension_2d;
         let title = |number| format!("page {number} with sprites");
+        let is_to_come = |page: &defs::Page| page.strips.is_empty() && !is_needed(page, map);
         let sizes = (0..).zip(&b.pages).map(|(number, page)| {
+            if is_to_come(page) {
+                return Ok([0; 2]);
+            }
             let size = page_size(page, max_side);
             size.with_context(|| title(number))
         });
         let sizes: Vec<_> = sizes.collect::<anyhow::Result<_>>()?;
         for (name, sprite) in &b.sprites {
-            ensure!(sprite.is_sound(&sizes), "{name} is not on its page");
+            let page = b.pages.get(usize::from(sprite.page));
+            ensure!(
+                page.is_some_and(is_to_come) || sprite.is_sound(&sizes),
+                "{name} is not on its page"
+            );
         }
 
         let mut result = Ok(());
@@ -241,7 +252,7 @@ impl Painter {
         let mut old = mem::take(&mut self.pages);
         let mut missing = Vec::new();
         for (number, page) in (0..).zip(&b.pages) {
-            if page.map.is_some() && page.map.as_deref() != map {
+            if !is_needed(page, map) {
                 continue;
             }
             let levels = levels_of(number.into(), b);
@@ -450,6 +461,11 @@ impl Painter {
     }
 }
 
+/// Whether something may be drawn from a page where `map` is.
+fn is_needed(page: &defs::Page, map: Option<&str>) -> bool {
+    page.map.is_none() || page.map.as_deref() == map
+}
+
 /// How many rows of so many pixels are handed over together.
 fn rows_at_once(width: u32) -> u32 {
     (MAX_WRITE / (4 * width)).max(1)
@@ -627,6 +643,33 @@ pub(crate) mod tests {
         assert_eq!(known(&mut painter), "a");
         assert!(is_destroyed(&painter, &arena) && !is_destroyed(&painter, &common));
         assert_eq!(texture_of(&mut painter, "a"), common);
+    }
+
+    /// The client gets the pack of every other map later. Until then their pages have no strips.
+    #[test]
+    fn a_place_does_not_wait_for_the_pages_of_another() {
+        let mut painter = painter();
+        let whole = three_places();
+        let mut part = whole.clone();
+        part.pages[2].strips.clear();
+        painter.load(&part, None).unwrap();
+        assert_eq!(known(&mut painter), "a");
+        painter.load(&part, Some("town")).unwrap();
+        assert_eq!(known(&mut painter), "ab");
+        let there = ["a", "b"].map(|sprite| texture_of(&mut painter, sprite));
+
+        // In the arena itself, nobody can do without its page.
+        let error = painter.load(&part, Some("arena")).unwrap_err();
+        assert!(format!("{error:#}").contains("page 2"), "{error:#}");
+        assert_eq!(known(&mut painter), "ab");
+
+        // The rest has come, and nothing is loaded again for it.
+        painter.load(&whole, Some("town")).unwrap();
+        assert_eq!(known(&mut painter), "ab");
+        let now = ["a", "b"].map(|sprite| texture_of(&mut painter, sprite));
+        assert_eq!(now, there);
+        painter.load(&whole, Some("arena")).unwrap();
+        assert_eq!(known(&mut painter), "ac");
     }
 
     /// A page whose picture turns out to be broken only when it is unpacked.
