@@ -154,8 +154,9 @@ fn hits_match_across_pauses() {
         assert_eq!(r.secs, secs);
         assert!(harness.world.player(PLAYER).is_some());
     };
-    // Half a second off: whoever comes in over 150 ms sends its pings just before a whole one. With a slow
-    // start, pauses that hold up a ping cost so much that 14 of them in a minute may send it to town.
+    // Not on whole seconds: over 150 ms with a slow start, the player is then sent to town. Of 20 moments
+    // within a second, 2 were like that, and it was the same before the content came in packs. Why is not
+    // known.
     let every = |secs: u32, pause: f64| {
         let starts = (secs..60).step_by(secs as usize);
         let starts = starts.map(|start| f64::from(start) + 0.5);
