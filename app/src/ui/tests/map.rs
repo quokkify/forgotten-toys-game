@@ -145,19 +145,62 @@ fn the_map_marks_everyone() {
     assert_eq!(stage.settled().rects, without);
 }
 
-/// The lowest of the marks: whoever stands at the door is seen.
+/// The lowest of the marks: whoever stands at a door is seen.
 #[test]
-fn the_map_marks_the_door() {
+fn the_map_marks_every_door() {
     let stage = town();
-    let (door, _) = stage.bundle.maps["town"].portal.unwrap();
+    let doors = &stage.bundle.maps["town"].portals;
+    assert!(
+        doors.len() > 1,
+        "the town has a door to the rug and one to the attic"
+    );
     let painted = stage.settled();
     let found = corners(&stage, &painted, "map_door");
-    assert_eq!(found.len(), 1);
-    let place = expected(door, vec2(24.0, 19.5), 0.0, OF_TOWN);
-    assert!(middle_of(&found[0]).distance(place) <= PIXEL);
+    assert_eq!(found.len(), doors.len());
+    for (found, door) in found.iter().zip(doors) {
+        let place = expected(door.centre, vec2(24.0, 19.5), 0.0, OF_TOWN);
+        assert!(middle_of(found).distance(place) <= PIXEL, "{door:?}");
+    }
     let quads = on_map(&stage, &painted);
-    let names: Vec<_> = quads.iter().map(|quad| &*quad.texture).collect();
+    let mut names: Vec<_> = quads.iter().map(|quad| &*quad.texture).collect();
+    names.dedup();
     assert_eq!(names, ["ground", "map_door", "map_bag", "map_me"]);
+}
+
+/// The largest map that there is: its picture is as long as one may be, and it has obstacles of
+/// several tiles.
+#[test]
+fn the_attic_has_its_ground_and_its_doors() {
+    let bundle = bundle();
+    let (map, ground) = (&bundle.maps["attic"], &bundle.grounds["attic"]);
+    assert!(!map.blocks.is_empty());
+    let picture = unpacked(ground, map.size).unwrap();
+    let pixels = map.size * u32::from(ground.per_tile);
+    assert_eq!(picture.resolution(), [pixels.x as usize, pixels.y as usize]);
+    assert!(pixels.max_element() <= LONGEST_GROUND);
+
+    let door = &map.portals[0];
+    let me = door.centre + vec2(3.0, 2.0);
+    let mut stage = Stage::new(world(WorldKind::Attic, me));
+    for angle in [0.0, FRAC_PI_4] {
+        stage.angle = angle;
+        let painted = stage.settled();
+        assert_eq!(corners(&stage, &painted, "ground").len(), 1);
+        // It is unpacked once, not in every frame.
+        assert_eq!(grounds(&stage).len(), 1);
+        let place = expected(door.centre, me, angle, 110.0 / 64.0);
+        let doors = corners(&stage, &painted, "map_door");
+        let near = |mark: &[Vec2; 4]| middle_of(mark).distance(place) <= PIXEL;
+        assert!(doors.iter().any(near), "{doors:?}, {place}");
+        let arrow = corners(&stage, &painted, "map_me");
+        assert!(middle_of(&arrow[0]).length() <= PIXEL);
+        // Most of it is beyond the window.
+        let scale = viewport(stage.window).scale;
+        let whole = Rect::from_center_size(stage.panel().min + MIDDLE, egui::Vec2::splat(112.1));
+        for quad in on_map(&stage, &painted) {
+            assert!(whole.contains_rect(quad.clip / scale), "{}", quad.texture);
+        }
+    }
 }
 
 #[test]
@@ -407,7 +450,9 @@ fn without_a_picture_the_marks_are_still_there() {
         let painted = stage.settled();
         painted.find("Кукольный дом");
         let quads = on_map(&stage, &painted);
-        let names: Vec<_> = quads.iter().map(|quad| &*quad.texture).collect();
+        let mut names: Vec<_> = quads.iter().map(|quad| &*quad.texture).collect();
+        // One at every door.
+        names.dedup();
         assert_eq!(names, ["map_door", "map_bag", "map_me"], "{why}");
     }
     // The same with nothing wrong, and with the longest that there may be.

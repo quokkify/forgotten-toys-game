@@ -1595,6 +1595,75 @@ async fn portal_and_escape_move_between_worlds() {
     stop(server).await;
 }
 
+/// An attic with nothing but a wall around it and two ways in, each with a door home above it.
+fn bare_attic() -> String {
+    let wall = |at: u32| !(4..508).contains(&at);
+    let layer = |name: &str, tile: &dyn Fn(u32, u32) -> u32| {
+        let row = |y| (0..512).map(move |x| (x, y));
+        let tiles = (0..512).flat_map(row).map(|(x, y)| tile(x, y).to_string());
+        let tiles = tiles.collect::<Vec<_>>().join(",");
+        format!(
+            r#"<layer name="{name}" width="512" height="512"><data encoding="csv">{tiles}</data></layer>"#
+        )
+    };
+    let floor = layer("floor", &|_, _| 1);
+    let walls = layer("walls", &|x, y| 4 * u32::from(wall(x) || wall(y)));
+    let ways_in = [480, 11520].map(|x| {
+        format!(
+            r#"<object name="entrance" x="{x}" y="480"><point/></object>
+<object name="portal" x="{}" y="396" width="48" height="48">
+<properties><property name="to" value="town"/></properties><ellipse/></object>"#,
+            x - 24
+        )
+    });
+    format!(
+        r#"<map version="1.10" orientation="orthogonal" width="512" height="512" tilewidth="24" tileheight="24" infinite="0">
+<tileset firstgid="1" source="tiles.tsx"/>{floor}{walls}
+<objectgroup name="objects"><object name="spawn" x="480" y="480"><point/></object>
+{}</objectgroup></map>"#,
+        ways_in.concat()
+    )
+}
+
+#[tokio::test]
+async fn the_attic_has_a_door_in_town_and_doors_home() {
+    // Comes in at the door to the attic.
+    let content = content_with(&[
+        ("maps/town.tmx", r#"x="588" y="606""#, r#"x="486" y="294""#),
+        ("rules.ron", "players: 50", "players: 1"),
+    ]);
+    fs::write(content.path().join("maps/attic.tmx"), bare_attic()).unwrap();
+    let (data, server) = launch(content.path()).await;
+    let (mut client, id) = Client::newcomer(server.addr, "owner").await;
+    let town = client.snapshot().await.me.pos;
+    // On disk it has no number of its own before the first save.
+    let mut character = living(&data).remove(0);
+    character.id = id;
+    // Its way to town takes a slow machine longer than the attic puts up with a silent player.
+    let (mut other, _) = Client::newcomer(server.addr, "other").await;
+    for way in [ClientMsg::EnterPortal, ClientMsg::Escape] {
+        client.send(&ClientMsg::EnterPortal).await;
+        let attic = client.entered().await;
+        assert_eq!(
+            (attic.world, attic.map.as_str()),
+            (WorldKind::Attic, "attic")
+        );
+        assert_eq!(attic.character, character);
+
+        // There is no room for anyone else meanwhile.
+        other.send(&ClientMsg::EnterPortal).await;
+        assert_eq!(other.notice().await, Notice::AtticFull);
+
+        // The door is at 17.5 with a radius of 1, and the way in at 20.
+        client.play(Some(UP), 0, |s| s.me.pos.y < 18.5).await;
+        client.send(&way).await;
+        let home = client.entered().await;
+        assert_eq!((home.world, home.state.pos), (WorldKind::Town, town));
+    }
+    assert_eq!(living(&data)[0], character);
+    stop(server).await;
+}
+
 #[tokio::test]
 async fn the_last_word_about_the_portal_counts() {
     use ClientMsg::{EnterPortal, Escape, Hidden, ToMenu};

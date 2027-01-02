@@ -114,6 +114,7 @@ impl Probe {
             world: world.map(|world| match world {
                 WorldKind::Town => "town",
                 WorldKind::Arena => "arena",
+                WorldKind::Attic => "attic",
             }),
             confirmed: confirmed.map(|(tick, Vec2 { x, y })| Confirmed { tick, x, y }),
             shown: world.map(|_| Point {

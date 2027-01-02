@@ -99,6 +99,7 @@ fn map_of(kind: WorldKind) -> &'static str {
     match kind {
         WorldKind::Town => "town",
         WorldKind::Arena => "arena",
+        WorldKind::Attic => "attic",
     }
 }
 
@@ -293,7 +294,7 @@ fn press_is_visible_in_the_same_frame() {
 
 #[test]
 fn the_map_is_that_of_the_world_the_player_is_in() {
-    for kind in [WorldKind::Town, WorldKind::Arena] {
+    for kind in [WorldKind::Town, WorldKind::Arena, WorldKind::Attic] {
         let mut game = Game::start(kind);
         assert_eq!(game.client.map(), Some(&game.bundle.maps[map_of(kind)]));
         assert_eq!(game.client.map_name(), Some(map_of(kind)));
@@ -2354,7 +2355,7 @@ fn what_the_server_has_confirmed_is_not_what_is_predicted() {
     assert_eq!(game.client.confirmed(), None);
 }
 
-/// Regression guard: «Подойдите ближе к порталу» was still there after the way through it.
+/// Regression guard: «Подойдите ближе к дверце» was still there after the way through it.
 #[test]
 fn what_was_said_in_one_world_is_not_shown_in_the_next() {
     let list = || ServerMsg::Welcome {

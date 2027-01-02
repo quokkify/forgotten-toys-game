@@ -11,11 +11,12 @@ use sim::arena::ArenaPhase;
 use sim::character::{Character, effective_stats};
 use sim::defs::{EnemyDefId, Ground, OwnSprite, Stat};
 use sim::levels::xp_to_leave;
+use sim::map::PORTAL_REACH;
 use sim::world::WorldKind;
 
 use super::hint::{self, picture_of};
 use super::inventory::{self, Pointed, Touched, What};
-use super::keys::{HOME, OVER, TO_THE_RUG, key_of, small_key_of};
+use super::keys::{HOME, OVER, key_of, small_key_of, way_to};
 use super::settings::Change;
 use super::skin::{Skin, TEA};
 use super::widgets::{
@@ -59,6 +60,9 @@ const BUTTONS: [Rect; 2] = [
     place(31.0, 127.0, 54.0, 20.0),
     place(87.0, 127.0, 54.0, 20.0),
 ];
+
+/// What the town says to whoever stands at none of its doors.
+pub(super) const DOORS: &str = "Дверцы: ковёр и чердак";
 
 const HEIGHT: f32 = 2.0 * Viewport::BASE_HALF.y;
 const EMPTY_MAP: Color32 = {
@@ -120,6 +124,8 @@ pub(super) fn show(ui: &Ui, at: Rect, shown: &Shown) -> Answer {
                 boss(ui, shown, to(BOSS), to(BOSS_BAR));
                 (None, None)
             }
+            // Of a boss and its round there is nothing to tell.
+            WorldKind::Attic => (None, None),
         };
         let name = character(ui, shown, to(CHARACTER));
         let experience = experience(ui, shown, to(XP));
@@ -204,6 +210,7 @@ fn place_name(shown: &Shown) -> String {
     let view = shown.view;
     match (view.world, view.phase) {
         (WorldKind::Town, _) => "Кукольный дом".to_owned(),
+        (WorldKind::Attic, _) => "Чердак".to_owned(),
         (WorldKind::Arena, ArenaPhase::Empty) => "Ковёр".to_owned(),
         (
             WorldKind::Arena,
@@ -353,22 +360,22 @@ fn line<'a>(ui: &mut Ui, shown: &Shown<'a>, in_bag: Option<&str>, mut at: Rect) 
         galley_at(ui, at, Align2::LEFT_CENTER, text);
         return None;
     }
-    let portal = shown.map.and_then(|map| map.portal);
-    let at_portal = portal.is_some_and(|(pos, radius)| view.me.pos.distance(pos) <= radius);
-    match (in_bag, view.world) {
+    let door = shown
+        .map
+        .and_then(|map| map.portal_at(view.me.pos, PORTAL_REACH));
+    match (in_bag, door) {
         (Some(what), _) => text_at(ui, at, Align2::LEFT_CENTER, what, ACCENT, bold()),
         _ if view.bad_link => {
             let (what, family) = ("Плохая связь", FontFamily::Proportional);
             text_at(ui, at, Align2::LEFT_CENTER, what, WARNING, family);
         }
-        (None, WorldKind::Arena) => way(ui, shown, Command::Escape, HOME, at),
-        (None, WorldKind::Town) if at_portal => {
-            way(ui, shown, Command::Portal, TO_THE_RUG, at);
+        // At any door of any world, as far from it as the server lets in.
+        (None, Some(door)) => way(ui, shown, Command::Portal, way_to(door.to), at),
+        (None, None) if view.world == WorldKind::Town => {
+            let family = FontFamily::Proportional;
+            text_at(ui, at, Align2::LEFT_CENTER, DOORS, DIM, family);
         }
-        (None, WorldKind::Town) => {
-            let (what, family) = ("Дверца ведёт на ковёр", FontFamily::Proportional);
-            text_at(ui, at, Align2::LEFT_CENTER, what, DIM, family);
-        }
+        (None, None) => way(ui, shown, Command::Escape, HOME, at),
     }
     None
 }

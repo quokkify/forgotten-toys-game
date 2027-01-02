@@ -3,7 +3,7 @@
 use egui::{Align2, Rect, RichText, Ui};
 use sim::world::WorldKind;
 
-use super::keys::{HOME, TO_THE_RUG, key_of};
+use super::keys::{HOME, THROUGH_A_DOOR, key_of};
 use super::widgets::{divider, panel_at, row};
 use super::{ACCENT, DIM, Shown};
 use crate::frames::Pace;
@@ -50,7 +50,9 @@ fn first<'a>(shown: &Shown<'a>) -> Option<First<'a>> {
         (Some(report), _) => Some(First::Report(report)),
         (None, WorldKind::Town) if settings.hints => Some(First::Keys),
         (None, WorldKind::Town) => Some(First::KeyToHints),
-        (None, WorldKind::Arena) => settings.hints_in_fight.then_some(First::Keys),
+        (None, WorldKind::Arena | WorldKind::Attic) => {
+            settings.hints_in_fight.then_some(First::Keys)
+        }
     }
 }
 
@@ -63,7 +65,7 @@ fn keys(ui: &mut Ui, shown: &Shown) {
         (&[Shoot, AutoFire], "стрелять, авто"),
         (&[Ability], "залп"),
         (&[Heal], "лечиться"),
-        (&[Portal], TO_THE_RUG),
+        (&[Portal], THROUGH_A_DOOR),
         (&[Escape], HOME),
         (&[Menu], "к персонажам"),
         (&[TurnLeft, TurnRight], "поворот вида"),
@@ -73,7 +75,7 @@ fn keys(ui: &mut Ui, shown: &Shown) {
         (&[Hints], "подсказки"),
     ];
     for (commands, what) in rows {
-        // On the rug, there is no more room above the middle.
+        // Out of the town, there is no more room above the middle.
         if matches!(commands, [Menu | Hints | Sight]) && shown.view.world != WorldKind::Town {
             continue;
         }

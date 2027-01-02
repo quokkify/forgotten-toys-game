@@ -19,9 +19,12 @@ use sim::character::{Character, CharacterSummary, Item, effective_stats};
 use sim::defs::{
     ClassId, EnemyDefId, ItemDef, ItemDefId, ItemKind, Page as SpritePage, STRIP, Sprite,
 };
+use sim::map::PORTAL_REACH;
 use sim::world::WorldKind;
 use winit::keyboard::KeyCode;
 
+use super::keys::way_to;
+use super::panel::DOORS;
 use super::settings::{Choosing, Page, Place};
 use super::skin::{ALL_ICONS, BACKGROUNDS, LARGEST_ICON, PIECES, Skin, TEA, cut, shrink, shrunk};
 use super::*;
@@ -250,6 +253,7 @@ impl Stage {
         let map = match self.view.world {
             WorldKind::Town => "town",
             WorldKind::Arena => "arena",
+            WorldKind::Attic => "attic",
         };
         let things = Things {
             you: self.you,
@@ -1184,16 +1188,15 @@ fn assert_field_is_free(stage: &Stage, painted: &Painted) {
 fn the_corner_and_the_panel_keep_to_their_places() {
     for window in WINDOWS {
         // With the list of the keys, with a thing under the mouse, and with the report.
-        for (kind, pointed, report) in
-            [WorldKind::Town, WorldKind::Arena]
-                .into_iter()
-                .flat_map(|kind| {
-                    [
-                        (kind, false, false),
-                        (kind, true, false),
-                        (kind, false, true),
-                    ]
-                })
+        for (kind, pointed, report) in [WorldKind::Town, WorldKind::Arena, WorldKind::Attic]
+            .into_iter()
+            .flat_map(|kind| {
+                [
+                    (kind, false, false),
+                    (kind, true, false),
+                    (kind, false, true),
+                ]
+            })
         {
             let mut stage = full(kind);
             stage.window = window;
@@ -1308,23 +1311,97 @@ fn the_panel_tells_of_the_character_and_the_place() {
         "×2",
         "F",
         "Кукольный дом",
-        "Дверца ведёт на ковёр",
+        DOORS,
     ] {
         town.find(text);
     }
     let by_portal = Stage::new(by_the_door()).settled();
     by_portal.find("X");
-    assert!(!by_portal.text().contains("Дверца"));
+    assert!(!by_portal.text().contains(DOORS));
+    // The line names the place behind this door. The list of the keys is for all the doors.
+    let ways = by_portal.texts.iter();
+    assert_eq!(ways.filter(|(text, _)| text == "на ковёр").count(), 1);
+    by_portal.find("в дверцу");
+    let by_attic = Stage::new(world(WorldKind::Town, vec2(20.25, 11.25))).settled();
+    by_attic.find("X");
+    by_attic.find("на чердак");
+    assert!(!by_attic.text().contains("на ковёр"));
     let arena = Stage::new(world(WorldKind::Arena, vec2(20.0, 20.0))).settled();
     for text in ["Ковёр", "домой", "R"] {
         arena.find(text);
     }
-    // While the keys are open, too, each is named the same way.
-    let ways = by_portal.texts.iter();
-    assert_eq!(ways.filter(|(text, _)| text == "на ковёр").count(), 2);
     // The key is higher than the line, but in the middle of it.
-    let off = arena.find("R").center().y - town.find("Дверца ведёт на ковёр").center().y;
+    let off = arena.find("R").center().y - town.find(DOORS).center().y;
     assert!(off.abs() < 0.6, "{off}");
+    // Of a boss and its round there is nothing to tell.
+    let attic = Stage::new(world(WorldKind::Attic, vec2(20.0, 20.0))).settled();
+    for text in ["Чердак", "домой", "R"] {
+        attic.find(text);
+    }
+    for other in ["Ковёр", "Круг", "Босс"] {
+        assert!(!attic.text().contains(other), "{other}");
+    }
+}
+
+/// Regression guard: only the doors of the town told of their key.
+#[test]
+fn the_doors_of_the_attic_tell_of_their_key_too() {
+    let mut stage = with_hints(WorldKind::Attic, false);
+    let doors = stage.bundle.maps["attic"].portals.clone();
+    assert!(!doors.is_empty());
+    for door in doors {
+        stage.view.me.pos = door.centre;
+        let at_the_door = stage.settled();
+        at_the_door.find("Чердак");
+        assert_eq!(stage.line(&at_the_door), ["X", "домой"]);
+        // A step away from it there is only the key that works anywhere.
+        stage.view.me.pos = door.centre + vec2(0.0, door.radius + PORTAL_REACH + 0.1);
+        let beside = stage.settled();
+        assert_eq!(stage.line(&beside), ["R", "домой"]);
+        assert!(!beside.texts.iter().any(|(text, _)| text == "X"));
+    }
+}
+
+/// Regression guard: the server lets in whoever is half a tile from the edge of a door, but the line
+/// told of the key only on the door itself.
+#[test]
+fn the_key_of_a_door_is_told_as_far_as_it_works() {
+    for (kind, home) in [(WorldKind::Town, None), (WorldKind::Attic, Some("домой"))] {
+        let mut stage = with_hints(kind, false);
+        let map = if kind == WorldKind::Town {
+            "town"
+        } else {
+            "attic"
+        };
+        let doors = stage.bundle.maps[map].portals.clone();
+        assert!(!doors.is_empty());
+        for door in doors {
+            let way = home.unwrap_or(way_to(door.to));
+            for beside in [0.0, PORTAL_REACH - 0.1] {
+                stage.view.me.pos = door.centre + vec2(0.0, door.radius + beside);
+                let near = stage.settled();
+                assert_eq!(
+                    stage.line(&near),
+                    ["X", way],
+                    "{beside} from a door of {map}"
+                );
+            }
+            stage.view.me.pos = door.centre + vec2(0.0, door.radius + PORTAL_REACH + 0.1);
+            let far = stage.settled();
+            assert!(
+                !stage.line(&far).contains(&"X".to_owned()),
+                "a door of {map}"
+            );
+        }
+    }
+}
+
+/// Regression guard: where there are several doors, the key was said to lead to the rug.
+#[test]
+fn the_key_of_the_doors_is_told_for_all_of_them() {
+    let keys = said_on_field(&Stage::new(world(WorldKind::Town, vec2(20.0, 15.0))));
+    let row = keys.iter().position(|text| text == "в дверцу");
+    assert_eq!(row.map(|row| keys[row - 1].as_str()), Some("X"), "{keys:?}");
 }
 
 #[test]
@@ -1597,7 +1674,7 @@ fn by_the_door() -> ViewState {
 fn the_line_tells_what_matters_most() {
     for (kind, mut calm) in [
         (WorldKind::Arena, vec!["R", "домой"]),
-        (WorldKind::Town, vec!["Дверца ведёт на ковёр"]),
+        (WorldKind::Town, vec![DOORS]),
     ] {
         let mut stage = Stage::new(world(kind, vec2(20.0, 15.0)));
         stage.view.tick = 1000.0;
@@ -2436,7 +2513,7 @@ fn the_left_button_works_the_settings_and_can_be_chosen() {
             assert_eq!(stage.change("Вид"), Some(Change::Page(Page::View)));
             assert_eq!(stage.change("Звук"), Some(Change::Page(Page::Sound)));
             let portal = Change::Choose(Command::Portal);
-            assert_eq!(stage.change("На ковёр"), Some(portal));
+            assert_eq!(stage.change("Войти в дверцу"), Some(portal));
         }
         // On the row that waits, it is the button itself.
         let left = Change::Bind(Command::Heal, Binding::Mouse(MouseKey::Left));

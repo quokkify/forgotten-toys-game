@@ -8,7 +8,7 @@ use glam::{UVec2, Vec2, uvec2, vec2};
 use image::{Rgba, RgbaImage};
 use render::{DrawItem, Layer, Shape, build_scene, draw_offscreen, viewport};
 use sim::defs::Bundle;
-use sim::map::Map;
+use sim::map::{Map, Picture};
 
 const BLACK: Rgba<u8> = Rgba([0, 0, 0, 255]);
 const RED: Rgba<u8> = Rgba([255, 0, 0, 255]);
@@ -97,10 +97,10 @@ fn detail_keeps_the_size_on_screen() {
             (name, density, quarters(width, height, scale))
         }))
     });
-    assert_eq!((plain.pages.len(), detailed.pages.len()), (3, 5));
+    assert_eq!((plain.pages.len(), detailed.pages.len()), (4, 6));
 
     let mut map = map(uvec2(60, 60), "tile", &[]);
-    map.decals = vec![(vec2(39.0, 30.2), "cloth".to_owned())];
+    map.decals = Picture::sorted([(vec2(39.0, 30.2), "cloth")]);
     let view = alone(vec2(30.13, 29.71));
     for (scale, size) in windows() {
         for degrees in [0.0, 37.0] {
@@ -138,7 +138,7 @@ fn detail_is_scaled_down_smoothly() {
     });
     let bundle = with_files(&[("checked", 8, checked)]);
     let mut map = map(uvec2(60, 60), "floor_wood", &[]);
-    map.decals = vec![(vec2(30.0, 30.0), "checked".to_owned())];
+    map.decals = Picture::sorted([(vec2(30.0, 30.0), "checked")]);
     let view = alone(vec2(30.013, 29.971));
     for (scale, size) in windows() {
         for degrees in [0.0, 37.0] {

@@ -16,6 +16,7 @@ use image::{Rgba, RgbaImage, imageops};
 use render::{DrawItem, Layer, Shape, build_scene, draw_offscreen, viewport};
 use sim::EntityId;
 use sim::defs::{ClassId, EnemyDefId};
+use sim::map::Picture;
 
 // --- Worlds built by hand ------------------------------------------------------------------------
 
@@ -906,7 +907,7 @@ fn see_through_edges_leave_no_fringe() {
     let tile = RgbaImage::from_pixel(24, 24, grey);
     let bundle = with_sprites(&[("tile", tile), ("cloth", cloth)]);
     let mut map = map(uvec2(60, 60), "tile", &[]);
-    map.decals = vec![(vec2(30.0, 30.0), "cloth".to_owned())];
+    map.decals = Picture::sorted([(vec2(30.0, 30.0), "cloth")]);
     let view = alone(vec2(30.0, 30.0));
     let floor = floor_of(&build_scene(
         &view,
@@ -950,7 +951,7 @@ fn an_unknown_sprite_is_left_out_with_one_warning() {
         log::set_max_level(log::LevelFilter::Warn);
     });
     let mut map = map(uvec2(20, 20), "no such floor", &[uvec2(12, 10)]);
-    map.decals = vec![(vec2(10.0, 10.0), "no such decal".to_owned())];
+    map.decals = Picture::sorted([(vec2(10.0, 10.0), "no such decal")]);
     let mut view = crowd(vec2(10.0, 10.0));
     view.me.class = ClassId("no such class".to_owned());
     view.others[0].class = ClassId("no such class".to_owned());

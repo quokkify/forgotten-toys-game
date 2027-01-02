@@ -1,4 +1,4 @@
-//! The game server: two worlds, the connections of the players and their characters on disk.
+//! The game server: three worlds, the connections of the players and their characters on disk.
 
 mod bench;
 mod http;
@@ -111,7 +111,7 @@ pub struct RunningServer {
     /// Set at the very end, when everything is saved and closed.
     stopped: watch::Receiver<Option<StopReason>>,
     #[cfg(feature = "test-hooks")]
-    worlds: [WorldHandle; 2],
+    worlds: [WorldHandle; 3],
 }
 
 impl RunningServer {
@@ -184,6 +184,7 @@ struct LiveContent {
     rules: Arc<Content>,
     town: Arc<Map>,
     arena: Arc<Map>,
+    attic: Arc<Map>,
     /// The `ServerMsg::Part`s of `ServerMsg::Content`, encoded once: a copy shares their bytes.
     parts: Vec<Bytes>,
 }
@@ -203,6 +204,7 @@ impl LiveContent {
                 .with_context(|| format!("there is no map {name}"))
         };
         let (town, arena) = (map(WorldKind::Town)?, map(WorldKind::Arena)?);
+        let attic = map(WorldKind::Attic)?;
         let rules = Arc::new(bundle.content.clone());
         let whole = encode(&ServerMsg::Content(Box::new(bundle)));
         ensure!(
@@ -216,6 +218,7 @@ impl LiveContent {
             rules,
             town,
             arena,
+            attic,
             parts: parts.collect(),
         })
     }
@@ -224,6 +227,7 @@ impl LiveContent {
         match kind {
             WorldKind::Town => "town",
             WorldKind::Arena => "arena",
+            WorldKind::Attic => "attic",
         }
     }
 
@@ -231,6 +235,7 @@ impl LiveContent {
         match kind {
             WorldKind::Town => &self.town,
             WorldKind::Arena => &self.arena,
+            WorldKind::Attic => &self.attic,
         }
     }
 }
@@ -241,7 +246,7 @@ struct Shared {
     store: Store,
     content: watch::Sender<Arc<LiveContent>>,
     /// By `WorldKind`.
-    worlds: [WorldHandle; 2],
+    worlds: [WorldHandle; 3],
     /// The characters that belong to a living connection.
     taken: Mutex<HashMap<CharacterId, Arc<Holder>>>,
     /// Tells everyone who waits when one of them is free again.
@@ -268,11 +273,12 @@ impl Shared {
         };
         let (town, town_thread) = spawn(WorldKind::Town)?;
         let (arena, arena_thread) = spawn(WorldKind::Arena)?;
+        let (attic, attic_thread) = spawn(WorldKind::Attic)?;
         let shared = Self {
             port,
             store,
             content: watch::Sender::new(content),
-            worlds: [town, arena],
+            worlds: [town, arena, attic],
             taken: Mutex::default(),
             freed: Notify::new(),
             last_entity: AtomicU32::new(0),
@@ -284,11 +290,16 @@ impl Shared {
             #[cfg(feature = "test-hooks")]
             test: TestHooks::default(),
         };
-        Ok((shared, [town_thread, arena_thread]))
+        Ok((shared, [town_thread, arena_thread, attic_thread]))
     }
 
     fn world(&self, kind: WorldKind) -> &WorldHandle {
-        &self.worlds[kind as usize]
+        let [town, arena, attic] = &self.worlds;
+        match kind {
+            WorldKind::Town => town,
+            WorldKind::Arena => arena,
+            WorldKind::Attic => attic,
+        }
     }
 
     /// Pings go out often enough for a few of them to be lost in this time.
@@ -329,7 +340,7 @@ impl Shared {
     }
 }
 
-type Threads = [JoinHandle<()>; 2];
+type Threads = [JoinHandle<()>; 3];
 
 /// Keeps a character for one connection.
 struct Claim<'a> {

@@ -207,10 +207,12 @@ impl Game {
         }
         let playing = self.view().screen == Screen::World;
         let in_town = playing && self.view().world == WorldKind::Town;
+        // On the rug there are none.
+        let has_doors = playing && self.view().world != WorldKind::Arena;
         let steps = self.input.settings().turning == Turning::Steps;
         for command in self.input.commands(binding) {
             match command {
-                Command::Portal if in_town => self.driver.send(ClientMsg::EnterPortal),
+                Command::Portal if has_doors => self.driver.send(ClientMsg::EnterPortal),
                 Command::Escape if playing => self.driver.send(ClientMsg::Escape),
                 // Nobody should leave a fight for good by accident.
                 Command::Menu if in_town => self.driver.send(ClientMsg::ToMenu),
@@ -417,10 +419,10 @@ impl Game {
         let client = &self.driver.client;
         let view = client.view();
         let request = match view.screen {
-            Screen::World if view.world == WorldKind::Town => Some(ClientMsg::EnterPortal),
+            Screen::World if view.world != WorldKind::Arena => Some(ClientMsg::EnterPortal),
             _ => client.way_in(),
         };
-        let fights = view.screen == Screen::World && view.world == WorldKind::Arena;
+        let fights = view.screen == Screen::World && view.world != WorldKind::Town;
         if let Some(request) = request
             && self.now >= self.ask_at
         {
@@ -948,6 +950,11 @@ pub(crate) mod tests {
         });
         let input = inputs.expect("inputs are sent");
         assert!(input.mv.is_some() && input.buttons == SHOOT, "{input:?}");
+
+        // That would be the wrong door, and the way on leads back through it.
+        say(&line, enter(&scene(), WorldKind::Attic, "attic"));
+        assert_eq!(asked(&mut game, 8.0), [ClientMsg::EnterPortal]);
+        assert_eq!(game.stage(), Stage::Elsewhere);
     }
 
     /// Answers what the game has sent like a server with `--bench`.
@@ -1654,21 +1661,23 @@ pub(crate) mod tests {
 
     #[test]
     fn keys_for_the_way_there_and_back_ask_the_server() {
-        let (mut game, line) = in_town();
-        for (key, message) in [
-            (KeyCode::KeyX, ClientMsg::EnterPortal),
-            (KeyCode::KeyR, ClientMsg::Escape),
-        ] {
-            game.key(key, true);
-            game.key(key, false);
-            assert_eq!(line.borrow_mut().sent.pop(), Some(message));
-            assert_eq!(line.borrow().sent, []);
+        // The attic has doors of its own: those home.
+        for (mut game, line) in [in_town(), in_world(WorldKind::Attic, "attic")] {
+            for (key, message) in [
+                (KeyCode::KeyX, ClientMsg::EnterPortal),
+                (KeyCode::KeyR, ClientMsg::Escape),
+            ] {
+                game.key(key, true);
+                game.key(key, false);
+                assert_eq!(line.borrow_mut().sent.pop(), Some(message));
+                assert_eq!(line.borrow().sent, []);
+            }
         }
     }
 
     /// Regression guard: on the rug it was sent too, and the server answered that there is no portal.
     #[test]
-    fn the_key_of_the_portal_is_sent_only_in_the_town() {
+    fn the_key_of_the_portal_is_sent_only_where_there_is_one() {
         for (mut game, line) in [in_world(WorldKind::Arena, "arena"), at_the_list()] {
             game.key(KeyCode::KeyX, true);
             game.key(KeyCode::KeyX, false);
@@ -1686,10 +1695,12 @@ pub(crate) mod tests {
         press(&mut game);
         assert_eq!(line.borrow().sent, [ClientMsg::ToMenu]);
 
-        // On the rug, it would take the character out of the fight by accident.
-        let (mut game, line) = in_world(WorldKind::Arena, "arena");
-        press(&mut game);
-        assert_eq!(line.borrow().sent, []);
+        // Elsewhere, it would take the character out of the fight by accident.
+        for (world, map) in [(WorldKind::Arena, "arena"), (WorldKind::Attic, "attic")] {
+            let (mut game, line) = in_world(world, map);
+            press(&mut game);
+            assert_eq!(line.borrow().sent, []);
+        }
         let (mut game, line) = at_the_list();
         press(&mut game);
         assert_eq!(line.borrow().sent, []);
@@ -3399,13 +3410,29 @@ pub(crate) mod tests {
         page.click(&mut game, "Взять");
         assert_eq!(wishes(&line), [DevCommand::Give(second.clone())]);
 
-        let door = game.driver.client.map().unwrap().portal.unwrap().0;
+        let door = game.driver.client.map().unwrap().portals[0].centre;
         page.click(&mut game, "К порталу");
         assert_eq!(wishes(&line), [DevCommand::Move(door)]);
-        // There is none on the rug.
-        let (mut game, line, page) = developing(WorldKind::Arena, "arena");
-        page.click(&mut game, "К порталу");
-        assert_eq!(wishes(&line), []);
+        // There is none on the rug, and the attic has only those home.
+        for (kind, map) in [(WorldKind::Arena, "arena"), (WorldKind::Attic, "attic")] {
+            let (mut game, line, page) = developing(kind, map);
+            page.click(&mut game, "К порталу");
+            assert_eq!(wishes(&line), []);
+        }
+    }
+
+    /// It was the first door of the map, whichever that is.
+    #[test]
+    fn the_panel_leads_to_the_door_to_the_rug() {
+        let mut bundle = content::load(DATA.as_ref()).unwrap();
+        let doors = &mut bundle.maps.get_mut("town").unwrap().portals;
+        doors.sort_by_key(|door| door.to == WorldKind::Arena);
+        let rug = doors.last().unwrap().centre;
+        assert!(doors.len() > 1);
+        let (mut game, line) = in_world_of(bundle, WorldKind::Town, "town");
+        press(&mut game, KeyCode::F1);
+        Page::new().click(&mut game, "К порталу");
+        assert_eq!(wishes(&line), [DevCommand::Move(rug)]);
     }
 
     #[test]

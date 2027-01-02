@@ -1,16 +1,20 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use glam::{UVec2, Vec2};
 use sim::defs::{
     Action, Aim, Bundle, ClassDef, EnemyDefId, ItemDefId, ItemKind, LootDef, ShotDef, Slot, Sprite,
     Stat, Target,
 };
+use sim::map::{Map, PORTAL_REACH, Picture};
 use sim::math::secs;
+use sim::world::WorldKind;
 use sim::world::{EVENTS_KEPT, FREEZE_AFTER, PLAN_AHEAD};
 use sim::{TICK_RATE, Tick};
 
 use crate::ContentError;
 use crate::maps::TILE;
+use crate::ways::{Walk, narrow};
 
 // Fairness limits of the engine: the content may tune the fight only inside them.
 /// A faster bullet fired off screen can hit before the player had 0.6 s to see it.
@@ -23,6 +27,17 @@ const MAX_BULLET_LIFE: Tick = EVENTS_KEPT - PLAN_AHEAD - FREEZE_AFTER;
 /// A warning is kept from its notice to its end with the last shot, or newcomers would not be told
 /// of it.
 const MAX_TELEGRAPH: Tick = EVENTS_KEPT - PLAN_AHEAD;
+
+/// How far from an entrance of the attic the middle of a door home may be, in tiles.
+const DOOR_NEAR: f32 = 3.0;
+/// The tiles of the attic each way.
+const ATTIC_SIDE: u32 = 512;
+/// So many tiles at the edge of the attic are walls, or nothing but the backdrop.
+const ATTIC_EDGE: u32 = 4;
+/// How far apart the entrances of the attic are at least, in tiles.
+const ENTRANCES_APART: f32 = 150.0;
+/// The share of the floor of the attic that there may be no way to.
+const MAX_MISSED: f32 = 0.002;
 
 const GEAR_SLOTS: [Slot; 4] = [Slot::Weapon, Slot::Ability, Slot::Armor, Slot::Ring];
 
@@ -173,6 +188,12 @@ impl Check<'_> {
                 format!("unknown enemy {:?}", id.0),
             );
         }
+        self.require(
+            self.bundle.content.rules.attic.players > 0,
+            FILE,
+            "attic.players",
+            "must be at least 1, or nobody gets in",
+        );
     }
 
     fn levels(&mut self) {
@@ -605,9 +626,13 @@ impl Check<'_> {
         let radius = self.bundle.content.rules.player.radius;
         for (name, map) in &self.bundle.maps {
             let file = format!("maps/{name}.tmx");
+            let leads_to = |to| map.portals.iter().any(|portal| portal.to == to);
             let missing = match name.as_str() {
                 "arena" if map.circle.is_none() => Some("circle_radius"),
-                "town" if map.portal.is_none() => Some("portal"),
+                "town" if !(leads_to(WorldKind::Arena) && leads_to(WorldKind::Attic)) => {
+                    Some("portal")
+                }
+                "attic" if map.entrances.is_empty() => Some("entrance"),
                 _ => None,
             };
             if let Some(field) = missing {
@@ -627,35 +652,86 @@ impl Check<'_> {
                 "spawn",
                 "is inside a wall or outside the map",
             );
-            let floors: BTreeSet<_> = map.floor.iter().filter(|s| !s.is_empty()).collect();
+            for (i, entrance) in map.entrances.iter().enumerate() {
+                let field = format!("entrances[{i}]");
+                self.require(
+                    !map.blocked(*entrance, radius),
+                    &file,
+                    field.clone(),
+                    "is inside a wall or outside the map",
+                );
+                let mut home = map.portals.iter().filter(|p| p.to == WorldKind::Town);
+                self.require(
+                    home.any(|door| door.centre.distance(*entrance) <= DOOR_NEAR),
+                    &file,
+                    field,
+                    format!("has no door to the town within {DOOR_NEAR} tiles"),
+                );
+                self.require(
+                    map.portal_at(*entrance, PORTAL_REACH).is_none(),
+                    &file,
+                    format!("entrances[{i}]"),
+                    "is at a door, so a second press would lead straight out again",
+                );
+            }
+            let blocks = map.blocks.iter().map(|block| usize::from(block.name));
+            let blocks: BTreeSet<_> = blocks.map(|name| &map.names[name]).collect();
+            let floors: BTreeSet<_> = map.names.iter().filter(|s| !s.is_empty()).collect();
             for sprite in floors {
-                self.sprite(&file, "floor", sprite);
+                let (field, what) = match blocks.contains(sprite) {
+                    true => ("blocks", "block"),
+                    false => ("floor", "floor"),
+                };
+                self.sprite(&file, field, sprite);
                 // A wall may have a sprite of its own for the top.
                 for sprite in [sprite.clone(), format!("{sprite}.top")] {
                     self.require(
                         !self.see_through.contains(&sprite),
                         &file,
-                        "floor",
-                        format!("{sprite:?} is see-through, and nothing is drawn under a floor"),
+                        field,
+                        format!("{sprite:?} is see-through, and nothing is drawn under a {what}"),
                     );
                 }
             }
-            if let Some((centre, portal)) = map.portal {
-                self.number(&file, "portal.x", centre.x);
-                self.number(&file, "portal.y", centre.y);
-                self.number(&file, "portal.radius", portal);
+            self.floor(&file, map);
+            self.variants(&file, map);
+            self.blocks(&file, map);
+            let own = match name.as_str() {
+                "town" => Some(WorldKind::Town),
+                "arena" => Some(WorldKind::Arena),
+                "attic" => Some(WorldKind::Attic),
+                _ => None,
+            };
+            for (i, portal) in map.portals.iter().enumerate() {
+                let field = |of: &str| format!("portals[{i}].{of}");
+                self.number(&file, field("x"), portal.centre.x);
+                self.number(&file, field("y"), portal.centre.y);
+                self.number(&file, field("radius"), portal.radius);
+                self.sprite(&file, field("sprite"), &portal.sprite);
+                let wrong = match (own, portal.to) {
+                    (Some(own), to) if own == to => "leads into the world that it is in",
+                    (Some(WorldKind::Attic), to) if to != WorldKind::Town => {
+                        "must be the town, as of every door here"
+                    }
+                    _ => continue,
+                };
+                self.fail(&file, field("to"), wrong);
             }
-            for (i, (position, sprite)) in map.decals.iter().enumerate() {
-                self.number(&file, format!("decals[{i}].x"), position.x);
-                self.number(&file, format!("decals[{i}].y"), position.y);
-                self.sprite(&file, format!("decals[{i}]"), sprite);
+            if own == Some(WorldKind::Attic) {
+                self.attic(&file, map, radius);
             }
-            for (i, (position, sprite)) in map.props.iter().enumerate() {
-                for (axis, value) in [("x", position.x), ("y", position.y)] {
-                    let field = format!("props[{i}].{axis}");
+            let most = map.max_lying() * TILE as f32;
+            for Picture { pos, sprite, order } in &map.decals {
+                self.number(&file, format!("decals[{order}].x"), pos.x);
+                self.number(&file, format!("decals[{order}].y"), pos.y);
+                self.picture(&file, format!("decals[{order}]"), sprite, most);
+            }
+            for Picture { pos, sprite, order } in &map.props {
+                for (axis, value) in [("x", pos.x), ("y", pos.y)] {
+                    let field = format!("props[{order}].{axis}");
                     self.require(value.is_finite(), &file, field, "must be a finite number");
                 }
-                self.sprite(&file, format!("props[{i}]"), sprite);
+                self.picture(&file, format!("props[{order}]"), sprite, most);
             }
             if let Some(sprite) = &map.backdrop {
                 self.sprite(&file, "backdrop", sprite);
@@ -674,6 +750,242 @@ impl Check<'_> {
                 );
             }
         }
+    }
+
+    /// In points. `None` if it is unknown, which is a mistake of its own.
+    fn size(&self, sprite: &str) -> Option<Vec2> {
+        self.bundle.sprites.get(sprite).map(Sprite::size)
+    }
+
+    /// A floor lies over the world as a grid, and every tile shows its part of it.
+    fn floor(&mut self, file: &str, map: &Map) {
+        let free = map
+            .tiles
+            .iter()
+            .zip(&map.solid)
+            .filter(|(_, solid)| !**solid);
+        let floors: BTreeSet<_> = free.map(|(number, _)| usize::from(*number)).collect();
+        for sprite in floors.into_iter().map(|number| &map.names[number]) {
+            let Some(size) = self.size(sprite) else {
+                continue;
+            };
+            self.require(
+                (size % TILE as f32).cmpeq(Vec2::ZERO).all(),
+                file,
+                "floor",
+                format!(
+                    "{sprite}.png is {}×{}, but a floor needs whole tiles of {TILE}×{TILE}",
+                    size.x, size.y
+                ),
+            );
+        }
+    }
+
+    /// `floor_attic_a` and `floor_attic_b` are variants of one floor. Where a picture of several tiles
+    /// has begun, no other variant goes on.
+    fn variants(&mut self, file: &str, map: &Map) {
+        // For the number of every name: which floor it is a variant of, and the tiles of its picture.
+        let mut floors = Vec::new();
+        let grids = map.names.iter().map(|name| {
+            let (floor, variant) = name.rsplit_once('_')?;
+            let size = (self.size(name)? / TILE as f32).as_uvec2();
+            if variant.len() != 1 || size.min_element() == 0 || size == UVec2::ONE {
+                return None;
+            }
+            let floor = (floor, size);
+            let known = floors.iter().position(|known| *known == floor);
+            let number = known.unwrap_or_else(|| {
+                floors.push(floor);
+                floors.len() - 1
+            });
+            Some((number, size))
+        });
+        let grids: Vec<_> = grids.collect();
+        // For every floor: the number of the variant that each picture has begun with, at the place of
+        // its first tile. None has the number 0.
+        let mut begun = vec![vec![0; map.tiles.len()]; floors.len()];
+        let mut cut = Vec::new();
+        for (i, number) in (0..).zip(&map.tiles) {
+            let Some(&Some((floor, size))) = grids.get(usize::from(*number)) else {
+                continue;
+            };
+            if map.solid[i as usize] {
+                continue;
+            }
+            let tile = UVec2::new(i % map.size.x, i / map.size.x);
+            let first = tile - tile % size;
+            let variant = &mut begun[floor][(first.y * map.size.x + first.x) as usize];
+            if *variant == 0 {
+                *variant = *number;
+            } else if *variant != *number {
+                cut.push((tile, [*number, *variant], size));
+            }
+        }
+        if let Some((_, names, size)) = cut.first() {
+            let [other, first] = names.map(|number| &map.names[usize::from(number)]);
+            let tiles = named(cut.iter().map(|(tile, ..)| *tile));
+            let reason = format!(
+                "{tiles}: {other:?} where a picture of {first:?} goes on, which is {}×{} tiles large",
+                size.x, size.y
+            );
+            self.fail(file, "floor", reason);
+        }
+    }
+
+    /// The picture of the top is stretched over all tiles of a block, and the other one over each
+    /// tile of its sides.
+    fn blocks(&mut self, file: &str, map: &Map) {
+        // Of those with the same pictures and the same size, the first one stands for all.
+        let mut kinds: BTreeMap<_, BTreeMap<_, _>> = BTreeMap::new();
+        for block in &map.blocks {
+            let sizes = kinds.entry(&map.names[usize::from(block.name)]);
+            let places = sizes.or_default().entry(block.size.to_array());
+            places.or_insert(block.corner);
+        }
+        for (side, places) in kinds {
+            let Some(size) = self.size(side) else {
+                continue;
+            };
+            self.require(
+                size == Vec2::splat(TILE as f32),
+                file,
+                "blocks",
+                format!(
+                    "{side}.png is {}×{}, but the side of a block needs {TILE}×{TILE}",
+                    size.x, size.y
+                ),
+            );
+            let top = format!("{side}.top");
+            let Some(size) = self.size(&top) else {
+                let reason = format!("unknown sprite {top:?}, the top of a block");
+                self.fail(file, "blocks", reason);
+                continue;
+            };
+            for ([x, y], corner) in places {
+                let needed = UVec2::new(x, y) * TILE;
+                self.require(
+                    size == needed.as_vec2(),
+                    file,
+                    "blocks",
+                    format!(
+                        "{top}.png is {}×{}, but the block at tile ({}, {}) has {x}×{y} tiles and \
+                         needs {}×{}",
+                        size.x, size.y, corner.x, corner.y, needed.x, needed.y
+                    ),
+                );
+            }
+        }
+    }
+
+    /// It is too large for anyone to look over.
+    fn attic(&mut self, file: &str, map: &Map, radius: f32) {
+        let size = map.size;
+        self.require(
+            size == UVec2::splat(ATTIC_SIDE),
+            file,
+            "map",
+            format!(
+                "must have {ATTIC_SIDE}×{ATTIC_SIDE} tiles, not {}×{}",
+                size.x, size.y
+            ),
+        );
+        let tiles = (0..size.y).flat_map(|y| (0..size.x).map(move |x| UVec2::new(x, y)));
+        let floor = tiles.zip(map.tiles.iter().zip(&map.solid));
+        let floor = floor.filter(|(_, (number, solid))| **number != 0 && !**solid);
+        let at_edge = floor.map(|(tile, _)| tile).filter(|tile| {
+            let far = tile.min(size - 1 - tile);
+            far.min_element() < ATTIC_EDGE
+        });
+        let at_edge: Vec<_> = at_edge.collect();
+        self.require(
+            at_edge.is_empty(),
+            file,
+            "floor",
+            format!(
+                "{}: less than {ATTIC_EDGE} tiles from the edge, where only walls or nothing may be",
+                named(at_edge)
+            ),
+        );
+        let narrow = narrow(map);
+        self.require(
+            narrow.is_empty(),
+            file,
+            "walls",
+            format!("{}: in a passage narrower than 3 tiles", named(narrow)),
+        );
+        self.ways_in(file, map, radius);
+    }
+
+    /// The entrances are far apart, and each of them leads to everything else.
+    fn ways_in(&mut self, file: &str, map: &Map, radius: f32) {
+        // Of the others it is known that nobody can stand there.
+        let entrances = map.entrances.iter().enumerate();
+        let entrances: Vec<_> = entrances
+            .filter(|(_, at)| !map.blocked(**at, radius))
+            .collect();
+        for (i, at) in &entrances {
+            let field = format!("entrances[{i}]");
+            for (j, other) in entrances.iter().filter(|(j, _)| j < i) {
+                let apart = at.distance(**other);
+                self.require(
+                    apart >= ENTRANCES_APART,
+                    file,
+                    field.clone(),
+                    format!(
+                        "is {apart:.1} tiles from entrances[{j}], but must be at least \
+                         {ENTRANCES_APART}"
+                    ),
+                );
+            }
+            let walk = Walk::new(map, **at);
+            let missed: Vec<_> = walk.missed().collect();
+            self.require(
+                missed.len() as f32 <= walk.floor() as f32 * MAX_MISSED,
+                file,
+                field.clone(),
+                format!(
+                    "has no way to {}, which is more than {} % of the floor",
+                    named(missed),
+                    MAX_MISSED * 100.0
+                ),
+            );
+            for (j, other) in entrances.iter().filter(|(j, _)| j != i) {
+                self.require(
+                    walk.leads_to(**other),
+                    file,
+                    field.clone(),
+                    format!("has no way to entrances[{j}]"),
+                );
+            }
+        }
+    }
+
+    /// Something that lies or stands on a map. No side of it may be longer than `most` points.
+    fn picture(&mut self, file: &str, field: String, sprite: &str, most: f32) {
+        self.sprite(file, field.clone(), sprite);
+        if let Some(size) = self.size(sprite) {
+            self.require(
+                size.max_element() <= most,
+                file,
+                field,
+                format!(
+                    "{sprite}.png is {}×{}, but no side may be longer than {most}",
+                    size.x, size.y
+                ),
+            );
+        }
+    }
+}
+
+/// The first of `tiles`, and how many others there are.
+fn named(tiles: impl IntoIterator<Item = UVec2>) -> String {
+    let mut tiles = tiles.into_iter();
+    let first = tiles.next();
+    let first = first.map_or_else(String::new, |tile| format!("tile ({}, {})", tile.x, tile.y));
+    match tiles.count() {
+        0 => first,
+        1 => format!("{first} and 1 other"),
+        others => format!("{first} and {others} others"),
     }
 }
 

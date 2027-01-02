@@ -122,9 +122,11 @@ impl Bot {
         here.is_some_and(|(_, pos)| pos.distance(place) < tiles)
     }
 
+    /// The door to the rug.
     fn portal(&self) -> Option<Vec2> {
-        let (place, _) = self.client().map()?.portal?;
-        Some(place)
+        let mut doors = self.client().map()?.portals.iter();
+        let rug = doors.find(|portal| portal.to == WorldKind::Arena);
+        rug.map(|portal| portal.centre)
     }
 
     fn is_at_the_portal(&self) -> bool {

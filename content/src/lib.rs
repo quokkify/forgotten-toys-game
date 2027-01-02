@@ -4,6 +4,7 @@ mod maps;
 mod page;
 mod table;
 pub mod validate;
+pub mod ways;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -197,11 +198,13 @@ fn places(content: &Content, maps: &BTreeMap<String, Map>) -> Places {
 /// up on the page of a single map.
 fn sprites_of(content: &Content) -> Vec<String> {
     let Content {
-        rules: Rules {
-            player: _,
-            arena: _,
-            levels: _,
-        },
+        rules:
+            Rules {
+                player: _,
+                arena: _,
+                attic: _,
+                levels: _,
+            },
         classes,
         items,
         patterns,

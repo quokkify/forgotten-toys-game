@@ -5,9 +5,9 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use content::load;
-use glam::{IVec2, Vec2, ivec2, uvec2, vec2};
+use glam::{IVec2, UVec2, Vec2, ivec2, uvec2, vec2};
 use sim::defs::Bundle;
-use sim::map::Map;
+use sim::map::{Map, Picture};
 
 /// The middle of every room, and what lies on its floor.
 const ROOMS: [(&str, Vec2, &str); 5] = [
@@ -59,8 +59,7 @@ fn ways(map: &Map, radius: f32) -> BTreeMap<[i32; 2], f32> {
 }
 
 fn floor_at(map: &Map, place: Vec2) -> &str {
-    let tile = place.as_uvec2();
-    &map.floor[(tile.y * map.size.x + tile.x) as usize]
+    map.name(place.as_uvec2())
 }
 
 #[test]
@@ -90,17 +89,28 @@ fn every_room_of_the_town_can_be_reached() {
         );
     }
     // Nothing is walled up.
-    for tile in (0..map.size.element_product()).filter(|i| !map.solid[*i as usize]) {
-        let middle = uvec2(tile % map.size.x, tile / map.size.x).as_vec2() + 0.5;
+    for tile in tiles(map).filter(|tile| !map.is_solid(tile.as_ivec2())) {
+        let middle = tile.as_vec2() + 0.5;
         assert!(
             ways_of_a_player.contains_key(&node(middle).to_array()),
             "no way to {middle}"
         );
     }
 
-    let (portal, _) = map.portal.unwrap();
-    let far = ways_of_a_player[&node(portal).to_array()];
-    assert!(far <= 18.0, "{far} tiles to the rug");
+    for portal in &map.portals {
+        let far = ways_of_a_player[&node(portal.centre).to_array()];
+        assert!(far <= 18.0, "{far} tiles to {:?}", portal.to);
+    }
+}
+
+/// Whoever stands at one door is not about to take the other.
+#[test]
+fn the_doors_of_the_town_are_well_apart() {
+    let [rug, attic] = &town().portals[..] else {
+        panic!("two doors expected");
+    };
+    let apart = rug.centre.distance(attic.centre);
+    assert!(apart >= 4.0, "only {apart} tiles apart");
 }
 
 /// The browser test in `test-automation` walks there.
@@ -113,11 +123,20 @@ fn the_way_to_the_right_of_the_mat_is_free() {
     }
 }
 
+/// Row by row.
+fn tiles(map: &Map) -> impl Iterator<Item = UVec2> {
+    let UVec2 {
+        x: width,
+        y: height,
+    } = map.size;
+    (0..height).flat_map(move |y| (0..width).map(move |x| uvec2(x, y)))
+}
+
 /// How far `place` is from the nearest wall, in tiles.
 fn to_walls(map: &Map, place: Vec2) -> f32 {
-    let walls = (0..map.size.element_product()).filter(|i| map.solid[*i as usize]);
-    let far = walls.map(|i| {
-        let corner = uvec2(i % map.size.x, i / map.size.x).as_vec2();
+    let walls = tiles(map).filter(|tile| map.is_solid(tile.as_ivec2()));
+    let far = walls.map(|tile| {
+        let corner = tile.as_vec2();
         place.distance(place.clamp(corner, corner + 1.0))
     });
     far.fold(f32::INFINITY, f32::min)
@@ -133,13 +152,13 @@ fn trees_never_hide_a_room() {
         !inside || floor_at(map, place).is_empty()
     };
     let mut trees = 0;
-    for (place, sprite) in map.props.iter().filter(|(place, _)| outside(*place)) {
+    for Picture { pos, sprite, .. } in map.props.iter().filter(|prop| outside(prop.pos)) {
         let height = bundle().sprites[sprite].size().y / 24.0;
         trees += u32::from(height > 3.0);
-        let far = to_walls(map, *place);
+        let far = to_walls(map, *pos);
         assert!(
             far >= height - 1.5,
-            "{sprite} at {place} is {height} high and {far} from a wall"
+            "{sprite} at {pos} is {height} high and {far} from a wall"
         );
     }
     assert!(trees >= 20, "only {trees} trees");

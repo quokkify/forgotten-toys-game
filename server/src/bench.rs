@@ -16,8 +16,9 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::routing::post;
 use protocol::bench::{ENEMIES, Report, SCENE, ServerReport, Times};
 use sim::TICK_RATE;
+use sim::defs::OwnSprite;
 use sim::defs::{Action, Aim, Bundle, EnemyDef, EnemyDefId, PatternId, Phase, Target};
-use sim::map::Map;
+use sim::map::{Map, Portal};
 use sim::world::WorldKind;
 use tokio::sync::oneshot;
 use tokio::task::spawn_blocking;
@@ -83,7 +84,12 @@ pub(crate) fn scene(mut bundle: Bundle) -> anyhow::Result<Bundle> {
     content.rules.arena.countdown = 1.0;
 
     let town = map(&mut bundle, WorldKind::Town)?;
-    town.portal = Some((town.spawn, 1.0));
+    town.portals = vec![Portal {
+        centre: town.spawn,
+        radius: 1.0,
+        to: WorldKind::Arena,
+        sprite: OwnSprite::PORTAL.name().to_owned(),
+    }];
     let arena = map(&mut bundle, WorldKind::Arena)?;
     arena.spawn = arena.size.as_vec2() / 2.0;
     Ok(bundle)
@@ -355,7 +361,7 @@ mod tests {
         assert!(scene.content.enemies.contains_key(&boss));
         // Whoever comes to the town stands on the way to the rug.
         let town = &scene.maps["town"];
-        let (portal, radius) = town.portal.unwrap();
-        assert!(town.spawn.distance(portal) < radius);
+        let portal = town.portal_at(town.spawn, 0.0).unwrap();
+        assert_eq!(portal.to, WorldKind::Arena);
     }
 }

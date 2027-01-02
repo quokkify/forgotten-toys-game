@@ -337,7 +337,7 @@ pub fn damage_to_enemy(weapon: u32, atk: u32) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use glam::vec2;
+    use glam::{uvec2, vec2};
 
     use super::*;
     use crate::defs::PatternId;
@@ -488,6 +488,80 @@ mod tests {
         s.walk(SOUTH_EAST, 60);
         assert_close(s.p.pos.y - y, 4.0 * std::f32::consts::FRAC_1_SQRT_2, 0.001);
         assert!(!s.map.blocked(s.p.pos, 0.3));
+    }
+
+    /// Corners at (10, 8) and (16, 12).
+    fn beside_a_trunk(pos: Vec2) -> Sim {
+        let mut s = Sim::new();
+        s.map.put_block(uvec2(10, 8), uvec2(6, 4), "trunk").unwrap();
+        s.p.pos = pos;
+        s
+    }
+
+    /// How far `pos` is from the trunk.
+    fn from_trunk(pos: Vec2) -> f32 {
+        pos.distance(pos.clamp(vec2(10.0, 8.0), vec2(16.0, 12.0)))
+    }
+
+    #[test]
+    fn a_block_stops_a_body_on_every_side() {
+        const EIGHTH: u16 = 8192;
+        // Where it starts, the way into the trunk in eighths of a turn, and the way along the side.
+        for (start, into, along) in [
+            (vec2(12.0, 7.0), 2, Vec2::X),
+            (vec2(12.0, 13.0), 6, Vec2::X),
+            (vec2(9.0, 9.0), 0, Vec2::Y),
+            (vec2(17.0, 9.0), 4, Vec2::Y),
+        ] {
+            let mut s = beside_a_trunk(start);
+            s.walk(Angle(into * EIGHTH), 60);
+            let stop = from_trunk(s.p.pos);
+            assert!((0.299..0.4).contains(&stop), "{} from {start}", s.p.pos);
+            assert_close(s.p.pos.dot(along), start.dot(along), 1e-3);
+
+            // At an angle, it slides along the side, as it does along a wall.
+            for turn in [1, 7] {
+                let mv = Angle((into + turn) % 8 * EIGHTH);
+                let before = s.p.pos;
+                s.walk(mv, 15);
+                let way = s.p.pos - before;
+                let expected = mv.dir().dot(along) * 4.0 * 15.0 / TICK_RATE as f32;
+                assert_close(way.dot(along), expected, 1e-3);
+                let stop = from_trunk(s.p.pos);
+                assert!((0.299..0.4).contains(&stop), "{} from {start}", s.p.pos);
+            }
+        }
+    }
+
+    #[test]
+    fn a_body_at_the_corner_of_a_block_neither_passes_nor_sticks() {
+        const WEST: Angle = Angle(32768);
+        const NORTH_WEST: Angle = Angle(40960);
+        const NORTH: Angle = Angle(49152);
+        // Right at the corner (16, 12), it is stopped.
+        let mut s = beside_a_trunk(vec2(16.5, 12.5));
+        s.walk(NORTH_WEST, 60);
+        let stop = from_trunk(s.p.pos);
+        assert!((0.299..0.4).contains(&stop), "{}", s.p.pos);
+        // Along either of its sides, it is not.
+        for (start, mv) in [(vec2(16.5, 12.31), WEST), (vec2(16.31, 12.5), NORTH)] {
+            let mut s = beside_a_trunk(start);
+            s.walk(mv, 60);
+            assert_close(s.p.pos.distance(start), 4.0, 0.001);
+        }
+        // Whatever way the camera is turned, so that the keys point anywhere, it does not get in,
+        // and it gets out of the corner again.
+        for turn in (0..=u16::MAX).step_by(911) {
+            let mut s = beside_a_trunk(vec2(16.5, 12.5));
+            for tick in 0..180 {
+                s.walk(Angle(turn), 1);
+                let pos = s.p.pos;
+                assert!(from_trunk(pos) > 0.299, "{pos} in tick {tick} of {turn}");
+            }
+            let before = s.p.pos;
+            s.walk(SOUTH_EAST, 15);
+            assert_close(s.p.pos.distance(before), 1.0, 0.001);
+        }
     }
 
     #[test]

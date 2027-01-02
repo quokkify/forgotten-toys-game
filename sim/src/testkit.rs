@@ -7,9 +7,9 @@ use glam::{uvec2, vec2};
 
 use crate::character::{Character, Item};
 use crate::defs::{
-    Action, Aim, ArenaRules, ClassDef, ClassId, Content, EnemyDef, EnemyDefId, Growth, ItemDef,
-    ItemDefId, ItemKind, LevelRules, LootDef, LootId, PatternDef, PatternId, Phase, PlayerRules,
-    Rules, ShotDef, Slot, Stat, StatBonus, Stats, Target, Tier,
+    Action, Aim, ArenaRules, AtticRules, ClassDef, ClassId, Content, EnemyDef, EnemyDefId, Growth,
+    ItemDef, ItemDefId, ItemKind, LevelRules, LootDef, LootId, PatternDef, PatternId, Phase,
+    PlayerRules, Rules, ShotDef, Slot, Stat, StatBonus, Stats, Target, Tier,
 };
 use crate::map::Map;
 
@@ -50,6 +50,7 @@ pub fn rules() -> Rules {
             pots_per_lap: 1,
             loot_share: 0.05,
         },
+        attic: AtticRules { players: 50 },
         levels: LevelRules {
             max: 20,
             xp_first: 60,
@@ -404,15 +405,8 @@ pub fn soldier() -> Character {
 /// 40×40 tiles of bare floor.
 pub fn field() -> Map {
     Map {
-        size: uvec2(40, 40),
-        floor: vec!["floor".to_owned(); 1600],
-        solid: vec![false; 1600],
-        circle: None,
         spawn: vec2(10.0, 10.0),
-        portal: None,
-        decals: Vec::new(),
-        props: Vec::new(),
-        backdrop: None,
+        ..Map::tiled(uvec2(40, 40), &["floor"; 1600])
     }
 }
 
@@ -421,6 +415,14 @@ pub fn rug() -> Map {
     Map {
         circle: Some((vec2(20.0, 20.0), 18.0)),
         spawn: vec2(20.0, 28.0),
+        ..field()
+    }
+}
+
+/// The same field with two ways in, far from each other.
+pub fn attic() -> Map {
+    Map {
+        entrances: vec![vec2(5.0, 5.0), vec2(35.0, 35.0)],
         ..field()
     }
 }

@@ -5,7 +5,7 @@ use client::{MeView, TILE};
 use glam::{IVec2, Vec2, ivec2, vec2};
 use sim::defs::{ItemKind, OwnSprite, Tier};
 use sim::loot::Bag;
-use sim::map::Map;
+use sim::map::{Map, Picture};
 
 use super::{Layer, Name, PLAIN, PLAYER_FOOT, Scene, Shape, bounds};
 
@@ -106,17 +106,17 @@ impl<'a> Scene<'a> {
         }
     }
 
-    /// The props of the map, its portal, and the bags that the player may see.
+    /// The props of the map, its portals, and the bags that the player may see.
     pub(super) fn things(&mut self, map: &'a Map, me: &MeView, loot: &[Bag]) {
         let class = self.bundle.content.classes.get(&me.class);
         let size = class.map_or(Vec2::ZERO, |class| self.size(&class.sprite));
         let foot = self.cam.to_view(me.pos) + vec2(0.0, PLAYER_FOOT);
         let player = (Rect::standing(foot, size), self.depth(me.pos));
-        for (pos, sprite) in &map.props {
+        for Picture { pos, sprite, .. } in self.pictures_around(map, &map.props) {
             self.thing(sprite, *pos, player);
         }
-        if let Some((pos, _)) = map.portal {
-            self.thing(OwnSprite::PORTAL, pos, player);
+        for portal in &map.portals {
+            self.thing(&portal.sprite, portal.centre, player);
         }
         for bag in loot {
             self.thing(self.bag(bag), bag.pos, player);
@@ -168,7 +168,7 @@ impl<'a> Scene<'a> {
         };
         let left = 1.0 - (1.0 - SEEN_THROUGH) * hidden;
         let tint = [255, 255, 255, (left * 255.0) as u8];
-        self.push(Layer::Standing, sort, sprite, Shape::Upright(foot), tint);
+        self.standing(sprite, pos, foot, false, tint);
     }
 }
 
@@ -212,8 +212,7 @@ fn is_under_floor(map: &Map, part: Rect) -> bool {
     let last = (part.high + OVERLAP).ceil().as_ivec2();
     let size = map.size.as_ivec2();
     let inside = first.cmpge(IVec2::ZERO).all() && last.cmple(size).all();
-    inside
-        && grid(first, last).all(|tile| !map.floor[(tile.y * size.x + tile.x) as usize].is_empty())
+    inside && grid(first, last).all(|tile| !map.name(tile.as_uvec2()).is_empty())
 }
 
 #[cfg(test)]

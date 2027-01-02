@@ -9,7 +9,8 @@ use std::collections::BTreeMap;
 use std::mem;
 use std::sync::Arc;
 
-use rand::SeedableRng;
+use glam::Vec2;
+use rand::{RngExt, SeedableRng};
 use rand_pcg::Pcg32;
 use serde::{Deserialize, Serialize};
 
@@ -52,6 +53,7 @@ pub const JOIN_GRACE: Tick = 600;
 pub enum WorldKind {
     Town,
     Arena,
+    Attic,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +64,8 @@ pub enum JoinError {
     /// The character has left the arena while others stayed. It has to wait for the next lap, or
     /// until they are gone too.
     ArenaLocked,
+    /// As many are in the attic as its rules allow.
+    Full,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,7 +127,7 @@ pub struct World {
     bags: Bags,
     /// The number of the next one.
     next_bag: u32,
-    /// `None` in the town.
+    /// `None` everywhere else.
     arena: Option<Arena>,
 }
 
@@ -161,9 +165,13 @@ impl World {
         if self.refuses(c.id) {
             return Err(JoinError::ArenaLocked);
         }
+        if self.is_full() {
+            return Err(JoinError::Full);
+        }
         // A save may be older than the rules.
         levels::mend(&mut c, &self.content.rules.levels);
-        let state = PlayerState::enter(&c, &self.content, self.map.spawn, self.tick);
+        let at = self.way_in();
+        let state = PlayerState::enter(&c, &self.content, at, self.tick);
         self.players.insert(id, Seat::new(state, c));
         Ok(())
     }
@@ -173,6 +181,36 @@ impl World {
     pub fn refuses(&self, character: CharacterId) -> bool {
         let arena = self.arena.as_ref();
         arena.is_some_and(|arena| arena.refuses(character))
+    }
+
+    /// Whether `join` would refuse everyone with `JoinError::Full`. Someone else may come or go before
+    /// the next one joins.
+    pub fn is_full(&self) -> bool {
+        let most = usize::from(self.content.rules.attic.players);
+        self.kind == WorldKind::Attic && self.players.len() >= most
+    }
+
+    /// Where the next one appears: at the entrance with the fewest players, each of whom counts at the
+    /// one it is nearest to. If there are several of those, chance decides.
+    fn way_in(&mut self) -> Vec2 {
+        let entrances = &self.map.entrances;
+        let mut guests = vec![0; entrances.len()];
+        for (_, seat) in self.present() {
+            let far = |i: &usize| seat.state.pos.distance_squared(entrances[*i]);
+            let nearest = (0..entrances.len()).min_by(|a, b| far(a).total_cmp(&far(b)));
+            if let Some(nearest) = nearest {
+                guests[nearest] += 1;
+            }
+        }
+        let fewest = guests.iter().min();
+        let calm = entrances.iter().zip(&guests);
+        let calm = calm.filter(|(_, guests)| Some(*guests) == fewest);
+        let calm: Vec<Vec2> = calm.map(|(at, _)| *at).collect();
+        match calm[..] {
+            [] => self.map.spawn,
+            [only] => only,
+            _ => calm[self.random.random_range(0..calm.len())],
+        }
     }
 
     /// Lets those in again who have left others in the arena. Not for the game: there is a fight that
@@ -359,11 +397,11 @@ impl World {
                 }
             }
             // At once, so that no input after this tick can still get the player killed.
-            if self.kind == WorldKind::Arena && seat.lost_too_much() {
+            if self.kind != WorldKind::Town && seat.lost_too_much() {
                 seat.give_up();
             }
         }
-        if self.kind == WorldKind::Arena && seat.silent_too_long(self.tick) {
+        if self.kind != WorldKind::Town && seat.silent_too_long(self.tick) {
             seat.give_up();
         }
         if seat.is_gone() {

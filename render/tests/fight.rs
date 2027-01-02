@@ -14,7 +14,7 @@ use sim::arena::ArenaPhase;
 use sim::character::{Character, Item};
 use sim::defs::{Action, ClassId, EnemyDefId, ItemDefId};
 use sim::loot::{Bag, BagId};
-use sim::map::Map;
+use sim::map::{Map, Picture};
 use sim::math::Angle;
 
 /// The player is in the middle of it.
@@ -743,7 +743,7 @@ fn a_portrait_keeps_to_the_field_beside_the_panel() {
 #[test]
 fn the_mark_shows_where_the_boss_appears() {
     let (mut map, middle) = rug();
-    map.decals = vec![(middle, "rug".to_owned())];
+    map.decals = Picture::sorted([(middle, "rug")]);
     let boss_at = middle + vec2(2.0, 1.0);
     let phase = ArenaPhase::Countdown {
         round: 1,

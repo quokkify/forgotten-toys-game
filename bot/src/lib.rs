@@ -3,6 +3,7 @@
 
 mod dodge;
 mod harness;
+mod walk;
 
 use std::f32::consts::TAU;
 
@@ -15,6 +16,7 @@ use sim::world::WorldKind;
 
 pub use dodge::{DodgeBrain, on_screen};
 pub use harness::{Harness, Hook, PLAYER, Report};
+pub use walk::WalkTo;
 
 pub trait Brain {
     fn think(&mut self, v: &ViewState) -> Intent;

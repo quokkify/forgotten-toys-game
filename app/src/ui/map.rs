@@ -87,7 +87,7 @@ pub(super) fn show(ui: &mut Ui, shown: &Shown, window: Rect, name: impl FnOnce(&
     name(ui);
 
     // From the lowest to the one on top.
-    let door = map.portal.map(|(pos, _)| ("map_door", pos));
+    let doors = map.portals.iter().map(|door| ("map_door", door.centre));
     let bags = view.loot.iter().map(|bag| ("map_bag", bag.pos));
     let friends = view.others.iter().map(|other| ("map_friend", other.pos));
     let [enemies, bosses] = [("map_enemy", false), ("map_boss", true)].map(|(name, boss)| {
@@ -98,7 +98,7 @@ pub(super) fn show(ui: &mut Ui, shown: &Shown, window: Rect, name: impl FnOnce(&
         .mark()
         .filter(|_| shown.now.rem_euclid(BLINK) < BLINK / 2.0);
     let next = next.map(|pos| ("map_boss", pos));
-    let marks = door.into_iter().chain(bags).chain(friends);
+    let marks = doors.chain(bags).chain(friends);
     for (name, pos) in marks.chain(enemies).chain(bosses).chain(next) {
         let middle = Rect::from_pos(place(pos));
         draw_at(ui, &piece(ui, name), Align2::CENTER_CENTER, middle);

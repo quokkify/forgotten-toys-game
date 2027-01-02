@@ -3,7 +3,7 @@
 
 use egui::{Align2, Button, ComboBox, Rect, Response, RichText, TextEdit, Ui};
 use sim::defs::{Content, EnemyDefId, ItemDefId};
-use sim::world::{DevCommand, Switches};
+use sim::world::{DevCommand, Switches, WorldKind};
 use winit::keyboard::KeyCode;
 
 use super::corner::debug;
@@ -162,7 +162,8 @@ fn way(ui: &mut Ui, shown: &Shown, panel: &mut Panel) -> Option<DevCommand> {
         true => ui.colored_label(ACCENT, "Перенестись: щёлкните по полу"),
         false => ui.label("Перенестись"),
     };
-    let portal = shown.map.and_then(|map| map.portal);
+    let doors = shown.map.map_or(&[][..], |map| &map.portals);
+    let portal = doors.iter().find(|door| door.to == WorldKind::Arena);
     let goes = ui.horizontal(|ui| {
         let by_click = Button::new("По щелчку").selected(panel.placing);
         if clicked(ui.add(by_click)) {
@@ -170,8 +171,8 @@ fn way(ui: &mut Ui, shown: &Shown, panel: &mut Panel) -> Option<DevCommand> {
         }
         clicked(ui.add_enabled(portal.is_some(), Button::new("К порталу")))
     });
-    let (place, _) = portal.filter(|_| goes.inner)?;
-    Some(DevCommand::Move(place))
+    let portal = portal.filter(|_| goes.inner)?;
+    Some(DevCommand::Move(portal.centre))
 }
 
 fn choose(ui: &mut Ui, id: &str, chosen: &str, list: impl FnOnce(&mut Ui)) {

@@ -5,6 +5,7 @@ use protocol::ContentParts;
 use sim::defs::EnemyDefId;
 use sim::inventory::InvAction;
 use sim::loot::BagId;
+use sim::map::Map;
 use tempfile::{TempDir, tempdir};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
@@ -18,8 +19,11 @@ const PATIENCE: Duration = Duration::from_secs(60);
 const MBIT: u32 = 1_000_000 / 8;
 
 fn visit() -> (TempDir, Visit) {
+    visit_of(LiveContent::load(FIXED.as_ref()).unwrap())
+}
+
+fn visit_of(content: LiveContent) -> (TempDir, Visit) {
     let data = tempdir().unwrap();
-    let content = LiveContent::load(FIXED.as_ref()).unwrap();
     let store = Store::open(data.path()).unwrap();
     let (shared, _threads) = Shared::new(0, store, content).unwrap();
     (data, Shared::visit(Arc::new(shared)))
@@ -236,13 +240,14 @@ async fn nothing_is_written_after_a_failed_save() {
     assert!(saves.is_empty() && saves.waiting.is_empty());
 }
 
-/// The town and the arena do nothing here: what they are told can be read.
-fn visit_still_worlds() -> (TempDir, Visit, [UnboundedReceiver<Queued>; 2]) {
+/// The town, the arena and the attic do nothing here: what they are told can be read.
+fn visit_still_worlds() -> (TempDir, Visit, [UnboundedReceiver<Queued>; 3]) {
     let (data, mut visit) = visit();
     let (town, in_town) = WorldHandle::still();
     let (arena, in_arena) = WorldHandle::still();
-    Arc::get_mut(&mut visit.server).unwrap().worlds = [town, arena];
-    (data, visit, [in_town, in_arena])
+    let (attic, in_attic) = WorldHandle::still();
+    Arc::get_mut(&mut visit.server).unwrap().worlds = [town, arena, attic];
+    (data, visit, [in_town, in_arena, in_attic])
 }
 
 /// A session whose player has just come to town, and how the town tells it of the character.
@@ -290,7 +295,7 @@ fn settled(world: &mut UnboundedReceiver<Queued>) -> Vec<(u32, u64)> {
 
 #[tokio::test]
 async fn each_write_settles_what_was_dropped_with_it() {
-    let (_data, visit, [mut town, _arena]) = visit_still_worlds();
+    let (_data, visit, [mut town, _arena, _attic]) = visit_still_worlds();
     let (mut session, character, _events) = in_town(&visit.server, &mut town).await;
     let taken_back = WorldEvent::Changed {
         character: character.clone(),
@@ -317,7 +322,7 @@ async fn each_write_settles_what_was_dropped_with_it() {
 /// Bags are counted in each world, so the same number means another bag elsewhere.
 #[tokio::test]
 async fn a_drop_is_settled_in_its_own_world() {
-    let (_data, visit, [mut town, mut arena]) = visit_still_worlds();
+    let (_data, visit, [mut town, mut arena, _attic]) = visit_still_worlds();
     let (mut session, character, _events) = in_town(&visit.server, &mut town).await;
     let event = dropped(&character, 0, 110);
     session.react(Some(event)).await.unwrap();
@@ -333,7 +338,7 @@ async fn a_drop_is_settled_in_its_own_world() {
 
 #[tokio::test]
 async fn a_drop_right_before_the_portal_is_settled() {
-    let (_data, visit, [mut town, mut arena]) = visit_still_worlds();
+    let (_data, visit, [mut town, mut arena, _attic]) = visit_still_worlds();
     let (mut session, character, events) = in_town(&visit.server, &mut town).await;
     session.stay.as_mut().unwrap().wants_portal = true;
     let _ = events.send(dropped(&character, 0, 110));
@@ -349,10 +354,249 @@ async fn a_drop_right_before_the_portal_is_settled() {
     assert_eq!(settled(&mut arena), []);
 }
 
+/// Which door it is, only the town knows. What is behind them, only the worlds there.
+#[tokio::test]
+async fn the_town_is_told_which_doors_are_closed() {
+    for closed in [(true, false), (false, true), (false, false)] {
+        let (_data, visit, [mut town, mut arena, mut attic]) = visit_still_worlds();
+        let (mut session, _character, _events) = in_town(&visit.server, &mut town).await;
+        let worlds = async {
+            let Some((Command::Refuses(_, answer), _)) = arena.recv().await else {
+                panic!("the arena has to be asked");
+            };
+            answer.send(closed.0).unwrap();
+            let Some((Command::IsFull(answer), _)) = attic.recv().await else {
+                panic!("the attic has to be asked");
+            };
+            answer.send(closed.1).unwrap();
+        };
+        let asked = async { tokio::join!(session.obey(ClientMsg::EnterPortal), worlds) };
+        let (obeyed, ()) = timeout(PATIENCE, asked).await.expect("nobody is asked");
+        obeyed.unwrap();
+        let Ok((Command::EnterPortal(_, told), _)) = town.try_recv() else {
+            panic!("the town has to be asked too");
+        };
+        assert_eq!((told.rug, told.attic), closed);
+    }
+}
+
+/// Real worlds. Whoever comes to town stands at the door to the attic, and whoever comes to the attic
+/// at a door home. There is room for so many `players`.
+fn visit_at_the_attic(players: u16) -> (TempDir, Visit) {
+    let mut content = LiveContent::load(FIXED.as_ref()).unwrap();
+    let door = |map: &Map, to| {
+        let mut doors = map.portals.iter();
+        doors.find(|door| door.to == to).unwrap().centre
+    };
+    let town = Arc::make_mut(&mut content.town);
+    town.spawn = door(town, WorldKind::Attic);
+    let attic = Arc::make_mut(&mut content.attic);
+    attic.entrances = vec![door(attic, WorldKind::Town)];
+    let rules = Arc::make_mut(&mut content.rules);
+    rules.rules.attic.players = players;
+    visit_of(content)
+}
+
+/// A player with a single character, and what the client is told.
+struct Player<'a> {
+    session: Session<'a>,
+    told: mpsc::Receiver<Parcel>,
+}
+
+impl<'a> Player<'a> {
+    /// Has just come to town.
+    async fn new(server: &'a Shared, name: &str) -> Self {
+        let profile = server.store.profile(name).unwrap();
+        let (out, told) = Outgoing::new();
+        let mut session = Session::new(server, out);
+        session.profile = Some(profile);
+        let rules = server.content.borrow().rules.clone();
+        let class = rules.classes.keys().next().unwrap();
+        session.create(profile, class.clone()).await.unwrap();
+        let id = server.store.list(profile).unwrap()[0].id;
+        session.start(profile, id).await.unwrap();
+        let mut player = Self { session, told };
+        assert_eq!(player.entered().await, WorldKind::Town);
+        player
+    }
+
+    async fn ask(&mut self, message: ClientMsg) {
+        let obeyed = timeout(PATIENCE, self.session.obey(message)).await;
+        obeyed.expect("waits forever").unwrap();
+    }
+
+    /// The connection goes on until the client is told something that `pick` takes.
+    async fn hear<T>(&mut self, pick: impl Fn(ServerMsg) -> Option<T>) -> T {
+        let mut incoming = stream::pending::<Result<Message, Infallible>>();
+        let found = async {
+            loop {
+                let parcel = self.told.recv().await.expect("the session is there");
+                if let Parcel::Message(message) = parcel
+                    && let Some(found) = pick(decode(&message).unwrap())
+                {
+                    return found;
+                }
+            }
+        };
+        tokio::select! {
+            end = self.session.play(&mut incoming) => panic!("the connection is over: {end:?}"),
+            found = found => found,
+        }
+    }
+
+    /// The next world.
+    async fn entered(&mut self) -> WorldKind {
+        self.hear(|message| match message {
+            ServerMsg::Enter { world, .. } => Some(world),
+            _ => None,
+        })
+        .await
+    }
+
+    /// What it reads, unless a world comes first.
+    async fn notice(&mut self) -> Result<Notice, WorldKind> {
+        self.hear(|message| match message {
+            ServerMsg::Notice(notice) => Some(Ok(notice)),
+            ServerMsg::Enter { world, .. } => Some(Err(world)),
+            _ => None,
+        })
+        .await
+    }
+
+    /// The characters of the player on disk.
+    fn saved(&self) -> Vec<Character> {
+        let store = &self.session.server.store;
+        let profile = self.session.profile.unwrap();
+        let ids = store.list(profile).unwrap().into_iter().map(|c| c.id);
+        ids.map(|id| store.load(profile, id).unwrap().unwrap())
+            .collect()
+    }
+
+    fn stay(&self) -> (WorldKind, EntityId) {
+        let stay = self.session.stay.as_ref().expect("is in no world");
+        assert!(stay.leaving.is_none(), "is between two worlds");
+        (stay.world, stay.id)
+    }
+}
+
+#[tokio::test]
+async fn the_door_to_a_full_attic_keeps_the_player_in_town() {
+    let (_data, visit) = visit_at_the_attic(1);
+    let mut first = Player::new(&visit.server, "first").await;
+    first.ask(ClientMsg::EnterPortal).await;
+    assert_eq!(first.entered().await, WorldKind::Attic);
+
+    let mut second = Player::new(&visit.server, "second").await;
+    let (before, character) = (second.stay(), second.saved());
+    assert_eq!(character.len(), 1);
+    for _ in 0..2 {
+        second.ask(ClientMsg::EnterPortal).await;
+        assert_eq!(second.notice().await, Ok(Notice::AtticFull));
+        // It has never left.
+        assert_eq!(second.stay(), before);
+        assert_eq!(second.saved(), character);
+    }
+
+    first.ask(ClientMsg::Escape).await;
+    second.ask(ClientMsg::EnterPortal).await;
+    assert_eq!(second.entered().await, WorldKind::Attic);
+    assert_eq!(second.saved(), character);
+}
+
+/// Both are told that there is room, and both have left the town when the first of them comes in.
+#[tokio::test]
+async fn of_two_at_once_one_gets_the_last_place_in_the_attic() {
+    let (_data, visit) = visit_at_the_attic(1);
+    let mut first = Player::new(&visit.server, "first").await;
+    let mut second = Player::new(&visit.server, "second").await;
+    let character = second.saved();
+    first.ask(ClientMsg::EnterPortal).await;
+    second.ask(ClientMsg::EnterPortal).await;
+    assert_eq!(first.entered().await, WorldKind::Attic);
+
+    // The news comes after the world, for which the client forgets what it has read before.
+    assert_eq!(second.notice().await, Err(WorldKind::Town));
+    assert_eq!(second.notice().await, Ok(Notice::AtticFull));
+    assert_eq!(
+        (first.stay().0, second.stay().0),
+        (WorldKind::Attic, WorldKind::Town)
+    );
+    assert_eq!((second.saved(), character.len()), (character, 1));
+    assert_eq!(visit.server.taken().len(), 2);
+
+    // It plays on like everyone in town.
+    first.ask(ClientMsg::Escape).await;
+    second.ask(ClientMsg::EnterPortal).await;
+    assert_eq!(second.entered().await, WorldKind::Attic);
+}
+
+/// The player may want something else before the attic has answered.
+#[tokio::test]
+async fn whoever_turns_back_from_a_full_attic_is_not_lost() {
+    for message in [ClientMsg::Escape, ClientMsg::Hidden, ClientMsg::ToMenu] {
+        let (_data, visit, [mut town, _arena, mut attic]) = visit_still_worlds();
+        let (mut session, character, events) = in_town(&visit.server, &mut town).await;
+        session.stay.as_mut().unwrap().wants_portal = true;
+        let _ = events.send(WorldEvent::Left {
+            character: character.clone(),
+            to: WorldKind::Attic,
+        });
+        let mut incoming = stream::pending::<Result<Message, Infallible>>();
+        let joined = tokio::select! {
+            end = session.play(&mut incoming) => panic!("the connection is over: {end:?}"),
+            joined = timeout(PATIENCE, attic.recv()) => joined.expect("nobody comes to the attic"),
+        };
+        let Some((
+            Command::Join {
+                character, link, ..
+            },
+            _,
+        )) = joined
+        else {
+            panic!("it has to come in first");
+        };
+        let sent = (*character).clone();
+        let _ = link.events.send(WorldEvent::Full {
+            character: *character,
+        });
+
+        let goes_home = message != ClientMsg::ToMenu;
+        let obeyed = timeout(PATIENCE, session.obey(message)).await;
+        obeyed.expect("waits forever").unwrap();
+        let back = town.try_recv().ok().map(|(command, _)| match command {
+            Command::Join { character, .. } => *character,
+            _ => panic!("it has to come back"),
+        });
+        assert_eq!(back, goes_home.then_some(sent));
+        // Nobody holds a character at the list.
+        assert_eq!(visit.server.taken().len(), usize::from(goes_home));
+    }
+}
+
+#[tokio::test]
+async fn home_from_the_attic() {
+    let (_data, visit) = visit_at_the_attic(1);
+    let home = visit.server.content.borrow().town.spawn;
+    let mut player = Player::new(&visit.server, "owner").await;
+    let character = player.saved();
+    // The last one is the door there.
+    for way in [ClientMsg::Escape, ClientMsg::Hidden, ClientMsg::EnterPortal] {
+        player.ask(ClientMsg::EnterPortal).await;
+        assert_eq!(player.entered().await, WorldKind::Attic);
+        player.ask(way).await;
+        let arrives = player.hear(|message| match message {
+            ServerMsg::Enter { world, state, .. } => Some((world, state.pos == home)),
+            _ => None,
+        });
+        assert_eq!(arrives.await, (WorldKind::Town, true));
+        assert_eq!(player.saved(), character);
+    }
+}
+
 #[tokio::test]
 async fn whoever_goes_leaves_nothing_unsettled() {
     for end in [End::Closed, End::ServerStops] {
-        let (_data, visit, [mut town, _arena]) = visit_still_worlds();
+        let (_data, visit, [mut town, _arena, _attic]) = visit_still_worlds();
         let (session, character, events) = in_town(&visit.server, &mut town).await;
         let _ = events.send(dropped(&character, 0, 110));
         let _ = events.send(dropped(&character, 0, 111));
@@ -363,7 +607,7 @@ async fn whoever_goes_leaves_nothing_unsettled() {
     }
 
     // The dead are in no world any more when their last writes are done.
-    let (_data, visit, [mut town, _arena]) = visit_still_worlds();
+    let (_data, visit, [mut town, _arena, _attic]) = visit_still_worlds();
     let (mut session, character, _events) = in_town(&visit.server, &mut town).await;
     let event = dropped(&character, 0, 110);
     session.react(Some(event)).await.unwrap();
@@ -382,7 +626,7 @@ async fn whoever_goes_leaves_nothing_unsettled() {
 
 #[tokio::test]
 async fn nothing_is_settled_when_a_write_fails() {
-    let (data, visit, [mut town, _arena]) = visit_still_worlds();
+    let (data, visit, [mut town, _arena, _attic]) = visit_still_worlds();
     let (mut session, character, _events) = in_town(&visit.server, &mut town).await;
     let disk = rusqlite::Connection::open(data.path().join("forgotten-toys.sqlite")).unwrap();
     let read_only = "CREATE TRIGGER read_only BEFORE UPDATE ON characters
@@ -408,7 +652,7 @@ async fn nothing_is_settled_when_a_write_fails() {
 #[tokio::test]
 async fn nothing_is_settled_for_a_character_that_is_gone() {
     for is_dead in [true, false] {
-        let (data, visit, [mut town, _arena]) = visit_still_worlds();
+        let (data, visit, [mut town, _arena, _attic]) = visit_still_worlds();
         let (mut session, character, _events) = in_town(&visit.server, &mut town).await;
         if is_dead {
             let record = DeathRecord {

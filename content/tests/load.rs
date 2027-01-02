@@ -2,9 +2,11 @@ use std::fs;
 use std::path::Path;
 
 use content::{ContentError, load};
-use glam::vec2;
+use glam::{UVec2, ivec2, uvec2, vec2};
 use image::{Rgba, RgbaImage};
 use sim::defs::{Bundle, OwnSprite, Sprite};
+use sim::map::{BLOCK, Picture};
+use sim::world::WorldKind;
 use tempfile::TempDir;
 
 /// The shipped maps and sprites with a balance that only tests have. They look for its numbers, and
@@ -673,9 +675,9 @@ fn rejects_bad_map_numbers() {
     let town = "maps/town.tmx";
     let portal = r#"x="564" y="246" width="48""#;
     for (to, field) in [
-        (r#"x="nan" y="246" width="48""#, "portal.x"),
-        (r#"x="564" y="-480" width="48""#, "portal.y"),
-        (r#"x="564" y="246" width="-48""#, "portal.radius"),
+        (r#"x="nan" y="246" width="48""#, "portals[0].x"),
+        (r#"x="564" y="-480" width="48""#, "portals[0].y"),
+        (r#"x="564" y="246" width="-48""#, "portals[0].radius"),
     ] {
         assert_rejects(town, portal, to, field);
     }
@@ -696,17 +698,23 @@ fn rejects_bad_map_numbers() {
 }
 
 const PORTAL: &str = r#"  <object id="2" name="portal" x="564" y="246" width="48" height="48">
+   <properties>
+    <property name="to" value="arena"/>
+   </properties>
    <ellipse/>
   </object>
 "#;
 
-/// Without the circle the boss would walk off the rug, and without the portal nobody would get there.
+/// Without the circle the boss would walk off the rug, and without the doors nobody would get
+/// there or to the attic.
 #[test]
-fn an_arena_needs_its_circle_and_a_town_its_portal() {
+fn an_arena_needs_its_circle_and_a_town_its_portals() {
     let circle = r#"  <property name="circle_radius" type="float" value="18"/>
 "#;
     assert_rejects("maps/arena.tmx", circle, "", "circle_radius");
     assert_rejects("maps/town.tmx", PORTAL, "", "portal");
+    let (to_attic, to_arena) = (r#"value="attic""#, r#"value="arena""#);
+    assert_rejects("maps/town.tmx", to_attic, to_arena, "portal");
     for nothing in ["0", "-18", "nan"] {
         let nothing = circle.replace("18", nothing);
         assert_rejects("maps/arena.tmx", circle, &nothing, "circle_radius");
@@ -714,21 +722,382 @@ fn an_arena_needs_its_circle_and_a_town_its_portal() {
     // Other maps can do without either.
     let dir = data_copy();
     let maps = dir.path().join("maps");
-    fs::copy(maps.join("arena.tmx"), maps.join("attic.tmx")).unwrap();
-    replace(dir.path(), "maps/attic.tmx", circle, "");
-    let attic = &load(dir.path()).unwrap().maps["attic"];
-    assert_eq!((attic.circle, attic.portal), (None, None));
+    fs::copy(maps.join("arena.tmx"), maps.join("cellar.tmx")).unwrap();
+    replace(dir.path(), "maps/cellar.tmx", circle, "");
+    // The rug is as wide as the circle, and no other picture may be.
+    replace(dir.path(), "maps/cellar.tmx", "\"rug\"", "\"mat_round\"");
+    let cellar = &load(dir.path()).unwrap().maps["cellar"];
+    assert_eq!((cellar.circle, &cellar.portals[..]), (None, &[][..]));
+}
+
+/// Without one of them, nobody could start the server.
+#[test]
+fn every_world_has_its_map() {
+    for name in ["arena", "attic", "town"] {
+        let dir = data_copy();
+        fs::remove_file(dir.path().join(format!("maps/{name}.tmx"))).unwrap();
+        let errors = load(dir.path()).map(drop).unwrap_err();
+        let missing = errors.iter().filter(|e| e.file == "maps");
+        let missing: Vec<_> = missing.map(|e| e.field.as_str()).collect();
+        assert_eq!(missing, [name]);
+    }
+}
+
+const ATTIC: &str = "maps/attic.tmx";
+/// What a tile of a map in a test may be: its numbers on the floor and among the walls.
+const FLOOR: [u32; 2] = [1, 0];
+const WALL: [u32; 2] = [0, 26];
+const NOTHING: [u32; 2] = [0, 0];
+
+/// A map with nothing that only the shipped ones have, so that those may change.
+fn map_file(size: UVec2, tile: impl Fn(UVec2) -> [u32; 2], objects: &str) -> String {
+    let UVec2 {
+        x: width,
+        y: height,
+    } = size;
+    let layer = |i: usize, name: &str| {
+        let row = |y| (0..width).map(move |x| uvec2(x, y));
+        let rows = (0..height).map(|y| {
+            let tiles = row(y).map(|at| tile(at)[i].to_string());
+            tiles.collect::<Vec<_>>().join(",")
+        });
+        let rows = rows.collect::<Vec<_>>().join(",\n");
+        format!(
+            r#" <layer id="{i}" name="{name}" width="{width}" height="{height}">
+  <data encoding="csv">
+{rows}
+</data>
+ </layer>
+"#
+        )
+    };
+    let (floor, walls) = (layer(0, "floor"), layer(1, "walls"));
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<map version="1.10" orientation="orthogonal" width="{width}" height="{height}" tilewidth="24" tileheight="24" infinite="0">
+ <properties><property name="backdrop" value="floor_wood"/></properties>
+ <tileset firstgid="1" source="tiles.tsx"/>
+{floor}{walls} <objectgroup id="3" name="objects">
+  <object id="1" name="spawn" x="108" y="108"><point/></object>
+{objects} </objectgroup>
+</map>
+"#
+    )
+}
+
+/// A single room, as large as an attic has to be.
+fn open_attic(at: UVec2) -> [u32; 2] {
+    let inside = at.cmpge(uvec2(4, 4)).all() && at.cmplt(uvec2(508, 508)).all();
+    if inside { FLOOR } else { WALL }
+}
+
+/// A way into an attic and a door home, each at its tile.
+fn way_in([x, y]: [f32; 2], door: [f32; 2]) -> String {
+    let (x, y) = (x * 24.0, y * 24.0);
+    let door = door.map(|place| place * 24.0 - 24.0);
+    format!(
+        r#"  <object id="2" name="entrance" x="{x}" y="{y}"><point/></object>
+  <object id="3" name="portal" x="{}" y="{}" width="48" height="48">
+   <properties><property name="to" value="town"/></properties><ellipse/>
+  </object>
+"#,
+        door[0], door[1]
+    )
+}
+
+/// Two of them, in the corners at the top.
+fn two_ways_in() -> String {
+    let left = way_in([20.0, 20.0], [22.5, 20.0]);
+    left + &way_in([480.0, 20.0], [482.5, 20.0])
+}
+
+/// The field and the reason of everything that is wrong with the map `file` once it has this text.
+fn wrong_with(dir: &TempDir, file: &str, text: &str) -> Vec<(String, String)> {
+    fs::write(dir.path().join(file), text).unwrap();
+    let errors = load(dir.path()).map(drop).err().unwrap_or_default();
+    let errors = errors.into_iter().map(|error| {
+        assert_eq!(error.file, file, "{error:?}");
+        (error.field, error.reason)
+    });
+    errors.collect()
+}
+
+fn wrong_with_attic(
+    dir: &TempDir,
+    tile: impl Fn(UVec2) -> [u32; 2],
+    objects: &str,
+) -> Vec<(String, String)> {
+    wrong_with(dir, ATTIC, &map_file(UVec2::splat(512), tile, objects))
+}
+
+fn error(field: &str, reason: &str) -> (String, String) {
+    (field.to_owned(), reason.to_owned())
+}
+
+/// Whoever comes in must be able to walk, and must see the way home.
+#[test]
+fn an_attic_needs_ways_in_with_a_door_home_near_each() {
+    let maps = load(data_copy().path()).unwrap().maps;
+    let ways_in = |name: &str| maps[name].entrances.len();
+    assert!(ways_in("attic") >= 2);
+    assert_eq!((ways_in("town"), ways_in("arena")), (0, 0));
+
+    let dir = placeholders();
+    let errors = |objects: &str| wrong_with_attic(&dir, open_attic, objects);
+    // The middle of the door is 3 tiles away, and then a little more.
+    assert_eq!(errors(&way_in([20.0, 20.0], [23.0, 20.0])), []);
+    let no_door = [error(
+        "entrances[0]",
+        "has no door to the town within 3 tiles",
+    )];
+    let far = way_in([20.0, 20.0], [23.05, 20.0]);
+    assert_eq!(errors(&far), no_door);
+    let near = way_in([20.0, 20.0], [23.0, 20.0]);
+    let to_arena = near.replace(r#"value="town""#, r#"value="arena""#);
+    assert!(errors(&to_arena).contains(&no_door[0]));
+    let (entrance, door) = near.split_once('\n').unwrap();
+    assert!(entrance.contains("entrance"));
+    let missing = error("entrance", "is missing, and the attic needs it");
+    assert_eq!(errors(door), [missing]);
+
+    // In the wall on the left, a hair too near to it, and nowhere.
+    let outside = error("entrances[0]", "is inside a wall or outside the map");
+    for x in [0.5, 4.29, -20.0, f32::NAN] {
+        let errors = errors(&way_in([x, 20.0], [6.5, 20.0]));
+        assert!(errors.contains(&outside), "{x}: {errors:?}");
+    }
+}
+
+/// Or whoever presses twice in town would be back there at once.
+#[test]
+fn a_door_of_an_attic_leads_home_but_not_whoever_has_just_come() {
+    let dir = placeholders();
+    let errors = |objects: &str| wrong_with_attic(&dir, open_attic, objects);
+    // The server lets go whoever is half a tile from the edge of a door, and that is 1 from its
+    // middle.
+    let at_door = error(
+        "entrances[0]",
+        "is at a door, so a second press would lead straight out again",
+    );
+    assert_eq!(errors(&way_in([20.0, 20.0], [21.5, 20.0])), [at_door]);
+    assert_eq!(errors(&way_in([20.0, 20.0], [21.55, 20.0])), []);
+
+    let second = way_in([20.0, 20.0], [22.5, 20.0]) + &way_in([20.0, 200.0], [22.5, 200.0]);
+    assert_eq!(errors(&second), []);
+    let elsewhere = second.replacen(r#"value="town""#, r#"value="arena""#, 1);
+    let no_door = error("entrances[0]", "has no door to the town within 3 tiles");
+    let elsewhere_to = error("portals[0].to", "must be the town, as of every door here");
+    assert_eq!(errors(&elsewhere), [no_door, elsewhere_to]);
+    let itself = second.replacen(r#"value="town""#, r#"value="attic""#, 1);
+    let to_itself = error("portals[0].to", "leads into the world that it is in");
+    assert_eq!(errors(&itself)[1..], [to_itself]);
 }
 
 #[test]
-fn a_map_has_one_spawn_and_one_portal_at_most() {
+fn an_attic_has_its_size_and_is_closed_at_its_edge() {
+    let dir = placeholders();
+    assert_eq!(wrong_with_attic(&dir, open_attic, &two_ways_in()), []);
+
+    let small = map_file(uvec2(511, 512), open_attic, &two_ways_in());
+    let errors = wrong_with(&dir, ATTIC, &small);
+    let size = error("map", "must have 512×512 tiles, not 511×512");
+    assert!(errors.contains(&size), "{errors:?}");
+
+    // There may be nothing at all, as in a garden.
+    let open = |at| match open_attic(at) {
+        WALL => NOTHING,
+        other => other,
+    };
+    assert_eq!(wrong_with_attic(&dir, open, &two_ways_in()), []);
+
+    // A niche in the wall on each side, 3 tiles deep.
+    for (from, to) in [
+        (uvec2(1, 200), uvec2(4, 203)),
+        (uvec2(508, 200), uvec2(511, 203)),
+        (uvec2(200, 1), uvec2(203, 4)),
+        (uvec2(200, 508), uvec2(203, 511)),
+    ] {
+        let niche = |at: UVec2| match at.cmpge(from).all() && at.cmplt(to).all() {
+            true => FLOOR,
+            false => open_attic(at),
+        };
+        let reason = format!(
+            "tile ({}, {}) and 8 others: less than 4 tiles from the edge, where only walls or \
+             nothing may be",
+            from.x, from.y
+        );
+        let errors = wrong_with_attic(&dir, niche, &two_ways_in());
+        assert_eq!(errors, [error("floor", &reason)]);
+    }
+}
+
+#[test]
+fn a_passage_in_an_attic_is_three_tiles_wide() {
+    let dir = placeholders();
+    // Two walls side by side, and one can go around them.
+    let passage = |width: u32| {
+        move |at: UVec2| {
+            let in_wall = [250, 251 + width].contains(&at.x) && (100..200).contains(&at.y);
+            if in_wall { WALL } else { open_attic(at) }
+        }
+    };
+    assert_eq!(wrong_with_attic(&dir, passage(3), &two_ways_in()), []);
+    let narrow = error(
+        "walls",
+        "tile (251, 100) and 199 others: in a passage narrower than 3 tiles",
+    );
+    let errors = wrong_with_attic(&dir, passage(2), &two_ways_in());
+    assert_eq!(errors, [narrow]);
+}
+
+#[test]
+fn every_way_into_an_attic_leads_to_all_of_it() {
+    let dir = placeholders();
+    // A room without a door, and how much of its floor has a free tile on every side.
+    let room = |side: u32| {
+        move |at: UVec2| {
+            let (from, to) = (uvec2(300, 300), uvec2(301, 301) + side);
+            let around = at.cmpge(from).all() && at.cmple(to).all();
+            let at_edge = at.cmpeq(from).any() || at.cmpeq(to).any();
+            if around && at_edge {
+                WALL
+            } else {
+                open_attic(at)
+            }
+        }
+    };
+    // 0.2 % of the floor are 503 tiles. Of these rooms, 22×22 tiles count, and 23×23.
+    assert_eq!(wrong_with_attic(&dir, room(24), &two_ways_in()), []);
+    let lost =
+        "has no way to tile (302, 302) and 528 others, which is more than 0.2 % of the floor";
+    let lost = ["entrances[0]", "entrances[1]"].map(|field| error(field, lost));
+    let errors = wrong_with_attic(&dir, room(25), &two_ways_in());
+    assert_eq!(errors, lost);
+
+    // A wall from the top to the bottom, with a way in on each side of it.
+    let halves = |at: UVec2| if at.x == 250 { WALL } else { open_attic(at) };
+    let errors = wrong_with_attic(&dir, halves, &two_ways_in());
+    let fields: Vec<_> = errors.iter().map(|(field, _)| field.as_str()).collect();
+    let [first, second] = ["entrances[0]", "entrances[1]"];
+    assert_eq!(fields, [first, first, second, second], "{errors:?}");
+    assert_eq!(errors[1].1, "has no way to entrances[1]");
+    assert_eq!(errors[3].1, "has no way to entrances[0]");
+}
+
+#[test]
+fn the_ways_into_an_attic_are_far_apart() {
+    let dir = placeholders();
+    let errors = |x: f32| {
+        let second = way_in([x, 20.0], [x + 2.5, 20.0]);
+        let both = way_in([20.0, 20.0], [22.5, 20.0]) + &second;
+        wrong_with_attic(&dir, open_attic, &both)
+    };
+    assert_eq!(errors(170.0), []);
+    let near = error(
+        "entrances[1]",
+        "is 149.5 tiles from entrances[0], but must be at least 150",
+    );
+    assert_eq!(errors(169.5), [near]);
+}
+
+/// Each tile shows its own part of a picture that is larger than it.
+#[test]
+fn the_variants_of_a_floor_change_only_where_a_picture_begins() {
+    let dir = placeholders();
+    let errors = |floor: &dyn Fn(UVec2) -> u32| {
+        let text = map_file(uvec2(8, 8), |at| [floor(at), 0], "");
+        wrong_with(&dir, "maps/cellar.tmx", &text)
+    };
+    // The numbers of `floor_attic_a` and `_b`, which are 2×4 tiles large, and of `floor_dust_a` and
+    // `_b`, which are 4×4.
+    let boards = |odd: bool| if odd { 16 } else { 15 };
+    let dust = |odd: bool| if odd { 20 } else { 19 };
+    let is_odd = |cell: UVec2| (cell.x + cell.y) % 2 == 1;
+    assert_eq!(errors(&|at| boards(is_odd(at / uvec2(2, 4)))), []);
+    assert_eq!(errors(&|at| dust(is_odd(at / 4))), []);
+    // A floor of another kind may begin anywhere.
+    assert_eq!(errors(&|at| if is_odd(at) { 15 } else { 20 }), []);
+    // So may one whose pictures are as large as a tile, like `floor_wood` and `floor_wood_b`.
+    assert_eq!(errors(&|at| if is_odd(at) { 1 } else { 5 }), []);
+
+    let cut = |tiles: &str, [other, first]: [&str; 2], size: &str| {
+        let reason = format!(
+            "{tiles}: {other:?} where a picture of {first:?} goes on, which is {size} tiles large"
+        );
+        [error("floor", &reason)]
+    };
+    let [a, b] = ["floor_attic_a", "floor_attic_b"];
+    let aside = errors(&|at| boards(at.x % 4 == 3 || at.x % 4 == 0));
+    assert_eq!(aside, cut("tile (1, 0) and 31 others", [a, b], "2×4"));
+    let below = errors(&|at| boards(at.y >= 2));
+    assert_eq!(below, cut("tile (0, 2) and 15 others", [b, a], "2×4"));
+    let alone = errors(&|at| boards(at == uvec2(5, 7)));
+    assert_eq!(alone, cut("tile (5, 7)", [b, a], "2×4"));
+    // The two of them do not touch.
+    let apart = errors(&|at| match at.to_array() {
+        [0, 0] => 19,
+        [3, 3] => 20,
+        _ => 15,
+    });
+    let [a, b] = ["floor_dust_a", "floor_dust_b"];
+    assert_eq!(apart, cut("tile (3, 3)", [b, a], "4×4"));
+}
+
+/// Nobody would ever get in.
+#[test]
+fn an_attic_has_room_for_someone() {
+    let (from, to) = ("players: 50", "players: 0");
+    assert_rejects("rules.ron", from, to, "attic.players");
+}
+
+#[test]
+fn a_portal_says_where_it_leads_and_may_say_how_it_looks() {
+    let town = &load(data_copy().path()).unwrap().maps["town"];
+    let doors: Vec<_> = town.portals.iter().map(|p| (p.to, &*p.sprite)).collect();
+    assert_eq!(
+        doors,
+        [
+            (WorldKind::Arena, "portal"),
+            (WorldKind::Attic, "portal_attic")
+        ]
+    );
+
+    let maps = "maps/town.tmx";
+    let to = r#"<property name="to" value="arena"/>"#;
+    for (bad, reason) in [
+        ("", "needs a string property `to`"),
+        (
+            r#"<property name="to" type="int" value="1"/>"#,
+            "needs a string property `to`",
+        ),
+        (
+            r#"<property name="to" value="cellar"/>"#,
+            r#"`to` must be "town", "arena" or "attic", not "cellar""#,
+        ),
+    ] {
+        let dir = data_copy();
+        replace(dir.path(), maps, to, bad);
+        let errors = load(dir.path()).unwrap_err();
+        let error = errors
+            .iter()
+            .find(|e| e.field == "portal" && e.file == maps);
+        let error = error.unwrap_or_else(|| panic!("{bad:?}: {errors:#?}"));
+        assert_eq!(error.reason, reason);
+    }
+    let sprite = r#"value="portal_attic""#;
+    assert_rejects(maps, sprite, r#"value="nothing""#, "portals[1].sprite");
+    // It would lead nowhere.
+    let home = r#"value="town""#;
+    assert_rejects(maps, r#"value="attic""#, home, "portals[1].to");
+}
+
+#[test]
+fn a_map_has_one_spawn() {
     let spawn = r#"  <object id="1" name="spawn" x="588" y="606">
    <point/>
   </object>
 "#;
-    for (object, field) in [(spawn, "spawn"), (PORTAL, "portal")] {
-        assert_rejects("maps/town.tmx", object, &object.repeat(2), field);
-    }
+    assert_rejects("maps/town.tmx", spawn, &spawn.repeat(2), "spawn");
     assert_rejects("maps/town.tmx", spawn, "", "spawn");
 }
 
@@ -815,8 +1184,9 @@ fn empty_floor_needs_a_backdrop() {
     replace(dir.path(), arena, none, &backdrop("floor_tile"));
     let map = &load(dir.path()).unwrap().maps["arena"];
     assert_eq!(map.backdrop.as_deref(), Some("floor_tile"));
-    assert_eq!(map.floor[..3], ["floor_wood", "", "floor_wood"]);
-    assert!(!map.solid[1]);
+    let row = [0, 1, 2].map(|x| map.name(uvec2(x, 0)));
+    assert_eq!(row, ["floor_wood", "", "floor_wood"]);
+    assert!(!map.is_solid(ivec2(1, 0)));
 
     let [from, to] = ["floor_tile", "no_such_floor"].map(backdrop);
     replace(dir.path(), arena, &from, &to);
@@ -830,7 +1200,8 @@ fn empty_floor_needs_a_backdrop() {
 fn the_floor_of_the_arena_goes_on_beyond_the_map() {
     let map = &load(Path::new("../data")).unwrap().maps["arena"];
     let backdrop = map.backdrop.as_ref().expect("the void is black");
-    assert!(map.floor.iter().all(|floor| floor == backdrop));
+    let floor = |number: &u16| &map.names[usize::from(*number)] == backdrop;
+    assert!(map.tiles.iter().all(floor));
 }
 
 #[test]
@@ -840,7 +1211,7 @@ fn props_are_placed_like_decals() {
     // Unlike a decal, it may stand beyond the edge of the map.
     let prop = r#"name="prop" x="60" y="-36""#;
     let map = &load_with(arena, decal, prop).unwrap().maps["arena"];
-    assert_eq!(map.props, [(vec2(2.5, -1.5), "rug".to_owned())]);
+    assert_eq!(map.props, Picture::sorted([(vec2(2.5, -1.5), "rug")]));
     assert_eq!(map.decals, []);
 
     let nowhere = r#"name="prop" x="60" y="nan""#;
@@ -857,6 +1228,285 @@ fn props_are_placed_like_decals() {
         r#"value="no_such_thing""#,
     );
     assert_eq!(load(dir.path()).unwrap_err()[0].field, "props[0]");
+}
+
+/// The arena with these objects added, and with pictures for a cabinet.
+fn arena_with(objects: &str) -> TempDir {
+    let dir = placeholders();
+    add_sprite(&dir, "cabinet.png", (24, 24), BLUE);
+    add_sprite(&dir, "cabinet.top.png", (144, 96), BLUE);
+    let end = " </objectgroup>";
+    replace(dir.path(), ARENA, end, &format!("{objects}{end}"));
+    dir
+}
+
+const ARENA: &str = "maps/arena.tmx";
+
+/// An obstacle of `size` points at `place`.
+fn block([x, y]: [&str; 2], [width, height]: [&str; 2]) -> String {
+    format!(
+        r#"<object id="9" name="block" x="{x}" y="{y}" width="{width}" height="{height}">
+   <properties><property name="sprite" value="cabinet"/></properties>
+  </object>
+"#
+    )
+}
+
+#[test]
+fn a_block_takes_whole_tiles_of_the_map() {
+    // The second one is above the first, and as large as one may be.
+    let blocks = [
+        block(["240", "192"], ["144", "96"]),
+        block(["480", "24"], ["192", "192"]).replace("cabinet", "chest"),
+    ];
+    let dir = arena_with(&blocks.concat());
+    add_sprite(&dir, "chest.png", (24, 24), BLUE);
+    add_sprite(&dir, "chest.top.png", (192, 192), BLUE);
+    let map = &load(dir.path()).unwrap().maps["arena"];
+    let places = map.blocks.iter().map(|b| (b.corner, b.size));
+    let places: Vec<_> = places.collect();
+    let cabinet = (uvec2(10, 8), uvec2(6, 4));
+    assert_eq!(places, [(uvec2(20, 1), uvec2(8, 8)), cabinet]);
+
+    let cabinet = map.blocks[1];
+    assert_eq!(map.names[usize::from(cabinet.name)], "cabinet");
+    let covered = |tile: &UVec2| map.is_block(*tile) && map.is_solid(tile.as_ivec2());
+    assert_eq!(cabinet.tiles().filter(covered).count(), 24);
+    let all = map.tiles.iter().filter(|number| **number == BLOCK).count();
+    assert_eq!(all, 24 + 64);
+    for beside in [ivec2(9, 8), ivec2(16, 8), ivec2(10, 7), ivec2(10, 12)] {
+        assert!(!map.is_solid(beside), "{beside}");
+    }
+}
+
+#[test]
+fn a_block_that_cannot_be_there_is_refused() {
+    // A wall on the second tile of the map.
+    let first = "name=\"walls\" width=\"40\" height=\"40\">\n  <data encoding=\"csv\">\n0,";
+    let wall = format!("{first}11,");
+    let cabinet = block(["240", "192"], ["144", "96"]);
+    let on_tiles = "must begin and end at the edges of tiles";
+    let sides = "must have from 1 to 8 tiles each way";
+    let beyond = "reaches beyond the map";
+    for (place, size, reason) in [
+        (["241", "192"], ["144", "96"], on_tiles),
+        (["240", "180"], ["144", "96"], on_tiles),
+        (["240", "192"], ["140", "96"], on_tiles),
+        (["240", "192"], ["144", "96.5"], on_tiles),
+        (["nan", "192"], ["144", "96"], on_tiles),
+        (["inf", "192"], ["144", "96"], on_tiles),
+        (["240", "192"], ["216", "96"], sides),
+        (["240", "192"], ["144", "216"], sides),
+        (["240", "192"], ["0", "96"], sides),
+        (["240", "192"], ["144", "-24"], sides),
+        (["-24", "192"], ["144", "96"], beyond),
+        (["240", "-96"], ["144", "96"], beyond),
+        (["840", "192"], ["144", "96"], beyond),
+        (["240", "888"], ["144", "96"], beyond),
+        (["1e30", "192"], ["144", "96"], beyond),
+        (["0", "0"], ["48", "24"], "is on a wall or another block"),
+        (
+            ["360", "264"],
+            ["48", "48"],
+            "is on a wall or another block",
+        ),
+    ] {
+        let dir = arena_with(&[cabinet.clone(), block(place, size)].concat());
+        replace(dir.path(), ARENA, &format!("{first}0,"), &wall);
+        let errors = load(dir.path()).map(drop).expect_err(reason);
+        assert_eq!(errors.len(), 1, "{place:?}, {size:?}: {errors:#?}");
+        let ContentError {
+            file,
+            field,
+            reason: said,
+        } = &errors[0];
+        assert_eq!((&**file, &**field), (ARENA, "blocks[1]"));
+        assert!(said.contains(reason), "{place:?}, {size:?}: {said}");
+    }
+}
+
+#[test]
+fn a_block_has_pictures_that_hide_the_floor() {
+    let cabinet = block(["240", "192"], ["144", "96"]);
+    let refused = |change: &dyn Fn(&TempDir), field: &str| {
+        let dir = arena_with(&cabinet);
+        change(&dir);
+        let errors = load(dir.path()).map(drop).expect_err(field);
+        assert_eq!(errors.len(), 1, "{errors:#?}");
+        assert_eq!((&*errors[0].file, &*errors[0].field), (ARENA, field));
+    };
+    let named = r#"<property name="sprite" value="cabinet"/>"#;
+    for other in [
+        "",
+        r#"<property name="sprite" type="int" value="1"/>"#,
+        r#"<property name="sprite" value=""/>"#,
+    ] {
+        let change = |dir: &TempDir| replace(dir.path(), ARENA, named, other);
+        refused(&change, "blocks[0]");
+    }
+    let unknown = r#"<property name="sprite" value="nothing"/>"#;
+    let change = |dir: &TempDir| replace(dir.path(), ARENA, named, unknown);
+    refused(&change, "blocks");
+    // No floor is drawn under it, so there would be a black hole.
+    for (file, size) in [("cabinet.png", (24, 24)), ("cabinet.top.png", (144, 96))] {
+        let change = |dir: &TempDir| add_sprite(dir, file, size, Rgba([0, 0, 255, 254]));
+        refused(&change, "blocks");
+    }
+}
+
+/// Its pictures are stretched over its tiles, so those of another size would be out of shape.
+#[test]
+fn a_block_has_pictures_of_its_size() {
+    let cabinet = block(["240", "192"], ["144", "96"]);
+    let errors = |objects: &str, change: &dyn Fn(&TempDir)| {
+        let dir = arena_with(objects);
+        change(&dir);
+        let errors = load(dir.path()).map(drop).err().unwrap_or_default();
+        let errors = errors.into_iter().map(|error| {
+            assert_eq!((&*error.file, &*error.field), (ARENA, "blocks"));
+            error.reason
+        });
+        Vec::from_iter(errors)
+    };
+    let sized = |file: &'static str, size| move |dir: &TempDir| add_sprite(dir, file, size, BLUE);
+    let nothing = |_: &TempDir| {};
+    assert_eq!(errors(&cabinet, &nothing), [""; 0]);
+
+    let bare = |dir: &TempDir| fs::remove_file(dir.path().join("sprites/cabinet.top.png")).unwrap();
+    assert_eq!(
+        errors(&cabinet, &bare),
+        [r#"unknown sprite "cabinet.top", the top of a block"#]
+    );
+    // A tile too many and too few, and right but for the last point.
+    for (width, height) in [(168, 96), (144, 72), (143, 96), (24, 24)] {
+        let expected = format!(
+            "cabinet.top.png is {width}×{height}, but the block at tile (10, 8) has 6×4 tiles \
+             and needs 144×96"
+        );
+        let change = sized("cabinet.top.png", (width, height));
+        assert_eq!(errors(&cabinet, &change), [expected]);
+    }
+    for (width, height) in [(48, 24), (24, 96), (12, 12)] {
+        let expected =
+            format!("cabinet.png is {width}×{height}, but the side of a block needs 24×24");
+        let change = sized("cabinet.png", (width, height));
+        assert_eq!(errors(&cabinet, &change), [expected]);
+    }
+    // It is the size on the screen that counts, not that of the file.
+    let detailed = |dir: &TempDir| add_sprite(dir, "cabinet.top@4x.png", (576, 384), BLUE);
+    assert_eq!(errors(&cabinet, &detailed), [""; 0]);
+
+    // One of another size needs another name. However many there are, they are one mistake.
+    let others = ["480", "600", "720"].map(|x| block([x, "192"], ["96", "144"]));
+    let other =
+        "cabinet.top.png is 144×96, but the block at tile (20, 8) has 4×6 tiles and needs 96×144";
+    assert_eq!(errors(&(others.concat() + &cabinet), &nothing), [other]);
+}
+
+/// The tiles under it do not turn with it.
+#[test]
+fn a_block_is_not_turned() {
+    let cabinet = block(["240", "192"], ["144", "96"]);
+    let turned = |by: &str| cabinet.replace(" width=", &format!(" rotation=\"{by}\" width="));
+    for by in ["90", "-0.5", "360", "nan"] {
+        let dir = arena_with(&(cabinet.replace("240", "480") + &turned(by)));
+        let errors = load(dir.path()).map(drop).expect_err(by);
+        assert_eq!(errors.len(), 1, "{by}: {errors:#?}");
+        assert_eq!((&*errors[0].file, &*errors[0].field), (ARENA, "blocks[1]"));
+        assert_eq!(errors[0].reason, "must not be turned");
+    }
+    load(arena_with(&turned("0")).path()).unwrap();
+}
+
+/// It lies over the world as a grid, so every tile has to show a whole part of it.
+#[test]
+fn a_floor_is_made_of_whole_tiles() {
+    let town = "maps/town.tmx";
+    for (size, fits) in [
+        ((24, 24), true),
+        ((48, 96), true),
+        ((96, 96), true),
+        ((240, 24), true),
+        ((36, 24), false),
+        ((24, 100), false),
+        ((12, 12), false),
+        ((95, 96), false),
+    ] {
+        let dir = placeholders();
+        add_sprite(&dir, "floor_tile.png", size, BLUE);
+        let errors = load(dir.path()).map(drop).err().unwrap_or_default();
+        assert_eq!(errors.is_empty(), fits, "{size:?}: {errors:#?}");
+        if let [error, others @ ..] = &errors[..] {
+            assert_eq!(others, [], "{size:?}");
+            assert_eq!((&*error.file, &*error.field), (town, "floor"));
+            let (width, height) = size;
+            let reason = format!(
+                "floor_tile.png is {width}×{height}, but a floor needs whole tiles of 24×24"
+            );
+            assert_eq!(error.reason, reason);
+        }
+    }
+}
+
+/// The renderer looks no further than that for what lies or stands at the edge of the screen.
+#[test]
+fn a_picture_on_a_map_is_not_too_large() {
+    let errors = |map: &str, sprite: &str, size| {
+        let dir = placeholders();
+        add_sprite(&dir, "moss.png", size, BLUE);
+        replace(dir.path(), map, &format!("{sprite:?}"), "\"moss\"");
+        let errors = load(dir.path()).map(drop).err().unwrap_or_default();
+        let errors = errors.into_iter().map(|e| (e.file, e.field, e.reason));
+        Vec::from_iter(errors)
+    };
+    let town = "maps/town.tmx";
+    // In the town, 10 other pictures come before this mat, and 38 before this animal.
+    for (sprite, field) in [("mat_round", "decals[10]"), ("hedgehog", "props[38]")] {
+        for size in [(288, 288), (288, 1), (24, 288)] {
+            assert_eq!(errors(town, sprite, size), [], "{sprite} of {size:?}");
+        }
+        for (width, height) in [(289, 24), (24, 289), (912, 912)] {
+            let reason =
+                format!("moss.png is {width}×{height}, but no side may be longer than 288");
+            let expected = (town.to_owned(), field.to_owned(), reason);
+            assert_eq!(errors(town, sprite, (width, height)), [expected]);
+        }
+    }
+    // The rug is as large as the circle of the arena, which is 36 tiles wide.
+    assert_eq!(errors(ARENA, "rug", (48 * 24, 48 * 24)), []);
+    let large = errors(ARENA, "rug", (48 * 24 + 1, 24));
+    assert_eq!(large.len(), 1, "{large:#?}");
+    assert_eq!((&*large[0].0, &*large[0].1), (ARENA, "decals[0]"));
+}
+
+/// The list of a map is sorted to find them, but they cover each other as in the file.
+#[test]
+fn pictures_keep_the_order_of_the_file() {
+    let dir = data_copy();
+    let town = &load(dir.path()).unwrap().maps["town"];
+    let text = fs::read_to_string(dir.path().join("maps/town.tmx")).unwrap();
+    for (kind, pictures) in [("decal", &town.decals), ("prop", &town.props)] {
+        assert!(Picture::are_sorted(pictures));
+        let mut laid: Vec<_> = pictures.iter().collect();
+        laid.sort_by_key(|picture| picture.order);
+        let names: Vec<_> = laid.iter().map(|picture| &*picture.sprite).collect();
+        let kind = format!("name=\"{kind}\"");
+        let in_file = text.split(&kind).skip(1).map(|object| {
+            let (_, name) = object.split_once("name=\"sprite\" value=\"").unwrap();
+            name.split('"').next().unwrap()
+        });
+        assert_eq!(names, Vec::from_iter(in_file));
+        assert!(names.len() > 20);
+    }
+    // The mat before the door covers the end of the runner, though it lies further up.
+    let of = |name: &str| {
+        let decals = town.decals.iter().filter(|p| p.sprite == name);
+        Vec::from_iter(decals.map(|p| (p.order, p.pos.y)))
+    };
+    let (runner, mat) = (of("runner"), of("mat_portal"));
+    let covers = |(a, _): &(u32, f32)| runner.iter().all(|(b, _)| a > b);
+    assert!(mat.iter().all(covers), "{runner:?} {mat:?}");
+    assert!(mat[0].1 < runner[0].1, "{runner:?} {mat:?}");
 }
 
 #[test]
@@ -883,7 +1533,7 @@ fn map_circle_and_walls_block() {
     assert!(!m.blocked(c, 0.3));
     assert!(m.blocked(c + vec2(r - 0.2, 0.0), 0.3));
     assert!(!m.blocked(m.spawn, 0.3));
-    assert_eq!(m.decals, [(c, "rug".to_owned())]);
+    assert_eq!(m.decals, Picture::sorted([(c, "rug")]));
 }
 
 // --- Sprites ---

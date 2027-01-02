@@ -4,6 +4,8 @@
 pub mod bench;
 mod parts;
 
+use std::mem;
+
 use glam::Vec2;
 use serde::de::{DeserializeOwned, Error as _};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -11,7 +13,7 @@ use sim::character::{Character, CharacterId, CharacterSummary, Item};
 use sim::defs::{Bundle, ClassId, MAX_PAGE_PIXELS, MAX_PAGE_SIDE, Page, at_most};
 use sim::inventory::{InvAction, InvReject};
 use sim::loot::Bag;
-use sim::map::Map;
+use sim::map::{BLOCK, Block, MAX_BLOCK_SIDE, Map, Picture};
 use sim::player::{InputFrame, PlayerState};
 use sim::world::{CombatEvent, World, WorldKind};
 #[cfg(feature = "dev")]
@@ -20,7 +22,7 @@ use sim::{EntityId, Tick};
 
 pub use parts::{ContentPart, ContentParts, MAX_CONTENT, MAX_PART, PartError};
 
-pub const PROTOCOL_VERSION: u32 = 16;
+pub const PROTOCOL_VERSION: u32 = 19;
 /// The most frames that one `ClientMsg::Inputs` may carry: about a second of them.
 pub const MAX_FRAMES: usize = 64;
 /// The most living characters a profile may have.
@@ -283,6 +285,7 @@ impl Refusal {
 pub enum Notice {
     PortalTooFar,
     NoPortal,
+    AtticFull,
     SaveFailed,
     Inv(InvReject),
     /// More actions with things than anyone clicks. Those that are too many do nothing.
@@ -294,8 +297,9 @@ pub enum Notice {
 impl Notice {
     pub fn text(self) -> &'static str {
         match self {
-            Self::PortalTooFar => "Подойдите ближе к порталу",
-            Self::NoPortal => "Здесь нет портала",
+            Self::PortalTooFar => "Подойдите ближе к дверце",
+            Self::NoPortal => "Здесь нет дверцы",
+            Self::AtticFull => "На чердаке нет места",
             Self::SaveFailed => {
                 "Не удалось сохранить персонажа, сервер остановлен. \
                  Последние изменения могли пропасть"
@@ -377,7 +381,10 @@ pub fn is_profile_name(name: &str) -> bool {
 fn sound_bundle<'de, D: Deserializer<'de>>(d: D) -> Result<Box<Bundle>, D::Error> {
     let bundle = Box::<Bundle>::deserialize(d)?;
     if !bundle.maps.values().all(has_all_tiles) {
-        return Err(D::Error::custom("a map has the wrong number of tiles"));
+        return Err(D::Error::custom("a map has unsound tiles"));
+    }
+    if !bundle.maps.values().all(has_sorted_pictures) {
+        return Err(D::Error::custom("the pictures of a map are out of order"));
     }
     let sizes: Option<Vec<_>> = bundle.pages.iter().map(page_size).collect();
     let sizes = sizes.ok_or_else(|| D::Error::custom("a page is not made of strips"))?;
@@ -472,7 +479,44 @@ pub fn webp_size(file: &[u8]) -> Option<[u32; 2]> {
 
 fn has_all_tiles(map: &Map) -> bool {
     let tiles = u64::from(map.size.x) * u64::from(map.size.y);
-    tiles > 0 && [map.floor.len(), map.solid.len()].map(|len| len as u64) == [tiles, tiles]
+    let numbered = |number: &u16| usize::from(*number) < map.names.len();
+    tiles > 0
+        && [map.tiles.len(), map.solid.len()].map(|len| len as u64) == [tiles, tiles]
+        && map.names.first().is_some_and(String::is_empty)
+        && map.tiles.iter().filter(|n| **n != BLOCK).all(numbered)
+        && has_sound_blocks(map)
+}
+
+/// Whether the renderer finds those in view. What is no number has its place in the order, but a
+/// search for the rows in view goes wrong there.
+fn has_sorted_pictures(map: &Map) -> bool {
+    [&map.decals, &map.props].into_iter().all(|pictures| {
+        let all_somewhere = pictures.iter().all(|picture| picture.pos.is_finite());
+        all_somewhere && Picture::are_sorted(pictures)
+    })
+}
+
+/// Whether every block is as `sim` says it is, and every tile with the number of a block is under
+/// exactly one. There are as many tiles as the map should have.
+fn has_sound_blocks(map: &Map) -> bool {
+    let mut bare: Vec<_> = map.tiles.iter().map(|number| *number == BLOCK).collect();
+    let is_sound = |block: &Block| {
+        let Block { corner, size, name } = *block;
+        size.min_element() > 0
+            && size.max_element() <= MAX_BLOCK_SIDE
+            // Without a sum, which may be too large for its type.
+            && size.cmple(map.size).all()
+            && corner.cmple(map.size - size).all()
+            && (1..map.names.len()).contains(&usize::from(name))
+            && block.tiles().all(|tile| {
+                let i = (tile.y * map.size.x + tile.x) as usize;
+                map.solid[i] && mem::take(&mut bare[i])
+            })
+    };
+    map.blocks
+        .is_sorted_by_key(|block| (block.corner.y, block.corner.x))
+        && map.blocks.iter().all(is_sound)
+        && !bare.contains(&true)
 }
 
 #[cfg(test)]
@@ -484,9 +528,9 @@ mod tests {
     use sim::arena::ArenaPhase;
     use sim::bullets::Emission;
     use sim::defs::{
-        ArenaRules, Content, EnemyDefId, Ground, ItemDefId, LevelRules, MAX_GROUND_BYTES,
-        MAX_GROUNDS, MAX_PAGES, MAX_STRIPS, PatternId, PlayerRules, Rules, STRIP, Slot, Sprite,
-        Stats,
+        ArenaRules, AtticRules, Content, EnemyDefId, Ground, ItemDefId, LevelRules,
+        MAX_GROUND_BYTES, MAX_GROUNDS, MAX_PAGES, MAX_STRIPS, PatternId, PlayerRules, Rules, STRIP,
+        Slot, Sprite, Stats,
     };
     use sim::inventory::Place;
     use sim::loot::BagId;
@@ -639,11 +683,14 @@ mod tests {
     pub(crate) fn bundle(size: UVec2, floor: usize, solid: usize) -> ServerMsg {
         let map = Map {
             size,
-            floor: vec!["wood".to_owned(); floor],
+            names: vec![String::new(), "wood".to_owned()],
+            tiles: vec![1; floor],
             solid: vec![false; solid],
+            blocks: Vec::new(),
             circle: Some((vec2(1.0, 1.0), 1.0)),
             spawn: vec2(1.0, 1.0),
-            portal: None,
+            entrances: Vec::new(),
+            portals: Vec::new(),
             decals: Vec::new(),
             props: Vec::new(),
             backdrop: None,
@@ -685,6 +732,7 @@ mod tests {
                     pots_per_lap: 1,
                     loot_share: 0.05,
                 },
+                attic: AtticRules { players: 50 },
                 levels: LevelRules {
                     max: 20,
                     xp_first: 60,
@@ -885,14 +933,14 @@ mod tests {
         assert_eq!((encode(&ClientMsg::Ping(0))[0], bytes[0]), (9, 10));
         let last = |notice: Notice| encode(&notice)[0];
         let dev = Notice::Dev(DevReject::BagFull);
-        assert_eq!((last(Notice::TooFast), last(dev)), (4, 5));
+        assert_eq!((last(Notice::TooFast), last(dev)), (5, 6));
         let last = |refusal: Refusal| encode(&refusal)[0];
         assert_eq!((last(Refusal::Malformed), last(Refusal::NoDev)), (5, 6));
 
         // Nobody knows the next number. Of one with something in it, the rest would be missing.
         let unknown = DecodeError::from(postcard::Error::SerdeDeCustom);
         assert_eq!(decode::<ClientMsg>(&[11]).unwrap_err(), unknown);
-        assert_eq!(decode::<Notice>(&[6]).unwrap_err(), unknown);
+        assert_eq!(decode::<Notice>(&[7]).unwrap_err(), unknown);
         assert_eq!(decode::<Refusal>(&[7]).unwrap_err(), unknown);
     }
 
@@ -946,6 +994,14 @@ mod tests {
             assert!(!texts[..i].contains(text), "{text}");
         }
         assert!(texts[1].ends_with("можно выбросить на пол"), "{}", texts[1]);
+    }
+
+    /// The list of the keys and the hints call it that. «Портал» was a second name for the same thing.
+    #[test]
+    fn what_is_said_of_a_door_calls_it_a_door() {
+        for notice in [Notice::PortalTooFar, Notice::NoPortal] {
+            assert!(notice.text().contains("дверц"), "{}", notice.text());
+        }
     }
 
     #[test]
@@ -1105,6 +1161,150 @@ mod tests {
         }
     }
 
+    /// Whether a client takes the map of `bundle` after `change`.
+    fn takes_map(change: impl FnOnce(&mut Map)) -> bool {
+        takes_map_of(uvec2(2, 3), change)
+    }
+
+    fn takes_map_of(size: UVec2, change: impl FnOnce(&mut Map)) -> bool {
+        let tiles = size.element_product() as usize;
+        let ServerMsg::Content(mut bundle) = bundle(size, tiles, tiles) else {
+            unreachable!();
+        };
+        change(bundle.maps.get_mut("town").unwrap());
+        decode::<ServerMsg>(&encode(&ServerMsg::Content(bundle))).is_ok()
+    }
+
+    #[test]
+    fn a_map_with_a_tile_beyond_its_names_is_not_taken() {
+        // The last name there is, and the first that there is not.
+        assert!(takes_map(|map| map.tiles[5] = 1));
+        assert!(!takes_map(|map| map.tiles[5] = map.names.len() as u16));
+    }
+
+    #[test]
+    fn a_map_without_the_empty_name_is_not_taken() {
+        assert!(takes_map(|_| {}));
+        assert!(!takes_map(|map| map.names[0] = "wood".to_owned()));
+        assert!(!takes_map(|map| map.names.clear()));
+    }
+
+    /// `sim` and the renderer look for the block of a tile and for the tiles of a block.
+    #[test]
+    fn a_map_with_unsound_blocks_is_not_taken() {
+        // 10×5 tiles with a box of 2×2 at (1, 1) and a trunk of 6×3 at (4, 2), up to two edges.
+        let takes = |change: fn(&mut Map)| {
+            takes_map_of(uvec2(10, 5), |map| {
+                map.put_block(uvec2(1, 1), uvec2(2, 2), "box").unwrap();
+                map.put_block(uvec2(4, 2), uvec2(6, 3), "trunk").unwrap();
+                change(map);
+            })
+        };
+        /// Makes tiles look as if there was a block on them.
+        fn cover(map: &mut Map, tiles: impl IntoIterator<Item = usize>) {
+            for i in tiles {
+                map.tiles[i] = BLOCK;
+                map.solid[i] = true;
+            }
+        }
+        fn block(corner: UVec2, size: UVec2) -> Block {
+            Block {
+                corner,
+                size,
+                name: 1,
+            }
+        }
+        let sound: [fn(&mut Map); 3] = [
+            |_| {},
+            |map| map.put_block(uvec2(0, 0), uvec2(8, 1), "book").unwrap(),
+            // The last name there is.
+            |map| map.blocks[0].name = 3,
+        ];
+        for (i, change) in sound.into_iter().enumerate() {
+            assert!(takes(change), "change {i}");
+        }
+        let unsound: [fn(&mut Map); 20] = [
+            // The first name that there is not, and the one of no picture.
+            |map| map.blocks[0].name = 4,
+            |map| map.blocks[0].name = BLOCK,
+            |map| map.blocks[0].name = 0,
+            // Beyond the right edge and the lower one, and too far for a sum.
+            |map| map.blocks[1].corner.x = 5,
+            |map| map.blocks[1].corner.y = 3,
+            |map| map.blocks[1].corner = UVec2::MAX,
+            |map| map.blocks[1].size.y = 4,
+            // Too small, and too large with all of its tiles there.
+            |map| map.blocks[0].size.x = 0,
+            |map| map.blocks[0].size = UVec2::ZERO,
+            |map| {
+                cover(map, 0..9);
+                map.blocks.insert(0, block(uvec2(0, 0), uvec2(9, 1)));
+            },
+            // Not in their order.
+            |map| map.blocks.reverse(),
+            // A tile without its block, and one of a block that does not say so or lets through.
+            |map| cover(map, [0]),
+            |map| map.blocks.truncate(1),
+            |map| map.tiles[11] = 1,
+            |map| map.solid[11] = false,
+            |map| map.blocks[0].size.x = 3,
+            // Two on one tile. The second time, as many tiles are covered as there should be.
+            |map| map.blocks.push(map.blocks[1]),
+            |map| {
+                cover(map, [23]);
+                map.blocks.insert(1, block(uvec2(2, 2), uvec2(2, 1)));
+            },
+            |map| {
+                cover(map, [23, 0]);
+                map.blocks.insert(1, block(uvec2(2, 2), uvec2(2, 1)));
+            },
+            // Near the number of a block, but it is none.
+            |map| map.tiles[0] = BLOCK - 1,
+        ];
+        for (i, change) in unsound.into_iter().enumerate() {
+            assert!(!takes(change), "change {i}");
+        }
+    }
+
+    /// The renderer looks only at a part of each list, and that part has to be the right one.
+    #[test]
+    fn a_map_whose_pictures_are_not_in_their_order_is_not_taken() {
+        let lists: [fn(&mut Map) -> &mut Vec<Picture>; 2] = [|m| &mut m.decals, |m| &mut m.props];
+        for (i, list) in lists.into_iter().enumerate() {
+            let takes = |change: fn(&mut Vec<Picture>)| {
+                takes_map(|map| {
+                    // Two in a row, one below them, and one in the very same place as that.
+                    let places = [(0.5, 2.5), (1.5, 0.5), (0.5, 2.5), (0.5, 0.5)];
+                    *list(map) = Picture::sorted(places.map(|(x, y)| (vec2(x, y), "wood")));
+                    change(list(map));
+                })
+            };
+            let sound: [fn(&mut Vec<Picture>); 4] = [
+                |_| {},
+                Vec::clear,
+                // What covers what is of no matter here, and neither is how large the numbers are.
+                |pictures| pictures[0].order = u32::MAX,
+                |pictures| pictures.swap(2, 3),
+            ];
+            for (j, change) in sound.into_iter().enumerate() {
+                assert!(takes(change), "list {i}, change {j}");
+            }
+            let unsound: [fn(&mut Vec<Picture>); 7] = [
+                |pictures| pictures.swap(0, 1),
+                |pictures| pictures.swap(1, 2),
+                |pictures| pictures.reverse(),
+                |pictures| pictures[3].pos.y = -1.0,
+                // In their order, but at no place.
+                |pictures| pictures[0].pos.y = -f32::NAN,
+                |pictures| pictures[3].pos.y = f32::INFINITY,
+                |pictures| pictures[3].pos.x = f32::NAN,
+            ];
+            for (j, change) in unsound.into_iter().enumerate() {
+                assert!(!takes(change), "list {i}, change {j}");
+            }
+        }
+    }
+
     /// Whoever is on a map has only the common pages and those of this map.
     #[test]
     fn a_map_without_its_pictures_is_refused() {
@@ -1114,7 +1314,7 @@ mod tests {
                 unreachable!();
             };
             let mut attic = bundle.maps["town"].clone();
-            attic.floor.fill("stone".to_owned());
+            attic.names[1] = "stone".to_owned();
             bundle.maps.insert("attic".to_owned(), attic);
             bundle.pages[1].map = place.map(str::to_owned);
             change(&mut bundle);
@@ -1128,7 +1328,9 @@ mod tests {
         // The town needs it, too.
         assert!(!accepts(Some("attic"), |_| {}));
         assert!(!accepts(Some("town"), |b| {
-            b.maps.get_mut("attic").unwrap().floor[5] = "wood".to_owned();
+            let attic = b.maps.get_mut("attic").unwrap();
+            attic.names.push("wood".to_owned());
+            attic.tiles[5] = 2;
         }));
         // The top of a wall, a decal, a prop and the backdrop.
         let others: [fn(&mut Bundle); 4] = [
@@ -1139,11 +1341,11 @@ mod tests {
             },
             |b| {
                 let attic = b.maps.get_mut("attic").unwrap();
-                attic.decals.push((vec2(1.0, 1.0), "wood".to_owned()));
+                attic.decals = Picture::sorted([(vec2(1.0, 1.0), "wood")]);
             },
             |b| {
                 let attic = b.maps.get_mut("attic").unwrap();
-                attic.props.push((vec2(1.0, 1.0), "wood".to_owned()));
+                attic.props = Picture::sorted([(vec2(1.0, 1.0), "wood")]);
             },
             |b| b.maps.get_mut("attic").unwrap().backdrop = Some("wood".to_owned()),
         ];

@@ -31,7 +31,7 @@ pub(crate) fn sides(
     let top = top(corners);
     (0..4).filter_map(move |i| {
         let facing = NEIGHBOURS[i].as_vec2().dot(down);
-        if facing < EDGE_ON || is_solid(map, tile.as_ivec2() + NEIGHBOURS[i]) {
+        if facing < EDGE_ON || map.is_solid(tile.as_ivec2() + NEIGHBOURS[i]) {
             return None;
         }
         // From before the wall, the corners go from right to left.
@@ -40,9 +40,4 @@ pub(crate) fn sides(
         let light = TURNED_LIGHT + (FRONT_LIGHT - TURNED_LIGHT) * facing;
         Some((face, light))
     })
-}
-
-fn is_solid(map: &Map, tile: IVec2) -> bool {
-    let inside = tile.cmpge(IVec2::ZERO).all() && tile.cmplt(map.size.as_ivec2()).all();
-    inside && map.solid[(tile.y * map.size.x as i32 + tile.x) as usize]
 }

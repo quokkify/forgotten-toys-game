@@ -190,7 +190,7 @@ impl<'a> Scene<'a> {
         let text = seconds.to_string();
         let size = self.size(OwnSprite::BOSS_MARK);
         // Chalk on the rug, so it turns with it.
-        let mark = self.lying(pos, size / TILE);
+        let mark = Shape::Quad(self.lying(pos, size / TILE));
         self.push(Layer::Floor, 2.0, OwnSprite::BOSS_MARK, mark, PLAIN);
         let at = self.cam.to_view(pos);
         let written = vec2(DIGIT.x * text.len() as f32, DIGIT.y) * COUNTDOWN;

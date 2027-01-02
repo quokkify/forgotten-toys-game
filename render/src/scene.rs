@@ -3,17 +3,19 @@
 
 mod decor;
 mod name;
+mod order;
 mod signs;
 
 use client::{BulletView, Camera, ENEMY_FOOT, EnemyView, TILE, ViewState};
 use glam::{UVec2, Vec2, uvec2, vec2};
 use sim::defs::{Bundle, ClassId, OwnSprite, Sprite};
-use sim::map::Map;
+use sim::map::{Map, Picture};
 use sim::math::Angle;
 
 use crate::viewport::{Bars, Field};
 use crate::walls;
 use name::Name;
+use order::Piece;
 use signs::{HEALTH, MANA};
 
 /// How far below its point in the world a sprite ends.
@@ -89,6 +91,7 @@ pub fn build_scene<'a>(
         down: Vec2::from_angle(cam.angle).perp(),
         tick: v.tick,
         bullet: ("", Vec2::ZERO),
+        pieces: Vec::new(),
     };
     let me = &v.me;
     scene.map(map);
@@ -118,6 +121,7 @@ pub fn build_scene<'a>(
     for bullet in &v.bullets {
         scene.bullet(bullet);
     }
+    scene.cover();
     let mut items = scene.items;
     items.sort_by(|a, b| a.layer.cmp(&b.layer).then(a.sort.total_cmp(&b.sort)));
     items
@@ -139,6 +143,8 @@ struct Scene<'a> {
     tick: f64,
     /// The sprite of the last bullet and its size. Most others have the same.
     bullet: (&'a str, Vec2),
+    /// What the items on `Layer::Standing` are parts of.
+    pieces: Vec<Piece>,
 }
 
 impl<'a> Scene<'a> {
@@ -157,6 +163,19 @@ impl<'a> Scene<'a> {
             sort,
             tint,
         });
+    }
+
+    /// Puts the blocks before what is behind them and after what is before them. Without any, all that
+    /// stands is in its order already.
+    fn cover(&mut self) {
+        if !self.pieces.iter().any(|piece| piece.is_block) {
+            return;
+        }
+        for (i, piece) in (0..).zip(order::back_to_front(&self.pieces, self.down)) {
+            for item in &mut self.items[piece.items.clone()] {
+                item.sort = i as f32;
+            }
+        }
     }
 
     /// How far down the screen `world` is, counted from a fixed point of the world. Counted from
@@ -179,46 +198,83 @@ impl<'a> Scene<'a> {
             self.backdrop(map, sprite.into());
         }
         let (first, last) = self.tiles_around(map);
+        for block in map.blocks_in(first, last) {
+            self.obstacle(map, block.corner, block.size, Name::of_block(map, block));
+        }
+        // Looked up once for each picture, and not again on every tile.
+        let sizes: Vec<_> = map.names.iter().map(|name| self.size(name)).collect();
         for y in first.y..last.y {
             for x in first.x..last.x {
-                let corner = |i, j| self.cam.to_view(uvec2(x + i, y + j).as_vec2());
-                let corners = [corner(0, 0), corner(1, 0), corner(1, 1), corner(0, 1)];
-                let index = (y * map.size.x + x) as usize;
-                let sprite = &map.floor[index];
-                if map.solid[index] {
-                    if self.in_view(&corners, walls::HEIGHT) {
-                        self.wall(map, uvec2(x, y), sprite.into(), corners);
+                let tile = uvec2(x, y);
+                if map.is_block(tile) {
+                    continue;
+                }
+                let sprite = Name::of_tile(map, tile);
+                if map.is_solid(tile.as_ivec2()) {
+                    self.obstacle(map, tile, UVec2::ONE, sprite);
+                } else if !sprite.get().is_empty() {
+                    let corners = self.corners(tile, UVec2::ONE);
+                    if self.in_view(&corners, 0.0) {
+                        let number = map.tiles[(y * map.size.x + x) as usize];
+                        let shape = part_on(tile, sizes[usize::from(number)], corners);
+                        self.push(Layer::Floor, 0.0, sprite, shape, PLAIN);
                     }
-                } else if !sprite.is_empty() && self.in_view(&corners, 0.0) {
-                    self.push(Layer::Floor, 0.0, sprite, Shape::Quad(corners), PLAIN);
                 }
             }
         }
-        for (pos, sprite) in &map.decals {
-            let decal = self.lying(*pos, self.size(sprite) / TILE);
-            self.push(Layer::Floor, 1.0, sprite, decal, PLAIN);
+        for Picture { pos, sprite, .. } in self.pictures_around(map, &map.decals) {
+            let corners = self.lying(*pos, self.size(sprite) / TILE);
+            if self.in_view(&corners, 0.0) {
+                self.push(Layer::Floor, 1.0, sprite, Shape::Quad(corners), PLAIN);
+            }
         }
     }
 
-    /// Something on the floor that turns with it. `size` is in tiles.
-    fn lying(&self, pos: Vec2, size: Vec2) -> Shape {
+    /// The corners of something on the floor that turns with it. `size` is in tiles.
+    fn lying(&self, pos: Vec2, size: Vec2) -> [Vec2; 4] {
         let half = size / 2.0;
         let corner = |x, y| self.cam.to_view(pos + vec2(x, y) * half);
-        Shape::Quad([
+        [
             corner(-1.0, -1.0),
             corner(1.0, -1.0),
             corner(1.0, 1.0),
             corner(-1.0, 1.0),
-        ])
+        ]
+    }
+
+    /// The rectangle of the world that has all of the one on the screen in it.
+    fn world_around(&self, low: Vec2, high: Vec2) -> (Vec2, Vec2) {
+        let corners = [low, vec2(high.x, low.y), high, vec2(low.x, high.y)];
+        bounds(&corners.map(|corner| self.cam.to_world(corner)))
+    }
+
+    /// Those of `pictures`, which are decals or props of the map, that can be in view. Each comes
+    /// after all that it covers.
+    fn pictures_around(&self, map: &Map, pictures: &'a [Picture]) -> Vec<&'a Picture> {
+        let reach = self.half + map.max_lying() * TILE;
+        let (low, high) = self.world_around(-reach, reach);
+        let mut near: Vec<_> = Picture::within(pictures, low, high).collect();
+        near.sort_unstable_by_key(|picture| picture.order);
+        near
     }
 
     /// The first tile and the one after the last of those that can be in view.
     fn tiles_around(&self, map: &Map) -> (UVec2, UVec2) {
-        let (low, high) = (-self.half, self.half + vec2(0.0, walls::HEIGHT));
-        let field = [low, vec2(high.x, low.y), high, vec2(low.x, high.y)];
-        let (low, high) = bounds(&field.map(|corner| self.cam.to_world(corner)));
+        let below = vec2(0.0, walls::HEIGHT);
+        let (low, high) = self.world_around(-self.half, self.half + below);
         let clamp = |tile: Vec2| tile.max(Vec2::ZERO).as_uvec2().min(map.size);
         (clamp(low.floor()), clamp(high.ceil()))
+    }
+
+    /// Those of `size` tiles on the floor, clockwise from the north-western one of `tile`.
+    fn corners(&self, tile: UVec2, size: UVec2) -> [Vec2; 4] {
+        let corner = |x, y| self.cam.to_view((tile + uvec2(x, y)).as_vec2());
+        [
+            corner(0, 0),
+            corner(size.x, 0),
+            corner(size.x, size.y),
+            corner(0, size.y),
+        ]
     }
 
     /// Whether anything of a tile can be on the field, if it is `raised` points above the floor.
@@ -228,12 +284,23 @@ impl<'a> Scene<'a> {
         low.cmplt(self.half).all() && high.cmpgt(-self.half).all()
     }
 
-    fn wall(&mut self, map: &Map, tile: UVec2, sprite: Name<'a>, corners: [Vec2; 4]) {
-        let sort = self.depth(tile.as_vec2() + 0.5);
-        for (side, light) in walls::sides(map, tile, corners, self.down) {
-            let light = (light * 255.0) as u8;
-            let tint = [light, light, light, 255];
-            self.push(Layer::Standing, sort, sprite, Shape::Quad(side), tint);
+    /// A block, or a wall, which is one of a single tile.
+    fn obstacle(&mut self, map: &Map, tile: UVec2, size: UVec2, sprite: Name<'a>) {
+        let corners = self.corners(tile, size);
+        if !self.in_view(&corners, walls::HEIGHT) {
+            return;
+        }
+        let start = self.items.len();
+        let ground = (tile.as_vec2(), (tile + size).as_vec2());
+        let sort = self.depth((ground.0 + ground.1) / 2.0);
+        for (x, y) in (0..size.y).flat_map(|y| (0..size.x).map(move |x| (x, y))) {
+            let tile = tile + uvec2(x, y);
+            let corners = self.corners(tile, UVec2::ONE);
+            for (side, light) in walls::sides(map, tile, corners, self.down) {
+                let light = (light * 255.0) as u8;
+                let tint = [light, light, light, 255];
+                self.push(Layer::Standing, sort, sprite, Shape::Quad(side), tint);
+            }
         }
         let top = Shape::Quad(walls::top(corners));
         self.push(
@@ -243,6 +310,14 @@ impl<'a> Scene<'a> {
             top,
             PLAIN,
         );
+        let (low, high) = bounds(&corners);
+        self.pieces.push(Piece {
+            ground,
+            view: (low - vec2(0.0, walls::HEIGHT), high),
+            depth: sort,
+            is_block: size != UVec2::ONE,
+            items: start..self.items.len(),
+        });
     }
 
     /// The sprite `<sprite>.<what>`, or `sprite` itself if there is none.
@@ -254,18 +329,30 @@ impl<'a> Scene<'a> {
 
     // --- Figures ---
 
-    fn standing(&mut self, sprite: Name<'a>, pos: Vec2, foot: f32, mirrored: bool) {
-        let foot = self.cam.to_view(pos) + vec2(0.0, foot);
+    /// Something that stands at `pos` and ends at `foot` on the screen.
+    fn standing(&mut self, sprite: Name<'a>, pos: Vec2, foot: Vec2, mirrored: bool, tint: [u8; 4]) {
         let shape = match mirrored {
             true => Shape::Mirrored(foot),
             false => Shape::Upright(foot),
         };
-        self.push(Layer::Standing, self.depth(pos), sprite, shape, PLAIN);
+        let (sort, size) = (self.depth(pos), self.size(sprite));
+        let start = self.items.len();
+        self.push(Layer::Standing, sort, sprite, shape, tint);
+        self.pieces.push(Piece {
+            ground: (pos, pos),
+            view: (
+                foot - vec2(size.x / 2.0, size.y),
+                foot + vec2(size.x / 2.0, 0.0),
+            ),
+            depth: sort,
+            is_block: false,
+            items: start..self.items.len(),
+        });
     }
 
     fn figure(&mut self, sprite: Name<'a>, pos: Vec2, foot: f32, mirrored: bool) {
-        let shadow = self.cam.to_view(pos) + vec2(0.0, foot + SHADOW_FOOT);
-        let shadow = Shape::Upright(shadow);
+        let foot = self.cam.to_view(pos) + vec2(0.0, foot);
+        let shadow = Shape::Upright(foot + vec2(0.0, SHADOW_FOOT));
         self.push(
             Layer::Shadow,
             self.depth(pos),
@@ -273,7 +360,7 @@ impl<'a> Scene<'a> {
             shadow,
             PLAIN,
         );
-        self.standing(sprite, pos, foot, mirrored);
+        self.standing(sprite, pos, foot, mirrored, PLAIN);
     }
 
     /// A hero that shoots wears its pose if it has one, and only the pose is ever mirrored.
@@ -326,6 +413,22 @@ impl<'a> Scene<'a> {
         let half = vec2(0.0, self.bullet.1.y / 2.0);
         let foot = self.cam.to_view(bullet.pos) + half;
         self.push(layer, 0.0, &bullet.sprite, Shape::Upright(foot), tint);
+    }
+}
+
+/// What is seen on `tile`, which has these `corners`, of a floor whose picture has `size` points. The
+/// picture lies over the world as a grid, and may be several tiles wide and high.
+fn part_on(tile: UVec2, size: Vec2, corners: [Vec2; 4]) -> Shape {
+    let tiles = (size / TILE).as_uvec2().max(UVec2::ONE);
+    if tiles == UVec2::ONE {
+        return Shape::Quad(corners);
+    }
+    let part = size / tiles.as_vec2();
+    let from = (tile % tiles).as_vec2() * part;
+    Shape::Part {
+        corners,
+        from,
+        to: from + part,
     }
 }
 

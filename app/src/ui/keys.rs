@@ -1,6 +1,7 @@
 //! The keys as they are written and painted on the screen.
 
 use egui::{Ui, Vec2, vec2};
+use sim::world::WorldKind;
 use winit::keyboard::KeyCode;
 
 use super::Shown;
@@ -11,9 +12,19 @@ use crate::settings::{Binding, Command, MouseKey};
 const SMALL: f32 = 0.8;
 /// What the two ways between the places are called wherever their keys are told.
 pub(super) const HOME: &str = "домой";
-pub(super) const TO_THE_RUG: &str = "на ковёр";
+/// The key of the doors leads wherever the nearest one does, so a list of the keys names no place.
+pub(super) const THROUGH_A_DOOR: &str = "в дверцу";
 /// How far a small key reaches over a line of text, above and below.
 pub(super) const OVER: Vec2 = vec2(0.0, 1.5);
+
+/// What the way through a door to `world` is called beside its key.
+pub(super) fn way_to(world: WorldKind) -> &'static str {
+    match world {
+        WorldKind::Town => HOME,
+        WorldKind::Arena => "на ковёр",
+        WorldKind::Attic => "на чердак",
+    }
+}
 
 /// What to press for `command`, as a picture.
 pub(super) fn key_of(ui: &mut Ui, shown: &Shown, command: Command) {
