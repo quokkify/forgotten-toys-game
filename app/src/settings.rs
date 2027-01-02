@@ -217,6 +217,8 @@ pub struct Volume {
     pub all: u8,
     /// Of what is heard for a moment.
     pub effects: u8,
+    /// Of what goes on for as long as the player is in a place.
+    pub music: u8,
 }
 
 pub const LOUDEST: u8 = 100;
@@ -226,6 +228,7 @@ impl Default for Volume {
         Self {
             all: LOUDEST,
             effects: LOUDEST,
+            music: LOUDEST,
         }
     }
 }
@@ -233,9 +236,18 @@ impl Default for Volume {
 impl Volume {
     /// What the samples of an effect are multiplied by.
     pub fn of_effects(self) -> f32 {
+        self.of(self.effects)
+    }
+
+    /// The same for the music.
+    pub fn of_music(self) -> f32 {
+        self.of(self.music)
+    }
+
+    fn of(self, kind: u8) -> f32 {
         // Half of it should also seem half as loud, and for the ear the square comes closer to that.
         let share = |percent: u8| (f32::from(percent.min(LOUDEST)) / f32::from(LOUDEST)).powi(2);
-        share(self.all) * share(self.effects)
+        share(self.all) * share(kind)
     }
 }
 
@@ -735,6 +747,8 @@ pub(crate) mod tests {
             volume: Volume {
                 all: 75,
                 effects: 5,
+                // There was none yet.
+                music: LOUDEST,
             },
             ..Settings::default()
         };
@@ -1002,6 +1016,7 @@ pub(crate) mod tests {
             volume: Volume {
                 all: 75,
                 effects: 0,
+                music: 25,
             },
             ..Settings::default()
         };
@@ -1031,6 +1046,7 @@ pub(crate) mod tests {
             "map_zoom: Nearest,",
             "all: 75,",
             "effects: 0,",
+            "music: 25,",
         ] {
             assert!(text.contains(line), "no {line} in {text}");
         }

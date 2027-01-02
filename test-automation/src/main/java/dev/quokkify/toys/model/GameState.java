@@ -18,6 +18,7 @@ public record GameState(
     Point shown,
     Area hero,
     int sounds,
+    boolean music,
     Integer level,
     Integer xp,
     int packsWanted) {

@@ -140,6 +140,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "sim",
+ "symphonia",
  "tempfile",
  "wasm-bindgen",
  "wasm-bindgen-futures",

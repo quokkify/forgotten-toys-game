@@ -36,6 +36,8 @@ webp = { version = "0.3.1", default-features = false }
 directories = "6"
 kira = { version = "0.12.6", default-features = false, features = ["ogg", "vorbis"] }
 pollster = "1.0"
+# The same that Kira has. `src/sound/tape.rs` tells why the music needs it.
+symphonia = { version = "0.6.1", default-features = false, features = ["ogg", "vorbis"] }
 
 # Elsewhere the same code runs without a device: on Linux it would need packages of the system, and
 # only the checks run there.
@@ -57,6 +59,7 @@ web-sys = { version = "0.3", features = [
     "AudioDestinationNode",
     "AudioNode",
     "AudioParam",
+    "AudioScheduledSourceNode",
     "Document",
     "Event",
     "EventTarget",

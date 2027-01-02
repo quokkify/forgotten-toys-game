@@ -268,9 +268,11 @@ fn sound(ui: &mut Ui, now: Volume) -> Option<Change> {
     ];
     let all = one_of(ui, "Общая громкость", steps, now.all);
     let effects = one_of(ui, "Эффекты", steps, now.effects);
+    let music = one_of(ui, "Музыка", steps, now.music);
     let all = all.map(|all| Volume { all, ..now });
     let effects = effects.map(|effects| Volume { effects, ..now });
-    all.or(effects).map(Change::Volume)
+    let music = music.map(|music| Volume { music, ..now });
+    all.or(effects).or(music).map(Change::Volume)
 }
 
 /// A button for each of `values`, below `what` they are about. Returns the one that is clicked.

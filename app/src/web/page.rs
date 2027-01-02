@@ -119,10 +119,15 @@ pub fn report_log() {
 
 /// Of the server that the page is from.
 pub async fn fetch(file: &str) -> anyhow::Result<Vec<u8>> {
+    let bytes = fetch_for_browser(file).await?;
+    Ok(Uint8Array::new(&bytes).to_vec())
+}
+
+/// The same for what the browser itself needs, so it stays out of the memory of the game.
+pub async fn fetch_for_browser(file: &str) -> anyhow::Result<ArrayBuffer> {
     let response = ask(file, &RequestInit::new()).await?;
     let bytes = JsFuture::from(response.array_buffer().map_err(failure)?).await;
-    let bytes: ArrayBuffer = bytes.map_err(failure)?.dyn_into().map_err(failure)?;
-    Ok(Uint8Array::new(&bytes).to_vec())
+    bytes.map_err(failure)?.dyn_into().map_err(failure)
 }
 
 /// To a server with `--bench`. No other one takes it.

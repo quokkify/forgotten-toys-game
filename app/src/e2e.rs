@@ -26,6 +26,14 @@ pub(crate) struct Picture {
     pub focused: bool,
 }
 
+/// What comes out of the speaker.
+pub(crate) struct Heard {
+    /// How many sounds have begun by now.
+    pub sounds: u32,
+    /// Whether the music plays.
+    pub music: bool,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct State {
@@ -42,6 +50,7 @@ struct State {
     shown: Option<Point>,
     hero: Option<Area>,
     sounds: u32,
+    music: bool,
     level: Option<u8>,
     /// Gathered at this level.
     xp: Option<u32>,
@@ -81,8 +90,7 @@ pub(crate) struct Probe {
 
 impl Probe {
     /// Takes note of a frame that has just been drawn, `at` in seconds, and tells of it in JSON.
-    /// `sounds` is how many have begun by now.
-    pub fn frame(&mut self, at: f64, game: &Game, picture: Picture, sounds: u32) -> String {
+    pub fn frame(&mut self, at: f64, game: &Game, picture: Picture, heard: Heard) -> String {
         let view = game.view();
         let world = (view.screen == Screen::World).then_some(view.world);
         self.frame += 1;
@@ -125,7 +133,8 @@ impl Probe {
                 y: view.me.pos.y,
             }),
             hero: hero(game, &picture),
-            sounds,
+            sounds: heard.sounds,
+            music: heard.music,
             level: character.map(|character| character.level),
             xp: character.map(|character| character.xp),
             packs_wanted: game.packs_wanted(),
@@ -206,7 +215,11 @@ mod tests {
     }
 
     fn told(probe: &mut Probe, at: f64, game: &Game, picture: Picture) -> Value {
-        serde_json::from_str(&probe.frame(at, game, picture, 3)).unwrap()
+        let heard = Heard {
+            sounds: 3,
+            music: true,
+        };
+        serde_json::from_str(&probe.frame(at, game, picture, heard)).unwrap()
     }
 
     fn told_once(game: &Game) -> Value {
@@ -249,6 +262,7 @@ mod tests {
             "hero",
             "lateFrames",
             "level",
+            "music",
             "packsWanted",
             "ready",
             "screen",
@@ -262,6 +276,7 @@ mod tests {
         assert_eq!((&state["v"], &state["frame"]), (&json!(1), &json!(1)));
         assert_eq!(state["backend"], "webgl2");
         assert_eq!(state["sounds"], 3);
+        assert_eq!(state["music"], true);
     }
 
     #[test]

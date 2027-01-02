@@ -25,12 +25,12 @@ use winit::window::{Window, WindowId};
 use crate::bench::{self, Bench};
 use crate::canvas::Canvas;
 #[cfg(feature = "e2e")]
-use crate::e2e::Probe;
+use crate::e2e::{Heard, Probe};
 use crate::flags::Flags;
 use crate::game::Game;
 use crate::metronome::{Metronome, Pulse};
 use crate::settings::{Settings, USUAL_PROFILE};
-use crate::sound::Speaker;
+use crate::sound::{Music, Speaker};
 
 /// How often the game goes on while the page is hidden. The browser stretches it as it likes.
 const UNSEEN_FRAME: Duration = Duration::from_millis(50);
@@ -194,6 +194,7 @@ impl App {
         }
         self.game.frame(self.metronome.beat(start, period));
         self.speaker.play(self.game.heard());
+        self.speaker.music(self.game.music());
         if let Err(error) = canvas.draw(&mut self.game, event_loop) {
             log::error!("{error:#}");
             return self.end(event_loop, LOST_GRAPHICS);
@@ -214,8 +215,12 @@ impl App {
         }
         #[cfg(feature = "e2e")]
         {
-            let (picture, sounds) = (canvas.picture(), self.speaker.count());
-            let state = self.probe.frame(start, &self.game, picture, sounds);
+            let heard = Heard {
+                sounds: self.speaker.count(),
+                music: self.speaker.has_music(),
+            };
+            let picture = canvas.picture();
+            let state = self.probe.frame(start, &self.game, picture, heard);
             self.toys.show(state);
         }
         let work = self.start.elapsed().as_secs_f64() - start;
@@ -245,6 +250,7 @@ impl App {
     /// `why` is for the player, who can only load the page again.
     fn end(&mut self, event_loop: &ActiveEventLoop, why: &str) {
         self.game.hide();
+        self.speaker.music(Music::OVER);
         self.canvas = None;
         page::tell(why);
         event_loop.exit();
@@ -302,6 +308,10 @@ impl ApplicationHandler<News> for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let goes_on = self.game.frame_unseen(self.now());
+        // Without a picture, it would go on after the way home. After the end, there is none.
+        if self.canvas.is_some() {
+            self.speaker.music(self.game.music());
+        }
         event_loop.set_control_flow(match goes_on {
             true => ControlFlow::WaitUntil(Instant::now() + UNSEEN_FRAME),
             false => ControlFlow::Wait,

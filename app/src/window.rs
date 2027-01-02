@@ -116,6 +116,7 @@ impl App {
         }
         // Before the picture, which may wait for the screen.
         self.speaker.play(self.game.heard());
+        self.speaker.music(self.game.music());
         if let Err(error) = canvas.draw(&mut self.game, event_loop) {
             log::warn!("starting the graphics again: {error:#}");
             let window = canvas.window.clone();
@@ -203,6 +204,8 @@ impl ApplicationHandler for App {
         if now >= self.next_unseen {
             self.next_unseen = now + UNSEEN_FRAME;
             let seen = self.game.frame((now - self.start).as_secs_f64());
+            // Or it would go on after the way home.
+            self.speaker.music(self.game.music());
             self.can_draw = seen && canvas.renderer.wait();
         }
         event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_unseen));
