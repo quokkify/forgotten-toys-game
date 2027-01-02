@@ -7,12 +7,13 @@ use std::fmt::Display;
 use std::future::pending;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
+use std::vec;
 
 use axum::body::Bytes;
 use axum::extract::ws::Message;
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use protocol::{
-    ClientMsg, DeathReport, Notice, PROTOCOL_VERSION, Refusal, ServerMsg, decode, encode,
+    ClientMsg, DeathReport, Notice, PROTOCOL_VERSION, PackHash, Refusal, ServerMsg, decode, encode,
     is_profile_name,
 };
 use sim::EntityId;
@@ -83,9 +84,10 @@ enum End {
 #[derive(Debug)]
 pub(crate) enum Parcel {
     Message(Bytes),
-    /// In parts. What is behind them in the queue may go between them, but not before the first: from
-    /// there on, the client knows that something new is coming.
-    Content(Vec<Bytes>),
+    /// Of the packs of new content. What is left of the old ones does not go out any more.
+    List(Bytes),
+    /// In parts. What is behind them in the queue may go before them and between them.
+    Pack(PackHash, Vec<Bytes>),
 }
 
 /// Messages on their way to one client. Sending never waits: a client that does not keep up loses
@@ -113,14 +115,19 @@ impl Outgoing {
         self.push(Parcel::Message(encode(message).into()));
     }
 
-    /// Unless the client has been sent this content or newer already. The session and the world both
-    /// tell of new content, and whoever comes second can be sure that it is in the queue.
+    /// Tells which packs there are, unless the client has been told of this content or newer already.
+    /// The session and the world both tell of new content, and whoever comes second can be sure that
+    /// the list is in the queue.
     pub fn send_content(&self, content: &LiveContent) {
         let mut sent = self.content.lock().unwrap_or_else(PoisonError::into_inner);
         if sent.is_none_or(|version| version < content.version) {
             *sent = Some(content.version);
-            self.push(Parcel::Content(content.parts.clone()));
+            self.push(Parcel::List(content.list.clone()));
         }
+    }
+
+    pub fn send_pack(&self, hash: PackHash, parts: Vec<Bytes>) {
+        self.push(Parcel::Pack(hash, parts));
     }
 
     fn push(&self, parcel: Parcel) {
@@ -157,8 +164,8 @@ pub(crate) async fn run<E>(
     writer.abort();
 }
 
-/// Sends until nobody can put anything into the queue any more. Content goes out only as far as there
-/// is nothing else to send, and what is left of it at the end does not go at all.
+/// Sends until nobody can put anything into the queue any more. Packs go out one after another and
+/// only as far as there is nothing else to send, and what is left of them at the end does not go at all.
 async fn write(
     mut socket: impl Sink<Message> + Unpin,
     mut parcels: mpsc::Receiver<Parcel>,
@@ -166,27 +173,43 @@ async fn write(
 ) {
     let mut ping = interval(ping_every);
     ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let mut parts = Vec::new().into_iter();
+    let mut packs: VecDeque<(PackHash, vec::IntoIter<Bytes>)> = VecDeque::new();
     loop {
         let message = tokio::select! {
             biased;
             _ = ping.tick() => Message::Ping(Bytes::new()),
             parcel = parcels.recv() => match parcel {
                 Some(Parcel::Message(message)) => Message::Binary(message),
-                Some(Parcel::Content(newer)) => {
-                    parts = newer.into_iter();
-                    let Some(first) = parts.next() else { continue };
-                    Message::Binary(first)
+                Some(Parcel::List(list)) => {
+                    packs.clear();
+                    Message::Binary(list)
+                }
+                Some(Parcel::Pack(hash, parts)) => {
+                    // However often a client asks, no pack waits twice.
+                    if packs.iter().all(|(waiting, _)| *waiting != hash) {
+                        packs.push_back((hash, parts.into_iter()));
+                    }
+                    continue;
                 }
                 None => break,
             },
-            Some(part) = async { parts.next() } => Message::Binary(part),
+            Some(part) = async { next_part(&mut packs) } => Message::Binary(part),
         };
         if socket.send(message).await.is_err() {
             return;
         }
     }
     let _ = socket.close().await;
+}
+
+/// Of the first of `packs`, which is taken out with its last part.
+fn next_part(packs: &mut VecDeque<(PackHash, vec::IntoIter<Bytes>)>) -> Option<Bytes> {
+    let (_, parts) = packs.front_mut()?;
+    let part = parts.next();
+    if parts.as_slice().is_empty() {
+        packs.pop_front();
+    }
+    part
 }
 
 /// When a client was last heard. `None` while the server is busy with what it has said: whoever
@@ -375,6 +398,9 @@ impl<'a> Session<'a> {
         match message {
             ClientMsg::Hello { .. } => return Err(End::Malformed),
             ClientMsg::Ping(number) => self.out.send(&ServerMsg::Pong(number)),
+            ClientMsg::Want(hash) => self.bring(hash)?,
+            // Nothing depends on it yet.
+            ClientMsg::Have(_) => {}
             ClientMsg::Create { class } if self.stay.is_none() => {
                 self.create(profile, class).await?;
             }
@@ -466,6 +492,13 @@ impl<'a> Session<'a> {
         self.show_characters(profile).await?;
         self.out.send_content(&self.server.content.borrow());
         self.profile = Some(profile);
+        Ok(())
+    }
+
+    /// Only a pack of the content as it is now.
+    fn bring(&self, hash: PackHash) -> Result<(), End> {
+        let parts = self.server.content.borrow().pack(hash);
+        self.out.send_pack(hash, parts.ok_or(End::Malformed)?);
         Ok(())
     }
 

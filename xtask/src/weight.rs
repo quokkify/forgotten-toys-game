@@ -10,7 +10,7 @@ use std::process::Command;
 use anyhow::{Context, anyhow, bail, ensure};
 use content::{Alone, Drawn, LARGEST, Picture, Quality};
 use image::ImageReader;
-use protocol::{ContentPart, ServerMsg, encode};
+use protocol::{PackPart, ServerMsg, cut, encode};
 use sim::defs::{Bundle, Page, Sprite};
 
 const USAGE: &str = "Как спросить: ./size why [--all] [--with <файл или папка из art/> ...]
@@ -54,13 +54,12 @@ pub fn run(data: &Path, args: &[String]) -> anyhow::Result<()> {
 }
 
 /// The bytes of all messages with the content.
-pub fn content_size(bundle: Bundle) -> usize {
-    let whole = encode(&ServerMsg::Content(Box::new(bundle)));
-    let parts = ContentPart::split(&whole).expect("content that a client takes");
-    let parts = parts
-        .into_iter()
-        .map(|part| encode(&ServerMsg::Part(part)).len());
-    parts.sum()
+pub fn content_size(bundle: &Bundle) -> usize {
+    let packs = cut(bundle).expect("content that a client takes");
+    let list = packs.iter().map(|pack| pack.info.clone()).collect();
+    let parts = packs.iter().flat_map(PackPart::split).map(ServerMsg::Part);
+    let messages = [ServerMsg::Packs(list)].into_iter().chain(parts);
+    messages.map(|message| encode(&message).len()).sum()
 }
 
 struct Options {
@@ -246,7 +245,7 @@ impl Weight {
             sheets: sheets.into_iter().map(|(sheet, _)| sheet).collect(),
             pictures,
             alone,
-            content: content_size(bundle) as i64,
+            content: content_size(&bundle) as i64,
         })
     }
 
@@ -683,7 +682,7 @@ mod tests {
                 assert_eq!(on_it.map(|p| p.bytes).sum::<i64>(), *page);
             }
 
-            let content = content_size(bundle.clone()) as i64;
+            let content = content_size(&bundle) as i64;
             assert_eq!(weight.content, content);
             assert_eq!(pages.iter().sum::<i64>() + weight.rest(), content);
             // The rest has the content without its pictures, packed as it is sent, and little more or
@@ -697,7 +696,7 @@ mod tests {
             for page in &mut bundle.pages {
                 page.strips.clear();
             }
-            let bare = content_size(bundle) as i64;
+            let bare = content_size(&bundle) as i64;
             let frames = 5 * count + 16 * (content / protocol::MAX_PART as i64 + 1);
             let near = frames + pages.iter().sum::<i64>() / 50;
             let rest = weight.rest();

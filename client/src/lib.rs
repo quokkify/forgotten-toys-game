@@ -16,13 +16,14 @@ mod socket;
 mod stay;
 mod view;
 
+use std::collections::BTreeSet;
 use std::mem;
 use std::sync::Arc;
 
 use glam::Vec2;
 use protocol::{
-    ClientMsg, ContentParts, DecodeError, MAX_SERVER_MESSAGE, Notice, PROTOCOL_VERSION, Refusal,
-    ServerMsg, decode,
+    ClientMsg, DecodeError, Held, MAX_SERVER_MESSAGE, Notice, PROTOCOL_VERSION, PackError,
+    PackHash, PackInfo, PackPart, PackParts, PartError, Refusal, ServerMsg, decode,
 };
 use sim::character::{Character, CharacterSummary};
 use sim::defs::Bundle;
@@ -93,13 +94,65 @@ impl Link {
     }
 }
 
+/// Newer content on its way to the client, pack by pack.
+#[derive(Default)]
+struct Download {
+    /// What is there of the last list. `None` once that is all of it.
+    held: Option<Held>,
+    /// Of the next pack.
+    parts: PackParts,
+    /// The pack that has to come next, `None` while nothing is missing.
+    wanted: Option<PackHash>,
+    /// Every pack that this connection has asked for. One of an older list may come after a new one.
+    asked: BTreeSet<PackHash>,
+    /// What the next frame has to send.
+    messages: Vec<ClientMsg>,
+}
+
+impl Download {
+    fn begin(&mut self, list: Vec<PackInfo>) -> Result<(), PackError> {
+        self.held = Some(Held::new(list)?);
+        self.want_next();
+        Ok(())
+    }
+
+    /// Returns the content with the last part of the last pack.
+    fn add(&mut self, part: PackPart) -> Result<Option<Bundle>, DecodeError> {
+        if !self.asked.contains(&part.pack) {
+            return Err(PartError::OtherPack.into());
+        }
+        let Some((hash, packed)) = self.parts.add(part)? else {
+            return Ok(None);
+        };
+        // One of an older list is of no use any more.
+        let Some(held) = self.held.as_mut().filter(|_| self.wanted == Some(hash)) else {
+            return Ok(None);
+        };
+        held.add(&packed)?;
+        self.messages.push(ClientMsg::Have(hash));
+        Ok(self.want_next())
+    }
+
+    /// Asks for the first pack that is not there. If all of them are, they make up the content.
+    fn want_next(&mut self) -> Option<Bundle> {
+        let held = self.held.as_ref()?;
+        let missing = held.list().iter().find(|info| !held.has(&info.kind));
+        self.wanted = missing.map(|info| info.hash);
+        let Some(hash) = self.wanted else {
+            return self.held.take()?.bundle();
+        };
+        self.asked.insert(hash);
+        self.messages.push(ClientMsg::Want(hash));
+        None
+    }
+}
+
 pub struct Client {
     profile: String,
     link: Link,
     /// The last content that is complete, perhaps from an earlier connection.
     bundle: Option<Arc<Bundle>>,
-    /// Of newer content.
-    parts: ContentParts,
+    download: Download,
     /// Whether this connection has brought its content. Before that, nobody can play.
     up_to_date: bool,
     /// The characters, if they have come before that.
@@ -124,7 +177,7 @@ impl Client {
             profile,
             link: Link::Awaited,
             bundle: None,
-            parts: ContentParts::default(),
+            download: Download::default(),
             up_to_date: false,
             early_list: None,
             pings: Pings::default(),
@@ -142,7 +195,7 @@ impl Client {
     /// A connection is there. Returns what has to be sent first.
     pub fn on_open(&mut self) -> Vec<ClientMsg> {
         self.link = Link::Open;
-        self.parts = ContentParts::default();
+        self.download = Download::default();
         self.up_to_date = false;
         self.early_list = None;
         self.pings = Pings::default();
@@ -241,12 +294,14 @@ impl Client {
                     self.early_list = Some(characters);
                 }
             }
-            ServerMsg::Content(_) => return Err(DecodeError::WholeContent),
+            ServerMsg::Packs(list) => self.download.begin(list)?,
             ServerMsg::Part(part) => {
-                if let Some(bundle) = self.parts.add(part)? {
+                if let Some(bundle) = self.download.add(part)? {
                     self.learn(bundle);
                 }
             }
+            // No server says it yet: whoever plays has every map.
+            ServerMsg::Awaited { .. } => {}
             ServerMsg::Refused(Refusal::Version { .. }) => self.end(Link::WrongVersion),
             ServerMsg::Refused(refusal) => {
                 #[cfg(feature = "dev")]
@@ -283,11 +338,17 @@ impl Client {
                 self.show(now, &Intent::NOTHING);
             }
             ServerMsg::Snapshot(snapshot) => {
-                if let (Some(stay), Some(bundle)) = (&mut self.stay, &self.bundle)
-                    && let Some(level) = stay.hear(now, snapshot, self.pings.middle(), bundle)
-                {
-                    let text = format!("Новый уровень: {level}");
-                    self.notify_for(now, &text, LEVEL_UP_TIME);
+                if let (Some(stay), Some(bundle)) = (&mut self.stay, &self.bundle) {
+                    let level = stay.hear(now, snapshot, self.pings.middle(), bundle);
+                    // News may be about something that is still on its way. Once it is there, the
+                    // player is where the old rules have put it until the next snapshot.
+                    if self.download.wanted.is_none() {
+                        stay.confirm_events();
+                    }
+                    if let Some(level) = level {
+                        let text = format!("Новый уровень: {level}");
+                        self.notify_for(now, &text, LEVEL_UP_TIME);
+                    }
                 }
             }
             ServerMsg::Loot(loot) => {
@@ -311,8 +372,8 @@ impl Client {
         Ok(())
     }
 
-    fn learn(&mut self, bundle: Box<Bundle>) {
-        self.bundle = Some(Arc::from(bundle));
+    fn learn(&mut self, bundle: Bundle) {
+        self.bundle = Some(Arc::new(bundle));
         self.up_to_date = true;
         if let Some(characters) = self.early_list.take() {
             self.turn_to(Screen::Characters(characters));
@@ -326,13 +387,10 @@ impl Client {
         self.news.died = mem::take(&mut self.died);
         let mut messages = Vec::new();
         if self.link == Link::Open {
+            messages.append(&mut self.download.messages);
             messages.extend(self.pings.due(now).map(ClientMsg::Ping));
         }
         if let (Some(stay), Some(bundle)) = (&mut self.stay, &self.bundle) {
-            // News may be about something that is still on its way.
-            if !self.parts.is_underway() {
-                stay.confirm_events();
-            }
             #[cfg(feature = "dev")]
             {
                 messages.extend(self.wishes.renew(stay.you()));

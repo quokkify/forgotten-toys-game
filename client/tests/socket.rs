@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use client::{FakeLag, Socket, SocketEvent, connect};
 use futures_util::{SinkExt, StreamExt};
-use protocol::{ContentPart, ContentParts, MAX_CONTENT, ServerMsg, decode, encode};
+use protocol::{Held, MAX_CONTENT, PackPart, PackParts, ServerMsg, cut, decode, encode};
 use tokio_tungstenite::accept_async;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -114,9 +114,8 @@ fn an_attempt_ends_with_its_socket() {
 async fn the_largest_content_arrives() {
     let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../data");
     let mut bundle = content::load(data.as_ref()).unwrap();
-    let size = encode(&ServerMsg::Content(Box::new(bundle.clone()))).len();
-    // The length of a longer strip takes a few more bytes too.
-    let room = MAX_CONTENT - size - 4;
+    // The packs say a little more than the bundle.
+    let room = MAX_CONTENT * 99 / 100 - encode(&bundle).len();
     let strip = &mut bundle.pages[0].strips[0];
     // What comes after the end of a WebP file does not make it another picture. Like one, it gets no
     // smaller on its way.
@@ -127,10 +126,11 @@ async fn the_largest_content_arrives() {
         state ^= state << 5;
         (state >> 24) as u8
     }));
-    let content = encode(&ServerMsg::Content(Box::new(bundle.clone())));
-    assert!((MAX_CONTENT - 4..=MAX_CONTENT).contains(&content.len()));
-    let parts = ContentPart::split(&content).unwrap();
-    assert!(parts[0].total as usize > MAX_CONTENT * 9 / 10);
+    let packs = cut(&bundle).unwrap();
+    let sizes = packs.iter().map(|pack| pack.packed.len());
+    assert!(sizes.sum::<usize>() > MAX_CONTENT * 9 / 10);
+    let list = packs.iter().map(|pack| pack.info.clone()).collect();
+    let parts: Vec<_> = packs.iter().flat_map(PackPart::split).collect();
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}", listener.local_addr().unwrap());
@@ -148,7 +148,7 @@ async fn the_largest_content_arrives() {
     let received = tokio::task::spawn_blocking(move || {
         let (mut socket, mut waiting) = (connect(&url, None), Vec::new());
         assert_eq!(next(&mut *socket, &mut waiting), SocketEvent::Open);
-        let mut together = ContentParts::default();
+        let (mut together, mut held) = (PackParts::default(), Held::new(list).unwrap());
         loop {
             let SocketEvent::Message(message) = next(&mut *socket, &mut waiting) else {
                 panic!("the connection is closed");
@@ -156,11 +156,14 @@ async fn the_largest_content_arrives() {
             let Ok(ServerMsg::Part(part)) = decode(&message) else {
                 panic!("something else has come");
             };
-            if let Some(bundle) = together.add(part).unwrap() {
-                return bundle;
+            if let Some((_, packed)) = together.add(part).unwrap() {
+                held.add(&packed).unwrap();
+                if held.list().iter().all(|info| held.has(&info.kind)) {
+                    return held.bundle().unwrap();
+                }
             }
         }
     });
-    assert!(*received.await.unwrap() == bundle);
+    assert!(received.await.unwrap() == bundle);
     server.await.unwrap();
 }

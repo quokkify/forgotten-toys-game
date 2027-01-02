@@ -639,7 +639,7 @@ pub(crate) mod tests {
     use egui::{Event, Modifiers, PointerButton, Pos2, Rect, Shape};
     use glam::vec2;
     use protocol::bench::{BULLETS, Display, ENEMIES};
-    use protocol::{ContentPart, Notice, Refusal, ServerMsg, Snapshot, decode, encode};
+    use protocol::{Notice, PackPart, Refusal, ServerMsg, Snapshot, cut, decode, encode};
     use sim::EntityId;
     use sim::bullets::Emission;
     use sim::character::{Character, CharacterSummary, Item};
@@ -750,9 +750,12 @@ pub(crate) mod tests {
         line.borrow_mut().events.push(event);
     }
 
+    /// The list, and each pack right when the client asks for it.
     fn say_content(line: &RefCell<Line>, bundle: Bundle) {
-        let content = encode(&ServerMsg::Content(Box::new(bundle)));
-        for part in ContentPart::split(&content).unwrap() {
+        let packs = cut(&bundle).unwrap();
+        let list = packs.iter().map(|pack| pack.info.clone()).collect();
+        say(line, ServerMsg::Packs(list));
+        for part in packs.iter().flat_map(PackPart::split) {
             say(line, ServerMsg::Part(part));
         }
     }
@@ -922,7 +925,8 @@ pub(crate) mod tests {
             }
             let sent = line.borrow().sent.clone();
             let asked = sent.into_iter().filter(|message| {
-                !matches!(message, ClientMsg::Inputs { .. } | ClientMsg::Ping { .. })
+                use ClientMsg::{Have, Inputs, Ping, Want};
+                !matches!(message, Inputs { .. } | Ping(_) | Want(_) | Have(_))
             });
             Vec::from_iter(asked)
         };

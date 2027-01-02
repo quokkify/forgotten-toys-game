@@ -9,10 +9,10 @@ use std::collections::BTreeMap;
 use std::mem;
 
 use glam::Vec2;
-use serde::de::{DeserializeOwned, Error as _};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use sim::character::{Character, CharacterId, CharacterSummary, Item};
-use sim::defs::{Bundle, ClassId, MAX_PAGE_PIXELS, MAX_PAGE_SIDE, Page, Sprite, at_most};
+use sim::defs::{ClassId, MAX_PAGE_PIXELS, MAX_PAGE_SIDE, Page, Sprite, at_most};
 use sim::inventory::{InvAction, InvReject};
 use sim::loot::Bag;
 use sim::map::{BLOCK, Block, MAX_BLOCK_SIDE, Map, Picture};
@@ -23,9 +23,9 @@ use sim::world::{DevCommand, DevReject};
 use sim::{EntityId, Tick};
 
 pub use packs::{Held, MAX_PACKS, Pack, PackError, PackHash, PackInfo, PackKind, cut};
-pub use parts::{ContentPart, ContentParts, MAX_CONTENT, MAX_PART, PartError};
+pub use parts::{MAX_CONTENT, MAX_PART, PackPart, PackParts, PartError};
 
-pub const PROTOCOL_VERSION: u32 = 20;
+pub const PROTOCOL_VERSION: u32 = 21;
 /// The most frames that one `ClientMsg::Inputs` may carry: about a second of them.
 pub const MAX_FRAMES: usize = 64;
 /// The most living characters a profile may have.
@@ -65,6 +65,10 @@ pub enum ClientMsg {
     Hidden,
     ToMenu,
     Ping(u32),
+    /// The client lacks this pack of the last list.
+    Want(PackHash),
+    /// The client has this pack, and nothing is wrong with it.
+    Have(PackHash),
     /// The last one, so that every other has the same number in a game for players, which is built
     /// without it.
     #[cfg(feature = "dev")]
@@ -81,8 +85,8 @@ pub enum ServerMsg {
     Welcome {
         characters: Vec<CharacterSummary>,
     },
-    /// Too large for one message. It is sent as `Part`s, and a client takes it in no other way.
-    Content(#[serde(deserialize_with = "sound_bundle")] Box<Bundle>),
+    /// What the content is made of now. Any other list does not count any more.
+    Packs(#[serde(deserialize_with = "at_most::<MAX_PACKS, _, _>")] Vec<PackInfo>),
     /// Clients of every version have to understand `Refusal::Version`, so its number stays.
     Refused(Refusal),
     Enter {
@@ -107,7 +111,12 @@ pub enum ServerMsg {
     Died(DeathReport),
     Notice(Notice),
     Pong(u32),
-    Part(ContentPart),
+    /// Of a pack that the client wants. All of it would be too large for one message.
+    Part(PackPart),
+    /// The character is on its way to this map and the server waits for `Have` of its pack.
+    Awaited {
+        map: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -338,20 +347,20 @@ pub enum DecodeError {
     Malformed(#[from] postcard::Error),
     #[error("the message goes on after its end")]
     TrailingBytes,
-    #[error("the content has come as a message of its own instead of in parts")]
-    WholeContent,
     #[error("a part of the content does not fit: {0}")]
     Part(#[from] PartError),
+    #[error("the content is not sound: {0}")]
+    Pack(#[from] PackError),
 }
 
 impl DecodeError {
     /// For the player, who sees the connection end because of it.
     pub fn text(&self) -> &'static str {
         match self {
-            Self::Part(_) => {
+            Self::Part(_) | Self::Pack(_) => {
                 "Картинки и правила игры пришли с ошибкой. Игра подключится и загрузит их заново"
             }
-            Self::TooLarge(_) | Self::Malformed(_) | Self::TrailingBytes | Self::WholeContent => {
+            Self::TooLarge(_) | Self::Malformed(_) | Self::TrailingBytes => {
                 "Игра не поняла сообщение сервера и подключится заново"
             }
         }
@@ -377,25 +386,6 @@ pub fn is_profile_name(name: &str) -> bool {
         && name
             .chars()
             .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
-}
-
-/// Part of decoding, so that no client can forget it: `sim` indexes maps without checking, and the
-/// renderer looks for every sprite on its page.
-fn sound_bundle<'de, D: Deserializer<'de>>(d: D) -> Result<Box<Bundle>, D::Error> {
-    let bundle = Box::<Bundle>::deserialize(d)?;
-    for map in bundle.maps.values() {
-        sound_map(map).map_err(D::Error::custom)?;
-    }
-    let sizes: Option<Vec<_>> = bundle.pages.iter().map(page_size).collect();
-    let sizes = sizes.ok_or_else(|| D::Error::custom("a page is not made of strips"))?;
-    sound_pages(&sizes, &bundle.sprites).map_err(D::Error::custom)?;
-    if !every_page_has_its_map(&bundle) {
-        return Err(D::Error::custom("a page is for a map that is not there"));
-    }
-    if !every_map_has_its_pages(&bundle) {
-        return Err(D::Error::custom("a map needs the page of another one"));
-    }
-    Ok(bundle)
 }
 
 /// Whether the tiles, blocks and pictures of a map are as `sim` and the renderer expect them.
@@ -426,17 +416,6 @@ fn sound_pages(sizes: &[[u32; 2]], sprites: &BTreeMap<String, Sprite>) -> Result
         return Err("a sprite is not on its page");
     }
     Ok(())
-}
-
-fn every_page_has_its_map(bundle: &Bundle) -> bool {
-    let mut maps = bundle.pages.iter().filter_map(|page| page.map.as_ref());
-    maps.all(|map| bundle.maps.contains_key(map))
-}
-
-fn every_map_has_its_pages(bundle: &Bundle) -> bool {
-    let page_map = |page: u8| bundle.pages.get(usize::from(page))?.map.as_deref();
-    let mut maps = bundle.maps.iter();
-    maps.all(|(name, map)| has_its_pages(name, map, &bundle.sprites, page_map))
 }
 
 /// Whether every sprite that a map names is on a common page or on one of this map. Those that are
@@ -543,15 +522,14 @@ fn has_sound_blocks(map: &Map) -> bool {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
-    use std::fmt::Debug;
+    use std::iter;
 
     use glam::{UVec2, uvec2, vec2};
     use sim::arena::ArenaPhase;
     use sim::bullets::Emission;
     use sim::defs::{
-        ArenaRules, AtticRules, Content, EnemyDefId, Ground, ItemDefId, LevelRules,
-        MAX_GROUND_BYTES, MAX_GROUNDS, MAX_PAGES, MAX_STRIPS, PatternId, PlayerRules, Rules, STRIP,
-        Slot, Sprite, Stats,
+        ArenaRules, AtticRules, Bundle, Content, EnemyDefId, ItemDefId, LevelRules, PatternId,
+        PlayerRules, Rules, Slot, Sprite, Stats,
     };
     use sim::inventory::Place;
     use sim::loot::BagId;
@@ -691,17 +669,18 @@ mod tests {
         Page { map: None, strips }
     }
 
-    /// A page of this size with strips that `strip` makes, given the size of each.
-    fn page(strip: impl Fn(u32, u32) -> Vec<u8>, width: u32, height: u32) -> Page {
-        let tops = (0..height).step_by(STRIP as usize);
-        let strips = tops.map(|top| strip(width, STRIP.min(height - top)));
-        Page {
-            map: None,
-            strips: strips.collect(),
-        }
+    /// Bytes that do not repeat, without an end.
+    pub(crate) fn noise() -> impl Iterator<Item = u8> {
+        let mut state = 0x9e37_79b9_u32;
+        iter::repeat_with(move || {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            (state >> 24) as u8
+        })
     }
 
-    pub(crate) fn bundle(size: UVec2, floor: usize, solid: usize) -> ServerMsg {
+    pub(crate) fn bundle(size: UVec2, floor: usize, solid: usize) -> Bundle {
         let map = Map {
             size,
             names: vec![String::new(), "wood".to_owned()],
@@ -774,13 +753,13 @@ mod tests {
             rect: [8, 8, 24, 48],
             density: 8,
         };
-        ServerMsg::Content(Box::new(Bundle {
+        Bundle {
             content,
             pages: vec![single(webp(64, 64)), single(webp(32, 56))],
             sprites: BTreeMap::from([("wood".to_owned(), sprite)]),
             maps: BTreeMap::from([("town".to_owned(), map)]),
             grounds: BTreeMap::new(),
-        }))
+        }
     }
 
     fn character() -> Character {
@@ -799,9 +778,7 @@ mod tests {
 
     #[test]
     fn a_snapshot_shows_the_world_to_one_of_its_players() {
-        let ServerMsg::Content(bundle) = bundle(uvec2(2, 3), 6, 6) else {
-            unreachable!();
-        };
+        let bundle = bundle(uvec2(2, 3), 6, 6);
         let map = bundle.maps["town"].clone();
         let mut world = World::new(WorldKind::Town, map.into(), bundle.content.into(), 1);
         let (before, me, after) = (EntityId(4), EntityId(5), EntityId(6));
@@ -899,8 +876,19 @@ mod tests {
             level: 7,
             gear: [musket(), None, None, None],
         });
-        let content = bundle(uvec2(2, 3), 6, 6);
-        for message in [enter, snapshot, loot, notice, grown, died, content] {
+        let packs = list(MAX_PACKS);
+        let part = ServerMsg::Part(PackPart {
+            pack: PackHash([7; 32]),
+            total: 70_000,
+            start: 65_536,
+            bytes: vec![1, 2, 3],
+        });
+        let awaited = ServerMsg::Awaited {
+            map: "attic".to_owned(),
+        };
+        for message in [
+            enter, snapshot, loot, notice, grown, died, packs, part, awaited,
+        ] {
             assert_eq!(decode(&encode(&message)), Ok(message));
         }
 
@@ -923,7 +911,9 @@ mod tests {
             you: EntityId(5),
             action: InvAction::TakeTo(BagId(70_003), 3, 7),
         };
-        for message in [inputs(1), take, drop, put, take_to] {
+        let want = ClientMsg::Want(PackHash([7; 32]));
+        let have = ClientMsg::Have(PackHash([8; 32]));
+        for message in [inputs(1), take, drop, put, take_to, want, have] {
             assert_eq!(decode(&encode(&message)), Ok(message));
         }
     }
@@ -951,7 +941,8 @@ mod tests {
         };
         let bytes = encode(&message);
         assert_eq!(decode(&bytes), Ok(message));
-        assert_eq!((encode(&ClientMsg::Ping(0))[0], bytes[0]), (9, 10));
+        let have = ClientMsg::Have(PackHash([0; 32]));
+        assert_eq!((encode(&have)[0], bytes[0]), (11, 12));
         let last = |notice: Notice| encode(&notice)[0];
         let dev = Notice::Dev(DevReject::BagFull);
         assert_eq!((last(Notice::TooFast), last(dev)), (5, 6));
@@ -960,16 +951,14 @@ mod tests {
 
         // Nobody knows the next number. Of one with something in it, the rest would be missing.
         let unknown = DecodeError::from(postcard::Error::SerdeDeCustom);
-        assert_eq!(decode::<ClientMsg>(&[11]).unwrap_err(), unknown);
+        assert_eq!(decode::<ClientMsg>(&[13]).unwrap_err(), unknown);
         assert_eq!(decode::<Notice>(&[7]).unwrap_err(), unknown);
         assert_eq!(decode::<Refusal>(&[7]).unwrap_err(), unknown);
     }
 
     #[test]
     fn a_feed_tells_of_things_once() {
-        let ServerMsg::Content(bundle) = bundle(uvec2(2, 3), 6, 6) else {
-            unreachable!();
-        };
+        let bundle = bundle(uvec2(2, 3), 6, 6);
         let map = bundle.maps["town"].clone();
         let mut world = World::new(WorldKind::Town, map.into(), bundle.content.into(), 1);
         let me = EntityId(5);
@@ -1043,67 +1032,47 @@ mod tests {
         assert!(matches!(more, Err(DecodeError::Malformed(_))));
     }
 
+    /// The list of `count` packs, all of them alike.
+    fn list(count: usize) -> ServerMsg {
+        let info = PackInfo {
+            kind: PackKind::Map("town".to_owned()),
+            hash: PackHash([7; 32]),
+            bytes: 70_000,
+        };
+        ServerMsg::Packs(vec![info; count])
+    }
+
+    #[test]
+    fn a_list_of_packs_is_never_longer_than_allowed() {
+        let most = list(MAX_PACKS);
+        assert_eq!(decode(&encode(&most)), Ok(most));
+        let more = decode::<ServerMsg>(&encode(&list(MAX_PACKS + 1)));
+        assert!(matches!(more, Err(DecodeError::Malformed(_))), "{more:?}");
+    }
+
+    /// Checks that of a list of 100 items, which is the last thing in `message`, no more than `most`
+    /// are read.
+    pub(crate) fn reads_at_most<T: DeserializeOwned>(
+        message: impl Fn(usize) -> Vec<u8>,
+        most: usize,
+    ) {
+        // The list says that it has 100 items, but the message ends after `there` of them.
+        let error = |there: usize| {
+            let cut = decode::<T>(&message(100)[..message(there).len()]);
+            match cut.err() {
+                Some(DecodeError::Malformed(error)) => error,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(error(most), postcard::Error::DeserializeUnexpectedEnd);
+        assert_eq!(error(most + 1), postcard::Error::SerdeDeCustom);
+    }
+
     /// An item can take a single byte of a message, and many more in memory.
     #[test]
     fn a_list_is_not_read_beyond_the_most_that_it_may_have() {
-        fn check<T: DeserializeOwned + Debug>(message: impl Fn(usize) -> Vec<u8>, most: usize) {
-            // Its list says that it has 100 items, but the message ends after `there` of them.
-            let error = |there: usize| match decode::<T>(&message(100)[..message(there).len()]) {
-                Err(DecodeError::Malformed(error)) => error,
-                other => panic!("{other:?}"),
-            };
-            assert_eq!(error(most), postcard::Error::DeserializeUnexpectedEnd);
-            assert_eq!(error(most + 1), postcard::Error::SerdeDeCustom);
-        }
-        let content = |pages| {
-            let ServerMsg::Content(mut bundle) = bundle(uvec2(2, 3), 6, 6) else {
-                unreachable!();
-            };
-            bundle.pages = pages;
-            // They come after the pages. What is left of them is a byte for each.
-            bundle.sprites.clear();
-            bundle.maps.clear();
-            bundle.grounds.clear();
-            let mut bytes = encode(&ServerMsg::Content(bundle));
-            bytes.truncate(bytes.len() - 3);
-            bytes
-        };
-        let page = |strips| Page {
-            map: None,
-            strips: vec![Vec::new(); strips],
-        };
-        check::<ServerMsg>(|pages| content(vec![page(0); pages]), MAX_PAGES);
-        check::<ServerMsg>(|strips| content(vec![page(strips)]), MAX_STRIPS);
-        check::<ClientMsg>(|frames| encode(&inputs(frames)), MAX_FRAMES);
-        // The grounds are the last thing of all.
-        let grounds = |count| {
-            let ServerMsg::Content(mut bundle) = bundle(uvec2(2, 3), 6, 6) else {
-                unreachable!();
-            };
-            bundle.grounds = (0..count).map(|i| (format!("{i:03}"), ground(0))).collect();
-            encode(&ServerMsg::Content(bundle))
-        };
-        check::<ServerMsg>(grounds, MAX_GROUNDS);
-    }
-
-    fn ground(bytes: usize) -> Ground {
-        Ground {
-            per_tile: 8,
-            picture: vec![0; bytes],
-        }
-    }
-
-    #[test]
-    fn content_with_a_ground_of_too_many_bytes_is_refused() {
-        let accepts = |bytes| {
-            let ServerMsg::Content(mut bundle) = bundle(uvec2(2, 3), 6, 6) else {
-                unreachable!();
-            };
-            bundle.grounds.insert("town".to_owned(), ground(bytes));
-            decode::<ServerMsg>(&encode(&ServerMsg::Content(bundle))).is_ok()
-        };
-        assert!(accepts(MAX_GROUND_BYTES));
-        assert!(!accepts(MAX_GROUND_BYTES + 1));
+        reads_at_most::<ServerMsg>(|packs| encode(&list(packs)), MAX_PACKS);
+        reads_at_most::<ClientMsg>(|frames| encode(&inputs(frames)), MAX_FRAMES);
     }
 
     #[test]
@@ -1121,352 +1090,5 @@ mod tests {
             Err(DecodeError::TrailingBytes)
         );
         assert!(decode::<ClientMsg>(&[200, 1, 2, 3]).is_err());
-    }
-
-    #[test]
-    fn content_with_a_map_of_the_wrong_shape_is_refused() {
-        for (size, floor, solid) in [
-            (uvec2(2, 3), 6, 5),
-            (uvec2(2, 3), 7, 6),
-            (uvec2(0, 3), 0, 0),
-            (uvec2(2, 0), 0, 0),
-            // 2^32 tiles, which is 0 in 32 bits.
-            (uvec2(1 << 16, 1 << 16), 0, 0),
-        ] {
-            let bytes = encode(&bundle(size, floor, solid));
-            assert!(
-                decode::<ServerMsg>(&bytes).is_err(),
-                "{size}, {floor} floor tiles, {solid} solid flags"
-            );
-        }
-    }
-
-    #[test]
-    fn content_with_sprites_that_cannot_be_drawn_is_refused() {
-        let accepts = |change: fn(&mut Bundle)| {
-            let ServerMsg::Content(mut bundle) = bundle(uvec2(2, 3), 6, 6) else {
-                unreachable!();
-            };
-            change(&mut bundle);
-            decode::<ServerMsg>(&encode(&ServerMsg::Content(bundle))).is_ok()
-        };
-        fn wood(bundle: &mut Bundle) -> &mut Sprite {
-            bundle.sprites.get_mut("wood").unwrap()
-        }
-        let sound: [fn(&mut Bundle); 5] = [
-            |_| {},
-            |b| b.pages.resize(MAX_PAGES, single(webp(1, 1))),
-            |b| wood(b).density = 1,
-            |b| wood(b).density = 2,
-            |b| wood(b).density = 4,
-        ];
-        for (i, change) in sound.into_iter().enumerate() {
-            assert!(accepts(change), "change {i}");
-        }
-        let unsound: [fn(&mut Bundle); 11] = [
-            |b| b.pages.resize(MAX_PAGES + 1, single(webp(1, 1))),
-            |b| wood(b).density = 0,
-            |b| wood(b).density = 3,
-            |b| wood(b).density = 16,
-            |b| wood(b).page = 2,
-            |b| wood(b).rect = [9, 8, 24, 48],
-            |b| wood(b).rect = [8, 9, 24, 48],
-            // More than 16 bits together.
-            |b| wood(b).rect = [u16::MAX, 0, 1, 1],
-            |b| b.pages[0].strips[0].clear(),
-            |b| b.pages[0].strips[0].truncate(23),
-            |b| b.pages[1].strips[0][1] = b'J',
-        ];
-        for (i, change) in unsound.into_iter().enumerate() {
-            assert!(!accepts(change), "change {i}");
-        }
-    }
-
-    /// Whether a client takes the map of `bundle` after `change`.
-    fn takes_map(change: impl FnOnce(&mut Map)) -> bool {
-        takes_map_of(uvec2(2, 3), change)
-    }
-
-    fn takes_map_of(size: UVec2, change: impl FnOnce(&mut Map)) -> bool {
-        let tiles = size.element_product() as usize;
-        let ServerMsg::Content(mut bundle) = bundle(size, tiles, tiles) else {
-            unreachable!();
-        };
-        change(bundle.maps.get_mut("town").unwrap());
-        decode::<ServerMsg>(&encode(&ServerMsg::Content(bundle))).is_ok()
-    }
-
-    #[test]
-    fn a_map_with_a_tile_beyond_its_names_is_not_taken() {
-        // The last name there is, and the first that there is not.
-        assert!(takes_map(|map| map.tiles[5] = 1));
-        assert!(!takes_map(|map| map.tiles[5] = map.names.len() as u16));
-    }
-
-    #[test]
-    fn a_map_without_the_empty_name_is_not_taken() {
-        assert!(takes_map(|_| {}));
-        assert!(!takes_map(|map| map.names[0] = "wood".to_owned()));
-        assert!(!takes_map(|map| map.names.clear()));
-    }
-
-    /// `sim` and the renderer look for the block of a tile and for the tiles of a block.
-    #[test]
-    fn a_map_with_unsound_blocks_is_not_taken() {
-        // 10×5 tiles with a box of 2×2 at (1, 1) and a trunk of 6×3 at (4, 2), up to two edges.
-        let takes = |change: fn(&mut Map)| {
-            takes_map_of(uvec2(10, 5), |map| {
-                map.put_block(uvec2(1, 1), uvec2(2, 2), "box").unwrap();
-                map.put_block(uvec2(4, 2), uvec2(6, 3), "trunk").unwrap();
-                change(map);
-            })
-        };
-        /// Makes tiles look as if there was a block on them.
-        fn cover(map: &mut Map, tiles: impl IntoIterator<Item = usize>) {
-            for i in tiles {
-                map.tiles[i] = BLOCK;
-                map.solid[i] = true;
-            }
-        }
-        fn block(corner: UVec2, size: UVec2) -> Block {
-            Block {
-                corner,
-                size,
-                name: 1,
-            }
-        }
-        let sound: [fn(&mut Map); 3] = [
-            |_| {},
-            |map| map.put_block(uvec2(0, 0), uvec2(8, 1), "book").unwrap(),
-            // The last name there is.
-            |map| map.blocks[0].name = 3,
-        ];
-        for (i, change) in sound.into_iter().enumerate() {
-            assert!(takes(change), "change {i}");
-        }
-        let unsound: [fn(&mut Map); 20] = [
-            // The first name that there is not, and the one of no picture.
-            |map| map.blocks[0].name = 4,
-            |map| map.blocks[0].name = BLOCK,
-            |map| map.blocks[0].name = 0,
-            // Beyond the right edge and the lower one, and too far for a sum.
-            |map| map.blocks[1].corner.x = 5,
-            |map| map.blocks[1].corner.y = 3,
-            |map| map.blocks[1].corner = UVec2::MAX,
-            |map| map.blocks[1].size.y = 4,
-            // Too small, and too large with all of its tiles there.
-            |map| map.blocks[0].size.x = 0,
-            |map| map.blocks[0].size = UVec2::ZERO,
-            |map| {
-                cover(map, 0..9);
-                map.blocks.insert(0, block(uvec2(0, 0), uvec2(9, 1)));
-            },
-            // Not in their order.
-            |map| map.blocks.reverse(),
-            // A tile without its block, and one of a block that does not say so or lets through.
-            |map| cover(map, [0]),
-            |map| map.blocks.truncate(1),
-            |map| map.tiles[11] = 1,
-            |map| map.solid[11] = false,
-            |map| map.blocks[0].size.x = 3,
-            // Two on one tile. The second time, as many tiles are covered as there should be.
-            |map| map.blocks.push(map.blocks[1]),
-            |map| {
-                cover(map, [23]);
-                map.blocks.insert(1, block(uvec2(2, 2), uvec2(2, 1)));
-            },
-            |map| {
-                cover(map, [23, 0]);
-                map.blocks.insert(1, block(uvec2(2, 2), uvec2(2, 1)));
-            },
-            // Near the number of a block, but it is none.
-            |map| map.tiles[0] = BLOCK - 1,
-        ];
-        for (i, change) in unsound.into_iter().enumerate() {
-            assert!(!takes(change), "change {i}");
-        }
-    }
-
-    /// The renderer looks only at a part of each list, and that part has to be the right one.
-    #[test]
-    fn a_map_whose_pictures_are_not_in_their_order_is_not_taken() {
-        let lists: [fn(&mut Map) -> &mut Vec<Picture>; 2] = [|m| &mut m.decals, |m| &mut m.props];
-        for (i, list) in lists.into_iter().enumerate() {
-            let takes = |change: fn(&mut Vec<Picture>)| {
-                takes_map(|map| {
-                    // Two in a row, one below them, and one in the very same place as that.
-                    let places = [(0.5, 2.5), (1.5, 0.5), (0.5, 2.5), (0.5, 0.5)];
-                    *list(map) = Picture::sorted(places.map(|(x, y)| (vec2(x, y), "wood")));
-                    change(list(map));
-                })
-            };
-            let sound: [fn(&mut Vec<Picture>); 4] = [
-                |_| {},
-                Vec::clear,
-                // What covers what is of no matter here, and neither is how large the numbers are.
-                |pictures| pictures[0].order = u32::MAX,
-                |pictures| pictures.swap(2, 3),
-            ];
-            for (j, change) in sound.into_iter().enumerate() {
-                assert!(takes(change), "list {i}, change {j}");
-            }
-            let unsound: [fn(&mut Vec<Picture>); 7] = [
-                |pictures| pictures.swap(0, 1),
-                |pictures| pictures.swap(1, 2),
-                |pictures| pictures.reverse(),
-                |pictures| pictures[3].pos.y = -1.0,
-                // In their order, but at no place.
-                |pictures| pictures[0].pos.y = -f32::NAN,
-                |pictures| pictures[3].pos.y = f32::INFINITY,
-                |pictures| pictures[3].pos.x = f32::NAN,
-            ];
-            for (j, change) in unsound.into_iter().enumerate() {
-                assert!(!takes(change), "list {i}, change {j}");
-            }
-        }
-    }
-
-    /// Whoever is on a map has only the common pages and those of this map.
-    #[test]
-    fn a_map_without_its_pictures_is_refused() {
-        // The map is `town`, with `wood` on page 1. The other one is just like it.
-        let accepts = |place: Option<&str>, change: fn(&mut Bundle)| {
-            let ServerMsg::Content(mut bundle) = bundle(uvec2(2, 3), 6, 6) else {
-                unreachable!();
-            };
-            let mut attic = bundle.maps["town"].clone();
-            attic.names[1] = "stone".to_owned();
-            bundle.maps.insert("attic".to_owned(), attic);
-            bundle.pages[1].map = place.map(str::to_owned);
-            change(&mut bundle);
-            decode::<ServerMsg>(&encode(&ServerMsg::Content(bundle))).is_ok()
-        };
-        assert!(accepts(None, |_| {}));
-        assert!(accepts(Some("town"), |_| {}));
-        // There is no such map.
-        assert!(!accepts(Some("cellar"), |_| {}));
-        assert!(!accepts(Some(""), |_| {}));
-        // The town needs it, too.
-        assert!(!accepts(Some("attic"), |_| {}));
-        assert!(!accepts(Some("town"), |b| {
-            let attic = b.maps.get_mut("attic").unwrap();
-            attic.names.push("wood".to_owned());
-            attic.tiles[5] = 2;
-        }));
-        // The top of a wall, a decal, a prop and the backdrop.
-        let others: [fn(&mut Bundle); 4] = [
-            |b| {
-                let wood = b.sprites["wood"];
-                b.sprites.insert("stone.top".to_owned(), wood);
-                b.maps.get_mut("attic").unwrap().solid[2] = true;
-            },
-            |b| {
-                let attic = b.maps.get_mut("attic").unwrap();
-                attic.decals = Picture::sorted([(vec2(1.0, 1.0), "wood")]);
-            },
-            |b| {
-                let attic = b.maps.get_mut("attic").unwrap();
-                attic.props = Picture::sorted([(vec2(1.0, 1.0), "wood")]);
-            },
-            |b| b.maps.get_mut("attic").unwrap().backdrop = Some("wood".to_owned()),
-        ];
-        for (i, change) in others.into_iter().enumerate() {
-            assert!(accepts(None, change), "change {i}");
-            assert!(!accepts(Some("town"), change), "change {i}");
-        }
-    }
-
-    /// Whether a message with these pages, besides those of `bundle`, is accepted.
-    fn accepts(pages: impl IntoIterator<Item = Page>) -> bool {
-        let ServerMsg::Content(mut bundle) = bundle(uvec2(2, 3), 6, 6) else {
-            unreachable!();
-        };
-        bundle.pages.extend(pages);
-        decode::<ServerMsg>(&encode(&ServerMsg::Content(bundle))).is_ok()
-    }
-
-    /// They are put one below the other, in the texture of their page and for the icons.
-    #[test]
-    fn strips_that_make_up_no_page_are_refused() {
-        let accepts = |sizes: &[(u32, u32)]| {
-            let strips = sizes.iter().map(|&(width, height)| webp(width, height));
-            accepts([Page {
-                map: None,
-                strips: strips.collect(),
-            }])
-        };
-        for sound in [
-            &[(40, 1)][..],
-            &[(40, 256)],
-            &[(40, 256), (40, 1)],
-            &[(40, 256), (40, 256)],
-            &[(40, 256), (40, 256), (40, 100)],
-        ] {
-            assert!(accepts(sound), "{sound:?}");
-        }
-        for unsound in [
-            &[][..],
-            // Nobody has to unpack more than that at once.
-            &[(40, 257)],
-            &[(40, 256), (40, 257)],
-            // Of another width.
-            &[(40, 256), (39, 256), (40, 100)],
-            &[(40, 256), (40, 256), (41, 100)],
-            // Short, but not the last.
-            &[(40, 255), (40, 256)],
-            &[(40, 256), (40, 100), (40, 100)],
-        ] {
-            assert!(!accepts(unsound), "{unsound:?}");
-        }
-    }
-
-    /// The header of a strip says how much memory it takes, and that is not in the message.
-    #[test]
-    fn a_small_message_cannot_ask_for_gigabytes() {
-        let largest = |strip: fn(u32, u32) -> Vec<u8>| page(strip, 4096, 4096);
-        assert!(accepts([largest(webp)]));
-        assert!(accepts(vec![largest(webp); 3]));
-        assert!(!accepts(vec![largest(webp); 4]));
-        assert!(!accepts([page(webp, 4097, 1)]));
-        assert!(!accepts([page(webp, 1, 4097)]));
-        assert!(!accepts(vec![page(webp, 16384, 16384); 2]));
-
-        // Those that lose a little of their colours tell it in another way.
-        let clear = |width, height| with_alpha((width, height), lossy(width, height));
-        assert!(accepts([largest(lossy)]));
-        assert!(accepts(vec![largest(clear); 3]));
-        assert!(!accepts(vec![largest(clear); 4]));
-        assert!(!accepts([page(lossy, 4097, 1)]));
-        assert!(!accepts([page(clear, 1, 4097)]));
-        assert!(!accepts([single(lossy(0, 8))]));
-        assert!(!accepts([single(lossy(8, 0))]));
-        // Whoever believes one of the two sizes is surprised by the other.
-        assert!(!accepts([single(with_alpha((8, 8), lossy(16, 16)))]));
-        assert!(!accepts([single(with_alpha((16, 16), lossy(8, 8)))]));
-        let nothing = with_alpha((8, 8), b"RIFF\0\0\0\0WEBP".to_vec());
-        assert!(!accepts([single(nothing)]));
-        // Regression guard: the decoder believes the first such header, and the last one counted.
-        let small = clear(8, 8);
-        assert!(accepts([single(small.clone())]));
-        assert!(!accepts([single(with_alpha((16, 16), small.clone()))]));
-        assert!(!accepts([single(with_alpha((8, 8), small.clone()))]));
-        // It is the first of all or none.
-        let late = [&small[..12], b"ALPH\0\0\0\0", &small[12..]].concat();
-        assert!(!accepts([single(late)]));
-    }
-
-    /// The same as `webp` for a file without alpha that is not exact.
-    fn lossy(width: u32, height: u32) -> Vec<u8> {
-        let size = [width, height].map(|side| (side as u16).to_le_bytes());
-        let start = b"RIFF\0\0\0\0WEBPVP8 \0\0\0\0\0\0\0\x9d\x01\x2a";
-        [start, size.as_flattened()].concat()
-    }
-
-    /// `file` behind the header that alpha needs, and behind five bytes of alpha.
-    fn with_alpha(size: (u32, u32), file: Vec<u8>) -> Vec<u8> {
-        let [w, h] = [size.0, size.1].map(|side| (side - 1).to_le_bytes());
-        let head = b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0\x10\0\0\0";
-        let alpha = b"ALPH\x05\0\0\0alpha\0";
-        [&head[..], &w[..3], &h[..3], alpha, &file[12..]].concat()
     }
 }

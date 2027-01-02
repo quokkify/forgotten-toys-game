@@ -1,7 +1,7 @@
 use std::convert::Infallible;
 
 use futures_util::{sink, stream};
-use protocol::ContentParts;
+use protocol::{PackHash, PackInfo, PackParts};
 use sim::defs::EnemyDefId;
 use sim::inventory::InvAction;
 use sim::loot::BagId;
@@ -11,7 +11,7 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use super::*;
 use crate::world_thread::{Queued, WorldHandle};
-use crate::{FIXED, PONG_LIMIT};
+use crate::{Download, FIXED, PONG_LIMIT};
 
 const PING_EVERY: Duration = Duration::from_secs(5);
 /// For a thread of its own, which the paused clock of a test does not hurry.
@@ -95,13 +95,22 @@ fn link(
     (Box::pin(near_end), far_end)
 }
 
-/// Everything that is in `message`, with content in one piece once its last part is there.
-fn heard(message: &Message, parts: &mut ContentParts) -> Option<ServerMsg> {
+/// Everything that is in `message`. The list of the packs comes once the last of them is there, and
+/// until then `ask` is told to ask for them.
+fn heard(
+    message: &Message,
+    download: &mut Download,
+    ask: impl FnMut(ClientMsg),
+) -> Option<ServerMsg> {
     let Message::Binary(bytes) = message else {
         return None;
     };
     match decode(bytes).unwrap() {
-        ServerMsg::Part(part) => parts.add(part).unwrap().map(ServerMsg::Content),
+        ServerMsg::Packs(list) => {
+            download.begin(list).into_iter().for_each(ask);
+            None
+        }
+        ServerMsg::Part(part) => download.add(part).map(|(list, _)| ServerMsg::Packs(list)),
         message => Some(message),
     }
 }
@@ -118,20 +127,24 @@ async fn a_client_with_a_slow_link_gets_the_content() {
             Some((answers.recv().await?, answers))
         });
         let client = tokio::spawn(async move {
-            let ask = || Message::Binary(encode(&ClientMsg::Ping(1)).into());
-            let (start, mut parts) = (Instant::now(), ContentParts::default());
+            let say = |message| {
+                let message = Message::Binary(encode(&message).into());
+                // Nobody listens once the server has hung up, and then nothing more comes either.
+                let _ = sender.send(Ok(message));
+            };
+            let (start, mut download) = (Instant::now(), Download::default());
             let (mut asked, mut latest) = (start, Duration::ZERO);
-            sender.send(Ok(ask())).ok()?;
+            say(ClientMsg::Ping(1));
             while let Some(message) = far_end.recv().await {
                 if let Message::Ping(_) = message {
                     sender.send(Ok(Message::Pong(Bytes::new()))).ok()?;
                 }
-                match heard(&message, &mut parts) {
-                    Some(ServerMsg::Content(_)) => return Some((start.elapsed(), latest)),
+                match heard(&message, &mut download, say) {
+                    Some(ServerMsg::Packs(_)) => return Some((start.elapsed(), latest)),
                     Some(ServerMsg::Pong(_)) => {
                         latest = latest.max(asked.elapsed());
                         asked = Instant::now();
-                        sender.send(Ok(ask())).ok()?;
+                        say(ClientMsg::Ping(1));
                     }
                     _ => {}
                 }
@@ -162,29 +175,35 @@ async fn new_content_holds_up_nothing() {
     tokio::spawn(write(near_end, parcels, PING_EVERY));
 
     let start = Instant::now();
-    out.send_content(&content);
+    // As if the client wanted all of it at once.
+    let bring = |out: &Outgoing, content: &LiveContent| {
+        out.send_content(content);
+        for (info, parts) in &content.packs {
+            out.send_pack(info.hash, parts.clone());
+        }
+    };
+    bring(&out, &content);
     let overflow = out.overflow.clone();
     // One message in every frame stands for the snapshots.
     tokio::spawn(async move {
         for frame in 0..FRAMES {
             sleep_until(start + FRAME * frame).await;
             if frame == NEWER_AT {
-                out.send_content(&newer);
+                bring(&out, &newer);
             }
             out.send(&ServerMsg::Pong(frame));
         }
     });
-    let (mut parts, mut begun, mut whole) = (ContentParts::default(), Vec::new(), 0);
+    let (mut download, mut begun, mut whole) = (Download::default(), Vec::new(), 0);
     let (mut frame, mut latest) = (0, Duration::ZERO);
     while let Some(message) = far_end.recv().await {
         if let Message::Binary(bytes) = &message
-            && let Ok(ServerMsg::Part(part)) = decode(bytes)
-            && part.start == 0
+            && let Ok(ServerMsg::Packs(_)) = decode(bytes)
         {
             begun.push(frame);
         }
-        match heard(&message, &mut parts) {
-            Some(ServerMsg::Content(_)) => whole += 1,
+        match heard(&message, &mut download, drop) {
+            Some(ServerMsg::Packs(_)) => whole += 1,
             Some(ServerMsg::Pong(heard)) => {
                 assert_eq!(heard, frame);
                 latest = latest.max(start.elapsed() - FRAME * frame);
@@ -195,11 +214,134 @@ async fn new_content_holds_up_nothing() {
     }
     assert_eq!(frame, FRAMES);
     assert!(latest < Duration::from_secs(2), "{latest:?}");
-    // What was left of the first content did not go out, and what followed the second one did not
-    // overtake its beginning.
+    // What was left of the first content did not go out, and what followed the second list did not
+    // overtake it.
     assert_eq!((begun, whole), (vec![0, NEWER_AT], 1));
     let too_many = timeout(Duration::ZERO, overflow.notified()).await;
     assert!(too_many.is_err(), "the queue was full");
+}
+
+/// A client of `visit` with a fast link: what it says, and what comes to it.
+fn client_of(visit: Visit) -> (UnboundedSender<ClientMsg>, UnboundedReceiver<Message>) {
+    let (sender, said) = unbounded_channel();
+    let incoming = stream::unfold(said, async |mut said: UnboundedReceiver<ClientMsg>| {
+        let message = Message::Binary(encode(&said.recv().await?).into());
+        Some((Ok::<_, Infallible>(message), said))
+    });
+    let (near_end, far_end) = link(u32::MAX);
+    tokio::spawn(run(Box::pin(incoming.fuse()), near_end, visit));
+    (sender, far_end)
+}
+
+/// `None` once the connection is over.
+async fn next(far_end: &mut UnboundedReceiver<Message>) -> Option<ServerMsg> {
+    loop {
+        let message = timeout(PATIENCE, far_end.recv()).await;
+        match message.expect("the server says nothing")? {
+            Message::Binary(bytes) => return Some(decode(&bytes).unwrap()),
+            Message::Ping(_) => {}
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// The client has introduced itself and knows which packs there are.
+async fn listed() -> (
+    TempDir,
+    UnboundedSender<ClientMsg>,
+    UnboundedReceiver<Message>,
+    Vec<PackInfo>,
+) {
+    let (data, visit) = visit();
+    let (say, mut far_end) = client_of(visit);
+    let hello = ClientMsg::Hello {
+        version: PROTOCOL_VERSION,
+        profile: "owner".to_owned(),
+    };
+    say.send(hello).unwrap();
+    let first = next(&mut far_end).await;
+    assert!(
+        matches!(first, Some(ServerMsg::Welcome { .. })),
+        "{first:?}"
+    );
+    let Some(ServerMsg::Packs(list)) = next(&mut far_end).await else {
+        panic!("the second message must be the list");
+    };
+    (data, say, far_end, list)
+}
+
+#[tokio::test]
+async fn a_pack_comes_in_parts_when_it_is_wanted() {
+    let (_data, say, mut far_end, list) = listed().await;
+    // Nothing of them comes before that.
+    say.send(ClientMsg::Ping(1)).unwrap();
+    assert_eq!(next(&mut far_end).await, Some(ServerMsg::Pong(1)));
+
+    // Any of them in any order, one after another.
+    let wanted: Vec<_> = list.iter().rev().collect();
+    for info in &wanted {
+        say.send(ClientMsg::Want(info.hash)).unwrap();
+    }
+    let mut parts = PackParts::default();
+    for info in wanted {
+        let (hash, packed) = loop {
+            let Some(ServerMsg::Part(part)) = next(&mut far_end).await else {
+                panic!("{:?} is not whole", info.kind);
+            };
+            if let Some(pack) = parts.add(part).unwrap() {
+                break pack;
+            }
+        };
+        assert_eq!((hash, packed.len()), (info.hash, info.bytes as usize));
+        say.send(ClientMsg::Have(hash)).unwrap();
+    }
+    say.send(ClientMsg::Ping(2)).unwrap();
+    assert_eq!(next(&mut far_end).await, Some(ServerMsg::Pong(2)));
+}
+
+#[tokio::test]
+async fn an_unknown_pack_is_refused() {
+    let (_data, say, mut far_end, _) = listed().await;
+    let unknown = PackHash([7; 32]);
+    say.send(ClientMsg::Want(unknown)).unwrap();
+    let malformed = ServerMsg::Refused(Refusal::Malformed);
+    assert_eq!(next(&mut far_end).await, Some(malformed));
+    drop(say);
+    assert_eq!(next(&mut far_end).await, None);
+}
+
+/// Or a client could make what waits for it as long as it likes.
+#[tokio::test(start_paused = true)]
+async fn a_pack_that_is_on_its_way_already_does_not_come_twice() {
+    let content = LiveContent::load(FIXED.as_ref()).unwrap();
+    let (out, parcels) = Outgoing::new();
+    let (near_end, mut far_end) = link(MBIT);
+    let send = |(info, parts): &(PackInfo, Vec<Bytes>)| out.send_pack(info.hash, parts.clone());
+    let mut begun = async || {
+        let mut begun = Vec::new();
+        let hears = async {
+            while let Some(message) = far_end.recv().await {
+                if let Message::Binary(bytes) = message
+                    && let Ok(ServerMsg::Part(part)) = decode(&bytes)
+                    && part.start == 0
+                {
+                    begun.push(part.pack);
+                }
+            }
+        };
+        let over = timeout(2 * PATIENCE, hears).await;
+        assert!(over.is_err(), "the connection is over");
+        begun
+    };
+    for _ in 0..3 {
+        content.packs[..2].iter().for_each(send);
+    }
+    tokio::spawn(write(near_end, parcels, PING_EVERY));
+    let first = content.packs[..2].iter().map(|(info, _)| info.hash);
+    assert_eq!(begun().await, Vec::from_iter(first));
+    // It is there by now, and may be wanted again.
+    send(&content.packs[0]);
+    assert_eq!(begun().await, [content.packs[0].0.hash]);
 }
 
 #[tokio::test]

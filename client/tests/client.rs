@@ -10,8 +10,8 @@ use client::{
 };
 use glam::{IVec2, Vec2, ivec2, vec2};
 use protocol::{
-    ClientMsg, ContentPart, DeathReport, DecodeError, MAX_SERVER_MESSAGE, Notice, OtherPlayer,
-    PROTOCOL_VERSION, Refusal, ServerMsg, Snapshot, decode, encode,
+    ClientMsg, DeathReport, DecodeError, MAX_SERVER_MESSAGE, Notice, OtherPlayer, PROTOCOL_VERSION,
+    Pack, PackError, PackPart, PartError, Refusal, ServerMsg, Snapshot, cut, decode, encode,
 };
 use sim::arena::ArenaPhase;
 use sim::bullets::Emission;
@@ -69,13 +69,19 @@ fn bundle() -> Bundle {
     bundle
 }
 
-/// The messages that bring `bundle` to a client.
+/// The messages that bring `bundle` to a client: the list, and each pack right when it is asked for.
 fn parts(bundle: &Bundle) -> Vec<ServerMsg> {
-    let whole = encode(&ServerMsg::Content(Box::new(bundle.clone())));
-    let parts = ContentPart::split(&whole).unwrap();
-    let parts: Vec<_> = parts.into_iter().map(ServerMsg::Part).collect();
-    assert!(parts.len() > 2);
-    parts
+    let packs = cut(bundle).unwrap();
+    let parts = packs.iter().flat_map(PackPart::split).map(ServerMsg::Part);
+    [list_of(&packs)].into_iter().chain(parts).collect()
+}
+
+fn list_of(packs: &[Pack]) -> ServerMsg {
+    ServerMsg::Packs(packs.iter().map(|pack| pack.info.clone()).collect())
+}
+
+fn is_about_packs(message: &ClientMsg) -> bool {
+    matches!(message, ClientMsg::Want(_) | ClientMsg::Have(_))
 }
 
 fn starter(bundle: &Bundle) -> Character {
@@ -655,8 +661,11 @@ fn new_content_counts_once_all_of_it_is_there() {
     assert_eq!(game.frame(TICK, &STILL)[0].seen_event, seen);
     assert_eq!(**game.client.bundle().unwrap(), *old);
     game.tell(last);
-    assert_eq!(game.frame(TICK, &STILL)[0].seen_event, game.told);
+    // The player is still where the old rules have put it, and what hurts there would be a surprise.
+    assert_eq!(game.frame(TICK, &STILL)[0].seen_event, seen);
     assert_eq!(**game.client.bundle().unwrap(), newer);
+    game.update();
+    assert_eq!(game.frame(TICK, &STILL)[0].seen_event, game.told);
 }
 
 #[test]
@@ -695,7 +704,9 @@ fn the_list_comes_with_the_content() {
         client.on_open();
         tell(&mut client, &list());
         // This one breaks off.
-        tell(&mut client, &parts[0]);
+        for part in &parts[..3] {
+            tell(&mut client, part);
+        }
         client.on_close();
         client.on_open();
         tell(&mut client, &list());
@@ -711,6 +722,158 @@ fn the_list_comes_with_the_content() {
         assert_eq!(client.view().screen, Screen::Characters(Vec::new()));
         client.on_close();
     }
+}
+
+/// A connection that has just begun, and what comes over it.
+fn open() -> Client {
+    let mut client = Client::new("owner".to_owned());
+    client.on_open();
+    client
+}
+
+fn hear(client: &mut Client, message: ServerMsg) -> Result<(), DecodeError> {
+    client.on_message(0.0, &encode(&message))
+}
+
+fn hear_pack(client: &mut Client, pack: &Pack) {
+    for part in PackPart::split(pack) {
+        hear(client, ServerMsg::Part(part)).unwrap();
+    }
+}
+
+/// What the next frame sends for the content.
+fn asks(client: &mut Client) -> Vec<ClientMsg> {
+    let mut sent = client.frame(0.0, &STILL);
+    sent.retain(is_about_packs);
+    sent
+}
+
+fn want(pack: &Pack) -> ClientMsg {
+    ClientMsg::Want(pack.info.hash)
+}
+
+fn have(pack: &Pack) -> ClientMsg {
+    ClientMsg::Have(pack.info.hash)
+}
+
+#[test]
+fn the_packs_are_wanted_one_after_another() {
+    let bundle = bundle();
+    let packs = cut(&bundle).unwrap();
+    let mut client = open();
+    let characters = Vec::new();
+    hear(&mut client, ServerMsg::Welcome { characters }).unwrap();
+    assert_eq!(asks(&mut client), []);
+    hear(&mut client, list_of(&packs)).unwrap();
+    assert_eq!(asks(&mut client), [want(&packs[0])]);
+    for (i, pack) in packs.iter().enumerate() {
+        let mut parts = PackPart::split(pack);
+        let last = parts.pop().unwrap();
+        for part in parts {
+            hear(&mut client, ServerMsg::Part(part)).unwrap();
+        }
+        assert_eq!(asks(&mut client), []);
+        assert_eq!(client.view().screen, Screen::Connecting);
+        hear(&mut client, ServerMsg::Part(last)).unwrap();
+        let next = packs.get(i + 1).map(want);
+        let expected: Vec<_> = [have(pack)].into_iter().chain(next).collect();
+        assert_eq!(asks(&mut client), expected);
+    }
+    assert_eq!(client.view().screen, Screen::Characters(Vec::new()));
+    assert!(**client.bundle().unwrap() == bundle);
+}
+
+#[test]
+fn a_part_that_nobody_has_asked_for_is_an_error() {
+    let packs = cut(&small_bundle()).unwrap();
+    let first_of = |pack| ServerMsg::Part(PackPart::split(pack).remove(0));
+    let error = Err(PartError::OtherPack.into());
+    assert_eq!(hear(&mut open(), first_of(&packs[0])), error);
+    let mut client = open();
+    hear(&mut client, list_of(&packs)).unwrap();
+    // It is on the list, but its turn has not come.
+    assert_eq!(hear(&mut client, first_of(&packs[1])), error);
+}
+
+#[test]
+fn content_that_is_not_sound_is_an_error() {
+    let packs = cut(&small_bundle()).unwrap();
+    let bad_list = hear(&mut open(), list_of(&packs[1..]));
+    assert_eq!(bad_list, Err(PackError::BadList.into()));
+
+    let mut bundle = small_bundle();
+    bundle.maps.get_mut("town").unwrap().tiles.clear();
+    let mut messages = parts(&bundle).into_iter();
+    let mut client = open();
+    let heard = messages.try_for_each(|message| hear(&mut client, message));
+    let unsound = PackError::Unsound("a map has unsound tiles");
+    assert_eq!(heard, Err(unsound.into()));
+}
+
+/// The client has asked for a pack just before it hears of newer content, and the server hears that
+/// only after it has told.
+#[test]
+fn a_pack_that_was_asked_for_before_the_list_has_changed_does_no_harm() {
+    let old = cut(&small_bundle()).unwrap();
+    let mut newer = small_bundle();
+    newer.content.rules.player.speed_base = 2.0;
+    newer.maps.get_mut("town").unwrap().spawn += 1.0;
+    let new = cut(&newer).unwrap();
+    assert_ne!(old[0].info.hash, new[0].info.hash);
+
+    // At every step of the first download.
+    for there in 0..old.len() {
+        let mut client = open();
+        hear(&mut client, list_of(&old)).unwrap();
+        old[..there]
+            .iter()
+            .for_each(|pack| hear_pack(&mut client, pack));
+        asks(&mut client);
+        hear(&mut client, list_of(&new)).unwrap();
+        assert_eq!(asks(&mut client), [want(&new[0])]);
+        hear_pack(&mut client, &old[there]);
+        assert_eq!(asks(&mut client), []);
+        new.iter().for_each(|pack| hear_pack(&mut client, pack));
+        assert!(**client.bundle().unwrap() == newer);
+        // Or it comes only now.
+        hear_pack(&mut client, &old[there]);
+        assert!(**client.bundle().unwrap() == newer);
+    }
+}
+
+/// With a new list, the server drops what is left of a pack. If the pack is on that list too, it comes
+/// again from its beginning.
+#[test]
+fn a_pack_that_a_new_list_has_broken_off_begins_again() {
+    let old = cut(&bundle()).unwrap();
+    let mut newer = bundle();
+    newer.content.rules.player.speed_base = 2.0;
+    let new = cut(&newer).unwrap();
+    assert_eq!(old[1].info, new[1].info);
+    let parts = PackPart::split(&old[1]);
+    assert!(parts.len() > 1);
+
+    let mut client = open();
+    hear(&mut client, list_of(&old)).unwrap();
+    hear_pack(&mut client, &old[0]);
+    hear(&mut client, ServerMsg::Part(parts[0].clone())).unwrap();
+    hear(&mut client, list_of(&new)).unwrap();
+    new.iter().for_each(|pack| hear_pack(&mut client, pack));
+    assert!(**client.bundle().unwrap() == newer);
+}
+
+#[test]
+fn what_was_to_be_asked_for_ends_with_the_connection() {
+    let packs = cut(&small_bundle()).unwrap();
+    let mut client = open();
+    hear(&mut client, list_of(&packs)).unwrap();
+    client.on_close();
+    assert_eq!(asks(&mut client), []);
+    client.on_open();
+    assert_eq!(asks(&mut client), []);
+    // Nor has the new connection asked for anything.
+    let part = ServerMsg::Part(PackPart::split(&packs[0]).remove(0));
+    assert_eq!(hear(&mut client, part), Err(PartError::OtherPack.into()));
 }
 
 // --- Bullets -------------------------------------------------------------------------------------
@@ -2472,10 +2635,7 @@ fn small_bundle() -> Bundle {
 fn driver() -> (Driver, Rc<RefCell<Line>>) {
     let line = Rc::new(RefCell::new(Line::default()));
     let far_end = line.clone();
-    let content = encode(&ServerMsg::Content(Box::new(small_bundle())));
-    let parts = ContentPart::split(&content).unwrap();
-    let parts = parts.into_iter().map(ServerMsg::Part);
-    let content: Vec<_> = parts.map(message).collect();
+    let content: Vec<_> = parts(&small_bundle()).into_iter().map(message).collect();
     let connect = move || -> Box<dyn Socket> {
         let mut line = far_end.borrow_mut();
         line.attempts += 1;
@@ -2510,7 +2670,12 @@ fn server_loss_and_return() {
     let mut now = 100.0;
     assert_eq!(driver.client.view().screen, Screen::Connecting);
     pump(&mut driver, &mut now, 0.5);
-    assert_eq!(line.borrow().sent, [hello(), ClientMsg::Ping(1)]);
+    let sent = std::mem::take(&mut line.borrow_mut().sent);
+    let (content, sent): (Vec<_>, Vec<_>) = sent.into_iter().partition(is_about_packs);
+    assert_eq!(sent, [hello(), ClientMsg::Ping(1)]);
+    let packs = cut(&small_bundle()).unwrap();
+    let expected = packs.iter().flat_map(|pack| [want(pack), have(pack)]);
+    assert_eq!(content, Vec::from_iter(expected));
     let bundle = bundle();
     let character = starter(&bundle);
     let summary = CharacterSummary {
@@ -2703,7 +2868,9 @@ fn nothing_more_is_asked_for_before_the_answer() {
     let asked = |line: &RefCell<Line>| {
         let sent = std::mem::take(&mut line.borrow_mut().sent);
         let mut asked = sent.into_iter();
-        asked.find(|m| !matches!(m, ClientMsg::Ping(_) | ClientMsg::Hello { .. }))
+        asked.find(|m| {
+            !matches!(m, ClientMsg::Ping(_) | ClientMsg::Hello { .. }) && !is_about_packs(m)
+        })
     };
     assert_eq!(asked(&line), None);
 
@@ -2864,7 +3031,8 @@ fn a_message_that_makes_no_sense_ends_the_connection() {
     assert_eq!(notice(&driver), None);
     line.borrow_mut().down = true;
     let mut parts = parts(&bundle());
-    parts.remove(1);
+    let in_the_middle = |m: &ServerMsg| matches!(m, ServerMsg::Part(part) if part.start > 0);
+    parts.remove(parts.iter().position(in_the_middle).unwrap());
     line.borrow_mut().events = parts.into_iter().map(message).collect();
     pump(&mut driver, &mut now, TICK);
     assert_eq!(driver.client.view().screen, Screen::ServerDown);
@@ -2874,10 +3042,10 @@ fn a_message_that_makes_no_sense_ends_the_connection() {
     );
 }
 
-/// Nothing is wrong with the content but that it does not come in parts, and that it is too large for
-/// one message. The socket of the browser leaves such a message empty.
+/// Nothing is wrong with the pack but that it does not come in parts, which makes it too large for one
+/// message. The socket of the browser leaves such a message empty.
 #[test]
-fn content_in_one_message_ends_the_connection_in_the_same_way() {
+fn a_pack_in_one_message_ends_the_connection_in_the_same_way() {
     let end = |bytes| {
         let (mut driver, line) = driver();
         let mut now = 0.0;
@@ -2890,10 +3058,19 @@ fn content_in_one_message_ends_the_connection_in_the_same_way() {
     };
     let unclear = end(vec![200, 1, 2]);
     assert!(matches!(unclear, (Screen::ServerDown, Some(_))));
-    let content = |bundle| encode(&ServerMsg::Content(Box::new(bundle)));
-    let (small, large) = (content(small_bundle()), content(bundle()));
-    assert!(small.len() < MAX_SERVER_MESSAGE && large.len() > MAX_SERVER_MESSAGE);
-    for bytes in [small, large, Vec::new()] {
+    let packs = cut(&bundle()).unwrap();
+    let largest = packs
+        .into_iter()
+        .max_by_key(|pack| pack.info.bytes)
+        .unwrap();
+    let whole = encode(&ServerMsg::Part(PackPart {
+        pack: largest.info.hash,
+        total: largest.info.bytes,
+        start: 0,
+        bytes: largest.packed,
+    }));
+    assert!(whole.len() > MAX_SERVER_MESSAGE);
+    for bytes in [whole, Vec::new()] {
         assert_eq!(end(bytes), unclear);
     }
 }
@@ -2946,7 +3123,7 @@ impl Game {
     fn wishes(&mut self) -> Vec<DevCommand> {
         self.now += 1.5 * TICK;
         let mut sent = self.client.frame(self.now, &STILL);
-        sent.retain(|message| !matches!(message, ClientMsg::Ping(_)));
+        sent.retain(|message| !matches!(message, ClientMsg::Ping(_)) && !is_about_packs(message));
         let inputs = matches!(sent.pop(), Some(ClientMsg::Inputs { .. }));
         assert!(inputs, "{sent:?}");
         let wishes = sent.into_iter().map(|message| match message {

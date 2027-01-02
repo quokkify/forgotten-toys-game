@@ -61,7 +61,7 @@ fn main() -> anyhow::Result<()> {
         Some("content-size") => {
             let bundle =
                 content::load(&data).map_err(|errors| anyhow!("invalid content: {errors:?}"))?;
-            println!("{}", weight::content_size(bundle));
+            println!("{}", weight::content_size(&bundle));
             Ok(())
         }
         // For `./size why`. What goes wrong is told to the owner, and not in the way of Rust.

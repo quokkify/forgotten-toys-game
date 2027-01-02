@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, ensure};
+use protocol::{ClientMsg, Held, PackInfo, PackPart, PackParts};
 use sim::defs::Bundle;
 
 use crate::{PONG_LIMIT, ServerConfig};
@@ -64,6 +65,34 @@ impl ServerConfig {
             bench: false,
             test: TestHooks::default(),
         }
+    }
+}
+
+/// The content on its way to a client that a test plays. It wants all packs of a list at once.
+#[derive(Default)]
+pub struct Download {
+    held: Option<Held>,
+    parts: PackParts,
+}
+
+impl Download {
+    /// Returns what the client has to send when it is told of `list`.
+    pub fn begin(&mut self, list: Vec<PackInfo>) -> Vec<ClientMsg> {
+        let wants = list.iter().map(|info| ClientMsg::Want(info.hash)).collect();
+        self.held = Some(Held::new(list).expect("the list is sound"));
+        wants
+    }
+
+    /// Returns the list and what its packs make up with the last part of the last one.
+    pub fn add(&mut self, part: PackPart) -> Option<(Vec<PackInfo>, Bundle)> {
+        let (_, packed) = self.parts.add(part).expect("the part fits")?;
+        let held = self.held.as_mut().expect("the list comes first");
+        held.add(&packed).expect("the pack is sound");
+        let list = held.list();
+        if !list.iter().all(|info| held.has(&info.kind)) {
+            return None;
+        }
+        Some((list.to_vec(), held.bundle()?))
     }
 }
 

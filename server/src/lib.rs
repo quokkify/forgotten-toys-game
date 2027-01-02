@@ -17,10 +17,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime};
 
-use anyhow::{Context, anyhow, ensure};
+use anyhow::{Context, anyhow};
 use axum::body::Bytes;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
-use protocol::{ContentPart, MAX_CONTENT, ServerMsg, encode};
+use protocol::{PackHash, PackInfo, PackPart, ServerMsg, cut, encode};
 use sim::EntityId;
 #[cfg(feature = "test-hooks")]
 use sim::bullets::Emission;
@@ -39,7 +39,9 @@ use crate::bench::Bench;
 use crate::session::Holder;
 use crate::store::Store;
 #[cfg(feature = "test-hooks")]
-pub use crate::test_hooks::{FIXED, SHIPPED, TestHooks, copy_content, drop_pictures, edit_content};
+pub use crate::test_hooks::{
+    Download, FIXED, SHIPPED, TestHooks, copy_content, drop_pictures, edit_content,
+};
 use crate::world_thread::{Command, WorldHandle};
 
 const BACKUP_CHECK_EVERY: Duration = Duration::from_secs(3600);
@@ -75,7 +77,7 @@ impl ServerConfig {
             true => bench::scene(bundle)?,
             false => bundle,
         };
-        LiveContent::new(bundle, MAX_CONTENT)
+        LiveContent::new(bundle)
     }
 }
 
@@ -185,18 +187,19 @@ struct LiveContent {
     town: Arc<Map>,
     arena: Arc<Map>,
     attic: Arc<Map>,
-    /// The `ServerMsg::Part`s of `ServerMsg::Content`, encoded once: a copy shares their bytes.
-    parts: Vec<Bytes>,
+    /// The `ServerMsg::Packs` that tells of `packs`, encoded.
+    list: Bytes,
+    /// Each with its `ServerMsg::Part`s, encoded once: a copy shares their bytes.
+    packs: Vec<(PackInfo, Vec<Bytes>)>,
 }
 
 impl LiveContent {
     #[cfg(test)]
     fn load(dir: &Path) -> anyhow::Result<Self> {
-        Self::new(read_bundle(dir)?, MAX_CONTENT)
+        Self::new(read_bundle(dir)?)
     }
 
-    /// `limit` is how many bytes of content a client takes.
-    fn new(bundle: Bundle, limit: usize) -> anyhow::Result<Self> {
+    fn new(bundle: Bundle) -> anyhow::Result<Self> {
         let map = |kind| {
             let name = Self::map_name(kind);
             let map = bundle.maps.get(name).cloned();
@@ -205,25 +208,28 @@ impl LiveContent {
         };
         let (town, arena) = (map(WorldKind::Town)?, map(WorldKind::Arena)?);
         let attic = map(WorldKind::Attic)?;
-        let rules = Arc::new(bundle.content.clone());
-        let whole = encode(&ServerMsg::Content(Box::new(bundle)));
-        ensure!(
-            whole.len() <= limit,
-            "the content takes {} bytes, but {limit} is the most that a client takes",
-            whole.len()
-        );
-        let parts = ContentPart::split(&whole).context("no client takes the content")?;
-        let parts = parts
-            .into_iter()
-            .map(|part| encode(&ServerMsg::Part(part)).into());
+        let packs = cut(&bundle).context("no client takes the content")?;
+        let list = packs.iter().map(|pack| pack.info.clone()).collect();
+        let packs = packs.into_iter().map(|pack| {
+            let parts = PackPart::split(&pack).into_iter();
+            let parts = parts.map(|part| encode(&ServerMsg::Part(part)).into());
+            (pack.info, parts.collect())
+        });
         Ok(Self {
             version: 0,
-            rules,
+            rules: Arc::new(bundle.content),
             town,
             arena,
             attic,
-            parts: parts.collect(),
+            list: encode(&ServerMsg::Packs(list)).into(),
+            packs: packs.collect(),
         })
+    }
+
+    /// Its parts. `None` if there is no such pack.
+    fn pack(&self, hash: PackHash) -> Option<Vec<Bytes>> {
+        let (_, parts) = self.packs.iter().find(|(info, _)| info.hash == hash)?;
+        Some(parts.clone())
     }
 
     fn map_name(kind: WorldKind) -> &'static str {
@@ -534,7 +540,7 @@ async fn follow_content(server: &Shared, cfg: &ServerConfig, changes: Option<Con
         let loaded = spawn_blocking(move || cfg.load_content()).await;
         match loaded.map_err(anyhow::Error::from).flatten() {
             // Not every event means a different text.
-            Ok(content) if content.parts == server.content.borrow().parts => {}
+            Ok(content) if content.list == server.content.borrow().list => {}
             Ok(mut content) => {
                 content.version = server.content.borrow().version + 1;
                 let content = Arc::new(content);
@@ -552,28 +558,33 @@ async fn follow_content(server: &Shared, cfg: &ServerConfig, changes: Option<Con
 
 #[cfg(test)]
 mod tests {
-    use protocol::MAX_PART;
+    use protocol::MAX_CONTENT;
 
     use super::*;
 
+    fn shipped() -> Bundle {
+        let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../data");
+        content::load(data.as_ref()).unwrap()
+    }
+
     #[test]
     fn content_that_no_client_would_take_is_refused() {
-        let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../data");
-        let bundle = content::load(data.as_ref()).unwrap();
-        let size = encode(&ServerMsg::Content(Box::new(bundle.clone()))).len();
+        let mut bundle = shipped();
+        // What comes after the end of a WebP file does not make it another picture.
+        bundle.pages[0].strips[0].resize(MAX_CONTENT, 0);
+        let refused = LiveContent::new(bundle).err();
+        let refused = format!("{:#}", refused.expect("the content is accepted"));
+        assert!(refused.contains(&MAX_CONTENT.to_string()), "{refused}");
+    }
 
-        let content = LiveContent::new(bundle.clone(), size).unwrap();
-        // They are packed: the map of the attic alone is a tenth of all that is sent otherwise.
-        let parts = content.parts.len();
-        assert!(
-            (1..size.div_ceil(MAX_PART) * 9 / 10).contains(&parts),
-            "{parts}"
-        );
-
-        let refused = LiveContent::new(bundle, size - 1).err();
-        let refused = refused.expect("the content is accepted").to_string();
-        let [size, limit] = [size, size - 1].map(|bytes| bytes.to_string());
-        assert!(refused.contains(&size), "{refused}");
-        assert!(refused.contains(&limit), "{refused}");
+    #[test]
+    fn the_content_goes_out_packed() {
+        let bundle = shipped();
+        let size = encode(&bundle).len();
+        let content = LiveContent::new(bundle).unwrap();
+        // The map of the attic alone is a tenth of all that is sent otherwise.
+        let parts = content.packs.iter().flat_map(|(_, parts)| parts);
+        let sent: usize = parts.map(Bytes::len).sum();
+        assert!((1..size * 9 / 10).contains(&sent), "{sent} of {size}");
     }
 }

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use client::{Client, FakeLag, Intent, LagQueue, Screen, ViewState};
-use protocol::{ClientMsg, ContentPart, Feed, Notice, ServerMsg, encode};
+use protocol::{ClientMsg, Feed, Notice, Pack, PackHash, PackPart, ServerMsg, cut, encode};
 use rand::{RngExt, SeedableRng};
 use rand_pcg::Pcg32;
 use sim::character::Character;
@@ -68,6 +68,8 @@ pub struct Harness {
     phase: f64,
     pub to_server: LagQueue<ClientMsg>,
     pub to_client: LagQueue<ServerMsg>,
+    /// Of the content that the client was last told of.
+    packs: Vec<Pack>,
     /// `None` until the player comes in.
     feed: Option<Feed>,
     /// The client is ahead, so some are not in a report yet.
@@ -93,6 +95,7 @@ impl Harness {
             phase: random.random::<f64>() * TICK,
             to_server: LagQueue::new(lag, random.random()),
             to_client: LagQueue::new(lag, random.random()),
+            packs: Vec::new(),
             feed: None,
             client_hits: Vec::new(),
             settled: 0,
@@ -246,6 +249,7 @@ impl Harness {
                 self.to_client.push(now, ServerMsg::Welcome { characters });
                 self.send_content(now);
             }
+            ClientMsg::Want(hash) => self.send_pack(now, hash),
             ClientMsg::Play { .. } => self.let_in(now),
             ClientMsg::Ping(number) => self.to_client.push(now, ServerMsg::Pong(number)),
             ClientMsg::Inputs { frames, .. } => self.take_inputs(frames),
@@ -263,8 +267,14 @@ impl Harness {
             maps: BTreeMap::from([(MAP.to_owned(), self.world.map().as_ref().clone())]),
             grounds: BTreeMap::new(),
         };
-        let content = encode(&ServerMsg::Content(Box::new(bundle)));
-        for part in ContentPart::split(&content).expect("a client takes what has no pictures") {
+        self.packs = cut(&bundle).expect("a client takes what has no pictures");
+        let list = self.packs.iter().map(|pack| pack.info.clone()).collect();
+        self.to_client.push(now, ServerMsg::Packs(list));
+    }
+
+    fn send_pack(&mut self, now: f64, hash: PackHash) {
+        let pack = self.packs.iter().find(|pack| pack.info.hash == hash);
+        for part in PackPart::split(pack.expect("the client wants what it was told of")) {
             self.to_client.push(now, ServerMsg::Part(part));
         }
     }

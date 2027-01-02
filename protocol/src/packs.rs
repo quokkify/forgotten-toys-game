@@ -2,7 +2,7 @@
 //! for every map. A pack is known by the hash of its bytes, so a client that holds it already does
 //! not download it again.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::de::DeserializeOwned;
@@ -182,16 +182,19 @@ pub struct Held {
 }
 
 impl Held {
-    /// Err if the list is longer than `MAX_PACKS`, names a kind twice, has no Numbers or no Common,
-    /// or its bytes together are over `MAX_CONTENT`.
+    /// Err if the list is longer than `MAX_PACKS`, names a kind or a hash twice, has no Numbers or no
+    /// Common, or its bytes together are over `MAX_CONTENT`.
     pub fn new(list: Vec<PackInfo>) -> Result<Self, PackError> {
         let mut kinds: Vec<_> = list.iter().map(|info| &info.kind).collect();
         kinds.sort();
+        let hashes: BTreeSet<_> = list.iter().map(|info| info.hash).collect();
         let bytes: u64 = list.iter().map(|info| u64::from(info.bytes)).sum();
         // Sorted, these two come before every map.
         if list.len() > MAX_PACKS
             || !kinds.starts_with(&[&PackKind::Numbers, &PackKind::Common])
             || kinds.windows(2).any(|pair| pair[0] == pair[1])
+            // A pack is of one kind, so the other one would never be there.
+            || hashes.len() < list.len()
             || bytes > MAX_CONTENT as u64
         {
             return Err(PackError::BadList);
@@ -214,7 +217,8 @@ impl Held {
     }
 
     /// `packed` must be a pack of the list: its hash and length are checked before it is unpacked,
-    /// then its content against the numbers. Numbers must be added first.
+    /// then its content against the numbers. Numbers must be added first. No client can forget these
+    /// checks here: `sim` indexes maps without any, and the renderer looks for every sprite on its page.
     pub fn add(&mut self, packed: &[u8]) -> Result<PackKind, PackError> {
         let hash = PackHash::of(packed);
         let length = |info: &PackInfo| info.bytes as usize == packed.len();
@@ -361,12 +365,15 @@ fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T, PackError> {
 
 #[cfg(test)]
 mod tests {
-    use glam::uvec2;
-    use sim::defs::{Ground, Page, Sprite};
+    use std::iter;
+
+    use glam::{UVec2, uvec2, vec2};
+    use sim::defs::{Ground, MAX_GROUND_BYTES, MAX_STRIPS, Page, STRIP, Sprite};
+    use sim::map::{BLOCK, Block, Picture};
 
     use super::*;
     use crate::ServerMsg;
-    use crate::tests::{bundle, single, webp};
+    use crate::tests::{bundle, noise, reads_at_most, single, webp};
 
     fn page_of(map: &str, width: u32, height: u32) -> Page {
         Page {
@@ -377,9 +384,7 @@ mod tests {
 
     /// Two maps, and a page of one of them between the common ones.
     fn two_maps() -> Bundle {
-        let ServerMsg::Content(mut bundle) = bundle(uvec2(2, 3), 6, 6) else {
-            unreachable!();
-        };
+        let mut bundle = bundle(uvec2(2, 3), 6, 6);
         let town = bundle.maps["town"].clone();
         bundle.maps.insert("attic".to_owned(), town);
         bundle.pages.push(page_of("attic", 16, 16));
@@ -389,7 +394,7 @@ mod tests {
             picture: webp(2, 3),
         };
         bundle.grounds.insert("town".to_owned(), ground);
-        *bundle
+        bundle
     }
 
     fn list(packs: &[Pack]) -> Vec<PackInfo> {
@@ -412,6 +417,33 @@ mod tests {
             assert_eq!(held.add(&pack(packs, kind).packed), Ok(kind.clone()));
         }
         held
+    }
+
+    /// Why a client does not take one of the packs of `bundle`. `None` if it takes all of them.
+    fn refusal(bundle: &Bundle) -> Option<PackError> {
+        let packs = cut(bundle).unwrap();
+        let mut held = held(&packs, &[]);
+        packs.iter().find_map(|pack| held.add(&pack.packed).err())
+    }
+
+    /// Only for what is in them may they be refused.
+    fn accepts(bundle: &Bundle) -> bool {
+        match refusal(bundle) {
+            None => true,
+            Some(PackError::Unsound(_)) => false,
+            Some(other) => panic!("{other:?}"),
+        }
+    }
+
+    /// `body` as a pack of `kind`, whatever it is.
+    fn packed(kind: PackKind, body: &[u8]) -> Pack {
+        let packed = crate::parts::pack(body);
+        let info = PackInfo {
+            kind,
+            hash: PackHash::of(&packed),
+            bytes: packed.len() as u32,
+        };
+        Pack { info, packed }
     }
 
     /// The packs whose hashes are not the same in both.
@@ -548,10 +580,10 @@ mod tests {
         let refused = |list| assert_eq!(Held::new(list).err(), Some(PackError::BadList));
         let mut long = good.clone();
         for number in long.len()..=MAX_PACKS {
-            let kind = map(&number.to_string());
             long.push(PackInfo {
-                kind,
-                ..good[2].clone()
+                kind: map(&number.to_string()),
+                hash: PackHash([number as u8; 32]),
+                bytes: 1,
             });
         }
         assert_eq!(long.len(), MAX_PACKS + 1);
@@ -559,8 +591,15 @@ mod tests {
         long.pop();
         assert!(Held::new(long).is_ok());
         let mut twice = good.clone();
-        twice.push(good[2].clone());
+        twice.push(PackInfo {
+            hash: PackHash([0; 32]),
+            ..good[2].clone()
+        });
         refused(twice);
+        // One pack is never two of them, so a client would wait for the other one forever.
+        let mut same = good.clone();
+        same[3].hash = same[2].hash;
+        refused(same);
         for needed in [PackKind::Numbers, PackKind::Common] {
             let mut without = good.clone();
             without.retain(|info| info.kind != needed);
@@ -631,9 +670,7 @@ mod tests {
         let (width, height) = (2200, 2048);
         let tiles = width * height;
         let size = uvec2(width as u32, height as u32);
-        let ServerMsg::Content(mut large) = bundle(size, tiles, tiles) else {
-            unreachable!();
-        };
+        let mut large = bundle(size, tiles, tiles);
         let first = cut(&large).unwrap();
         let town = large.maps.remove("town").unwrap();
         large.maps.insert("attic".to_owned(), town.clone());
@@ -654,5 +691,535 @@ mod tests {
             held.add(&pack(&packs, &map("attic")).packed),
             Err(PackError::Unsound("the packs are too large together"))
         );
+    }
+
+    /// `two_maps` with so much of `filler` behind a picture that it has `bytes` before packing.
+    fn filled(bytes: usize, filler: impl Iterator<Item = u8>) -> Bundle {
+        let mut bundle = two_maps();
+        let bodies = |bundle: &Bundle| {
+            let packs = cut(bundle).unwrap();
+            let bodies = packs.iter().map(|pack| unpack(&pack.packed).unwrap().len());
+            bodies.sum::<usize>()
+        };
+        // The length of a longer strip takes three more bytes.
+        let room = bytes - bodies(&bundle) - 3;
+        bundle.pages[0].strips[0].extend(filler.take(room));
+        bundle
+    }
+
+    #[test]
+    fn content_that_no_client_would_take_is_not_cut() {
+        let most = MAX_CONTENT;
+        let refused = |bundle: &Bundle| match cut(bundle) {
+            Err(PartError::ContentTooLarge(bytes)) => bytes as usize,
+            other => panic!("{:?}", other.map(|packs| list(&packs))),
+        };
+        assert_eq!(refused(&filled(most + 1, iter::repeat(0))), most + 1);
+        assert_eq!(refusal(&filled(most, iter::repeat(0))), None);
+        // Short enough, but not any more once it is packed.
+        let packed = refused(&filled(most, noise()));
+        assert!((most + 1..most + most / 1000).contains(&packed), "{packed}");
+    }
+
+    #[test]
+    fn nothing_but_its_body_is_in_a_pack() {
+        let good = cut(&two_maps()).unwrap();
+        let refused = |at: usize, body: &[u8]| {
+            let mut packs = good.clone();
+            packs[at] = packed(good[at].info.kind.clone(), body);
+            let mut held = held(&packs, &[]);
+            let mut added = packs.iter().map(|pack| held.add(&pack.packed));
+            added.nth(at).unwrap().unwrap_err()
+        };
+        let malformed = PackError::Unsound("the pack is malformed");
+        for (at, pack) in good.iter().enumerate() {
+            let body = unpack(&pack.packed).unwrap();
+            assert_eq!(refused(at, &encode(&ServerMsg::Pong(1))), malformed);
+            assert_eq!(refused(at, &body[..body.len() - 1]), malformed);
+            assert_eq!(refused(at, &[&body[..], &[0]].concat()), malformed);
+        }
+    }
+
+    #[test]
+    fn a_pack_that_cannot_be_unpacked_is_refused() {
+        let mut packs = cut(&two_maps()).unwrap();
+        // It is the pack that the list names, and it says that it is longer than it is.
+        let common = &mut packs[1];
+        common.packed[0] += 1;
+        common.info.hash = PackHash::of(&common.packed);
+        let mut held = held(&packs, &[PackKind::Numbers]);
+        assert_eq!(held.add(&packs[1].packed), Err(PackError::Unpacked));
+    }
+
+    #[test]
+    fn the_pack_of_another_map_is_refused() {
+        let mut packs = cut(&two_maps()).unwrap();
+        packs[2].info.kind = map("town");
+        packs[3].info.kind = map("attic");
+        let mut held = held(&packs, &[PackKind::Numbers]);
+        for pack in &packs[2..] {
+            assert_eq!(
+                held.add(&pack.packed),
+                Err(PackError::Unsound("the pack is of another map"))
+            );
+        }
+    }
+
+    #[test]
+    fn a_pack_with_more_or_fewer_pages_than_the_numbers_say_is_refused() {
+        let (few, mut many) = (two_maps(), two_maps());
+        many.pages.push(single(webp(4, 4)));
+        many.pages.push(page_of("attic", 4, 4));
+        let (few, many) = (cut(&few).unwrap(), cut(&many).unwrap());
+        for (numbers, others) in [(&few, &many), (&many, &few)] {
+            let mut mixed = others.clone();
+            mixed[0] = numbers[0].clone();
+            let mut held = held(&mixed, &[PackKind::Numbers]);
+            for kind in [PackKind::Common, map("attic")] {
+                assert_eq!(
+                    held.add(&pack(&mixed, &kind).packed),
+                    Err(PackError::Unsound(
+                        "a pack has not as many pages as the numbers say"
+                    ))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn pages_that_are_out_of_order_in_the_numbers_are_refused() {
+        let good = cut(&two_maps()).unwrap();
+        let add = |change: fn(&mut Vec<Slot>)| {
+            let mut numbers: Numbers = read(&unpack(&good[0].packed).unwrap()).unwrap();
+            change(&mut numbers.pages);
+            let mut packs = good.clone();
+            packs[0] = packed(PackKind::Numbers, &encode(&numbers));
+            held(&packs, &[]).add(&packs[0].packed)
+        };
+        assert_eq!(add(|_| {}), Ok(PackKind::Numbers));
+        // Two that say to be the same one, one that is skipped, and two that have changed places.
+        let unsound: [fn(&mut Vec<Slot>); 3] = [
+            |pages| pages[1].at = 0,
+            |pages| pages[2].at = 1,
+            |pages| pages.swap(0, 1),
+        ];
+        for (i, change) in unsound.into_iter().enumerate() {
+            assert_eq!(
+                add(change),
+                Err(PackError::Unsound("the pages of a pack are out of order")),
+                "change {i}"
+            );
+        }
+    }
+
+    /// An item can take a single byte of a pack, and many more in memory.
+    #[test]
+    fn a_list_is_not_read_beyond_the_most_that_it_may_have() {
+        let empty = |strips| Page {
+            map: None,
+            strips: vec![Vec::new(); strips],
+        };
+        let common = |pages| encode(&Common { pages });
+        reads_at_most::<Common>(|pages| common(vec![empty(0); pages]), MAX_PAGES);
+        reads_at_most::<Common>(|strips| common(vec![empty(strips)]), MAX_STRIPS);
+        let town = two_maps();
+        let map = |pages| {
+            encode(&MapPack {
+                name: "town".to_owned(),
+                map: town.maps["town"].clone(),
+                ground: None,
+                pages: vec![empty(0); pages],
+            })
+        };
+        reads_at_most::<MapPack>(map, MAX_PAGES);
+        let numbers = |pages| {
+            let slot = || Slot {
+                size: [1, 1],
+                kind: PackKind::Common,
+                at: 0,
+            };
+            encode(&Numbers {
+                content: town.content.clone(),
+                sprites: BTreeMap::new(),
+                pages: iter::repeat_with(slot).take(pages).collect(),
+            })
+        };
+        reads_at_most::<Numbers>(numbers, MAX_PAGES);
+    }
+
+    /// A page of this size with strips that `strip` makes, given the size of each.
+    fn page(strip: impl Fn(u32, u32) -> Vec<u8>, width: u32, height: u32) -> Page {
+        let tops = (0..height).step_by(STRIP as usize);
+        let strips = tops.map(|top| strip(width, STRIP.min(height - top)));
+        Page {
+            map: None,
+            strips: strips.collect(),
+        }
+    }
+
+    #[test]
+    fn content_with_a_ground_of_too_many_bytes_is_refused() {
+        let accepts = |bytes| {
+            let mut bundle = bundle(uvec2(2, 3), 6, 6);
+            let ground = Ground {
+                per_tile: 8,
+                picture: vec![0; bytes],
+            };
+            bundle.grounds.insert("town".to_owned(), ground);
+            accepts(&bundle)
+        };
+        assert!(accepts(MAX_GROUND_BYTES));
+        assert!(!accepts(MAX_GROUND_BYTES + 1));
+    }
+
+    #[test]
+    fn content_with_a_map_of_the_wrong_shape_is_refused() {
+        for (size, floor, solid) in [
+            (uvec2(2, 3), 6, 5),
+            (uvec2(2, 3), 7, 6),
+            (uvec2(0, 3), 0, 0),
+            (uvec2(2, 0), 0, 0),
+            // 2^32 tiles, which is 0 in 32 bits.
+            (uvec2(1 << 16, 1 << 16), 0, 0),
+        ] {
+            assert_eq!(
+                refusal(&bundle(size, floor, solid)),
+                Some(PackError::Unsound("a map has unsound tiles")),
+                "{size}, {floor} floor tiles, {solid} solid flags"
+            );
+        }
+    }
+
+    #[test]
+    fn content_with_sprites_that_cannot_be_drawn_is_refused() {
+        let accepts = |change: fn(&mut Bundle)| {
+            let mut bundle = bundle(uvec2(2, 3), 6, 6);
+            change(&mut bundle);
+            accepts(&bundle)
+        };
+        fn wood(bundle: &mut Bundle) -> &mut Sprite {
+            bundle.sprites.get_mut("wood").unwrap()
+        }
+        let sound: [fn(&mut Bundle); 5] = [
+            |_| {},
+            |b| b.pages.resize(MAX_PAGES, single(webp(1, 1))),
+            |b| wood(b).density = 1,
+            |b| wood(b).density = 2,
+            |b| wood(b).density = 4,
+        ];
+        for (i, change) in sound.into_iter().enumerate() {
+            assert!(accepts(change), "change {i}");
+        }
+        let unsound: [fn(&mut Bundle); 11] = [
+            |b| b.pages.resize(MAX_PAGES + 1, single(webp(1, 1))),
+            |b| wood(b).density = 0,
+            |b| wood(b).density = 3,
+            |b| wood(b).density = 16,
+            |b| wood(b).page = 2,
+            |b| wood(b).rect = [9, 8, 24, 48],
+            |b| wood(b).rect = [8, 9, 24, 48],
+            // More than 16 bits together.
+            |b| wood(b).rect = [u16::MAX, 0, 1, 1],
+            |b| b.pages[0].strips[0].clear(),
+            |b| b.pages[0].strips[0].truncate(23),
+            |b| b.pages[1].strips[0][1] = b'J',
+        ];
+        for (i, change) in unsound.into_iter().enumerate() {
+            assert!(!accepts(change), "change {i}");
+        }
+    }
+
+    /// Whether a client takes the map of `bundle` after `change`.
+    fn takes_map(change: impl FnOnce(&mut Map)) -> bool {
+        takes_map_of(uvec2(2, 3), change)
+    }
+
+    fn takes_map_of(size: UVec2, change: impl FnOnce(&mut Map)) -> bool {
+        let tiles = size.element_product() as usize;
+        let mut bundle = bundle(size, tiles, tiles);
+        change(bundle.maps.get_mut("town").unwrap());
+        match refusal(&bundle) {
+            None => true,
+            Some(PackError::Unsound(
+                "a map has unsound tiles" | "the pictures of a map are out of order",
+            )) => false,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_map_with_a_tile_beyond_its_names_is_not_taken() {
+        // The last name there is, and the first that there is not.
+        assert!(takes_map(|map| map.tiles[5] = 1));
+        assert!(!takes_map(|map| map.tiles[5] = map.names.len() as u16));
+    }
+
+    #[test]
+    fn a_map_without_the_empty_name_is_not_taken() {
+        assert!(takes_map(|_| {}));
+        assert!(!takes_map(|map| map.names[0] = "wood".to_owned()));
+        assert!(!takes_map(|map| map.names.clear()));
+    }
+
+    /// `sim` and the renderer look for the block of a tile and for the tiles of a block.
+    #[test]
+    fn a_map_with_unsound_blocks_is_not_taken() {
+        // 10×5 tiles with a box of 2×2 at (1, 1) and a trunk of 6×3 at (4, 2), up to two edges.
+        let takes = |change: fn(&mut Map)| {
+            takes_map_of(uvec2(10, 5), |map| {
+                map.put_block(uvec2(1, 1), uvec2(2, 2), "box").unwrap();
+                map.put_block(uvec2(4, 2), uvec2(6, 3), "trunk").unwrap();
+                change(map);
+            })
+        };
+        /// Makes tiles look as if there was a block on them.
+        fn cover(map: &mut Map, tiles: impl IntoIterator<Item = usize>) {
+            for i in tiles {
+                map.tiles[i] = BLOCK;
+                map.solid[i] = true;
+            }
+        }
+        fn block(corner: UVec2, size: UVec2) -> Block {
+            Block {
+                corner,
+                size,
+                name: 1,
+            }
+        }
+        let sound: [fn(&mut Map); 3] = [
+            |_| {},
+            |map| map.put_block(uvec2(0, 0), uvec2(8, 1), "book").unwrap(),
+            // The last name there is.
+            |map| map.blocks[0].name = 3,
+        ];
+        for (i, change) in sound.into_iter().enumerate() {
+            assert!(takes(change), "change {i}");
+        }
+        let unsound: [fn(&mut Map); 20] = [
+            // The first name that there is not, and the one of no picture.
+            |map| map.blocks[0].name = 4,
+            |map| map.blocks[0].name = BLOCK,
+            |map| map.blocks[0].name = 0,
+            // Beyond the right edge and the lower one, and too far for a sum.
+            |map| map.blocks[1].corner.x = 5,
+            |map| map.blocks[1].corner.y = 3,
+            |map| map.blocks[1].corner = UVec2::MAX,
+            |map| map.blocks[1].size.y = 4,
+            // Too small, and too large with all of its tiles there.
+            |map| map.blocks[0].size.x = 0,
+            |map| map.blocks[0].size = UVec2::ZERO,
+            |map| {
+                cover(map, 0..9);
+                map.blocks.insert(0, block(uvec2(0, 0), uvec2(9, 1)));
+            },
+            // Not in their order.
+            |map| map.blocks.reverse(),
+            // A tile without its block, and one of a block that does not say so or lets through.
+            |map| cover(map, [0]),
+            |map| map.blocks.truncate(1),
+            |map| map.tiles[11] = 1,
+            |map| map.solid[11] = false,
+            |map| map.blocks[0].size.x = 3,
+            // Two on one tile. The second time, as many tiles are covered as there should be.
+            |map| map.blocks.push(map.blocks[1]),
+            |map| {
+                cover(map, [23]);
+                map.blocks.insert(1, block(uvec2(2, 2), uvec2(2, 1)));
+            },
+            |map| {
+                cover(map, [23, 0]);
+                map.blocks.insert(1, block(uvec2(2, 2), uvec2(2, 1)));
+            },
+            // Near the number of a block, but it is none.
+            |map| map.tiles[0] = BLOCK - 1,
+        ];
+        for (i, change) in unsound.into_iter().enumerate() {
+            assert!(!takes(change), "change {i}");
+        }
+    }
+
+    /// The renderer looks only at a part of each list, and that part has to be the right one.
+    #[test]
+    fn a_map_whose_pictures_are_not_in_their_order_is_not_taken() {
+        let lists: [fn(&mut Map) -> &mut Vec<Picture>; 2] = [|m| &mut m.decals, |m| &mut m.props];
+        for (i, list) in lists.into_iter().enumerate() {
+            let takes = |change: fn(&mut Vec<Picture>)| {
+                takes_map(|map| {
+                    // Two in a row, one below them, and one in the very same place as that.
+                    let places = [(0.5, 2.5), (1.5, 0.5), (0.5, 2.5), (0.5, 0.5)];
+                    *list(map) = Picture::sorted(places.map(|(x, y)| (vec2(x, y), "wood")));
+                    change(list(map));
+                })
+            };
+            let sound: [fn(&mut Vec<Picture>); 4] = [
+                |_| {},
+                Vec::clear,
+                // What covers what is of no matter here, and neither is how large the numbers are.
+                |pictures| pictures[0].order = u32::MAX,
+                |pictures| pictures.swap(2, 3),
+            ];
+            for (j, change) in sound.into_iter().enumerate() {
+                assert!(takes(change), "list {i}, change {j}");
+            }
+            let unsound: [fn(&mut Vec<Picture>); 7] = [
+                |pictures| pictures.swap(0, 1),
+                |pictures| pictures.swap(1, 2),
+                |pictures| pictures.reverse(),
+                |pictures| pictures[3].pos.y = -1.0,
+                // In their order, but at no place.
+                |pictures| pictures[0].pos.y = -f32::NAN,
+                |pictures| pictures[3].pos.y = f32::INFINITY,
+                |pictures| pictures[3].pos.x = f32::NAN,
+            ];
+            for (j, change) in unsound.into_iter().enumerate() {
+                assert!(!takes(change), "list {i}, change {j}");
+            }
+        }
+    }
+
+    /// Whoever is on a map has only the common pages and those of this map.
+    #[test]
+    fn a_map_without_its_pictures_is_refused() {
+        // The map is `town`, with `wood` on page 1. The other one is just like it.
+        let refusal = |place: Option<&str>, change: fn(&mut Bundle)| {
+            let mut bundle = bundle(uvec2(2, 3), 6, 6);
+            let mut attic = bundle.maps["town"].clone();
+            attic.names[1] = "stone".to_owned();
+            bundle.maps.insert("attic".to_owned(), attic);
+            bundle.pages[1].map = place.map(str::to_owned);
+            change(&mut bundle);
+            refusal(&bundle)
+        };
+        assert_eq!(refusal(None, |_| {}), None);
+        assert_eq!(refusal(Some("town"), |_| {}), None);
+        let no_map = PackError::Unsound("a page is for a pack that is not listed");
+        for nowhere in ["cellar", ""] {
+            assert_eq!(refusal(Some(nowhere), |_| {}), Some(no_map.clone()));
+        }
+        // The town needs it, too.
+        let of_another = Some(PackError::Unsound("a map needs the page of another one"));
+        assert_eq!(refusal(Some("attic"), |_| {}), of_another);
+        let needs_both = refusal(Some("town"), |b| {
+            let attic = b.maps.get_mut("attic").unwrap();
+            attic.names.push("wood".to_owned());
+            attic.tiles[5] = 2;
+        });
+        assert_eq!(needs_both, of_another);
+        // The top of a wall, a decal, a prop and the backdrop.
+        let others: [fn(&mut Bundle); 4] = [
+            |b| {
+                let wood = b.sprites["wood"];
+                b.sprites.insert("stone.top".to_owned(), wood);
+                b.maps.get_mut("attic").unwrap().solid[2] = true;
+            },
+            |b| {
+                let attic = b.maps.get_mut("attic").unwrap();
+                attic.decals = Picture::sorted([(vec2(1.0, 1.0), "wood")]);
+            },
+            |b| {
+                let attic = b.maps.get_mut("attic").unwrap();
+                attic.props = Picture::sorted([(vec2(1.0, 1.0), "wood")]);
+            },
+            |b| b.maps.get_mut("attic").unwrap().backdrop = Some("wood".to_owned()),
+        ];
+        for (i, change) in others.into_iter().enumerate() {
+            assert_eq!(refusal(None, change), None, "change {i}");
+            assert_eq!(refusal(Some("town"), change), of_another, "change {i}");
+        }
+    }
+
+    /// Whether content with these pages, besides those of `bundle`, is accepted.
+    fn accepts_pages(pages: impl IntoIterator<Item = Page>) -> bool {
+        let mut bundle = bundle(uvec2(2, 3), 6, 6);
+        bundle.pages.extend(pages);
+        accepts(&bundle)
+    }
+
+    /// They are put one below the other, in the texture of their page and for the icons.
+    #[test]
+    fn strips_that_make_up_no_page_are_refused() {
+        let accepts = |sizes: &[(u32, u32)]| {
+            let strips = sizes.iter().map(|&(width, height)| webp(width, height));
+            accepts_pages([Page {
+                map: None,
+                strips: strips.collect(),
+            }])
+        };
+        for sound in [
+            &[(40, 1)][..],
+            &[(40, 256)],
+            &[(40, 256), (40, 1)],
+            &[(40, 256), (40, 256)],
+            &[(40, 256), (40, 256), (40, 100)],
+        ] {
+            assert!(accepts(sound), "{sound:?}");
+        }
+        for unsound in [
+            &[][..],
+            // Nobody has to unpack more than that at once.
+            &[(40, 257)],
+            &[(40, 256), (40, 257)],
+            // Of another width.
+            &[(40, 256), (39, 256), (40, 100)],
+            &[(40, 256), (40, 256), (41, 100)],
+            // Short, but not the last.
+            &[(40, 255), (40, 256)],
+            &[(40, 256), (40, 100), (40, 100)],
+        ] {
+            assert!(!accepts(unsound), "{unsound:?}");
+        }
+    }
+
+    /// The header of a strip says how much memory it takes, and that is not in the message.
+    #[test]
+    fn a_small_message_cannot_ask_for_gigabytes() {
+        let largest = |strip: fn(u32, u32) -> Vec<u8>| page(strip, 4096, 4096);
+        assert!(accepts_pages([largest(webp)]));
+        assert!(accepts_pages(vec![largest(webp); 3]));
+        assert!(!accepts_pages(vec![largest(webp); 4]));
+        assert!(!accepts_pages([page(webp, 4097, 1)]));
+        assert!(!accepts_pages([page(webp, 1, 4097)]));
+        assert!(!accepts_pages(vec![page(webp, 16384, 16384); 2]));
+
+        // Those that lose a little of their colours tell it in another way.
+        let clear = |width, height| with_alpha((width, height), lossy(width, height));
+        assert!(accepts_pages([largest(lossy)]));
+        assert!(accepts_pages(vec![largest(clear); 3]));
+        assert!(!accepts_pages(vec![largest(clear); 4]));
+        assert!(!accepts_pages([page(lossy, 4097, 1)]));
+        assert!(!accepts_pages([page(clear, 1, 4097)]));
+        assert!(!accepts_pages([single(lossy(0, 8))]));
+        assert!(!accepts_pages([single(lossy(8, 0))]));
+        // Whoever believes one of the two sizes is surprised by the other.
+        assert!(!accepts_pages([single(with_alpha((8, 8), lossy(16, 16)))]));
+        assert!(!accepts_pages([single(with_alpha((16, 16), lossy(8, 8)))]));
+        let nothing = with_alpha((8, 8), b"RIFF\0\0\0\0WEBP".to_vec());
+        assert!(!accepts_pages([single(nothing)]));
+        // Regression guard: the decoder believes the first such header, and the last one counted.
+        let small = clear(8, 8);
+        assert!(accepts_pages([single(small.clone())]));
+        assert!(!accepts_pages([single(with_alpha(
+            (16, 16),
+            small.clone()
+        ))]));
+        assert!(!accepts_pages([single(with_alpha((8, 8), small.clone()))]));
+        // It is the first of all or none.
+        let late = [&small[..12], b"ALPH\0\0\0\0", &small[12..]].concat();
+        assert!(!accepts_pages([single(late)]));
+    }
+
+    /// The same as `webp` for a file without alpha that is not exact.
+    fn lossy(width: u32, height: u32) -> Vec<u8> {
+        let size = [width, height].map(|side| (side as u16).to_le_bytes());
+        let start = b"RIFF\0\0\0\0WEBPVP8 \0\0\0\0\0\0\0\x9d\x01\x2a";
+        [start, size.as_flattened()].concat()
+    }
+
+    /// `file` behind the header that alpha needs, and behind five bytes of alpha.
+    fn with_alpha(size: (u32, u32), file: Vec<u8>) -> Vec<u8> {
+        let [w, h] = [size.0, size.1].map(|side| (side - 1).to_le_bytes());
+        let head = b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0\x10\0\0\0";
+        let alpha = b"ALPH\x05\0\0\0alpha\0";
+        [&head[..], &w[..3], &h[..3], alpha, &file[12..]].concat()
     }
 }

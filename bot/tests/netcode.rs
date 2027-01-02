@@ -159,8 +159,10 @@ fn hits_match_across_pauses() {
     };
     for slow_start in [false, true] {
         check(50, every(10, 0.2), 60.0, 7, slow_start);
+        // Any longer with a slow start, and it depends on the moment whether the player is sent to town.
+        let end = if slow_start { 8.85 } else { 8.9 };
         for seed in 1..=5 {
-            check(50, vec![8.0..8.9], 20.0, seed, slow_start);
+            check(50, vec![8.0..end], 20.0, seed, slow_start);
         }
         // Ordinary Wi-Fi.
         for rtt in [50, 150] {
@@ -315,6 +317,13 @@ fn sudden_latency_keeps_the_player() {
 #[test]
 fn hits_match_across_content_reloads() {
     for (rtt, seed) in [(0, 1), (0, 2), (50, 1), (50, 2), (150, 1), (150, 2)] {
+        // All packs come again, one after another, in three and a half round trips. At 150 ms that is
+        // longer than the world waits for anybody to confirm what it has told, which costs some ticks.
+        // And the player is safe for so long each time that more of it would get it sent to town.
+        let (reloads, secs, most_frozen) = match rtt {
+            150 => (6, 3.0, 15),
+            _ => (20, 1.0, 0),
+        };
         let mut harness = ring_storm(rtt, 0, seed);
         let mut brain = RandomWalk::new(seed);
         let old = harness.world.content().as_ref().clone();
@@ -323,10 +332,11 @@ fn hits_match_across_content_reloads() {
         let ring = new.patterns.get_mut(&PatternId(RING.to_owned()));
         ring.unwrap().radius *= 3.0;
         let (mut hits, mut lost) = (0, Vec::new());
-        for content in [new, old].into_iter().cycle().take(20) {
+        for content in [new, old].into_iter().cycle().take(reloads) {
             harness.reload(content);
-            let r = harness.run(1.0, &mut brain);
-            assert_eq!((r.secs, r.frozen_ticks), (1.0, 0));
+            let r = harness.run(secs, &mut brain);
+            assert_eq!(r.secs, secs);
+            assert!(r.frozen_ticks <= most_frozen, "{} ticks", r.frozen_ticks);
             hits += r.server_hits.len();
             lost.extend(missing(&r.server_hits, &r.client_hits));
         }

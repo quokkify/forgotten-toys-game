@@ -514,7 +514,7 @@ impl Host {
 
 #[cfg(test)]
 mod tests {
-    use protocol::{ContentParts, Snapshot, decode};
+    use protocol::{Snapshot, decode};
     use sim::character::Item;
     use sim::defs::{EnemyDefId, ItemDefId, PatternId, Slot};
     use sim::inventory::InvReject;
@@ -626,18 +626,12 @@ mod tests {
         (messages, inbox)
     }
 
-    /// The next message in the queue, with content in one piece.
+    /// The next message in the queue.
     fn next(messages: &mut Receiver<Parcel>) -> Option<ServerMsg> {
-        let parts = match messages.try_recv().ok()? {
-            Parcel::Message(message) => return Some(decode(&message).unwrap()),
-            Parcel::Content(parts) => parts,
-        };
-        let mut together = ContentParts::default();
-        let bundle = parts.iter().find_map(|part| match decode(part).unwrap() {
-            ServerMsg::Part(part) => together.add(part).unwrap(),
-            other => panic!("{other:?}"),
-        });
-        Some(ServerMsg::Content(bundle.expect("a part is missing")))
+        match messages.try_recv().ok()? {
+            Parcel::Message(message) | Parcel::List(message) => Some(decode(&message).unwrap()),
+            Parcel::Pack(..) => panic!("nobody wants a pack"),
+        }
     }
 
     fn snapshots(messages: &mut Receiver<Parcel>) -> Vec<Snapshot> {
@@ -863,7 +857,7 @@ mod tests {
     fn kinds(messages: &mut Receiver<Parcel>) -> Vec<&'static str> {
         let messages = std::iter::from_fn(|| next(messages));
         let kinds = messages.filter_map(|message| match message {
-            ServerMsg::Content(_) => Some("content"),
+            ServerMsg::Packs(_) => Some("content"),
             ServerMsg::Enter { .. } => Some("enter"),
             ServerMsg::Snapshot(s) if s.events.is_empty() => None,
             ServerMsg::Snapshot(_) => Some("events"),
