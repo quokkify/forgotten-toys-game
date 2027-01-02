@@ -72,7 +72,8 @@ fn bundle() -> Bundle {
 /// The messages that bring `bundle` to a client.
 fn parts(bundle: &Bundle) -> Vec<ServerMsg> {
     let whole = encode(&ServerMsg::Content(Box::new(bundle.clone())));
-    let parts: Vec<_> = ContentPart::split(&whole).map(ServerMsg::Part).collect();
+    let parts = ContentPart::split(&whole).unwrap();
+    let parts: Vec<_> = parts.into_iter().map(ServerMsg::Part).collect();
     assert!(parts.len() > 2);
     parts
 }
@@ -2472,7 +2473,8 @@ fn driver() -> (Driver, Rc<RefCell<Line>>) {
     let line = Rc::new(RefCell::new(Line::default()));
     let far_end = line.clone();
     let content = encode(&ServerMsg::Content(Box::new(small_bundle())));
-    let parts = ContentPart::split(&content).map(ServerMsg::Part);
+    let parts = ContentPart::split(&content).unwrap();
+    let parts = parts.into_iter().map(ServerMsg::Part);
     let content: Vec<_> = parts.map(message).collect();
     let connect = move || -> Box<dyn Socket> {
         let mut line = far_end.borrow_mut();

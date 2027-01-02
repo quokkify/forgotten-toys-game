@@ -10,6 +10,8 @@ dev = ["sim/dev"]
 
 [dependencies]
 glam.workspace = true
+# Packs the content on its way. It is already there for the pictures: `image` reads PNG with it.
+miniz_oxide = "0.8.9"
 postcard.workspace = true
 serde.workspace = true
 sim = { path = "../sim" }

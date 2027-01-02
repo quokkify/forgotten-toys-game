@@ -766,7 +766,7 @@ pub(crate) mod tests {
 
     fn say_content(line: &RefCell<Line>, bundle: Bundle) {
         let content = encode(&ServerMsg::Content(Box::new(bundle)));
-        for part in ContentPart::split(&content) {
+        for part in ContentPart::split(&content).unwrap() {
             say(line, ServerMsg::Part(part));
         }
     }

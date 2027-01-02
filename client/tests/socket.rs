@@ -118,11 +118,19 @@ async fn the_largest_content_arrives() {
     // The length of a longer strip takes a few more bytes too.
     let room = MAX_CONTENT - size - 4;
     let strip = &mut bundle.pages[0].strips[0];
-    // What comes after the end of a WebP file does not make it another picture.
-    strip.resize(strip.len() + room, 7);
+    // What comes after the end of a WebP file does not make it another picture. Like one, it gets no
+    // smaller on its way.
+    let mut state = 0x9e37_79b9_u32;
+    strip.extend((0..room).map(|_| {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        (state >> 24) as u8
+    }));
     let content = encode(&ServerMsg::Content(Box::new(bundle.clone())));
     assert!((MAX_CONTENT - 4..=MAX_CONTENT).contains(&content.len()));
-    let parts: Vec<_> = ContentPart::split(&content).collect();
+    let parts = ContentPart::split(&content).unwrap();
+    assert!(parts[0].total as usize > MAX_CONTENT * 9 / 10);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}", listener.local_addr().unwrap());

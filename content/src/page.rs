@@ -16,8 +16,9 @@ use webp::{Encoder, PixelLayout, WebPConfig};
 
 /// Of 6. Less of it saves a second and makes larger files, and more of it saves next to nothing.
 const METHOD: i32 = 4;
-/// Of 100. How hard to look for a smaller file when nothing may be lost.
-const EFFORT: f32 = 50.0;
+/// Of 100. How hard to look for a smaller file when nothing may be lost. All of it takes a tenth of
+/// a second longer than half of it and saves 25 000 bytes.
+const EFFORT: f32 = 100.0;
 /// How far around what can be seen its colours are repeated, in pixels. Those of a page that is not
 /// exact have half its resolution and are smoothed.
 const REACH: u32 = 4;
