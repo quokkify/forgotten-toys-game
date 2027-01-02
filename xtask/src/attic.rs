@@ -80,8 +80,24 @@ pub fn all() -> impl Iterator<Item = (&'static str, Pen)> {
         ("shaving", shaving()),
         ("thread", thread()),
     ];
+    let mood = [
+        ("moon_round", moon_round()),
+        ("moon_slit", panes(120, 264, &[(53.0, 16.0, 12.0, 232.0)])),
+        ("moon_dormer", moon_dormer()),
+        ("ember_glow", ember_glow()),
+        ("shade_trunk", shade(192, 144)),
+        ("shade_chimney", shade(144, 144)),
+        ("shade_tower", shade(120, 120)),
+        ("gloom", gloom()),
+        ("oil_lamp_lit", flame(oil_lamp(), 14.0, 20.0)),
+        ("candle_lit", flame(candle_stub(), 9.0, 0.0)),
+        ("entry_horse", entry_horse()),
+        ("entry_cage", entry_cage()),
+        ("entry_clock", entry_clock()),
+        ("entry_globe", entry_globe()),
+    ];
     let floors = floors.into_iter().chain(edges).chain(obstacles);
-    floors.chain(standing).chain(small)
+    floors.chain(standing).chain(small).chain(mood)
 }
 
 fn filled(width: u32, height: u32, colour: u32) -> Pen {
@@ -152,6 +168,113 @@ fn moonlight() -> Pen {
             p.rect(alpha(0xbac6ea, 50), left + pane, row as f32, 46.0, 1.0);
         }
     }
+    p
+}
+
+// --- Light and shadow ---
+
+const MOON: u32 = 0xbac6ea;
+const SHADE: u32 = 0x0d0b14;
+
+/// The light of a window of several panes, each `(left, top, width, height)`. It slants like
+/// `moonlight`: 0.4 to the left for every point down.
+fn panes(width: u32, height: u32, panes: &[(f32, f32, f32, f32)]) -> Pen {
+    let mut p = Pen::new(width, height);
+    for &(left, top, wide, high) in panes {
+        for row in 0..high as u32 {
+            let row = top + row as f32;
+            let left = left + (height as f32 / 2.0 - row) * 0.4;
+            p.rect(alpha(MOON, 50), left, row, wide, 1.0);
+        }
+    }
+    p
+}
+
+fn moon_round() -> Pen {
+    let mut p = Pen::new(168, 168);
+    p.disc(alpha(MOON, 50), 84.0, 84.0, 56.0);
+    p
+}
+
+/// The dormer above a way in: three panes wide, two high.
+fn moon_dormer() -> Pen {
+    let panes_of = |row: f32| [0.0, 56.0, 112.0].map(|pane| (62.0 + pane, row, 50.0, 118.0));
+    let all: Vec<_> = panes_of(22.0).into_iter().chain(panes_of(146.0)).collect();
+    panes(288, 288, &all)
+}
+
+/// The warm spot under a flame. It is wide and dull, so that nobody takes it for a bullet.
+fn ember_glow() -> Pen {
+    let mut p = Pen::new(120, 120);
+    p.ellipse(alpha(0xc8702a, 60), 60.0, 60.0, 50.0, 40.0);
+    p
+}
+
+/// The shadow of an obstacle: as large as the obstacle, with a tile of soft edge around it.
+fn shade(width: u32, height: u32) -> Pen {
+    let mut p = Pen::new(width, height);
+    p.rect(
+        alpha(SHADE, 90),
+        24.0,
+        24.0,
+        width as f32 - 48.0,
+        height as f32 - 48.0,
+    );
+    p
+}
+
+/// The dark under the slope of the roof.
+fn gloom() -> Pen {
+    let mut p = Pen::new(192, 192);
+    p.disc(alpha(SHADE, 60), 96.0, 96.0, 72.0);
+    p
+}
+
+/// A narrow flame at `(x, y)` on what stood unlit.
+fn flame(mut p: Pen, x: f32, y: f32) -> Pen {
+    p.rect(hex(0xd2691e), x, y, 2.0, 6.0);
+    p
+}
+
+// --- What stands by the ways in ---
+
+fn entry_horse() -> Pen {
+    let mut p = Pen::new(72, 78);
+    p.rect(hex(0x9a948c), 16.0, 24.0, 40.0, 22.0);
+    p.rect(hex(0x9a948c), 10.0, 6.0, 14.0, 24.0);
+    p.rect(hex(0x7a3a34), 30.0, 20.0, 16.0, 8.0);
+    p.rect(hex(0x9a948c), 20.0, 46.0, 6.0, 20.0);
+    p.rect(hex(0x9a948c), 46.0, 46.0, 6.0, 20.0);
+    p.ellipse(hex(0x3c5440), 36.0, 70.0, 34.0, 6.0);
+    p.outline();
+    p
+}
+
+fn entry_cage() -> Pen {
+    let mut p = Pen::new(58, 88);
+    p.disc(hex(IRON), 29.0, 6.0, 5.0);
+    p.ellipse(hex(IRON), 29.0, 34.0, 24.0, 24.0);
+    p.rect(hex(IRON), 5.0, 34.0, 48.0, 38.0);
+    p.rect(hex(0x2c5450), 3.0, 72.0, 52.0, 14.0);
+    p.outline();
+    p
+}
+
+fn entry_clock() -> Pen {
+    let mut p = Pen::new(54, 88);
+    p.rect(hex(0x5a3a2a), 6.0, 2.0, 42.0, 84.0);
+    p.disc(hex(0xc8bc9c), 27.0, 24.0, 15.0);
+    p.rect(hex(0x2c1a12), 16.0, 48.0, 22.0, 30.0);
+    p.outline();
+    p
+}
+
+fn entry_globe() -> Pen {
+    let mut p = Pen::new(52, 84);
+    p.disc(hex(0x4a6a6c), 26.0, 28.0, 24.0);
+    p.rect(hex(0x5a3a2a), 23.0, 52.0, 6.0, 22.0);
+    p.ellipse(hex(0x5a3a2a), 26.0, 78.0, 18.0, 5.0);
+    p.outline();
     p
 }
 
