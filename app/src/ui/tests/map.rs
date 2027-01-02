@@ -613,3 +613,23 @@ fn the_buttons_of_the_map_tell_what_they_do() {
         stage.settled().find(told);
     }
 }
+
+/// Below the settings, all of the panel is only a picture.
+#[test]
+fn the_map_stays_as_it_is_while_the_settings_are_open() {
+    use egui::MouseWheelUnit::Line;
+    let mut stage = town();
+    stage.settings.map_zoom = MapZoom::Near;
+    stage.open = Some(Open {
+        place: Place::Town,
+        page: Page::Keys,
+        choosing: None,
+    });
+    for way in [1.0, -1.0] {
+        assert_eq!(wheel(&stage, MIDDLE, Line, way), None, "{way}");
+    }
+    for sign in ["+", "−"] {
+        stage.wait();
+        assert_eq!(stage.change(sign), None, "{sign}");
+    }
+}
