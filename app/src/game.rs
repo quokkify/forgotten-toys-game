@@ -514,6 +514,11 @@ impl Game {
         self.driver.client.character()
     }
 
+    #[cfg(any(test, all(feature = "e2e", target_arch = "wasm32")))]
+    pub fn packs_wanted(&self) -> u32 {
+        self.driver.client.wanted()
+    }
+
     /// For a field with this way from its middle to its bottom right corner. Empty without a world.
     pub fn scene(&self, half: Vec2) -> Vec<DrawItem<'_>> {
         let field = Field {

@@ -1,8 +1,12 @@
 //! Where packs stay between connections, one interface for the app and the browser. A shelf only saves
 //! downloads: whatever goes wrong with it, the client asks the server.
 
+#[cfg(any(test, target_arch = "wasm32"))]
+mod answers;
 #[cfg(not(target_arch = "wasm32"))]
 mod disk;
+#[cfg(target_arch = "wasm32")]
+mod page;
 
 use std::collections::VecDeque;
 
@@ -12,6 +16,8 @@ use crate::{Client, ShelfAsk};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use disk::DiskShelf;
+#[cfg(target_arch = "wasm32")]
+pub use page::PageShelf;
 
 /// It is used between two frames, so nothing here may take long. What it gives need not be what was
 /// put: the client checks that.

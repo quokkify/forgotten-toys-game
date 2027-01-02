@@ -41,6 +41,8 @@ pub use numbers::BLOW;
 pub use packs::ShelfAsk;
 #[cfg(not(target_arch = "wasm32"))]
 pub use shelf::DiskShelf;
+#[cfg(target_arch = "wasm32")]
+pub use shelf::PageShelf;
 pub use shelf::{NoShelf, Shelf, use_shelf};
 pub use socket::{FakeLag, LagQueue, Socket, SocketEvent, connect};
 pub use view::{

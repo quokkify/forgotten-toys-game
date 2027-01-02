@@ -21,7 +21,17 @@ web-time = "1.1"
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "0.3"
 wasm-bindgen = "0.2"
-web-sys = { version = "0.3", features = ["BinaryType", "MessageEvent", "WebSocket"] }
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "BinaryType",
+    "Cache",
+    "CacheStorage",
+    "MessageEvent",
+    "Request",
+    "Response",
+    "WebSocket",
+    "Window",
+] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
