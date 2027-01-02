@@ -84,7 +84,7 @@ impl Place {
 /// In points. It fits into the field of the town, beside the panel.
 pub(super) const WIDTH: f32 = 372.0;
 /// Of a command.
-const LINE: f32 = 18.0;
+const LINE: f32 = 16.0;
 /// Of a line with buttons.
 const BUTTONS: f32 = 20.0;
 /// Of what changes from page to page. All take as much as the longest one, so the buttons above and
