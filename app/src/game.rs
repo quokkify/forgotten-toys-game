@@ -1695,6 +1695,58 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn on_the_way_to_a_map_the_player_sees_how_far_it_is_and_can_do_nothing() {
+        let (mut game, line) = in_town();
+        let says = |game: &mut Game| -> Vec<String> {
+            let texts = Page::new().draw(game, Vec::new()).into_iter();
+            texts.map(|(text, _)| text).collect()
+        };
+        // Held all the while.
+        game.key(KeyCode::KeyW, true);
+        assert!(!play(&mut game, &line, 60, 0.1).is_empty());
+
+        let mut bundle = content::load(DATA.as_ref()).unwrap();
+        bundle.maps.get_mut("attic").unwrap().spawn += 1.0;
+        let attic = enter(&bundle, WorldKind::Attic, "attic");
+        say_content(&line, bundle);
+        let map = "attic".to_owned();
+        say(&line, ServerMsg::Awaited { map });
+        game.frame(1.2);
+        let mut parts = std::mem::take(&mut line.borrow_mut().events);
+        assert!(parts.len() > 2, "the map is on its way");
+        assert_eq!(says(&mut game), ["Загрузка: 0 %"]);
+
+        let rest = parts.split_off(parts.len() / 2);
+        for (parts, least) in [(parts, 1), (rest, 100)] {
+            line.borrow_mut().events = parts;
+            game.frame(game.now + 0.1);
+            let percent = match &game.view().screen {
+                Screen::Loading { percent, .. } => *percent,
+                other => panic!("{other:?}"),
+            };
+            assert!((least..=100).contains(&percent));
+            assert_eq!(says(&mut game), [format!("Загрузка: {percent} %")]);
+
+            line.borrow_mut().sent.clear();
+            tap(&mut game);
+            for key in [KeyCode::KeyX, KeyCode::KeyR, KeyCode::KeyI, KeyCode::Escape] {
+                press(&mut game, key);
+            }
+            assert_eq!(line.borrow().sent, []);
+            assert!(play(&mut game, &line, 60, 0.5).is_empty());
+            assert_eq!(degrees(&game), 0.0);
+            assert!(!game.input.auto());
+        }
+
+        // What is held still counts there, and what was tapped does not.
+        say(&line, attic);
+        let inputs = play(&mut game, &line, 60, 0.5).concat();
+        assert_eq!(game.view().world, WorldKind::Attic);
+        assert!(inputs.iter().any(|input| input.mv.is_some()));
+        assert!(inputs.iter().all(|input| input.buttons == 0));
+    }
+
+    #[test]
     fn keys_for_the_way_there_and_back_ask_the_server() {
         // The attic has doors of its own: those home.
         for (mut game, line) in [in_town(), in_world(WorldKind::Attic, "attic")] {
