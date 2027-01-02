@@ -27,10 +27,13 @@ pub(crate) enum Parcel {
     /// What is behind it in the queue may go before its parts and between them.
     Pack {
         hash: PackHash,
+        kind: PackKind,
         parts: Vec<Bytes>,
-        /// It goes before all packs that are not.
-        urgent: bool,
     },
+    /// The client has this pack. What is left of another copy does not go out any more.
+    Confirmed(PackHash),
+    /// The world whose map is urgent from now on, if there is one.
+    Goal(Option<WorldKind>),
     /// Whether packs that are not urgent may go on.
     Background(bool),
 }
@@ -104,7 +107,7 @@ impl Outgoing {
     }
 
     /// Sends a pack if it is one of the last list. `false` if the client has never been told of it.
-    pub fn bring(&self, hash: PackHash, is_urgent: impl FnOnce(&PackKind) -> bool) -> bool {
+    pub fn bring(&self, hash: PackHash) -> bool {
         // Held until the pack is in the queue, so that no newer list gets there before it.
         let told = self.told();
         let Some((info, parts)) = told.pack(hash) else {
@@ -113,10 +116,16 @@ impl Outgoing {
         };
         self.push(Parcel::Pack {
             hash,
+            kind: info.kind.clone(),
             parts: parts.clone(),
-            urgent: is_urgent(&info.kind),
         });
         true
+    }
+
+    /// The character of the client is in this world or on its way there. That alone sends nothing: it
+    /// only says which of the packs that the client wants cannot wait.
+    pub fn head_for(&self, goal: Option<WorldKind>) {
+        self.push(Parcel::Goal(goal));
     }
 
     /// Whether packs that are not urgent go out too. They do until this says otherwise, and go on
@@ -148,6 +157,7 @@ impl Outgoing {
         let mut told = self.told();
         if told.pack(hash).is_some() {
             told.have.insert(hash);
+            self.push(Parcel::Confirmed(hash));
         }
     }
 
@@ -165,9 +175,19 @@ impl Outgoing {
 /// A pack on its way to a client.
 struct Underway {
     hash: PackHash,
+    kind: PackKind,
     /// Those that are left.
     parts: vec::IntoIter<Bytes>,
-    urgent: bool,
+}
+
+impl Underway {
+    /// Whether the client cannot go on without it. Everything else is for later.
+    fn is_urgent(&self, goal: Option<WorldKind>) -> bool {
+        let PackKind::Map(map) = &self.kind else {
+            return true;
+        };
+        *map == WorldKind::Town.map() || goal.is_some_and(|world| *map == world.map())
+    }
 }
 
 /// Sends until nobody can put anything into the queue any more. Packs go out one after another and
@@ -180,7 +200,7 @@ pub(crate) async fn write(
     let mut ping = interval(ping_every);
     ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut packs: VecDeque<Underway> = VecDeque::new();
-    let mut background = true;
+    let (mut goal, mut background) = (None, true);
     loop {
         let message = tokio::select! {
             biased;
@@ -191,16 +211,20 @@ pub(crate) async fn write(
                     packs.clear();
                     Message::Binary(list)
                 }
-                Some(Parcel::Pack { hash, parts, urgent }) => {
+                Some(Parcel::Pack { hash, kind, parts }) => {
                     // However often a client asks, no pack waits twice.
-                    match packs.iter_mut().find(|pack| pack.hash == hash) {
-                        Some(pack) => pack.urgent |= urgent,
-                        None => packs.push_back(Underway {
-                            hash,
-                            parts: parts.into_iter(),
-                            urgent,
-                        }),
+                    if packs.iter().all(|pack| pack.hash != hash) {
+                        let parts = parts.into_iter();
+                        packs.push_back(Underway { hash, kind, parts });
                     }
+                    continue;
+                }
+                Some(Parcel::Confirmed(hash)) => {
+                    packs.retain(|pack| pack.hash != hash);
+                    continue;
+                }
+                Some(Parcel::Goal(world)) => {
+                    goal = world;
                     continue;
                 }
                 Some(Parcel::Background(allowed)) => {
@@ -209,7 +233,7 @@ pub(crate) async fn write(
                 }
                 None => break,
             },
-            Some(part) = async { next_part(&mut packs, background) } => Message::Binary(part),
+            Some(part) = async { next_part(&mut packs, goal, background) } => Message::Binary(part),
         };
         if socket.send(message).await.is_err() {
             return;
@@ -218,10 +242,14 @@ pub(crate) async fn write(
     let _ = socket.close().await;
 }
 
-/// Of the first urgent one of `packs`. If there is none, of the first one in the `background`, as long
-/// as they may go on. A pack keeps its place until its last part is taken.
-fn next_part(packs: &mut VecDeque<Underway>, background: bool) -> Option<Bytes> {
-    let urgent = packs.iter().position(|pack| pack.urgent);
+/// Of the first one of `packs` that is urgent on the way to `goal`. If there is none, of the first one
+/// in the `background`, as long as they may go on. A pack keeps its place until its last part is taken.
+fn next_part(
+    packs: &mut VecDeque<Underway>,
+    goal: Option<WorldKind>,
+    background: bool,
+) -> Option<Bytes> {
+    let urgent = packs.iter().position(|pack| pack.is_urgent(goal));
     let place = urgent.or(background.then_some(0))?;
     let parts = &mut packs.get_mut(place)?.parts;
     let part = parts.next();

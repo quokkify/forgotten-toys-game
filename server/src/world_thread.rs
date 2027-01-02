@@ -630,7 +630,7 @@ mod tests {
     fn next(messages: &mut Receiver<Parcel>) -> Option<ServerMsg> {
         match messages.try_recv().ok()? {
             Parcel::Message(message) | Parcel::List(message) => Some(decode(&message).unwrap()),
-            Parcel::Pack { .. } | Parcel::Background(_) => panic!("nobody wants a pack"),
+            other => panic!("no world sends {other:?}"),
         }
     }
 

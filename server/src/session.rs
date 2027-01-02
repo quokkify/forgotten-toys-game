@@ -11,8 +11,7 @@ use std::time::{Duration, SystemTime};
 use axum::extract::ws::Message;
 use futures_util::{Sink, Stream, StreamExt};
 use protocol::{
-    ClientMsg, DeathReport, Notice, PROTOCOL_VERSION, PackKind, Refusal, ServerMsg, decode,
-    is_profile_name,
+    ClientMsg, DeathReport, Notice, PROTOCOL_VERSION, Refusal, ServerMsg, decode, is_profile_name,
 };
 use sim::EntityId;
 use sim::character::{Character, CharacterId};
@@ -152,6 +151,8 @@ struct Session<'a> {
     characters_wait: bool,
     /// `None` at the list of characters. All saves are finished then.
     stay: Option<Stay<'a>>,
+    /// That of `stay`, as `out` was last told.
+    goal: Option<WorldKind>,
     /// Whether nothing hurts the characters of the profile.
     #[cfg(feature = "test-hooks")]
     protected: bool,
@@ -226,6 +227,7 @@ impl<'a> Session<'a> {
             is_welcome: false,
             characters_wait: false,
             stay: None,
+            goal: None,
             #[cfg(feature = "test-hooks")]
             protected: false,
         }
@@ -313,7 +315,7 @@ impl<'a> Session<'a> {
             ClientMsg::Hello { .. } => return Err(End::Malformed),
             ClientMsg::Ping(number) => self.out.send(&ServerMsg::Pong(number)),
             ClientMsg::Want(hash) => {
-                if !self.out.bring(hash, |kind| self.is_urgent(kind)) {
+                if !self.out.bring(hash) {
                     return Err(End::Malformed);
                 }
             }
@@ -422,15 +424,6 @@ impl<'a> Session<'a> {
         self.show_characters(profile).await?;
         self.profile = Some(profile);
         Ok(())
-    }
-
-    /// Whether the client cannot go on without it. Everything else is for later.
-    fn is_urgent(&self, kind: &PackKind) -> bool {
-        let PackKind::Map(map) = kind else {
-            return true;
-        };
-        let goal = self.stay.as_ref().map(Stay::goal);
-        *map == WorldKind::Town.map() || goal.is_some_and(|world| *map == world.map())
     }
 
     /// At once, or as soon as the client has the first packs of the last list.
@@ -601,6 +594,12 @@ impl<'a> Session<'a> {
     /// Takes a character that has left its world to the next one, if it is on disk and the client has
     /// the map. Until then it is in no world, where nothing can hurt it.
     fn move_on(&mut self) {
+        // Told here, because this follows every step that may have changed it.
+        let goal = self.stay.as_ref().map(Stay::goal);
+        if goal != self.goal {
+            self.goal = goal;
+            self.out.head_for(goal);
+        }
         if !self.saves.is_empty() {
             return;
         }
@@ -608,6 +607,8 @@ impl<'a> Session<'a> {
             return;
         };
         let to = stay.goal();
+        // A world may have newer content already, and then the map has to be that one.
+        self.out.send_content(&self.server.content.borrow());
         if let Some(version) = self.out.lacks_map(to) {
             if stay.awaited.replace((to, version)) != Some((to, version)) {
                 let map = to.map().to_owned();
@@ -624,7 +625,7 @@ impl<'a> Session<'a> {
             #[cfg(feature = "dev")]
             fight,
             ..
-        }) = self.stay.take()
+        }) = self.stay.take_if(|stay| stay.leaving.is_some())
         else {
             return;
         };
