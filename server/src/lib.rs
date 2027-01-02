@@ -212,7 +212,10 @@ impl LiveContent {
             "the content takes {} bytes, but {limit} is the most that a client takes",
             whole.len()
         );
-        let parts = ContentPart::split(&whole).map(|part| encode(&ServerMsg::Part(part)).into());
+        let parts = ContentPart::split(&whole).context("no client takes the content")?;
+        let parts = parts
+            .into_iter()
+            .map(|part| encode(&ServerMsg::Part(part)).into());
         Ok(Self {
             version: 0,
             rules,
@@ -560,7 +563,12 @@ mod tests {
         let size = encode(&ServerMsg::Content(Box::new(bundle.clone()))).len();
 
         let content = LiveContent::new(bundle.clone(), size).unwrap();
-        assert_eq!(content.parts.len(), size.div_ceil(MAX_PART));
+        // They are packed: the map of the attic alone is a tenth of all that is sent otherwise.
+        let parts = content.parts.len();
+        assert!(
+            (1..size.div_ceil(MAX_PART) * 9 / 10).contains(&parts),
+            "{parts}"
+        );
 
         let refused = LiveContent::new(bundle, size - 1).err();
         let refused = refused.expect("the content is accepted").to_string();
