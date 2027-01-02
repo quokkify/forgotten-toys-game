@@ -23,11 +23,13 @@ pub(crate) struct Open {
     pub choosing: Option<Choosing>,
 }
 
-/// Where they can be opened. On the rug, they would cover bullets.
+/// Where they can be opened. In a fight they cover bullets, so only a key does it there.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Place {
     List,
     Town,
+    /// On the rug or in the attic.
+    Field,
 }
 
 /// What does not fit on one panel.
@@ -74,6 +76,7 @@ impl Place {
         match (&view.screen, view.world) {
             (Screen::Characters(_), _) => Some(Self::List),
             (Screen::World, WorldKind::Town) => Some(Self::Town),
+            (Screen::World, WorldKind::Arena | WorldKind::Attic) => Some(Self::Field),
             _ => None,
         }
     }
@@ -82,7 +85,7 @@ impl Place {
 /// In points. It fits into the field of the town, beside the panel.
 pub(super) const WIDTH: f32 = 372.0;
 /// Of a command.
-const LINE: f32 = 18.0;
+const LINE: f32 = 16.0;
 /// Of a line with buttons.
 const BUTTONS: f32 = 20.0;
 /// Of what changes from page to page. All take as much as the longest one, so the buttons above and
@@ -122,6 +125,7 @@ const COMMANDS: [&[(Command, &str)]; 2] = [
         (Command::Hints, "Подсказки"),
         (Command::Debug, "Отладка"),
         (Command::MapFarther, "Карта дальше"),
+        (Command::Settings, "Настройки"),
     ],
 ];
 

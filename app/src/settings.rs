@@ -41,6 +41,8 @@ pub enum Command {
     AutoFire,
     MapCloser,
     MapFarther,
+    /// Opens the settings, and closes them.
+    Settings,
 }
 
 /// What the player presses. In the file, either is a single word, like `KeyW` or `MouseLeft`. So a
@@ -133,7 +135,7 @@ impl Binding {
     }
 }
 
-const KEYS: [(Command, Binding); 19] = [
+const KEYS: [(Command, Binding); 20] = [
     (Command::Up, Key(KeyCode::KeyW)),
     (Command::Down, Key(KeyCode::KeyS)),
     (Command::Left, Key(KeyCode::KeyA)),
@@ -153,16 +155,18 @@ const KEYS: [(Command, Binding); 19] = [
     (Command::AutoFire, Key(KeyCode::KeyI)),
     (Command::MapCloser, Key(KeyCode::Equal)),
     (Command::MapFarther, Key(KeyCode::Minus)),
+    (Command::Settings, Key(KeyCode::KeyO)),
 ];
 /// These are younger than some files. Whoever has given their usual key to another command keeps it
 /// there.
-const NEW: [Command; 6] = [
+const NEW: [Command; 7] = [
     Command::Shoot,
     Command::Hints,
     Command::Sight,
     Command::AutoFire,
     Command::MapCloser,
     Command::MapFarther,
+    Command::Settings,
 ];
 const ROTATE_DEG_PER_S: f32 = 140.0;
 /// Whoever chooses no profile plays as this one. A page always does, so both play the same
@@ -943,6 +947,7 @@ pub(crate) mod tests {
         assert_eq!(expected.map_zoom, MapZoom::Usual);
         assert_eq!(expected.keys[&Command::MapCloser], Key(KeyCode::Equal));
         assert_eq!(expected.keys[&Command::MapFarther], Key(KeyCode::Minus));
+        assert_eq!(expected.keys[&Command::Settings], Key(KeyCode::KeyO));
 
         // Whoever has the key of the new command keeps it, and it gets the usual one of theirs.
         let (settings, trouble) = load(&old.replace("Heal: KeyF", "Heal: KeyH"));
