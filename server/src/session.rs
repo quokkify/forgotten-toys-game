@@ -11,8 +11,8 @@ use std::time::{Duration, SystemTime};
 use axum::extract::ws::Message;
 use futures_util::{Sink, Stream, StreamExt};
 use protocol::{
-    ClientMsg, DeathReport, Notice, PROTOCOL_VERSION, PackHash, PackKind, Refusal, ServerMsg,
-    decode, is_profile_name,
+    ClientMsg, DeathReport, Notice, PROTOCOL_VERSION, PackKind, Refusal, ServerMsg, decode,
+    is_profile_name,
 };
 use sim::EntityId;
 use sim::character::{Character, CharacterId};
@@ -149,7 +149,7 @@ struct Session<'a> {
     /// Whether the client has been shown its characters. Before that, nobody can play.
     is_welcome: bool,
     /// Whether it is to see them as soon as it has the packs for that.
-    list_waits: bool,
+    characters_wait: bool,
     /// `None` at the list of characters. All saves are finished then.
     stay: Option<Stay<'a>>,
     /// Whether nothing hurts the characters of the profile.
@@ -208,7 +208,7 @@ impl<'a> Session<'a> {
             heard: Heard::now(),
             profile: None,
             is_welcome: false,
-            list_waits: false,
+            characters_wait: false,
             stay: None,
             #[cfg(feature = "test-hooks")]
             protected: false,
@@ -296,10 +296,14 @@ impl<'a> Session<'a> {
         match message {
             ClientMsg::Hello { .. } => return Err(End::Malformed),
             ClientMsg::Ping(number) => self.out.send(&ServerMsg::Pong(number)),
-            ClientMsg::Want(hash) => self.bring(hash)?,
+            ClientMsg::Want(hash) => {
+                if !self.out.bring(hash, |kind| self.is_urgent(kind)) {
+                    return Err(End::Malformed);
+                }
+            }
             ClientMsg::Have(hash) => {
                 self.out.confirm(hash);
-                if self.list_waits {
+                if self.characters_wait {
                     self.show_characters(profile).await?;
                 }
             }
@@ -400,22 +404,6 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
-    /// Only a pack of the last list.
-    fn bring(&self, hash: PackHash) -> Result<(), End> {
-        // Held until the pack is in the queue, so that no newer list gets there before it.
-        let told = self.out.told();
-        match told.pack(hash) {
-            Some((info, parts)) => {
-                let urgent = self.is_urgent(&info.kind);
-                self.out.send_pack(hash, parts.clone(), urgent);
-                Ok(())
-            }
-            // The new list has crossed with the question. Of that, the client will ask again.
-            None if told.older.contains(&hash) => Ok(()),
-            None => Err(End::Malformed),
-        }
-    }
-
     /// Whether the client cannot go on without it. Everything else is for later.
     fn is_urgent(&self, kind: &PackKind) -> bool {
         let PackKind::Map(map) = kind else {
@@ -427,8 +415,8 @@ impl<'a> Session<'a> {
 
     /// At once, or as soon as the client has the first packs of the last list.
     async fn show_characters(&mut self, profile: ProfileId) -> Result<(), End> {
-        self.list_waits = !self.out.told().has_first_packs();
-        if self.list_waits {
+        self.characters_wait = !self.out.has_first_packs();
+        if self.characters_wait {
             return Ok(());
         }
         let characters = self.ask_store(move |store| store.list(profile)).await;
@@ -532,8 +520,8 @@ impl<'a> Session<'a> {
         if self.protected {
             self.server.world(world).send(Command::Protect(id));
         }
-        // It would take the player out of the world.
-        self.list_waits = false;
+        // They would take the player out of the world.
+        self.characters_wait = false;
         self.stay = Some(Stay {
             claim,
             world,

@@ -37,31 +37,26 @@ pub(crate) enum Parcel {
 
 /// What a client has been told of the packs, and what it has said of them since.
 #[derive(Default)]
-pub(crate) struct Told {
+struct Told {
     /// Whose list was the last one. `None` before the first.
     content: Option<Arc<LiveContent>>,
     /// The packs of that list that the client has confirmed.
     have: BTreeSet<PackHash>,
     /// The packs of all lists before that.
-    pub older: BTreeSet<PackHash>,
+    older: BTreeSet<PackHash>,
 }
 
 impl Told {
     /// One of the last list, and its parts.
-    pub fn pack(&self, hash: PackHash) -> Option<&(PackInfo, Vec<Bytes>)> {
+    fn pack(&self, hash: PackHash) -> Option<&(PackInfo, Vec<Bytes>)> {
         let mut packs = self.content.iter().flat_map(|content| &content.packs);
         packs.find(|(info, _)| info.hash == hash)
     }
 
-    /// Whether the client has confirmed what nobody can do without: to be shown a character and to
-    /// go to town with it.
-    pub fn has_first_packs(&self) -> bool {
-        let town = PackKind::Map(WorldKind::Town.map().to_owned());
-        let first = [PackKind::Numbers, PackKind::Common, town];
-        first.iter().all(|kind| {
-            let pack = self.content.as_ref().and_then(|c| c.pack(kind));
-            pack.is_some_and(|pack| self.have.contains(&pack.hash))
-        })
+    /// Whether the client has confirmed this one of the last list.
+    fn has(&self, kind: &PackKind) -> bool {
+        let pack = self.content.as_ref().and_then(|c| c.pack(kind));
+        pack.is_some_and(|pack| self.have.contains(&pack.hash))
     }
 }
 
@@ -108,12 +103,20 @@ impl Outgoing {
         self.push(Parcel::List(content.list.clone()));
     }
 
-    pub fn send_pack(&self, hash: PackHash, parts: Vec<Bytes>, urgent: bool) {
+    /// Sends a pack if it is one of the last list. `false` if the client has never been told of it.
+    pub fn bring(&self, hash: PackHash, is_urgent: impl FnOnce(&PackKind) -> bool) -> bool {
+        // Held until the pack is in the queue, so that no newer list gets there before it.
+        let told = self.told();
+        let Some((info, parts)) = told.pack(hash) else {
+            // A new list can cross with the question. Of that, the client will ask again.
+            return told.older.contains(&hash);
+        };
         self.push(Parcel::Pack {
             hash,
-            parts,
-            urgent,
+            parts: parts.clone(),
+            urgent: is_urgent(&info.kind),
         });
+        true
     }
 
     /// Whether packs that are not urgent go out too. They do until this says otherwise, and go on
@@ -121,6 +124,15 @@ impl Outgoing {
     #[cfg_attr(not(test), expect(dead_code, reason = "no world asks for it yet"))]
     pub fn allow_background(&self, allowed: bool) {
         self.push(Parcel::Background(allowed));
+    }
+
+    /// Whether the client has confirmed what nobody can do without: to be shown a character and to
+    /// go to town with it.
+    pub fn has_first_packs(&self) -> bool {
+        let town = PackKind::Map(WorldKind::Town.map().to_owned());
+        let first = [PackKind::Numbers, PackKind::Common, town];
+        let told = self.told();
+        first.iter().all(|kind| told.has(kind))
     }
 
     /// The client has this pack. Of an older list, that says nothing any more.
@@ -131,7 +143,7 @@ impl Outgoing {
         }
     }
 
-    pub fn told(&self) -> MutexGuard<'_, Told> {
+    fn told(&self) -> MutexGuard<'_, Told> {
         self.told.lock().unwrap_or_else(PoisonError::into_inner)
     }
 

@@ -3,7 +3,7 @@ use std::convert::Infallible;
 
 use axum::body::Bytes;
 use futures_util::{sink, stream};
-use protocol::{PackInfo, PackPart, PackParts, encode};
+use protocol::{PackHash, PackInfo, PackPart, PackParts, encode};
 use sim::character::CharacterSummary;
 use sim::defs::EnemyDefId;
 use sim::inventory::InvAction;
@@ -185,8 +185,8 @@ async fn new_content_holds_up_nothing() {
     // As if the client wanted all of it at once: then the most of it waits.
     let bring = |out: &Outgoing, content: &Arc<LiveContent>| {
         out.send_content(content);
-        for (info, parts) in &content.packs {
-            out.send_pack(info.hash, parts.clone(), false);
+        for (info, _) in &content.packs {
+            assert!(out.bring(info.hash, |_| false));
         }
     };
     bring(&out, &content);
@@ -512,9 +512,9 @@ async fn whoever_goes_back_to_the_list_waits_for_new_content_too() {
     assert_eq!(guest.hear_characters().await, []);
 }
 
-/// The list would take the player out of the world.
+/// They would take the player out of the world.
 #[tokio::test]
-async fn whoever_plays_is_shown_no_list_that_has_waited() {
+async fn whoever_plays_is_shown_no_characters_that_have_waited() {
     let mut guest = Guest::new().await;
     first_packs().iter().for_each(|kind| guest.has(kind));
     guest.hear_characters().await;
@@ -545,12 +545,11 @@ async fn whoever_plays_is_shown_no_list_that_has_waited() {
 /// Or a client could make what waits for it as long as it likes.
 #[tokio::test(start_paused = true)]
 async fn a_pack_that_is_on_its_way_already_does_not_come_twice() {
-    let content = LiveContent::load(FIXED.as_ref()).unwrap();
+    let content = Arc::new(LiveContent::load(FIXED.as_ref()).unwrap());
     let (out, parcels) = Outgoing::new();
     let (near_end, mut far_end) = link(MBIT);
-    let send = |(info, parts): &(PackInfo, Vec<Bytes>)| {
-        out.send_pack(info.hash, parts.clone(), false);
-    };
+    out.send_content(&content);
+    let send = |(info, _): &(PackInfo, Vec<Bytes>)| assert!(out.bring(info.hash, |_| false));
     let mut begun = async || {
         let mut begun = Vec::new();
         let hears = async {
@@ -618,15 +617,15 @@ impl Arrived {
 
 #[tokio::test(start_paused = true)]
 async fn what_waits_in_the_background_goes_on_from_where_it_has_stopped() {
-    let content = LiveContent::load(FIXED.as_ref()).unwrap();
+    let content = Arc::new(LiveContent::load(FIXED.as_ref()).unwrap());
     let (out, parcels) = Outgoing::new();
     let (near_end, mut far_end) = link(MBIT);
     tokio::spawn(write(near_end, parcels, PING_EVERY));
+    out.send_content(&content);
     let send = |kind: &PackKind, urgent| {
-        let mut packs = content.packs.iter();
-        let (info, parts) = packs.find(|(info, _)| info.kind == *kind).unwrap();
-        out.send_pack(info.hash, parts.clone(), urgent);
-        info.hash
+        let hash = content.pack(kind).unwrap().hash;
+        assert!(out.bring(hash, |_| urgent));
+        hash
     };
     let attic = send(&map_of("attic"), false);
     sleep(Duration::from_secs(1)).await;
@@ -739,13 +738,32 @@ fn visit_still_worlds() -> (TempDir, Visit, [UnboundedReceiver<Queued>; 3]) {
     (data, visit, [in_town, in_arena, in_attic])
 }
 
+/// As if the client had confirmed every pack of the content.
+fn confirm_everything(server: &Shared, out: &Outgoing) {
+    let content = server.content.borrow();
+    out.send_content(&content);
+    content
+        .packs
+        .iter()
+        .for_each(|(info, _)| out.confirm(info.hash));
+}
+
 /// A session whose player has just come to town, and how the town tells it of the character.
 async fn in_town<'a>(
     server: &'a Shared,
     town: &mut UnboundedReceiver<Queued>,
 ) -> (Session<'a>, Character, UnboundedSender<WorldEvent>) {
+    in_town_with(server, Outgoing::new().0, town).await
+}
+
+async fn in_town_with<'a>(
+    server: &'a Shared,
+    out: Outgoing,
+    town: &mut UnboundedReceiver<Queued>,
+) -> (Session<'a>, Character, UnboundedSender<WorldEvent>) {
     let profile = server.store.profile("owner").unwrap();
-    let mut session = Session::new(server, Outgoing::new().0);
+    confirm_everything(server, &out);
+    let mut session = Session::new(server, out);
     session.profile = Some(profile);
     let rules = server.content.borrow().rules.clone();
     let class = rules.classes.keys().next().unwrap();
@@ -1131,17 +1149,20 @@ async fn whoever_goes_leaves_nothing_unsettled() {
     let (mut session, character, _events) = in_town(&visit.server, &mut town).await;
     let event = dropped(&character, 0, 110);
     session.react(Some(event)).await.unwrap();
+    session.react(Some(death_of(character))).await.unwrap();
+    assert_eq!(settled(&mut town), [(0, 110)]);
+}
+
+fn death_of(character: Character) -> WorldEvent {
     let death = Death {
         id: EntityId(1),
+        level: character.level,
         character,
         killer: EnemyDefId("windup_mouse".to_owned()),
         rounds: 0,
-        level: 1,
     };
     let killer = "Заводная мышь".to_owned();
-    let died = WorldEvent::Died { death, killer };
-    session.react(Some(died)).await.unwrap();
-    assert_eq!(settled(&mut town), [(0, 110)]);
+    WorldEvent::Died { death, killer }
 }
 
 #[tokio::test]
@@ -1302,16 +1323,7 @@ async fn the_report_of_a_death_does_not_depend_on_newer_content() {
     let (out, mut messages) = Outgoing::new();
     let mut session = Session::new(server, out);
     session.profile = Some(profile);
-    let death = Death {
-        id: EntityId(1),
-        level: character.level,
-        character,
-        killer: EnemyDefId("windup_mouse".to_owned()),
-        rounds: 0,
-    };
-    let killer = "Заводная мышь".to_owned();
-    let died = WorldEvent::Died { death, killer };
-    session.react(Some(died)).await.unwrap();
+    session.react(Some(death_of(character))).await.unwrap();
     let Ok(Parcel::Message(first)) = messages.try_recv() else {
         panic!("there is no message");
     };
@@ -1319,6 +1331,34 @@ async fn the_report_of_a_death_does_not_depend_on_newer_content() {
         panic!("the first message must be the report");
     };
     assert_eq!((&*report.killer, report.level), ("Заводная мышь", 7));
+}
+
+/// The player reads the report at once, and goes on when the client has what there is now.
+#[tokio::test]
+async fn after_a_death_the_characters_wait_for_new_content() {
+    let (_data, visit, [mut town, _arena, _attic]) = visit_still_worlds();
+    let (out, mut parcels) = Outgoing::new();
+    let (mut session, character, _events) = in_town_with(&visit.server, out, &mut town).await;
+    let newer = other_numbers();
+    session.out.send_content(&newer);
+    session.react(Some(death_of(character))).await.unwrap();
+    let mut told = || {
+        let parcels = std::iter::from_fn(|| parcels.try_recv().ok());
+        let messages = parcels.filter_map(|parcel| match parcel {
+            Parcel::Message(message) => Some(decode(&message).unwrap()),
+            _ => None,
+        });
+        Vec::from_iter(messages)
+    };
+    let last = told().pop();
+    assert!(matches!(last, Some(ServerMsg::Died(_))), "{last:?}");
+    for kind in first_packs() {
+        assert_eq!(told(), []);
+        let hash = newer.pack(&kind).unwrap().hash;
+        session.obey(ClientMsg::Have(hash)).await.unwrap();
+    }
+    let characters = Vec::new();
+    assert_eq!(told(), [ServerMsg::Welcome { characters }]);
 }
 
 /// Takes the character for a connection of player 1 that is silent from now on.
