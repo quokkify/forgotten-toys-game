@@ -5,10 +5,10 @@ use axum::body::Bytes;
 use futures_util::{sink, stream};
 use protocol::{PackHash, PackInfo, PackPart, PackParts, encode};
 use sim::character::CharacterSummary;
-use sim::defs::EnemyDefId;
+use sim::defs::{Bundle, EnemyDefId};
 use sim::inventory::InvAction;
 use sim::loot::BagId;
-use sim::map::Map;
+use sim::map::{Map, Portal};
 use tempfile::{TempDir, tempdir};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
@@ -257,7 +257,13 @@ impl Guest {
     }
 
     async fn with_link(rate: u32) -> Self {
-        let (data, visit) = visit();
+        Self::of(visit(), rate).await
+    }
+
+    async fn of((data, mut visit): (TempDir, Visit), rate: u32) -> Self {
+        // It leaves the pings unanswered.
+        let server = Arc::get_mut(&mut visit.server).unwrap();
+        server.test.pong_limit = 2 * PATIENCE;
         let server = visit.server.clone();
         let (voice, far_end) = client_of(visit, rate);
         let mut guest = Self {
@@ -267,12 +273,47 @@ impl Guest {
             far_end,
             list: Vec::new(),
         };
-        guest.say(ClientMsg::Hello {
+        guest.introduce().await;
+        guest
+    }
+
+    async fn introduce(&mut self) {
+        self.say(ClientMsg::Hello {
             version: PROTOCOL_VERSION,
             profile: "owner".to_owned(),
         });
-        guest.hear_list().await;
+        self.hear_list().await;
+    }
+
+    /// In town with its only character, at the door to `world`. It has confirmed the first packs and
+    /// no others.
+    async fn at_the_door(world: WorldKind) -> Self {
+        let mut guest = Self::of(visit_at_the_door(world), u32::MAX).await;
+        first_packs().iter().for_each(|kind| guest.has(kind));
+        let id = guest.creates().await;
+        guest.say(ClientMsg::Play { id });
+        assert_eq!(guest.entered().await, WorldKind::Town);
         guest
+    }
+
+    /// Makes its first character.
+    async fn creates(&mut self) -> CharacterId {
+        assert_eq!(self.hear_characters().await, []);
+        let class = ClassId("soldier".to_owned());
+        self.say(ClientMsg::Create { class });
+        self.hear_characters().await[0].id
+    }
+
+    /// The link is lost, and the player comes again once the server has noticed that.
+    async fn comes_again(&mut self) {
+        let visit = Shared::visit(self.server.clone());
+        let (voice, far_end) = client_of(visit, u32::MAX);
+        self.voice = voice;
+        let mut lost = std::mem::replace(&mut self.far_end, far_end);
+        let over = async { while lost.recv().await.is_some() {} };
+        let over = timeout(PATIENCE, over).await;
+        over.expect("the lost connection goes on");
+        self.introduce().await;
     }
 
     fn say(&self, message: ClientMsg) {
@@ -291,9 +332,33 @@ impl Guest {
         }
     }
 
-    /// The next message must be a list of packs.
+    /// The next message that is not from the world around its character, nor about a save.
+    async fn news(&mut self) -> Option<ServerMsg> {
+        loop {
+            match self.next().await {
+                Some(ServerMsg::Snapshot(_) | ServerMsg::Loot(_) | ServerMsg::Character(_)) => {}
+                news => return news,
+            }
+        }
+    }
+
+    /// The next news must be a world.
+    async fn entered(&mut self) -> WorldKind {
+        match self.news().await {
+            Some(ServerMsg::Enter { world, .. }) => world,
+            other => panic!("{other:?} instead of a world"),
+        }
+    }
+
+    /// The next news must be that the server waits for the map of `world`.
+    async fn hear_awaited(&mut self, world: WorldKind) {
+        let map = world.map().to_owned();
+        assert_eq!(self.news().await, Some(ServerMsg::Awaited { map }));
+    }
+
+    /// The next news must be a list of packs.
     async fn hear_list(&mut self) {
-        match self.next().await {
+        match self.news().await {
             Some(ServerMsg::Packs(list)) => self.list = list,
             other => panic!("{other:?} instead of the list"),
         }
@@ -334,14 +399,18 @@ impl Guest {
         self.say(ClientMsg::Have(self.hash(kind)));
     }
 
-    /// Other numbers, and the same pictures and maps.
-    async fn gets_new_numbers(&mut self) {
+    /// The content is edited. Returns the packs that are not what they were.
+    async fn gets(&mut self, content: Arc<LiveContent>) -> Vec<PackKind> {
         let old = self.list.clone();
-        self.server.content.send_replace(other_numbers());
+        self.server.content.send_replace(content);
         self.hear_list().await;
         let changed = self.list.iter().filter(|info| !old.contains(info));
-        let changed: Vec<_> = changed.map(|info| &info.kind).collect();
-        assert_eq!(changed, [&PackKind::Numbers]);
+        changed.map(|info| info.kind.clone()).collect()
+    }
+
+    /// Other numbers, and the same pictures and maps.
+    async fn gets_new_numbers(&mut self) {
+        assert_eq!(self.gets(other_numbers()).await, [PackKind::Numbers]);
     }
 }
 
@@ -354,10 +423,14 @@ fn first_packs() -> [PackKind; 3] {
     [PackKind::Numbers, PackKind::Common, map_of("town")]
 }
 
-/// Newer than the content that a test begins with.
 fn other_numbers() -> Arc<LiveContent> {
+    edited(|bundle| bundle.content.rules.arena.countdown *= 2.0)
+}
+
+/// Newer than the content that a test begins with.
+fn edited(edit: impl FnOnce(&mut Bundle)) -> Arc<LiveContent> {
     let mut bundle = read_bundle(FIXED.as_ref()).unwrap();
-    bundle.content.rules.arena.countdown *= 2.0;
+    edit(&mut bundle);
     let mut content = LiveContent::new(bundle).unwrap();
     content.version = 1;
     Arc::new(content)
@@ -517,29 +590,119 @@ async fn whoever_goes_back_to_the_list_waits_for_new_content_too() {
 async fn whoever_plays_is_shown_no_characters_that_have_waited() {
     let mut guest = Guest::new().await;
     first_packs().iter().for_each(|kind| guest.has(kind));
-    guest.hear_characters().await;
-    let class = ClassId("soldier".to_owned());
-    guest.say(ClientMsg::Create { class });
-    let id = guest.hear_characters().await[0].id;
+    let id = guest.creates().await;
     guest.gets_new_numbers().await;
     guest.say(ClientMsg::ToMenu);
     guest.hear_nothing().await;
 
+    // The way to town begins at the list, and has to wait for its map like every other.
     guest.say(ClientMsg::Play { id });
-    let entered = guest.next().await;
-    assert!(
-        matches!(entered, Some(ServerMsg::Enter { .. })),
-        "{entered:?}"
-    );
+    guest.hear_awaited(WorldKind::Town).await;
+    guest.hear_nothing().await;
     first_packs().iter().for_each(|kind| guest.has(kind));
+    assert_eq!(guest.entered().await, WorldKind::Town);
     guest.say(ClientMsg::Ping(3));
-    loop {
-        match guest.next().await {
-            Some(ServerMsg::Pong(3)) => break,
-            Some(ServerMsg::Snapshot(_)) => {}
-            other => panic!("{other:?}"),
+    assert_eq!(guest.news().await, Some(ServerMsg::Pong(3)));
+}
+
+/// What a client knows nothing of must not hurt its player.
+#[tokio::test]
+async fn a_character_waits_between_worlds_for_the_map() {
+    let mut guest = Guest::at_the_door(WorldKind::Arena).await;
+    guest.say(ClientMsg::EnterPortal);
+    guest.hear_awaited(WorldKind::Arena).await;
+    // It is told once, whatever else it has, and no world has anything to tell.
+    guest.has(&map_of("attic"));
+    guest.hear_nothing().await;
+    guest.has(&map_of("arena"));
+    assert_eq!(guest.entered().await, WorldKind::Arena);
+}
+
+#[tokio::test]
+async fn whoever_has_the_map_does_not_wait() {
+    let mut guest = Guest::at_the_door(WorldKind::Arena).await;
+    guest.has(&map_of("arena"));
+    guest.say(ClientMsg::EnterPortal);
+    assert_eq!(guest.entered().await, WorldKind::Arena);
+}
+
+#[tokio::test]
+async fn the_wait_ends_in_town_when_the_link_is_lost() {
+    let mut guest = Guest::at_the_door(WorldKind::Arena).await;
+    let server = guest.server.clone();
+    let profile = server.store.profile("owner").unwrap();
+    let id = server.store.list(profile).unwrap()[0].id;
+    let saved = || server.store.load(profile, id).unwrap().unwrap();
+    let character = saved();
+    // A save will undo this.
+    let heals = character.heals + 50;
+    let spoilt = Character {
+        heals,
+        ..character.clone()
+    };
+    server.store.save(&spoilt).unwrap();
+    guest.say(ClientMsg::EnterPortal);
+    guest.hear_awaited(WorldKind::Arena).await;
+    guest.comes_again().await;
+    assert_eq!(saved(), character);
+
+    first_packs().iter().for_each(|kind| guest.has(kind));
+    assert_eq!(guest.hear_characters().await.len(), 1);
+    guest.say(ClientMsg::Play { id });
+    assert_eq!(guest.entered().await, WorldKind::Town);
+}
+
+#[tokio::test]
+async fn whoever_turns_back_from_an_awaited_map_is_not_lost() {
+    for message in [ClientMsg::Escape, ClientMsg::Hidden, ClientMsg::ToMenu] {
+        let mut guest = Guest::at_the_door(WorldKind::Arena).await;
+        guest.say(ClientMsg::EnterPortal);
+        guest.hear_awaited(WorldKind::Arena).await;
+        let goes_home = message != ClientMsg::ToMenu;
+        guest.say(message);
+        if !goes_home {
+            let characters = guest.hear_characters().await;
+            assert_eq!(characters.len(), 1);
+            let id = characters[0].id;
+            guest.say(ClientMsg::Play { id });
         }
+        assert_eq!(guest.entered().await, WorldKind::Town);
+        // That was the end of the wait, so another one is told of again.
+        guest.say(ClientMsg::EnterPortal);
+        guest.hear_awaited(WorldKind::Arena).await;
     }
+}
+
+#[tokio::test]
+async fn the_wait_goes_on_for_the_map_of_new_content() {
+    let mut guest = Guest::at_the_door(WorldKind::Arena).await;
+    let arena = map_of("arena");
+    let old = guest.hash(&arena);
+    guest.say(ClientMsg::EnterPortal);
+    guest.hear_awaited(WorldKind::Arena).await;
+    let newer = edited(|bundle| bundle.maps.get_mut("arena").unwrap().spawn.x += 1.0);
+    let changed = guest.gets(newer).await;
+    assert_eq!(changed, std::slice::from_ref(&arena));
+    guest.hear_awaited(WorldKind::Arena).await;
+    guest.say(ClientMsg::Have(old));
+    guest.hear_nothing().await;
+    guest.has(&arena);
+    assert_eq!(guest.entered().await, WorldKind::Arena);
+}
+
+/// The way home is no exception: the town may be another one by now.
+#[tokio::test]
+async fn whoever_flees_waits_for_the_map_too() {
+    let mut guest = Guest::at_the_door(WorldKind::Arena).await;
+    guest.has(&map_of("arena"));
+    guest.say(ClientMsg::EnterPortal);
+    assert_eq!(guest.entered().await, WorldKind::Arena);
+    guest.gets_new_numbers().await;
+    guest.say(ClientMsg::Escape);
+    guest.hear_awaited(WorldKind::Town).await;
+    guest.hear_nothing().await;
+    guest.has(&map_of("town"));
+    assert_eq!(guest.entered().await, WorldKind::Town);
 }
 
 /// Or a client could make what waits for it as long as it likes.
@@ -647,6 +810,102 @@ async fn what_waits_in_the_background_goes_on_from_where_it_has_stopped() {
     for pack in [town, arena, attic] {
         assert!(arrived.is_whole(pack));
     }
+}
+
+/// A player in the arena, with the worlds of `visit_still_worlds` and a link of its own.
+struct Fighter<'a> {
+    session: Session<'a>,
+    character: Character,
+    /// From the arena.
+    events: UnboundedSender<WorldEvent>,
+    far_end: UnboundedReceiver<Message>,
+}
+
+impl<'a> Fighter<'a> {
+    /// Has wanted the pack `wanted` in town, and has gone to the arena a second later.
+    async fn new(
+        server: &'a Shared,
+        [town, arena, _attic]: &mut [UnboundedReceiver<Queued>; 3],
+        wanted: PackHash,
+    ) -> Self {
+        let (out, parcels) = Outgoing::new();
+        let (near_end, far_end) = link(MBIT);
+        tokio::spawn(write(near_end, parcels, PING_EVERY));
+        let (mut session, character, events) = in_town_with(server, out, town).await;
+        session.obey(ClientMsg::Want(wanted)).await.unwrap();
+        sleep(Duration::from_secs(1)).await;
+        session.stay.as_mut().unwrap().wants_portal = true;
+        let _ = events.send(WorldEvent::Left {
+            character: character.clone(),
+            to: WorldKind::Arena,
+        });
+        let mut incoming = stream::pending::<Result<Message, Infallible>>();
+        let joined = tokio::select! {
+            end = session.play(&mut incoming) => panic!("the connection is over: {end:?}"),
+            joined = arena.recv() => joined,
+        };
+        let Some((Command::Join { link, .. }, _)) = joined else {
+            panic!("nobody has come to the arena");
+        };
+        Self {
+            session,
+            character,
+            events: link.events,
+            far_end,
+        }
+    }
+
+    /// Leaves the arena, and the connection goes on for a moment.
+    async fn leaves(&mut self, message: ClientMsg) {
+        let character = self.character.clone();
+        let to = WorldKind::Town;
+        let _ = self.events.send(WorldEvent::Left { character, to });
+        self.session.obey(message).await.unwrap();
+    }
+}
+
+/// Its parts would hold up the snapshots of a fight. At the list of characters there is none.
+#[tokio::test(start_paused = true)]
+async fn outside_the_town_the_background_stands_still() {
+    for way in [ClientMsg::Escape, ClientMsg::ToMenu] {
+        let (_data, visit, mut worlds) = visit_still_worlds();
+        let attic = visit
+            .server
+            .content
+            .borrow()
+            .pack(&map_of("attic"))
+            .cloned();
+        let attic = attic.unwrap().hash;
+        let mut player = Fighter::new(&visit.server, &mut worlds, attic).await;
+        let mut arrived = Arrived::default();
+        // What was on its way already.
+        assert_eq!(arrived.hear(&mut player.far_end).await, [attic]);
+        assert!(!arrived.is_whole(attic));
+        assert_eq!(arrived.hear(&mut player.far_end).await, []);
+
+        player.leaves(way).await;
+        assert_eq!(arrived.hear(&mut player.far_end).await, [attic]);
+        assert!(arrived.is_whole(attic));
+    }
+}
+
+/// Nor is there one between two worlds. A client that asks for one pack after another may come to the
+/// awaited one only after others.
+#[tokio::test(start_paused = true)]
+async fn the_background_goes_on_while_a_map_is_awaited() {
+    let (_data, visit, mut worlds) = visit_still_worlds();
+    let newer = other_numbers();
+    let [attic, arena] = ["attic", "arena"].map(|map| newer.pack(&map_of(map)).unwrap().hash);
+    let mut player = Fighter::new(&visit.server, &mut worlds, arena).await;
+    player.session.out.send_content(&newer);
+    player.session.obey(ClientMsg::Want(attic)).await.unwrap();
+    let mut arrived = Arrived::default();
+    assert!(!arrived.hear(&mut player.far_end).await.contains(&attic));
+    // The town is not confirmed since the new list.
+    player.leaves(ClientMsg::Escape).await;
+    assert!(player.session.stay.as_ref().unwrap().leaving.is_some());
+    assert_eq!(arrived.hear(&mut player.far_end).await, [attic]);
+    assert!(arrived.is_whole(attic));
 }
 
 /// A world tells its guests of new content before the sessions know of it, and the client answers at
@@ -887,18 +1146,30 @@ async fn the_town_is_told_which_doors_are_closed() {
     }
 }
 
-/// Real worlds. Whoever comes to town stands at the door to the attic, and whoever comes to the attic
-/// at a door home. There is room for so many `players`.
-fn visit_at_the_attic(players: u16) -> (TempDir, Visit) {
+fn door(map: &Map, to: WorldKind) -> &Portal {
+    let mut doors = map.portals.iter();
+    doors.find(|door| door.to == to).unwrap()
+}
+
+/// Whoever comes to town stands at the door to `world`.
+fn content_at_the_door(world: WorldKind) -> LiveContent {
     let mut content = LiveContent::load(FIXED.as_ref()).unwrap();
-    let door = |map: &Map, to| {
-        let mut doors = map.portals.iter();
-        doors.find(|door| door.to == to).unwrap().centre
-    };
     let town = Arc::make_mut(&mut content.town);
-    town.spawn = door(town, WorldKind::Attic);
+    town.spawn = door(town, world).centre;
+    content
+}
+
+/// Real worlds.
+fn visit_at_the_door(world: WorldKind) -> (TempDir, Visit) {
+    visit_of(content_at_the_door(world))
+}
+
+/// The same for the attic, where whoever comes stands at a door home. There is room for so many
+/// `players`.
+fn visit_at_the_attic(players: u16) -> (TempDir, Visit) {
+    let mut content = content_at_the_door(WorldKind::Attic);
     let attic = Arc::make_mut(&mut content.attic);
-    attic.entrances = vec![door(attic, WorldKind::Town)];
+    attic.entrances = vec![door(attic, WorldKind::Town).centre];
     let rules = Arc::make_mut(&mut content.rules);
     rules.rules.attic.players = players;
     visit_of(content)
@@ -915,6 +1186,7 @@ impl<'a> Player<'a> {
     async fn new(server: &'a Shared, name: &str) -> Self {
         let profile = server.store.profile(name).unwrap();
         let (out, told) = Outgoing::new();
+        confirm_everything(server, &out);
         let mut session = Session::new(server, out);
         session.profile = Some(profile);
         let rules = server.content.borrow().rules.clone();
@@ -930,6 +1202,7 @@ impl<'a> Player<'a> {
     async fn ask(&mut self, message: ClientMsg) {
         let obeyed = timeout(PATIENCE, self.session.obey(message)).await;
         obeyed.expect("waits forever").unwrap();
+        self.session.move_on();
     }
 
     /// The connection goes on until the client is told something that `pick` takes.
@@ -1085,7 +1358,7 @@ async fn what_a_player_cannot_go_on_without_is_urgent() {
     let (_data, visit) = visit_at_the_attic(1);
     let content = visit.server.content.borrow().clone();
     let mut player = Player::new(&visit.server, "owner").await;
-    let urgent = async |player: &mut Player| {
+    let urgent = async |player: &mut Player, content: &LiveContent| {
         let mut urgent = Vec::new();
         for (info, _) in &content.packs {
             player.ask(ClientMsg::Want(info.hash)).await;
@@ -1103,12 +1376,69 @@ async fn what_a_player_cannot_go_on_without_is_urgent() {
         urgent
     };
     let first = first_packs();
-    assert_eq!(urgent(&mut player).await, first);
-    player.ask(ClientMsg::EnterPortal).await;
-    assert_eq!(player.entered().await, WorldKind::Attic);
+    assert_eq!(urgent(&mut player, &content).await, first);
     let [numbers, common, town] = first;
-    let there = [numbers, common, map_of("attic"), town];
-    assert_eq!(urgent(&mut player).await, there);
+    let attic = map_of("attic");
+    let there = [numbers, common, attic.clone(), town];
+    let newer = other_numbers();
+    player.session.out.send_content(&newer);
+    player.ask(ClientMsg::EnterPortal).await;
+    let awaited = player.hear(|message| match message {
+        ServerMsg::Awaited { map } => Some(map),
+        _ => None,
+    });
+    assert_eq!(awaited.await, "attic");
+    assert_eq!(urgent(&mut player, &newer).await, there);
+    let attic = newer.pack(&attic).unwrap().hash;
+    player.ask(ClientMsg::Have(attic)).await;
+    assert_eq!(player.entered().await, WorldKind::Attic);
+    assert_eq!(urgent(&mut player, &newer).await, there);
+}
+
+/// Whoever calls a boss from town has to have the map of the arena like everyone else, and finds the
+/// boss there. Whoever turns back does not want it any more.
+#[tokio::test]
+async fn a_boss_that_is_called_waits_for_the_map() {
+    for turns_back in [false, true] {
+        let (_data, mut visit, [mut town, mut arena, _attic]) = visit_still_worlds();
+        Arc::get_mut(&mut visit.server).unwrap().dev = true;
+        let (mut session, character, events) = in_town(&visit.server, &mut town).await;
+        let newer = other_numbers();
+        session.out.send_content(&newer);
+        let to = WorldKind::Town;
+        let _ = events.send(WorldEvent::Left { character, to });
+        let fight = DevCommand::Fight {
+            boss: EnemyDefId("windup_mouse".to_owned()),
+            phase: 0,
+        };
+        let call = ClientMsg::Dev {
+            you: session.stay.as_ref().unwrap().id,
+            command: fight.clone(),
+        };
+        session.obey(call).await.unwrap();
+        assert!(matches!(arena.try_recv(), Ok((Command::Unlock, _))));
+        assert!(arena.try_recv().is_err(), "the map is not there");
+
+        assert!(matches!(town.try_recv(), Ok((Command::Leave(_), _))));
+        let (map, world) = match turns_back {
+            true => ("town", &mut town),
+            false => ("arena", &mut arena),
+        };
+        if turns_back {
+            session.obey(ClientMsg::Escape).await.unwrap();
+        }
+        let map = newer.pack(&map_of(map)).unwrap().hash;
+        session.obey(ClientMsg::Have(map)).await.unwrap();
+        session.move_on();
+        let Ok((Command::Join { id, .. }, _)) = world.try_recv() else {
+            panic!("nobody has come");
+        };
+        let called = world.try_recv().ok().map(|(command, _)| match command {
+            Command::Dev(by, command, Some(_)) => (by, command),
+            _ => panic!("something else than the boss"),
+        });
+        assert_eq!(called, (!turns_back).then_some((id, fight)));
+    }
 }
 
 #[tokio::test]
@@ -1246,6 +1576,7 @@ async fn actions_that_are_too_fast_or_have_no_place_do_nothing() {
     let server = &*visit.server;
     let profile = server.store.profile("owner").unwrap();
     let (out, mut messages) = Outgoing::new();
+    confirm_everything(server, &out);
     let mut session = Session::new(server, out);
     session.profile = Some(profile);
     let rules = server.content.borrow().rules.clone();

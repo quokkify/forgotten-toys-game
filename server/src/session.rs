@@ -180,7 +180,7 @@ impl Pace {
     }
 }
 
-/// A character in a world.
+/// A character in a world, or on its way to the next one.
 struct Stay<'a> {
     claim: Claim<'a>,
     world: WorldKind,
@@ -189,10 +189,26 @@ struct Stay<'a> {
     /// Whether going through the portal is the last thing the client has asked for.
     wants_portal: bool,
     /// Set once the character has left `world`, or has not been let in: who it is now and where the
-    /// world has sent it. It goes there when it is on disk.
+    /// world has sent it. It goes there when it is on disk and the client has the map.
     leaving: Option<(Character, WorldKind)>,
     /// What the player is to read there.
     notice: Option<Notice>,
+    /// The map that the client was last told is awaited, and the version of the content that it is of.
+    awaited: Option<(WorldKind, u32)>,
+    /// The boss that is to come once the character is in the arena, and the place of that wish.
+    #[cfg(feature = "dev")]
+    fight: Option<(DevCommand, Option<OwnedSemaphorePermit>)>,
+}
+
+impl Stay<'_> {
+    /// The world that the character is in, or the next one if it has left that.
+    fn goal(&self) -> WorldKind {
+        match &self.leaving {
+            None => self.world,
+            Some((_, to)) if self.wants_portal => *to,
+            Some(_) => WorldKind::Town,
+        }
+    }
 }
 
 impl<'a> Session<'a> {
@@ -377,7 +393,11 @@ impl<'a> Session<'a> {
                 return Ok(());
             };
             self.server.world(WorldKind::Arena).send(Command::Unlock);
-            self.enter(WorldKind::Arena, character, claim);
+            self.go_to(WorldKind::Arena, character, claim);
+            if let Some(stay) = self.stay.as_mut().filter(|stay| stay.leaving.is_some()) {
+                stay.fight = Some((command, place));
+                return Ok(());
+            }
         }
         self.tell_world(|id| Command::Dev(id, command, place))
     }
@@ -409,8 +429,8 @@ impl<'a> Session<'a> {
         let PackKind::Map(map) = kind else {
             return true;
         };
-        let here = self.stay.as_ref().map(|stay| stay.world);
-        *map == WorldKind::Town.map() || here.is_some_and(|world| *map == world.map())
+        let goal = self.stay.as_ref().map(Stay::goal);
+        *map == WorldKind::Town.map() || goal.is_some_and(|world| *map == world.map())
     }
 
     /// At once, or as soon as the client has the first packs of the last list.
@@ -454,7 +474,9 @@ impl<'a> Session<'a> {
         };
         match self.ask_store(move |store| store.load(profile, id)).await {
             Ok(Some(character)) => {
-                self.enter(WorldKind::Town, character, claim);
+                // Shown from here on, the characters would take the player out of the world.
+                self.characters_wait = false;
+                self.go_to(WorldKind::Town, character, claim);
             }
             Ok(None) => self.refuse(Refusal::NoSuchCharacter),
             Err(error) => {
@@ -502,7 +524,25 @@ impl<'a> Session<'a> {
         timeout(HANDOVER_LIMIT, claimed).await.ok().flatten()
     }
 
-    /// Returns what stands for the character there.
+    /// Sends a character that is in no world to this one. It is there at once if the client has the map.
+    fn go_to(&mut self, world: WorldKind, character: Character, claim: Claim<'a>) {
+        self.stay = Some(Stay {
+            claim,
+            // As if it had gone through a door there.
+            world: WorldKind::Town,
+            id: self.server.new_entity(),
+            events: mpsc::unbounded_channel().1,
+            wants_portal: true,
+            leaving: Some((character, world)),
+            notice: None,
+            awaited: None,
+            #[cfg(feature = "dev")]
+            fight: None,
+        });
+        self.move_on();
+    }
+
+    /// Only for a client that has the map. Returns what stands for the character there.
     fn enter(&mut self, world: WorldKind, character: Character, claim: Claim<'a>) -> EntityId {
         // A new one every time: a world may still remember the shots of an earlier stay.
         let id = self.server.new_entity();
@@ -520,8 +560,8 @@ impl<'a> Session<'a> {
         if self.protected {
             self.server.world(world).send(Command::Protect(id));
         }
-        // They would take the player out of the world.
-        self.characters_wait = false;
+        // The parts of packs would hold up the snapshots of a fight.
+        self.out.allow_background(world == WorldKind::Town);
         self.stay = Some(Stay {
             claim,
             world,
@@ -530,6 +570,9 @@ impl<'a> Session<'a> {
             wants_portal: false,
             leaving: None,
             notice: None,
+            awaited: None,
+            #[cfg(feature = "dev")]
+            fight: None,
         });
         id
     }
@@ -555,19 +598,33 @@ impl<'a> Session<'a> {
         })
     }
 
-    /// Takes a character that has left its world to the next one, if it is on disk.
+    /// Takes a character that has left its world to the next one, if it is on disk and the client has
+    /// the map. Until then it is in no world, where nothing can hurt it.
     fn move_on(&mut self) {
         if !self.saves.is_empty() {
+            return;
+        }
+        let Some(stay) = self.stay.as_mut().filter(|stay| stay.leaving.is_some()) else {
+            return;
+        };
+        let to = stay.goal();
+        if let Some(version) = self.out.lacks_map(to) {
+            if stay.awaited.replace((to, version)) != Some((to, version)) {
+                let map = to.map().to_owned();
+                self.out.send(&ServerMsg::Awaited { map });
+            }
             return;
         }
         let Some(Stay {
             claim,
             world,
             wants_portal,
-            leaving: Some((character, to)),
+            leaving: Some((character, _)),
             notice,
+            #[cfg(feature = "dev")]
+            fight,
             ..
-        }) = self.stay.take_if(|stay| stay.leaving.is_some())
+        }) = self.stay.take()
         else {
             return;
         };
@@ -579,11 +636,15 @@ impl<'a> Session<'a> {
             };
             log_move_to_town(character.id, reason);
         }
-        let to = if wants_portal { to } else { WorldKind::Town };
         let id = self.enter(to, character, claim);
         if let Some(notice) = notice {
             // Through the world, so that it comes after the character has got there.
             self.server.world(to).send(Command::Tell(id, notice));
+        }
+        // The player may have turned back.
+        #[cfg(feature = "dev")]
+        if let Some((command, place)) = fight.filter(|_| to == WorldKind::Arena) {
+            self.server.world(to).send(Command::Dev(id, command, place));
         }
     }
 
@@ -598,7 +659,7 @@ impl<'a> Session<'a> {
         }
         if let Some((character, claim)) = self.leave_world().await? {
             log_move_to_town(character.id, reason);
-            self.enter(WorldKind::Town, character, claim);
+            self.go_to(WorldKind::Town, character, claim);
         }
         Ok(())
     }
@@ -619,6 +680,7 @@ impl<'a> Session<'a> {
     }
 
     async fn react(&mut self, event: Option<WorldEvent>) -> Result<(), End> {
+        let goes_on = matches!(event, Some(WorldEvent::Changed { .. }));
         match event {
             Some(WorldEvent::Changed {
                 character,
@@ -649,6 +711,10 @@ impl<'a> Session<'a> {
             }
             Some(WorldEvent::Died { death, killer }) => self.bury(death, killer).await?,
             None => return Err(End::WorldGone),
+        }
+        if !goes_on {
+            // In no world, there is no fight to disturb.
+            self.out.allow_background(true);
         }
         Ok(())
     }

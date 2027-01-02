@@ -121,7 +121,6 @@ impl Outgoing {
 
     /// Whether packs that are not urgent go out too. They do until this says otherwise, and go on
     /// from where they have stopped.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no world asks for it yet"))]
     pub fn allow_background(&self, allowed: bool) {
         self.push(Parcel::Background(allowed));
     }
@@ -133,6 +132,15 @@ impl Outgoing {
         let first = [PackKind::Numbers, PackKind::Common, town];
         let told = self.told();
         first.iter().all(|kind| told.has(kind))
+    }
+
+    /// `None` if the client has confirmed the map of `world`. Otherwise the version of the content that
+    /// it was told of last: it has to confirm the map of that one.
+    pub fn lacks_map(&self, world: WorldKind) -> Option<u32> {
+        let told = self.told();
+        let version = told.content.as_ref().map_or(0, |c| c.version);
+        let map = PackKind::Map(world.map().to_owned());
+        (!told.has(&map)).then_some(version)
     }
 
     /// The client has this pack. Of an older list, that says nothing any more.
