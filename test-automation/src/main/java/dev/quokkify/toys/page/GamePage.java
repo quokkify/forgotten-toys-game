@@ -37,6 +37,11 @@ public class GamePage implements Page {
       return info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : 'unknown';
       """;
   private static final String PAGE_WIDTH = "return window.innerWidth;";
+  private static final String PACKS_KEPT = """
+      const tell = arguments[arguments.length - 1];
+      caches.open('packs').then(cache => cache.keys()).then(packs => tell(packs.length))
+          .catch(error => tell(String(error)));
+      """;
 
   public void open(String baseUri) {
     Selenide.open(baseUri + getUrl());
@@ -44,6 +49,20 @@ public class GamePage implements Page {
 
   public void openSelfTest(String baseUri) {
     Selenide.open(baseUri + SELF_TEST);
+  }
+
+  /** The same browser opens the same address again. */
+  public void reload() {
+    Selenide.refresh();
+  }
+
+  /** How many parts of the content the browser has for the next visit. */
+  public int packsKept() {
+    Object packs = Selenide.executeAsyncJavaScript(PACKS_KEPT);
+    if (packs instanceof Number number) {
+      return number.intValue();
+    }
+    throw new IllegalStateException("The browser does not count the packs: " + packs);
   }
 
   /** Empty until the first frame, and always in the page of the players. */

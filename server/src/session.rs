@@ -8,12 +8,10 @@ use std::future::pending;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use axum::body::Bytes;
 use axum::extract::ws::Message;
-use futures_util::{Sink, SinkExt, Stream, StreamExt};
+use futures_util::{Sink, Stream, StreamExt};
 use protocol::{
-    ClientMsg, DeathReport, Notice, PROTOCOL_VERSION, Refusal, ServerMsg, decode, encode,
-    is_profile_name,
+    ClientMsg, DeathReport, Notice, PROTOCOL_VERSION, Refusal, ServerMsg, decode, is_profile_name,
 };
 use sim::EntityId;
 use sim::character::{Character, CharacterId};
@@ -25,14 +23,13 @@ use sim::world::{Death, WorldKind};
 use tokio::sync::mpsc::{self, UnboundedReceiver};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, oneshot};
 use tokio::task::{JoinHandle, spawn_blocking};
-use tokio::time::{Instant, MissedTickBehavior, interval, sleep, sleep_until, timeout};
+use tokio::time::{Instant, sleep, sleep_until, timeout};
 
+use crate::outgoing::{Outgoing, write};
 use crate::store::{CreateError, DeathRecord, ProfileId, SaveError, Store};
 use crate::world_thread::{Closed, Command, Link, WorldEvent};
-use crate::{Claim, LiveContent, Shared, StopReason, Visit};
+use crate::{Claim, Shared, StopReason, Visit};
 
-/// Messages that may wait for a client: about eight seconds of snapshots.
-const QUEUE_LIMIT: usize = 256;
 /// Commands of one client that may wait in the worlds: about four seconds of inputs, all of which
 /// come at once after a stall of the network.
 const COMMAND_LIMIT: usize = 256;
@@ -79,57 +76,6 @@ enum End {
     ServerStops,
 }
 
-/// Something that waits to be sent to a client.
-#[derive(Debug)]
-pub(crate) enum Parcel {
-    Message(Bytes),
-    /// In parts. What is behind them in the queue may go between them, but not before the first: from
-    /// there on, the client knows that something new is coming.
-    Content(Vec<Bytes>),
-}
-
-/// Messages on their way to one client. Sending never waits: a client that does not keep up loses
-/// its connection.
-#[derive(Clone)]
-pub(crate) struct Outgoing {
-    queue: mpsc::Sender<Parcel>,
-    overflow: Arc<Notify>,
-    /// The version of the last content sent, `None` before the first.
-    content: Arc<Mutex<Option<u32>>>,
-}
-
-impl Outgoing {
-    pub fn new() -> (Self, mpsc::Receiver<Parcel>) {
-        let (queue, parcels) = mpsc::channel(QUEUE_LIMIT);
-        let outgoing = Self {
-            queue,
-            overflow: Arc::default(),
-            content: Arc::default(),
-        };
-        (outgoing, parcels)
-    }
-
-    pub fn send(&self, message: &ServerMsg) {
-        self.push(Parcel::Message(encode(message).into()));
-    }
-
-    /// Unless the client has been sent this content or newer already. The session and the world both
-    /// tell of new content, and whoever comes second can be sure that it is in the queue.
-    pub fn send_content(&self, content: &LiveContent) {
-        let mut sent = self.content.lock().unwrap_or_else(PoisonError::into_inner);
-        if sent.is_none_or(|version| version < content.version) {
-            *sent = Some(content.version);
-            self.push(Parcel::Content(content.parts.clone()));
-        }
-    }
-
-    fn push(&self, parcel: Parcel) {
-        if let Err(mpsc::error::TrySendError::Full(_)) = self.queue.try_send(parcel) {
-            self.overflow.notify_one();
-        }
-    }
-}
-
 /// Serves one client until the connection is over and its character is on disk.
 pub(crate) async fn run<E>(
     mut incoming: impl Stream<Item = Result<Message, E>> + Unpin,
@@ -155,38 +101,6 @@ pub(crate) async fn run<E>(
         let _ = timeout(GOODBYE_LIMIT, goodbye).await;
     }
     writer.abort();
-}
-
-/// Sends until nobody can put anything into the queue any more. Content goes out only as far as there
-/// is nothing else to send, and what is left of it at the end does not go at all.
-async fn write(
-    mut socket: impl Sink<Message> + Unpin,
-    mut parcels: mpsc::Receiver<Parcel>,
-    ping_every: Duration,
-) {
-    let mut ping = interval(ping_every);
-    ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let mut parts = Vec::new().into_iter();
-    loop {
-        let message = tokio::select! {
-            biased;
-            _ = ping.tick() => Message::Ping(Bytes::new()),
-            parcel = parcels.recv() => match parcel {
-                Some(Parcel::Message(message)) => Message::Binary(message),
-                Some(Parcel::Content(newer)) => {
-                    parts = newer.into_iter();
-                    let Some(first) = parts.next() else { continue };
-                    Message::Binary(first)
-                }
-                None => break,
-            },
-            Some(part) = async { parts.next() } => Message::Binary(part),
-        };
-        if socket.send(message).await.is_err() {
-            return;
-        }
-    }
-    let _ = socket.close().await;
 }
 
 /// When a client was last heard. `None` while the server is busy with what it has said: whoever
@@ -231,8 +145,14 @@ struct Session<'a> {
     heard: Heard,
     /// `None` until the client has introduced itself.
     profile: Option<ProfileId>,
+    /// Whether the client has been shown its characters. Before that, nobody can play.
+    is_welcome: bool,
+    /// Whether it is to see them as soon as it has the packs for that.
+    characters_wait: bool,
     /// `None` at the list of characters. All saves are finished then.
     stay: Option<Stay<'a>>,
+    /// That of `stay`, as `out` was last told.
+    goal: Option<WorldKind>,
     /// Whether nothing hurts the characters of the profile.
     #[cfg(feature = "test-hooks")]
     protected: bool,
@@ -261,7 +181,7 @@ impl Pace {
     }
 }
 
-/// A character in a world.
+/// A character in a world, or on its way to the next one.
 struct Stay<'a> {
     claim: Claim<'a>,
     world: WorldKind,
@@ -270,10 +190,26 @@ struct Stay<'a> {
     /// Whether going through the portal is the last thing the client has asked for.
     wants_portal: bool,
     /// Set once the character has left `world`, or has not been let in: who it is now and where the
-    /// world has sent it. It goes there when it is on disk.
+    /// world has sent it. It goes there when it is on disk and the client has the packs for it.
     leaving: Option<(Character, WorldKind)>,
     /// What the player is to read there.
     notice: Option<Notice>,
+    /// The map that the client was last told is awaited, and the version of the content that it is of.
+    awaited: Option<(WorldKind, u32)>,
+    /// The boss that is to come once the character is in the arena, and the place of that wish.
+    #[cfg(feature = "dev")]
+    fight: Option<(DevCommand, Option<OwnedSemaphorePermit>)>,
+}
+
+impl Stay<'_> {
+    /// The world that the character is in, or the next one if it has left that.
+    fn goal(&self) -> WorldKind {
+        match &self.leaving {
+            None => self.world,
+            Some((_, to)) if self.wants_portal => *to,
+            Some(_) => WorldKind::Town,
+        }
+    }
 }
 
 impl<'a> Session<'a> {
@@ -288,7 +224,10 @@ impl<'a> Session<'a> {
             tell_at: Instant::now(),
             heard: Heard::now(),
             profile: None,
+            is_welcome: false,
+            characters_wait: false,
             stay: None,
+            goal: None,
             #[cfg(feature = "test-hooks")]
             protected: false,
         }
@@ -375,6 +314,20 @@ impl<'a> Session<'a> {
         match message {
             ClientMsg::Hello { .. } => return Err(End::Malformed),
             ClientMsg::Ping(number) => self.out.send(&ServerMsg::Pong(number)),
+            ClientMsg::Want(hash) => {
+                if !self.out.bring(hash) {
+                    return Err(End::Malformed);
+                }
+            }
+            ClientMsg::Have(hash) => {
+                self.out.confirm(hash);
+                if self.characters_wait {
+                    self.show_characters(profile).await?;
+                }
+            }
+            ClientMsg::Create { .. } | ClientMsg::Play { .. } if !self.is_welcome => {
+                return Err(End::Malformed);
+            }
             ClientMsg::Create { class } if self.stay.is_none() => {
                 self.create(profile, class).await?;
             }
@@ -442,7 +395,11 @@ impl<'a> Session<'a> {
                 return Ok(());
             };
             self.server.world(WorldKind::Arena).send(Command::Unlock);
-            self.enter(WorldKind::Arena, character, claim);
+            self.go_to(WorldKind::Arena, character, claim);
+            if let Some(stay) = self.stay.as_mut().filter(|stay| stay.leaving.is_some()) {
+                stay.fight = Some((command, place));
+                return Ok(());
+            }
         }
         self.tell_world(|id| Command::Dev(id, command, place))
     }
@@ -463,16 +420,22 @@ impl<'a> Session<'a> {
         }
         let profile = self.ask_store(move |store| store.profile(&name)).await;
         let profile = profile.map_err(|error| self.disk_failed(error))?;
-        self.show_characters(profile).await?;
         self.out.send_content(&self.server.content.borrow());
+        self.show_characters(profile).await?;
         self.profile = Some(profile);
         Ok(())
     }
 
+    /// At once, or as soon as the client has the first packs of the last list.
     async fn show_characters(&mut self, profile: ProfileId) -> Result<(), End> {
+        self.characters_wait = !self.out.has_first_packs();
+        if self.characters_wait {
+            return Ok(());
+        }
         let characters = self.ask_store(move |store| store.list(profile)).await;
         let characters = characters.map_err(|error| self.disk_failed(error))?;
         self.out.send(&ServerMsg::Welcome { characters });
+        self.is_welcome = true;
         Ok(())
     }
 
@@ -504,7 +467,9 @@ impl<'a> Session<'a> {
         };
         match self.ask_store(move |store| store.load(profile, id)).await {
             Ok(Some(character)) => {
-                self.enter(WorldKind::Town, character, claim);
+                // Shown from here on, the characters would take the player out of the world.
+                self.characters_wait = false;
+                self.go_to(WorldKind::Town, character, claim);
             }
             Ok(None) => self.refuse(Refusal::NoSuchCharacter),
             Err(error) => {
@@ -552,7 +517,26 @@ impl<'a> Session<'a> {
         timeout(HANDOVER_LIMIT, claimed).await.ok().flatten()
     }
 
-    /// Returns what stands for the character there.
+    /// Sends a character that is in no world to this one. It is there at once if the client has the
+    /// packs for it.
+    fn go_to(&mut self, world: WorldKind, character: Character, claim: Claim<'a>) {
+        self.stay = Some(Stay {
+            claim,
+            // As if it had gone through a door there.
+            world: WorldKind::Town,
+            id: self.server.new_entity(),
+            events: mpsc::unbounded_channel().1,
+            wants_portal: true,
+            leaving: Some((character, world)),
+            notice: None,
+            awaited: None,
+            #[cfg(feature = "dev")]
+            fight: None,
+        });
+        self.move_on();
+    }
+
+    /// Only for a client that has the packs for it. Returns what stands for the character there.
     fn enter(&mut self, world: WorldKind, character: Character, claim: Claim<'a>) -> EntityId {
         // A new one every time: a world may still remember the shots of an earlier stay.
         let id = self.server.new_entity();
@@ -570,6 +554,8 @@ impl<'a> Session<'a> {
         if self.protected {
             self.server.world(world).send(Command::Protect(id));
         }
+        // The parts of packs would hold up the snapshots of a fight.
+        self.out.allow_background(world == WorldKind::Town);
         self.stay = Some(Stay {
             claim,
             world,
@@ -578,6 +564,9 @@ impl<'a> Session<'a> {
             wants_portal: false,
             leaving: None,
             notice: None,
+            awaited: None,
+            #[cfg(feature = "dev")]
+            fight: None,
         });
         id
     }
@@ -603,17 +592,39 @@ impl<'a> Session<'a> {
         })
     }
 
-    /// Takes a character that has left its world to the next one, if it is on disk.
+    /// Takes a character that has left its world to the next one, if it is on disk and the client has
+    /// the packs for it. Until then it is in no world, where nothing can hurt it.
     fn move_on(&mut self) {
+        // Told here, because this follows every step that may have changed it.
+        let goal = self.stay.as_ref().map(Stay::goal);
+        if goal != self.goal {
+            self.goal = goal;
+            self.out.head_for(goal);
+        }
         if !self.saves.is_empty() {
+            return;
+        }
+        let Some(stay) = self.stay.as_mut().filter(|stay| stay.leaving.is_some()) else {
+            return;
+        };
+        let to = stay.goal();
+        // A world may have newer content already, and then the packs have to be those.
+        self.out.send_content(&self.server.content.borrow());
+        if let Some(version) = self.out.lacks_packs_of(to) {
+            if stay.awaited.replace((to, version)) != Some((to, version)) {
+                let map = to.map().to_owned();
+                self.out.send(&ServerMsg::Awaited { map });
+            }
             return;
         }
         let Some(Stay {
             claim,
             world,
             wants_portal,
-            leaving: Some((character, to)),
+            leaving: Some((character, _)),
             notice,
+            #[cfg(feature = "dev")]
+            fight,
             ..
         }) = self.stay.take_if(|stay| stay.leaving.is_some())
         else {
@@ -627,11 +638,15 @@ impl<'a> Session<'a> {
             };
             log_move_to_town(character.id, reason);
         }
-        let to = if wants_portal { to } else { WorldKind::Town };
         let id = self.enter(to, character, claim);
         if let Some(notice) = notice {
             // Through the world, so that it comes after the character has got there.
             self.server.world(to).send(Command::Tell(id, notice));
+        }
+        // The player may have turned back.
+        #[cfg(feature = "dev")]
+        if let Some((command, place)) = fight.filter(|_| to == WorldKind::Arena) {
+            self.server.world(to).send(Command::Dev(id, command, place));
         }
     }
 
@@ -646,7 +661,7 @@ impl<'a> Session<'a> {
         }
         if let Some((character, claim)) = self.leave_world().await? {
             log_move_to_town(character.id, reason);
-            self.enter(WorldKind::Town, character, claim);
+            self.go_to(WorldKind::Town, character, claim);
         }
         Ok(())
     }
@@ -667,6 +682,7 @@ impl<'a> Session<'a> {
     }
 
     async fn react(&mut self, event: Option<WorldEvent>) -> Result<(), End> {
+        let goes_on = matches!(event, Some(WorldEvent::Changed { .. }));
         match event {
             Some(WorldEvent::Changed {
                 character,
@@ -697,6 +713,10 @@ impl<'a> Session<'a> {
             }
             Some(WorldEvent::Died { death, killer }) => self.bury(death, killer).await?,
             None => return Err(End::WorldGone),
+        }
+        if !goes_on {
+            // In no world, there is no fight to disturb.
+            self.out.allow_background(true);
         }
         Ok(())
     }

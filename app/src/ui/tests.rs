@@ -3064,6 +3064,28 @@ fn trouble_with_the_server_is_explained() {
     );
 }
 
+/// It stands on the same panel as the one of the connection, and nothing else is there.
+#[test]
+fn the_loading_screen_tells_how_far_it_is() {
+    let looks = |screen| {
+        let stage = Stage::new(ViewState {
+            screen,
+            ..ViewState::default()
+        });
+        let painted = stage.settled();
+        let texts = painted.texts.into_iter().map(|(text, _)| text);
+        let texts: Vec<_> = texts.collect();
+        (texts, (painted.quads, stage.background.shown()))
+    };
+    let (_, panel) = looks(Screen::Connecting);
+    for percent in [0, 42, 100] {
+        let map = "attic".to_owned();
+        let (texts, around) = looks(Screen::Loading { map, percent });
+        assert_eq!(texts, [format!("Загрузка: {percent} %")]);
+        assert!(around == panel, "{percent}");
+    }
+}
+
 fn dead() -> Stage {
     let item = |def: &str| {
         Some(Item {
@@ -3284,6 +3306,10 @@ fn screens() -> Vec<Stage> {
     };
     let mut stages = vec![
         menu(Screen::Connecting),
+        menu(Screen::Loading {
+            map: "attic".to_owned(),
+            percent: 100,
+        }),
         menu(Screen::ServerDown),
         menu(Screen::WrongVersion),
         menu(Screen::Characters(vec![soldier(1, 0), soldier(2, 3)])),

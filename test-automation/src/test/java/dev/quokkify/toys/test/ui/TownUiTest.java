@@ -28,4 +28,17 @@ public class TownUiTest extends BaseUiTest {
         .backToSteps()
         .shootUntilHeard(3);
   }
+
+  /** The saves are shared, so the hero is the one from there. */
+  @Test(description = "Со второго раза браузер ничего не скачивает заново", dependsOnMethods = "newcomerWalksRight")
+  public void secondVisitDownloadsNothing() {
+    gamePageSteps
+        .openTestPageWithHero()
+        .enterTown()
+        .waitUntilPacksAreKept()
+        .reloadPage()
+        .enterTown()
+        .verify()
+        .nothingWasDownloaded();
+  }
 }

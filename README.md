@@ -139,7 +139,7 @@
 
 | Команда | Зачем |
 |---|---|
-| `./e2e --tests '*TownUiTest*'` | только один браузерный тест |
+| `./e2e --tests '*TownUiTest*'` | только браузерные тесты города |
 | `BROWSER_SIZE=800x560 ./e2e` | другое окно |
 | `TOYS_SIMPLE_PICTURES=1 ./e2e` | простые картинки вместо нарисованных: без видеокарты игра идёт быстрее |
 | `TOYS_CHROME_ARGUMENTS=--use-angle=swiftshader,--enable-unsafe-swiftshader ./e2e` | рисовать без видеокарты, как на GitHub |

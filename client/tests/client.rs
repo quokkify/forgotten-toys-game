@@ -4,14 +4,17 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::f32::consts::{FRAC_PI_2, PI};
 use std::rc::Rc;
+use std::sync::{Arc, LazyLock};
 
 use client::{
-    Camera, Client, Driver, Intent, OtherView, Screen, Socket, SocketEvent, ViewState, nearest_bag,
+    Camera, Client, Driver, Intent, NoShelf, OtherView, Screen, ShelfAsk, Socket, SocketEvent,
+    ViewState, nearest_bag,
 };
 use glam::{IVec2, Vec2, ivec2, vec2};
 use protocol::{
-    ClientMsg, ContentPart, DeathReport, DecodeError, MAX_SERVER_MESSAGE, Notice, OtherPlayer,
-    PROTOCOL_VERSION, Refusal, ServerMsg, Snapshot, decode, encode,
+    ClientMsg, DeathReport, DecodeError, MAX_SERVER_MESSAGE, Notice, OtherPlayer, PROTOCOL_VERSION,
+    Pack, PackError, PackHash, PackKind, PackPart, PartError, Refusal, ServerMsg, Snapshot, cut,
+    decode, encode,
 };
 use sim::arena::ArenaPhase;
 use sim::bullets::Emission;
@@ -50,7 +53,7 @@ fn musket() -> ItemDefId {
 
 /// The content of the tests and two patterns of a single bullet: `dart` flies, `mine` lies still for
 /// half a second.
-fn bundle() -> Bundle {
+static BUNDLE: LazyLock<Bundle> = LazyLock::new(|| {
     let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../content/tests/data");
     let mut bundle = content::load(data.as_ref()).unwrap();
     let ring = &bundle.content.patterns[&PatternId("mouse_ring".to_owned())];
@@ -67,15 +70,48 @@ fn bundle() -> Bundle {
     patterns.insert(PatternId("dart".to_owned()), dart);
     patterns.insert(PatternId("mine".to_owned()), mine);
     bundle
+});
+
+fn bundle() -> Bundle {
+    BUNDLE.clone()
 }
 
-/// The messages that bring `bundle` to a client.
-fn parts(bundle: &Bundle) -> Vec<ServerMsg> {
-    let whole = encode(&ServerMsg::Content(Box::new(bundle.clone())));
-    let parts = ContentPart::split(&whole).unwrap();
-    let parts: Vec<_> = parts.into_iter().map(ServerMsg::Part).collect();
-    assert!(parts.len() > 2);
-    parts
+/// Brings `bundle` to a client without a shelf: the list, and then what it lacks of that. Between two
+/// frames, so nobody can see what it asks for.
+fn bring(client: &mut Client, now: f64, bundle: &Bundle) {
+    let packs = cut(bundle).unwrap();
+    let list = encode(&list_of(&packs));
+    client.on_message(now, &list).unwrap();
+    let lacking = looks(&client.shelf_asks());
+    lacking.iter().for_each(|hash| client.on_shelf(*hash, None));
+    for pack in in_turn(&packs) {
+        if lacking.contains(&pack.info.hash) {
+            for part in PackPart::split(pack) {
+                let part = encode(&ServerMsg::Part(part));
+                client.on_message(now, &part).unwrap();
+            }
+        }
+    }
+}
+
+/// In the order in which a client in no world asks for them: the first packs, then all other maps.
+fn in_turn(packs: &[Pack]) -> Vec<&Pack> {
+    let mut packs = Vec::from_iter(packs);
+    packs.sort_by_key(|pack| match &pack.info.kind {
+        PackKind::Numbers => 0,
+        PackKind::Common => 1,
+        PackKind::Map(map) if map == "town" => 2,
+        PackKind::Map(_) => 3,
+    });
+    packs
+}
+
+fn list_of(packs: &[Pack]) -> ServerMsg {
+    ServerMsg::Packs(packs.iter().map(|pack| pack.info.clone()).collect())
+}
+
+fn is_about_packs(message: &ClientMsg) -> bool {
+    matches!(message, ClientMsg::Want(_) | ClientMsg::Have(_))
 }
 
 fn starter(bundle: &Bundle) -> Character {
@@ -151,9 +187,7 @@ impl Game {
         game.tell(ServerMsg::Welcome {
             characters: Vec::new(),
         });
-        for part in parts(&game.bundle) {
-            game.tell(part);
-        }
+        bring(&mut game.client, game.now, &game.bundle);
         game.answer_ping(trip);
         game.enter();
         // Away from the edge of a tick, so that rounding decides nothing.
@@ -187,6 +221,7 @@ impl Game {
 
     fn tell(&mut self, message: ServerMsg) {
         self.client.on_message(self.now, &encode(&message)).unwrap();
+        find_nothing(&mut self.client);
     }
 
     /// Lets the client send its next ping and answers it after `trip` seconds.
@@ -615,9 +650,7 @@ fn new_content_counts_at_once() {
     let novelty = content.content.patterns[&PatternId("mine".to_owned())].clone();
     let patterns = &mut content.content.patterns;
     patterns.insert(PatternId("novelty".to_owned()), novelty);
-    for part in parts(&content) {
-        game.tell(part);
-    }
+    bring(&mut game.client, game.now, &content);
     game.frame(0.0, &STILL);
     assert_eq!(game.bullets(true), [vec2(20.0, 20.0)]);
     let before = game.pos();
@@ -642,21 +675,32 @@ fn new_content_counts_once_all_of_it_is_there() {
     let novelty = newer.content.patterns[&PatternId("mine".to_owned())].clone();
     let patterns = &mut newer.content.patterns;
     patterns.insert(PatternId("novelty".to_owned()), novelty);
-    let mut parts = parts(&newer);
-    let last = parts.pop().unwrap();
-    let old = game.client.bundle().unwrap().clone();
-    for part in parts {
-        game.tell(part);
+    for map in ["arena", "attic"] {
+        newer.maps.get_mut(map).unwrap().spawn += 1.0;
     }
+    let packs = cut(&newer).unwrap();
+    let old = game.client.bundle().unwrap().clone();
+    game.tell(list_of(&packs));
     // The world uses it already.
     game.fire("novelty", game.world.tick() + 1, vec2(20.0, 20.0));
-    game.update();
-    assert!(game.told > seen);
+    for pack in [numbers_of(&packs), map_pack(&packs, "arena")] {
+        game.update();
+        assert!(game.told > seen);
+        assert_eq!(game.frame(TICK, &STILL)[0].seen_event, seen);
+        assert_eq!(**game.client.bundle().unwrap(), *old);
+        for part in PackPart::split(pack) {
+            game.tell(ServerMsg::Part(part));
+        }
+    }
+    // The player is still where the old rules have put it, and what hurts there would be a surprise.
     assert_eq!(game.frame(TICK, &STILL)[0].seen_event, seen);
-    assert_eq!(**game.client.bundle().unwrap(), *old);
-    game.tell(last);
+    let known = game.client.bundle().unwrap();
+    assert!(known.content == newer.content);
+    // Nobody meets the attic here.
+    newer.maps.remove("attic");
+    assert!(known.maps == newer.maps);
+    game.update();
     assert_eq!(game.frame(TICK, &STILL)[0].seen_event, game.told);
-    assert_eq!(**game.client.bundle().unwrap(), newer);
 }
 
 #[test]
@@ -681,36 +725,796 @@ fn a_message_that_is_too_large_is_not_read() {
 
 /// Nobody can play in a world that cannot be shown.
 #[test]
-fn the_list_comes_with_the_content() {
+fn the_characters_show_when_the_first_packs_are_there() {
     let list = || ServerMsg::Welcome {
         characters: Vec::new(),
     };
-    let parts = parts(&bundle());
+    let bundle = bundle();
+    let packs = cut(&bundle).unwrap();
+    let first = &in_turn(&packs)[..3];
     let mut client = Client::new("owner".to_owned());
-    let tell = |client: &mut Client, message: &ServerMsg| {
-        client.on_message(0.0, &encode(message)).unwrap();
-    };
     // What is known from the last connection may be out of date.
     for _ in 0..2 {
         client.on_open();
-        tell(&mut client, &list());
-        // This one breaks off.
-        tell(&mut client, &parts[0]);
-        client.on_close();
-        client.on_open();
-        tell(&mut client, &list());
-        for part in &parts {
-            assert_eq!(client.view().screen, Screen::Connecting);
-            tell(&mut client, part);
+        // No server tells it that early.
+        hear(&mut client, list()).unwrap();
+        assert_eq!(client.view().screen, Screen::Connecting);
+        hear(&mut client, list_of(&packs)).unwrap();
+        for pack in first {
+            let is_missing = asks(&mut client).contains(&want(pack));
+            if is_missing {
+                assert_eq!(client.view().screen, Screen::Connecting);
+                hear_pack(&mut client, pack);
+            }
         }
         assert_eq!(client.view().screen, Screen::Characters(Vec::new()));
-        assert!(client.bundle().is_some());
+        let maps = &client.bundle().unwrap().maps;
+        assert!(maps.keys().eq(["town"]));
         // Newer content takes nobody away from the list.
-        tell(&mut client, &parts[0]);
-        tell(&mut client, &list());
+        let mut newer = bundle.clone();
+        newer.content.rules.player.speed_base = 2.0;
+        hear(&mut client, list_of(&cut(&newer).unwrap())).unwrap();
+        hear(&mut client, list()).unwrap();
         assert_eq!(client.view().screen, Screen::Characters(Vec::new()));
         client.on_close();
+        assert_eq!(client.view().screen, Screen::ServerDown);
     }
+}
+
+/// A connection that has just begun, and what comes over it.
+fn open() -> Client {
+    let mut client = Client::new("owner".to_owned());
+    client.on_open();
+    client
+}
+
+/// What the client wants done on its shelf stays undone.
+fn tell(client: &mut Client, message: ServerMsg) -> Result<(), DecodeError> {
+    client.on_message(0.0, &encode(&message))
+}
+
+/// The same with a shelf that is empty.
+fn hear(client: &mut Client, message: ServerMsg) -> Result<(), DecodeError> {
+    let heard = tell(client, message);
+    find_nothing(client);
+    heard
+}
+
+/// Every `Look` finds nothing, and nothing else is done.
+fn find_nothing(client: &mut Client) {
+    for hash in looks(&client.shelf_asks()) {
+        client.on_shelf(hash, None);
+    }
+}
+
+fn looks(asks: &[ShelfAsk]) -> Vec<PackHash> {
+    let looks = asks.iter().filter_map(|ask| match ask {
+        ShelfAsk::Look(hash) => Some(*hash),
+        _ => None,
+    });
+    looks.collect()
+}
+
+fn hear_pack(client: &mut Client, pack: &Pack) {
+    for part in PackPart::split(pack) {
+        hear(client, ServerMsg::Part(part)).unwrap();
+    }
+}
+
+/// Plays a server that has `packs` until the client wants nothing more. Returns what it has sent.
+fn serve(client: &mut Client, packs: &[Pack]) -> Vec<ClientMsg> {
+    let mut sent = Vec::new();
+    loop {
+        let asks = asks(client);
+        if asks.is_empty() {
+            return sent;
+        }
+        for pack in packs.iter().filter(|pack| asks.contains(&want(pack))) {
+            hear_pack(client, pack);
+        }
+        sent.extend(asks);
+    }
+}
+
+/// A client without a shelf that has every pack of `packs`, in no world.
+fn full(packs: &[Pack]) -> Client {
+    let mut client = open();
+    hear(&mut client, list_of(packs)).unwrap();
+    serve(&mut client, packs);
+    client
+}
+
+fn numbers_of(packs: &[Pack]) -> &Pack {
+    &packs[0]
+}
+
+fn map_pack<'a>(packs: &'a [Pack], map: &str) -> &'a Pack {
+    let kind = PackKind::Map(map.to_owned());
+    packs.iter().find(|pack| pack.info.kind == kind).unwrap()
+}
+
+fn go_to(client: &mut Client, world: WorldKind) {
+    let SocketEvent::Message(enter) = enter_world(&bundle(), world) else {
+        panic!("not a message");
+    };
+    client.on_message(0.0, &enter).unwrap();
+}
+
+/// What the next frame sends for the content.
+fn asks(client: &mut Client) -> Vec<ClientMsg> {
+    let mut sent = client.frame(0.0, &STILL);
+    sent.retain(is_about_packs);
+    sent
+}
+
+fn want(pack: &Pack) -> ClientMsg {
+    ClientMsg::Want(pack.info.hash)
+}
+
+fn have(pack: &Pack) -> ClientMsg {
+    ClientMsg::Have(pack.info.hash)
+}
+
+#[test]
+fn the_first_packs_are_wanted_one_after_another() {
+    let bundle = bundle();
+    let packs = cut(&bundle).unwrap();
+    let mut client = open();
+    let characters = Vec::new();
+    hear(&mut client, ServerMsg::Welcome { characters }).unwrap();
+    assert_eq!(asks(&mut client), []);
+    hear(&mut client, list_of(&packs)).unwrap();
+    let turns = in_turn(&packs);
+    assert_eq!(asks(&mut client), [want(turns[0])]);
+    for (i, pack) in turns.iter().enumerate() {
+        let mut parts = PackPart::split(pack);
+        let last = parts.pop().unwrap();
+        for part in parts {
+            hear(&mut client, ServerMsg::Part(part)).unwrap();
+        }
+        assert_eq!(asks(&mut client), []);
+        assert_eq!(client.view().screen == Screen::Connecting, i < 3);
+        hear(&mut client, ServerMsg::Part(last)).unwrap();
+        let next = turns.get(i + 1).map(|pack| want(pack));
+        let expected: Vec<_> = [have(pack)].into_iter().chain(next).collect();
+        assert_eq!(asks(&mut client), expected);
+        assert_eq!(client.wanted() as usize, turns.len().min(i + 2));
+    }
+    assert!(**client.bundle().unwrap() == bundle);
+}
+
+/// Whatever the order in which the shelf answers.
+#[test]
+fn what_the_shelf_has_is_not_wanted() {
+    let bundle = bundle();
+    let packs = cut(&bundle).unwrap();
+    for backwards in [false, true] {
+        let mut client = open();
+        tell(&mut client, list_of(&packs)).unwrap();
+        let shelf_asks = client.shelf_asks();
+        let hashes = Vec::from_iter(packs.iter().map(|pack| pack.info.hash));
+        assert_eq!(shelf_asks[0], ShelfAsk::Keep(hashes.clone()));
+        assert_eq!(looks(&shelf_asks), hashes);
+        assert_eq!(client.shelf_asks(), []);
+        let mut answers = Vec::from_iter(&packs);
+        if backwards {
+            answers.reverse();
+        }
+        for pack in answers {
+            // Nobody knows yet whether it is missing.
+            client.on_shelf(pack.info.hash, Some(pack.packed.clone()));
+        }
+        let mut sent = asks(&mut client);
+        sent.sort_by_key(|message| packs.iter().position(|pack| *message == have(pack)));
+        assert_eq!(sent, Vec::from_iter(packs.iter().map(have)));
+        assert_eq!(client.wanted(), 0);
+        // What came from there need not go back.
+        assert_eq!(client.shelf_asks(), []);
+        let characters = Vec::new();
+        tell(&mut client, ServerMsg::Welcome { characters }).unwrap();
+        assert_eq!(client.view().screen, Screen::Characters(Vec::new()));
+        assert!(**client.bundle().unwrap() == bundle);
+    }
+}
+
+/// Regression guard: the shelf forgot what only the last list names, and looked for packs of the first.
+#[test]
+fn of_two_lists_at_once_the_shelf_hears_only_of_the_last() {
+    let old = cut(&small_bundle()).unwrap();
+    let mut newer = small_bundle();
+    newer.content.rules.player.speed_base = 2.0;
+    let new = cut(&newer).unwrap();
+    let turns = in_turn(&old);
+    let mut client = open();
+    hear(&mut client, list_of(&old)).unwrap();
+    hear_pack(&mut client, turns[0]);
+    hear_pack(&mut client, turns[1]);
+    for part in PackPart::split(turns[2]) {
+        tell(&mut client, ServerMsg::Part(part)).unwrap();
+    }
+    tell(&mut client, list_of(&old)).unwrap();
+    tell(&mut client, list_of(&new)).unwrap();
+    // Only the numbers differ. What has come from the server is not lost for that.
+    let hashes = new.iter().map(|pack| pack.info.hash).collect();
+    let put = ShelfAsk::Put(turns[2].info.hash, turns[2].packed.clone());
+    let look = |pack: &Pack| ShelfAsk::Look(pack.info.hash);
+    let [arena, attic] = ["arena", "attic"].map(|map| look(map_pack(&new, map)));
+    let expected = [
+        put,
+        ShelfAsk::Keep(hashes),
+        look(numbers_of(&new)),
+        arena,
+        attic,
+    ];
+    assert_eq!(client.shelf_asks(), expected);
+}
+
+/// A slow shelf would otherwise cost a download, and what comes first must not wait for a pack that
+/// could have come later.
+#[test]
+fn nothing_is_wanted_before_the_shelf_has_answered() {
+    let packs = cut(&small_bundle()).unwrap();
+    let turns = in_turn(&packs);
+    let mut client = open();
+    tell(&mut client, list_of(&packs)).unwrap();
+    for pack in turns[1..].iter().rev() {
+        client.on_shelf(pack.info.hash, None);
+        assert_eq!(asks(&mut client), []);
+    }
+    client.on_shelf(turns[0].info.hash, None);
+    assert_eq!(asks(&mut client), [want(turns[0])]);
+    // Nobody has asked for these answers.
+    client.on_shelf(turns[1].info.hash, Some(turns[1].packed.clone()));
+    client.on_shelf(PackHash([7; 32]), Some(vec![1, 2, 3]));
+    assert_eq!(asks(&mut client), []);
+}
+
+#[test]
+fn a_damaged_pack_of_the_shelf_is_wanted_again() {
+    let packs = cut(&small_bundle()).unwrap();
+    let town = map_pack(&packs, "town");
+    let mut damaged = town.packed.clone();
+    *damaged.last_mut().unwrap() ^= 1;
+    let other = map_pack(&packs, "attic").packed.clone();
+    for wrong in [damaged, other, Vec::new()] {
+        let mut client = open();
+        tell(&mut client, list_of(&packs)).unwrap();
+        for pack in &packs {
+            let right = pack.info != town.info;
+            let found = if right { &pack.packed } else { &wrong };
+            client.on_shelf(pack.info.hash, Some(found.clone()));
+        }
+        let sent = asks(&mut client);
+        assert!(sent.contains(&want(town)) && !sent.contains(&have(town)));
+        assert_eq!(client.wanted(), 1);
+        client.shelf_asks();
+        for part in PackPart::split(town) {
+            tell(&mut client, ServerMsg::Part(part)).unwrap();
+        }
+        assert_eq!(asks(&mut client), [have(town)]);
+        // The good one takes the place of the other.
+        let put = ShelfAsk::Put(town.info.hash, town.packed.clone());
+        assert_eq!(client.shelf_asks(), [put]);
+        assert!(**client.bundle().unwrap() == small_bundle());
+    }
+}
+
+#[test]
+fn a_pack_from_the_server_goes_to_the_shelf() {
+    let packs = cut(&bundle()).unwrap();
+    let mut client = open();
+    hear(&mut client, list_of(&packs)).unwrap();
+    for pack in in_turn(&packs) {
+        let mut put = Vec::new();
+        for part in PackPart::split(pack) {
+            assert_eq!(put, []);
+            tell(&mut client, ServerMsg::Part(part)).unwrap();
+            put = client.shelf_asks();
+        }
+        let [ShelfAsk::Put(hash, packed)] = &put[..] else {
+            panic!("{} asks", put.len());
+        };
+        assert_eq!(*hash, pack.info.hash);
+        assert_eq!(PackHash::of(packed), *hash);
+    }
+}
+
+#[test]
+fn the_other_maps_come_in_the_background_in_town() {
+    let packs = cut(&small_bundle()).unwrap();
+    let mut client = open();
+    hear(&mut client, list_of(&packs)).unwrap();
+    for pack in &in_turn(&packs)[..3] {
+        hear_pack(&mut client, pack);
+    }
+    let [arena, attic] = ["arena", "attic"].map(|map| map_pack(&packs, map));
+    // It need not go to town for that.
+    assert_eq!(asks(&mut client).last(), Some(&want(arena)));
+    go_to(&mut client, WorldKind::Town);
+    assert_eq!(asks(&mut client), []);
+    hear_pack(&mut client, arena);
+    assert_eq!(asks(&mut client), [have(arena), want(attic)]);
+    hear_pack(&mut client, attic);
+    assert_eq!(asks(&mut client), [have(attic)]);
+    assert!(**client.bundle().unwrap() == small_bundle());
+}
+
+#[test]
+fn outside_the_town_nothing_is_wanted_in_the_background() {
+    let mut newer = small_bundle();
+    newer.content.rules.player.speed_base = 2.0;
+    for map in newer.maps.values_mut() {
+        map.spawn += 1.0;
+    }
+    let (old, new) = (cut(&small_bundle()).unwrap(), cut(&newer).unwrap());
+    let [town, arena, attic] = ["town", "arena", "attic"].map(|map| map_pack(&new, map));
+    let mut client = full(&old);
+    go_to(&mut client, WorldKind::Arena);
+    hear(&mut client, list_of(&new)).unwrap();
+    let sent = serve(&mut client, &new);
+    let wants = sent.iter().filter(|m| matches!(m, ClientMsg::Want(_)));
+    // Where the character is comes before where it will go next.
+    let expected = [want(numbers_of(&new)), want(arena), want(town)];
+    assert!(wants.eq(&expected), "{sent:?}");
+    assert!(!client.bundle().unwrap().maps.contains_key("attic"));
+    go_to(&mut client, WorldKind::Town);
+    assert_eq!(asks(&mut client), [want(attic)]);
+}
+
+fn awaited(map: &str) -> ServerMsg {
+    ServerMsg::Awaited {
+        map: map.to_owned(),
+    }
+}
+
+fn loading(map: &str, percent: u8) -> Screen {
+    Screen::Loading {
+        map: map.to_owned(),
+        percent,
+    }
+}
+
+/// Two parts that are equally long.
+fn halves(pack: &Pack) -> [ServerMsg; 2] {
+    let middle = pack.packed.len().div_ceil(2);
+    let part = |start: usize, bytes: &[u8]| {
+        ServerMsg::Part(PackPart {
+            pack: pack.info.hash,
+            total: pack.info.bytes,
+            start: start as u32,
+            bytes: bytes.to_vec(),
+        })
+    };
+    let (first, second) = pack.packed.split_at(middle);
+    [part(0, first), part(middle, second)]
+}
+
+#[test]
+fn an_awaited_map_is_wanted_first_and_shows_its_progress() {
+    let packs = cut(&small_bundle()).unwrap();
+    let [arena, attic] = ["arena", "attic"].map(|map| map_pack(&packs, map));
+    let mut client = open();
+    hear(&mut client, list_of(&packs)).unwrap();
+    for pack in &in_turn(&packs)[..3] {
+        hear_pack(&mut client, pack);
+    }
+    go_to(&mut client, WorldKind::Town);
+    assert_eq!(asks(&mut client).last(), Some(&want(arena)));
+
+    hear(&mut client, awaited("attic")).unwrap();
+    assert_eq!(client.view().screen, loading("attic", 0));
+    assert_eq!(asks(&mut client), [want(attic)]);
+    let [first, second] = halves(attic);
+    hear(&mut client, first).unwrap();
+    assert_eq!(client.view().screen, loading("attic", 50));
+    // It may be told again. The server has been asked already.
+    hear(&mut client, awaited("attic")).unwrap();
+    assert_eq!(client.view().screen, loading("attic", 50));
+    assert_eq!(asks(&mut client), []);
+    hear(&mut client, second).unwrap();
+    assert_eq!(client.view().screen, loading("attic", 100));
+    assert_eq!(asks(&mut client), [have(attic)]);
+    go_to(&mut client, WorldKind::Attic);
+    assert_eq!(client.view().screen, Screen::World);
+    assert!(client.map().is_some());
+}
+
+#[test]
+fn an_awaited_map_that_is_there_is_confirmed_again() {
+    let packs = cut(&small_bundle()).unwrap();
+    let mut client = full(&packs);
+    go_to(&mut client, WorldKind::Town);
+    hear(&mut client, awaited("arena")).unwrap();
+    let arena = map_pack(&packs, "arena");
+    assert_eq!(asks(&mut client), [have(arena)]);
+    assert_eq!(client.view().screen, loading("arena", 100));
+}
+
+/// Nothing can hurt the character between two worlds, and it can do nothing there.
+#[test]
+fn whoever_waits_for_a_map_is_in_no_world() {
+    let mut game = Game::start(WorldKind::Town);
+    game.tell(awaited("arena"));
+    assert_eq!(game.frames(10, &WALK), []);
+    assert_eq!(game.client.view().screen, loading("arena", 100));
+    assert_eq!((game.client.you(), game.client.map()), (None, None));
+    // The player may think better of it.
+    assert!(game.client.on_ask(game.now, &ClientMsg::ToMenu));
+    game.tell(ServerMsg::Welcome {
+        characters: Vec::new(),
+    });
+    assert_eq!(game.client.view().screen, Screen::Characters(Vec::new()));
+}
+
+/// The content has changed while the characters were shown, and somebody plays before the new town is
+/// there.
+#[test]
+fn a_map_may_be_awaited_from_the_list_of_characters() {
+    let (old, mut newer) = (cut(&small_bundle()).unwrap(), small_bundle());
+    newer.maps.get_mut("town").unwrap().spawn += 1.0;
+    let new = cut(&newer).unwrap();
+    let town = map_pack(&new, "town");
+    let mut client = full(&old);
+    let characters = Vec::new();
+    hear(&mut client, ServerMsg::Welcome { characters }).unwrap();
+    hear(&mut client, list_of(&new)).unwrap();
+    assert!(client.on_ask(0.0, &ClientMsg::Play { id: 1 }));
+    hear(&mut client, awaited("town")).unwrap();
+    assert_eq!(client.view().screen, loading("town", 0));
+    assert_eq!(asks(&mut client).last(), Some(&want(town)));
+    let [first, _] = halves(town);
+    hear(&mut client, first).unwrap();
+    assert_eq!(client.view().screen, loading("town", 50));
+
+    // And once more. What is left of the pack does not come any more.
+    newer.content.rules.player.speed_base = 2.0;
+    let newest = cut(&newer).unwrap();
+    hear(&mut client, list_of(&newest)).unwrap();
+    hear(&mut client, awaited("town")).unwrap();
+    assert_eq!(client.view().screen, loading("town", 0));
+    serve(&mut client, &newest);
+    assert_eq!(client.view().screen, loading("town", 100));
+    assert!(**client.bundle().unwrap() == newer);
+}
+
+/// Half of the arena, all of the attic, the rest of the arena.
+#[test]
+fn an_urgent_pack_interrupts_one_of_the_background_and_both_end_whole() {
+    let packs = cut(&small_bundle()).unwrap();
+    let [arena, attic] = ["arena", "attic"].map(|map| map_pack(&packs, map));
+    for other_is_urgent_too in [false, true] {
+        let mut client = open();
+        hear(&mut client, list_of(&packs)).unwrap();
+        for pack in &in_turn(&packs)[..3] {
+            hear_pack(&mut client, pack);
+        }
+        go_to(&mut client, WorldKind::Town);
+        if other_is_urgent_too {
+            hear(&mut client, awaited("arena")).unwrap();
+        }
+        assert_eq!(asks(&mut client).last(), Some(&want(arena)));
+        let [first, second] = halves(arena);
+        hear(&mut client, first).unwrap();
+        if other_is_urgent_too {
+            // The player has turned back.
+            go_to(&mut client, WorldKind::Town);
+        }
+        hear(&mut client, awaited("attic")).unwrap();
+        assert_eq!(asks(&mut client), [want(attic)]);
+        hear_pack(&mut client, attic);
+        assert_eq!(asks(&mut client), [have(attic)]);
+        go_to(&mut client, WorldKind::Attic);
+        go_to(&mut client, WorldKind::Town);
+        // It is still on its way, and goes on from where it stopped.
+        assert_eq!(asks(&mut client), []);
+        hear(&mut client, second).unwrap();
+        assert_eq!(asks(&mut client), [have(arena)]);
+        assert!(**client.bundle().unwrap() == small_bundle());
+    }
+}
+
+/// The server sends it because of a wish that has crossed the list, and stops when it hears that the
+/// client has the pack. What is on its way by then still comes.
+#[test]
+fn a_pack_that_the_shelf_has_after_all_may_come_by_halves() {
+    let old = cut(&small_bundle()).unwrap();
+    let mut newer = small_bundle();
+    newer.content.rules.player.speed_base = 2.0;
+    let new = cut(&newer).unwrap();
+    let common = &old[1];
+    assert_eq!(common.info, new[1].info);
+    for rest_comes in [false, true] {
+        let mut client = open();
+        hear(&mut client, list_of(&old)).unwrap();
+        hear_pack(&mut client, &old[0]);
+        assert_eq!(asks(&mut client).last(), Some(&want(common)));
+        tell(&mut client, list_of(&new)).unwrap();
+        let [first, second] = halves(common);
+        tell(&mut client, first).unwrap();
+        for hash in looks(&client.shelf_asks()) {
+            let found = (hash == common.info.hash).then(|| common.packed.clone());
+            client.on_shelf(hash, found);
+        }
+        if rest_comes {
+            tell(&mut client, second).unwrap();
+        }
+        let sent = serve(&mut client, &new);
+        let about_it = |m: &&ClientMsg| **m == have(common) || **m == want(common);
+        assert!(sent.iter().filter(about_it).eq([&have(common)]));
+        assert!(**client.bundle().unwrap() == newer);
+    }
+}
+
+#[test]
+fn after_one_map_has_changed_only_it_and_the_numbers_are_wanted() {
+    let (old, mut newer) = (cut(&bundle()).unwrap(), bundle());
+    newer.content.rules.player.speed_base = 2.0;
+    newer.maps.get_mut("attic").unwrap().spawn += 1.0;
+    let new = cut(&newer).unwrap();
+    let [numbers, attic] = [numbers_of(&new), map_pack(&new, "attic")];
+    for again in [false, true] {
+        let mut client = full(&old);
+        if again {
+            // What the last connection has brought counts on this one.
+            client.on_close();
+            client.on_open();
+        }
+        tell(&mut client, list_of(&new)).unwrap();
+        // Nor does the shelf have to be asked for the rest.
+        let sought = looks(&client.shelf_asks());
+        assert_eq!(sought, [numbers.info.hash, attic.info.hash]);
+        sought.iter().for_each(|hash| client.on_shelf(*hash, None));
+        let sent = serve(&mut client, &new);
+        let wants = sent.iter().filter(|m| matches!(m, ClientMsg::Want(_)));
+        assert!(wants.eq(&[want(numbers), want(attic)]), "{sent:?}");
+        // With a new list, the server has forgotten what was there.
+        for pack in &new {
+            let times = sent.iter().filter(|m| **m == have(pack)).count();
+            assert_eq!(times, 1);
+        }
+        assert!(**client.bundle().unwrap() == newer);
+    }
+}
+
+#[test]
+fn nothing_is_brought_twice_by_the_next_connection() {
+    let packs = cut(&small_bundle()).unwrap();
+    let mut client = full(&packs);
+    let bundle = client.bundle().unwrap().clone();
+    client.on_close();
+    client.on_open();
+    // It may all be out of date, so nobody can play yet.
+    let characters = Vec::new();
+    hear(&mut client, ServerMsg::Welcome { characters }).unwrap();
+    assert_eq!(client.view().screen, Screen::Connecting);
+    assert_eq!(asks(&mut client), []);
+    hear(&mut client, list_of(&packs)).unwrap();
+    assert_eq!(client.view().screen, Screen::Characters(Vec::new()));
+    assert_eq!(asks(&mut client), Vec::from_iter(packs.iter().map(have)));
+    assert_eq!(client.wanted(), 0);
+    // Whoever draws it need not load it again.
+    assert!(Arc::ptr_eq(client.bundle().unwrap(), &bundle));
+}
+
+#[test]
+fn a_part_nobody_asked_for_ends_the_connection() {
+    let packs = cut(&small_bundle()).unwrap();
+    let first_of = |pack| ServerMsg::Part(PackPart::split(pack).remove(0));
+    let error = Err(PartError::OtherPack.into());
+    assert_eq!(hear(&mut open(), first_of(&packs[0])), error);
+    let mut client = open();
+    hear(&mut client, list_of(&packs)).unwrap();
+    // It is on the list, but its turn has not come.
+    assert_eq!(hear(&mut client, first_of(&packs[1])), error);
+}
+
+/// Nobody has to hold more than the list has promised.
+#[test]
+fn a_pack_is_as_long_as_the_list_says() {
+    let packs = cut(&small_bundle()).unwrap();
+    let mut client = open();
+    hear(&mut client, list_of(&packs)).unwrap();
+    let mut part = PackPart::split(&packs[0]).remove(0);
+    let listed = part.total;
+    part.total += 1;
+    let total = part.total;
+    let error = PartError::NotAsListed { total, listed };
+    assert_eq!(hear(&mut client, ServerMsg::Part(part)), Err(error.into()));
+}
+
+#[test]
+fn content_that_is_not_sound_is_an_error() {
+    let packs = cut(&small_bundle()).unwrap();
+    let bad_list = hear(&mut open(), list_of(&packs[1..]));
+    assert_eq!(bad_list, Err(PackError::BadList.into()));
+
+    let mut bundle = small_bundle();
+    bundle.maps.get_mut("town").unwrap().tiles.clear();
+    let packs = cut(&bundle).unwrap();
+    let mut client = open();
+    hear(&mut client, list_of(&packs)).unwrap();
+    hear_pack(&mut client, &packs[0]);
+    hear_pack(&mut client, &packs[1]);
+    let mut parts = PackPart::split(map_pack(&packs, "town")).into_iter();
+    let heard = parts.try_for_each(|part| hear(&mut client, ServerMsg::Part(part)));
+    let unsound = PackError::Unsound("a map has unsound tiles");
+    assert_eq!(heard, Err(unsound.into()));
+}
+
+/// The client has asked for a pack just before it hears of newer content.
+#[test]
+fn a_pack_of_an_old_list_does_not_reach_the_bundle() {
+    let old = cut(&small_bundle()).unwrap();
+    let mut newer = small_bundle();
+    newer.content.rules.player.speed_base = 2.0;
+    newer.maps.get_mut("town").unwrap().spawn += 1.0;
+    let new = cut(&newer).unwrap();
+    assert_ne!(old[0].info.hash, new[0].info.hash);
+
+    // At every step of the first download.
+    for (there, late) in in_turn(&old).into_iter().enumerate() {
+        let mut client = open();
+        hear(&mut client, list_of(&old)).unwrap();
+        for pack in &in_turn(&old)[..there] {
+            hear_pack(&mut client, pack);
+        }
+        let [first, second] = halves(late);
+        hear(&mut client, first).unwrap();
+        asks(&mut client);
+        hear(&mut client, list_of(&new)).unwrap();
+        let is_listed = new.iter().any(|pack| pack.info == late.info);
+        if !is_listed {
+            tell(&mut client, second).unwrap();
+            assert_eq!(client.shelf_asks(), []);
+        }
+        let sent = serve(&mut client, &new);
+        assert_eq!(sent.contains(&have(late)), is_listed);
+        assert!(**client.bundle().unwrap() == newer);
+        if !is_listed {
+            // Or all of it comes only now.
+            hear_pack(&mut client, late);
+            assert_eq!(asks(&mut client), []);
+            assert!(**client.bundle().unwrap() == newer);
+        }
+    }
+}
+
+/// The server hears of the wish only after it has told of the new list, so the pack comes without being
+/// asked for again. At whatever moment that is, and even if it then comes twice.
+#[test]
+fn a_want_that_crosses_a_new_list_naming_the_same_pack_does_no_harm() {
+    let old = cut(&small_bundle()).unwrap();
+    let mut newer = small_bundle();
+    newer.content.rules.player.speed_base = 2.0;
+    let new = cut(&newer).unwrap();
+    let turns = in_turn(&new);
+    for (there, crossing) in turns.iter().enumerate().skip(1) {
+        assert!(old.iter().any(|pack| pack.info == crossing.info));
+        // The shelf may answer before all parts, between them and after them.
+        for answered in 0..3 {
+            let mut client = open();
+            hear(&mut client, list_of(&old)).unwrap();
+            for pack in &in_turn(&old)[..there] {
+                hear_pack(&mut client, pack);
+            }
+            assert_eq!(asks(&mut client).last(), Some(&want(crossing)));
+            tell(&mut client, list_of(&new)).unwrap();
+            for (i, half) in halves(crossing).into_iter().enumerate() {
+                if i == answered {
+                    find_nothing(&mut client);
+                }
+                tell(&mut client, half).unwrap();
+            }
+            find_nothing(&mut client);
+            let sent = serve(&mut client, &new);
+            assert!(sent.contains(&have(crossing)));
+            assert!(!sent.contains(&want(crossing)));
+            hear_pack(&mut client, crossing);
+            assert_eq!(asks(&mut client), []);
+            assert!(**client.bundle().unwrap() == newer);
+        }
+    }
+}
+
+/// What comes between two frames is heard before anything is sent. By then the server has other packs,
+/// and what the client has of the old ones, it asks for again.
+#[test]
+fn what_was_not_sent_before_a_new_list_is_not_sent_at_all() {
+    let old = cut(&small_bundle()).unwrap();
+    let mut newer = small_bundle();
+    newer.content.rules.player.speed_base = 2.0;
+    let new = cut(&newer).unwrap();
+    assert_ne!(old[0].info, new[0].info);
+    assert_eq!(old[1].info, new[1].info);
+
+    // From two lists in a row to a download that was over.
+    for there in 0..=old.len() {
+        let mut client = open();
+        hear(&mut client, list_of(&old)).unwrap();
+        for pack in &in_turn(&old)[..there] {
+            hear_pack(&mut client, pack);
+        }
+        hear(&mut client, list_of(&new)).unwrap();
+        // What is there has to be looked at with the new numbers first.
+        assert_eq!(asks(&mut client), [want(&new[0])], "{there} packs");
+        hear_pack(&mut client, &new[0]);
+        let sent = serve(&mut client, &new);
+        for pack in &new {
+            let times = sent.iter().filter(|m| **m == have(pack)).count();
+            assert_eq!(times, 1, "{there} packs");
+        }
+        assert!(**client.bundle().unwrap() == newer);
+    }
+}
+
+/// With a new list, the server drops what is left of a pack. If the pack is on that list too, it comes
+/// again from its beginning.
+#[test]
+fn a_pack_that_a_new_list_has_broken_off_begins_again() {
+    let old = cut(&bundle()).unwrap();
+    let mut newer = bundle();
+    newer.content.rules.player.speed_base = 2.0;
+    let new = cut(&newer).unwrap();
+    assert_eq!(old[1].info, new[1].info);
+    let parts = PackPart::split(&old[1]);
+    assert!(parts.len() > 1);
+
+    let mut client = open();
+    hear(&mut client, list_of(&old)).unwrap();
+    hear_pack(&mut client, &old[0]);
+    hear(&mut client, ServerMsg::Part(parts[0].clone())).unwrap();
+    hear(&mut client, list_of(&new)).unwrap();
+    assert!(serve(&mut client, &new).contains(&want(&new[1])));
+    assert!(**client.bundle().unwrap() == newer);
+}
+
+#[test]
+fn half_a_pack_is_forgotten_with_its_connection() {
+    let packs = cut(&small_bundle()).unwrap();
+    let town = map_pack(&packs, "town");
+    let mut client = open();
+    hear(&mut client, list_of(&packs)).unwrap();
+    for pack in &in_turn(&packs)[..2] {
+        hear_pack(&mut client, pack);
+    }
+    let [first, second] = halves(town);
+    hear(&mut client, first).unwrap();
+    client.on_close();
+    client.on_open();
+    tell(&mut client, list_of(&packs)).unwrap();
+    let shelf_asks = client.shelf_asks();
+    assert!(
+        !shelf_asks
+            .iter()
+            .any(|ask| matches!(ask, ShelfAsk::Put(..)))
+    );
+    looks(&shelf_asks)
+        .iter()
+        .for_each(|hash| client.on_shelf(*hash, None));
+    let whole = Vec::from_iter(packs[..2].iter().map(have));
+    assert_eq!(asks(&mut client), [whole, vec![want(town)]].concat());
+    // Its end does not fit the half of the last connection.
+    let middle = town.packed.len().div_ceil(2) as u32;
+    let error = PartError::OutOfOrder {
+        start: middle,
+        known: 0,
+    };
+    assert_eq!(tell(&mut client, second), Err(error.into()));
+    assert_eq!(client.shelf_asks(), []);
+}
+
+#[test]
+fn what_was_to_be_asked_for_ends_with_the_connection() {
+    let packs = cut(&small_bundle()).unwrap();
+    let mut client = open();
+    hear(&mut client, list_of(&packs)).unwrap();
+    client.on_close();
+    assert_eq!(asks(&mut client), []);
+    client.on_open();
+    assert_eq!(asks(&mut client), []);
+    // Nor has the new connection asked for anything.
+    let part = ServerMsg::Part(PackPart::split(&packs[0]).remove(0));
+    assert_eq!(hear(&mut client, part), Err(PartError::OtherPack.into()));
 }
 
 // --- Bullets -------------------------------------------------------------------------------------
@@ -1101,9 +1905,7 @@ fn shots_are_those_of_what_was_worn_on_their_tick() {
         game.bundle.content.rules.player.pot_points = 6;
         let (map, content) = (game.world.map().clone(), game.bundle.content.clone());
         game.world.set_content(map, content.into());
-        for part in parts(&game.bundle) {
-            game.tell(part);
-        }
+        bring(&mut game.client, game.now, &game.bundle);
         let character = Character {
             bag,
             ..starter(&game.bundle)
@@ -1357,9 +2159,7 @@ fn health_bar_follows_the_hits() {
         late.on_message(now, &encode(&message)).unwrap();
     };
     late.on_open();
-    for part in parts(&game.bundle) {
-        tell(&mut late, game.now, part);
-    }
+    bring(&mut late, game.now, &game.bundle);
     let character = Character {
         id: 2,
         ..starter(&game.bundle)
@@ -2441,6 +3241,8 @@ struct Line {
     /// What the next poll brings.
     events: Vec<SocketEvent>,
     sent: Vec<ClientMsg>,
+    /// What the server sends parts of when it is asked to.
+    packs: Vec<Pack>,
     /// Whether the server refuses connections.
     down: bool,
     /// Whether nobody answers at all.
@@ -2451,7 +3253,17 @@ struct FakeSocket(Rc<RefCell<Line>>);
 
 impl Socket for FakeSocket {
     fn send(&mut self, bytes: Vec<u8>) {
-        self.0.borrow_mut().sent.push(decode(&bytes).unwrap());
+        let Line {
+            events,
+            sent,
+            packs,
+            ..
+        } = &mut *self.0.borrow_mut();
+        let asked: ClientMsg = decode(&bytes).unwrap();
+        let wanted = packs.iter().find(|pack| asked == want(pack));
+        let parts = wanted.into_iter().flat_map(PackPart::split);
+        events.extend(parts.map(|part| message(ServerMsg::Part(part))));
+        sent.push(asked);
     }
 
     fn poll(&mut self) -> Vec<SocketEvent> {
@@ -2471,22 +3283,20 @@ fn small_bundle() -> Bundle {
 /// Whoever gets a connection gets the content.
 fn driver() -> (Driver, Rc<RefCell<Line>>) {
     let line = Rc::new(RefCell::new(Line::default()));
+    line.borrow_mut().packs = cut(&small_bundle()).unwrap();
     let far_end = line.clone();
-    let content = encode(&ServerMsg::Content(Box::new(small_bundle())));
-    let parts = ContentPart::split(&content).unwrap();
-    let parts = parts.into_iter().map(ServerMsg::Part);
-    let content: Vec<_> = parts.map(message).collect();
     let connect = move || -> Box<dyn Socket> {
         let mut line = far_end.borrow_mut();
         line.attempts += 1;
         line.events = match (line.silent, line.down) {
             (true, _) => Vec::new(),
             (false, true) => vec![SocketEvent::Closed],
-            (false, false) => [vec![SocketEvent::Open], content.clone()].concat(),
+            (false, false) => vec![SocketEvent::Open, message(list_of(&line.packs))],
         };
         Box::new(FakeSocket(far_end.clone()))
     };
-    let driver = Driver::new("owner".to_owned(), Box::new(connect));
+    let shelf = Box::new(NoShelf::default());
+    let driver = Driver::new("owner".to_owned(), Box::new(connect), shelf);
     (driver, line)
 }
 
@@ -2510,7 +3320,13 @@ fn server_loss_and_return() {
     let mut now = 100.0;
     assert_eq!(driver.client.view().screen, Screen::Connecting);
     pump(&mut driver, &mut now, 0.5);
-    assert_eq!(line.borrow().sent, [hello(), ClientMsg::Ping(1)]);
+    let sent = std::mem::take(&mut line.borrow_mut().sent);
+    let (content, sent): (Vec<_>, Vec<_>) = sent.into_iter().partition(is_about_packs);
+    assert_eq!(sent, [hello(), ClientMsg::Ping(1)]);
+    let packs = cut(&small_bundle()).unwrap();
+    let turns = in_turn(&packs).into_iter();
+    let expected = turns.flat_map(|pack| [want(pack), have(pack)]);
+    assert_eq!(content, Vec::from_iter(expected));
     let bundle = bundle();
     let character = starter(&bundle);
     let summary = CharacterSummary {
@@ -2703,7 +3519,9 @@ fn nothing_more_is_asked_for_before_the_answer() {
     let asked = |line: &RefCell<Line>| {
         let sent = std::mem::take(&mut line.borrow_mut().sent);
         let mut asked = sent.into_iter();
-        asked.find(|m| !matches!(m, ClientMsg::Ping(_) | ClientMsg::Hello { .. }))
+        asked.find(|m| {
+            !matches!(m, ClientMsg::Ping(_) | ClientMsg::Hello { .. }) && !is_about_packs(m)
+        })
     };
     assert_eq!(asked(&line), None);
 
@@ -2742,8 +3560,9 @@ fn nothing_more_is_asked_for_before_the_answer() {
     driver.send(create());
     let bundle = bundle();
     let enter = enter(&bundle);
-    let content = parts(&bundle).into_iter().map(message);
-    line.borrow_mut().events = content.chain([enter]).collect();
+    line.borrow_mut().packs = cut(&bundle).unwrap();
+    let list = message(list_of(&line.borrow().packs));
+    line.borrow_mut().events = vec![list, enter];
     pump(&mut driver, &mut now, 0.1);
     assert_eq!(driver.client.view().screen, Screen::World);
     assert!(!driver.client.view().waiting);
@@ -2768,10 +3587,14 @@ fn a_late_answer_still_counts() {
 
 /// Into the town.
 fn enter(bundle: &Bundle) -> SocketEvent {
+    enter_world(bundle, WorldKind::Town)
+}
+
+fn enter_world(bundle: &Bundle, world: WorldKind) -> SocketEvent {
     let character = starter(bundle);
     message(ServerMsg::Enter {
-        world: WorldKind::Town,
-        map: map_of(WorldKind::Town).to_owned(),
+        world,
+        map: map_of(world).to_owned(),
         tick: 100,
         you: ME,
         state: PlayerState::enter(&character, &bundle.content, vec2(5.0, 5.0), 100),
@@ -2788,8 +3611,9 @@ fn a_connection_that_is_given_up_begins_anew_when_the_player_is_back() {
     pump(&mut driver, &mut now, 0.5);
     let bundle = bundle();
     let enter = enter(&bundle);
-    let content = parts(&bundle).into_iter().map(message);
-    line.borrow_mut().events = content.chain([enter]).collect();
+    line.borrow_mut().packs = cut(&bundle).unwrap();
+    let list = message(list_of(&line.borrow().packs));
+    line.borrow_mut().events = vec![list, enter];
     pump(&mut driver, &mut now, 0.1);
     assert_eq!(driver.client.view().screen, Screen::World);
     let sockets = Rc::strong_count(&line);
@@ -2863,9 +3687,12 @@ fn a_message_that_makes_no_sense_ends_the_connection() {
     pump(&mut driver, &mut now, 6.0);
     assert_eq!(notice(&driver), None);
     line.borrow_mut().down = true;
-    let mut parts = parts(&bundle());
-    parts.remove(1);
-    line.borrow_mut().events = parts.into_iter().map(message).collect();
+    let packs = cut(&bundle()).unwrap();
+    line.borrow_mut().events = vec![message(list_of(&packs))];
+    pump(&mut driver, &mut now, TICK);
+    assert_eq!(line.borrow().sent.last(), Some(&want(&packs[0])));
+    let [_, second] = halves(&packs[0]);
+    line.borrow_mut().events = vec![message(second)];
     pump(&mut driver, &mut now, TICK);
     assert_eq!(driver.client.view().screen, Screen::ServerDown);
     assert_ne!(
@@ -2874,10 +3701,10 @@ fn a_message_that_makes_no_sense_ends_the_connection() {
     );
 }
 
-/// Nothing is wrong with the content but that it does not come in parts, and that it is too large for
-/// one message. The socket of the browser leaves such a message empty.
+/// Nothing is wrong with the pack but that it does not come in parts, which makes it too large for one
+/// message. The socket of the browser leaves such a message empty.
 #[test]
-fn content_in_one_message_ends_the_connection_in_the_same_way() {
+fn a_pack_in_one_message_ends_the_connection_in_the_same_way() {
     let end = |bytes| {
         let (mut driver, line) = driver();
         let mut now = 0.0;
@@ -2890,10 +3717,19 @@ fn content_in_one_message_ends_the_connection_in_the_same_way() {
     };
     let unclear = end(vec![200, 1, 2]);
     assert!(matches!(unclear, (Screen::ServerDown, Some(_))));
-    let content = |bundle| encode(&ServerMsg::Content(Box::new(bundle)));
-    let (small, large) = (content(small_bundle()), content(bundle()));
-    assert!(small.len() < MAX_SERVER_MESSAGE && large.len() > MAX_SERVER_MESSAGE);
-    for bytes in [small, large, Vec::new()] {
+    let packs = cut(&bundle()).unwrap();
+    let largest = packs
+        .into_iter()
+        .max_by_key(|pack| pack.info.bytes)
+        .unwrap();
+    let whole = encode(&ServerMsg::Part(PackPart {
+        pack: largest.info.hash,
+        total: largest.info.bytes,
+        start: 0,
+        bytes: largest.packed,
+    }));
+    assert!(whole.len() > MAX_SERVER_MESSAGE);
+    for bytes in [whole, Vec::new()] {
         assert_eq!(end(bytes), unclear);
     }
 }
@@ -2946,7 +3782,7 @@ impl Game {
     fn wishes(&mut self) -> Vec<DevCommand> {
         self.now += 1.5 * TICK;
         let mut sent = self.client.frame(self.now, &STILL);
-        sent.retain(|message| !matches!(message, ClientMsg::Ping(_)));
+        sent.retain(|message| !matches!(message, ClientMsg::Ping(_)) && !is_about_packs(message));
         let inputs = matches!(sent.pop(), Some(ClientMsg::Inputs { .. }));
         assert!(inputs, "{sent:?}");
         let wishes = sent.into_iter().map(|message| match message {
@@ -2997,9 +3833,7 @@ fn a_switch_holds_from_one_stay_to_the_next() {
         if lost {
             game.client.on_close();
             game.client.on_open();
-            for part in parts(&game.bundle) {
-                game.tell(part);
-            }
+            bring(&mut game.client, game.now, &game.bundle);
         }
         game.enter();
         assert_eq!(game.wishes(), [DevCommand::Switches(SAFE)], "{lost}");
@@ -3026,9 +3860,7 @@ fn a_server_for_players_is_asked_only_once() {
         if closes {
             game.client.on_close();
             game.client.on_open();
-            for part in parts(&game.bundle) {
-                game.tell(part);
-            }
+            bring(&mut game.client, game.now, &game.bundle);
             game.tell(ServerMsg::Welcome {
                 characters: Vec::new(),
             });

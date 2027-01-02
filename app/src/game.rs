@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use client::{Camera, Client, Driver, Screen, Sight, Socket, ViewState, nearest_bag};
+use client::{Camera, Client, Driver, Screen, Shelf, Sight, Socket, ViewState, nearest_bag};
 use glam::Vec2;
 use protocol::ClientMsg;
 use protocol::bench::SCENE;
@@ -88,9 +88,10 @@ impl Game {
         (settings, trouble): (Settings, Option<String>),
         save: Save,
         connect: Box<dyn FnMut() -> Box<dyn Socket>>,
+        shelf: Box<dyn Shelf>,
     ) -> Self {
         Self {
-            driver: Driver::new(profile, connect),
+            driver: Driver::new(profile, connect, shelf),
             camerawork: Camerawork::new(settings.sight),
             input: InputState::new(settings),
             hands: Hands::default(),
@@ -527,6 +528,11 @@ impl Game {
         self.driver.client.character()
     }
 
+    #[cfg(any(test, all(feature = "e2e", target_arch = "wasm32")))]
+    pub fn packs_wanted(&self) -> u32 {
+        self.driver.client.wanted()
+    }
+
     /// For a field with this way from its middle to its bottom right corner. Empty without a world.
     pub fn scene(&self, half: Vec2) -> Vec<DrawItem<'_>> {
         let field = Field {
@@ -649,11 +655,11 @@ pub(crate) mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use client::SocketEvent;
+    use client::{NoShelf, SocketEvent};
     use egui::{Event, Modifiers, PointerButton, Pos2, Rect, Shape};
     use glam::vec2;
     use protocol::bench::{BULLETS, Display, ENEMIES};
-    use protocol::{ContentPart, Notice, Refusal, ServerMsg, Snapshot, decode, encode};
+    use protocol::{Notice, Pack, PackPart, Refusal, ServerMsg, Snapshot, cut, decode, encode};
     use sim::EntityId;
     use sim::bullets::Emission;
     use sim::character::{Character, CharacterSummary, Item};
@@ -680,13 +686,25 @@ pub(crate) mod tests {
         events: Vec<SocketEvent>,
         sent: Vec<ClientMsg>,
         attempts: usize,
+        /// Each of them comes when the client asks for it.
+        packs: Vec<Pack>,
     }
 
     struct LineSocket(Rc<RefCell<Line>>);
 
     impl Socket for LineSocket {
         fn send(&mut self, bytes: Vec<u8>) {
-            self.0.borrow_mut().sent.push(decode(&bytes).unwrap());
+            let message = decode(&bytes).unwrap();
+            if let ClientMsg::Want(hash) = message {
+                let line = self.0.borrow();
+                let pack = line.packs.iter().find(|pack| pack.info.hash == hash);
+                let parts = PackPart::split(pack.expect("the pack is on the list"));
+                drop(line);
+                parts
+                    .into_iter()
+                    .for_each(|part| say(&self.0, ServerMsg::Part(part)));
+            }
+            self.0.borrow_mut().sent.push(message);
         }
 
         fn poll(&mut self) -> Vec<SocketEvent> {
@@ -703,7 +721,14 @@ pub(crate) mod tests {
             Box::new(LineSocket(end.clone())) as Box<dyn Socket>
         });
         let save = Box::new(|_: &Settings| Ok(()));
-        let mut game = Game::new("player".to_owned(), Default::default(), save, connect);
+        let shelf = Box::new(NoShelf::default());
+        let mut game = Game::new(
+            "player".to_owned(),
+            Default::default(),
+            save,
+            connect,
+            shelf,
+        );
         game.frame(1.0);
         (game, line)
     }
@@ -752,7 +777,7 @@ pub(crate) mod tests {
         };
         say_content(&line, bundle);
         say(&line, list);
-        game.frame(1.0);
+        download(&mut game, &line);
         assert!(matches!(game.view().screen, Screen::Characters(_)));
         line.borrow_mut().sent.clear();
         (game, line)
@@ -765,9 +790,16 @@ pub(crate) mod tests {
     }
 
     fn say_content(line: &RefCell<Line>, bundle: Bundle) {
-        let content = encode(&ServerMsg::Content(Box::new(bundle)));
-        for part in ContentPart::split(&content).unwrap() {
-            say(line, ServerMsg::Part(part));
+        let packs = cut(&bundle).unwrap();
+        let list = packs.iter().map(|pack| pack.info.clone()).collect();
+        line.borrow_mut().packs = packs;
+        say(line, ServerMsg::Packs(list));
+    }
+
+    /// The game gets everything that it wants, one second after the start.
+    fn download(game: &mut Game, line: &RefCell<Line>) {
+        while !line.borrow().events.is_empty() {
+            game.frame(1.0);
         }
     }
 
@@ -805,6 +837,7 @@ pub(crate) mod tests {
         let (mut game, line) = connected();
         let enter = enter(&bundle, world, map);
         say_content(&line, bundle);
+        download(&mut game, &line);
         say(&line, enter);
         game.frame(1.0);
         assert_eq!(game.view().screen, Screen::World);
@@ -936,7 +969,8 @@ pub(crate) mod tests {
             }
             let sent = line.borrow().sent.clone();
             let asked = sent.into_iter().filter(|message| {
-                !matches!(message, ClientMsg::Inputs { .. } | ClientMsg::Ping { .. })
+                use ClientMsg::{Have, Inputs, Ping, Want};
+                !matches!(message, Inputs { .. } | Ping(_) | Want(_) | Have(_))
             });
             Vec::from_iter(asked)
         };
@@ -1392,7 +1426,8 @@ pub(crate) mod tests {
         };
         let connect = Box::new(|| Box::new(LineSocket(Rc::default())) as Box<dyn Socket>);
         let save = Box::new(|_: &Settings| Ok(()));
-        let mut game = Game::new("player".to_owned(), (settings, None), save, connect);
+        let shelf = Box::new(NoShelf::default());
+        let mut game = Game::new("player".to_owned(), (settings, None), save, connect, shelf);
         game.frame(0.01);
         assert_eq!(sees(&game), centered);
     }
@@ -1671,6 +1706,58 @@ pub(crate) mod tests {
         assert_eq!(intent.buttons, 0);
         let asked = [ClientMsg::EnterPortal, ClientMsg::Escape];
         assert!(!line.borrow().sent.iter().any(|m| asked.contains(m)));
+    }
+
+    #[test]
+    fn on_the_way_to_a_map_the_player_sees_how_far_it_is_and_can_do_nothing() {
+        let (mut game, line) = in_town();
+        let says = |game: &mut Game| -> Vec<String> {
+            let texts = Page::new().draw(game, Vec::new()).into_iter();
+            texts.map(|(text, _)| text).collect()
+        };
+        // Held all the while.
+        game.key(KeyCode::KeyW, true);
+        assert!(!play(&mut game, &line, 60, 0.1).is_empty());
+
+        let mut bundle = content::load(DATA.as_ref()).unwrap();
+        bundle.maps.get_mut("attic").unwrap().spawn += 1.0;
+        let attic = enter(&bundle, WorldKind::Attic, "attic");
+        say_content(&line, bundle);
+        let map = "attic".to_owned();
+        say(&line, ServerMsg::Awaited { map });
+        game.frame(1.2);
+        let mut parts = std::mem::take(&mut line.borrow_mut().events);
+        assert!(parts.len() > 2, "the map is on its way");
+        assert_eq!(says(&mut game), ["Загрузка: 0 %"]);
+
+        let rest = parts.split_off(parts.len() / 2);
+        for (parts, least) in [(parts, 1), (rest, 100)] {
+            line.borrow_mut().events = parts;
+            game.frame(game.now + 0.1);
+            let percent = match &game.view().screen {
+                Screen::Loading { percent, .. } => *percent,
+                other => panic!("{other:?}"),
+            };
+            assert!((least..=100).contains(&percent));
+            assert_eq!(says(&mut game), [format!("Загрузка: {percent} %")]);
+
+            line.borrow_mut().sent.clear();
+            tap(&mut game);
+            for key in [KeyCode::KeyX, KeyCode::KeyR, KeyCode::KeyI, KeyCode::Escape] {
+                press(&mut game, key);
+            }
+            assert_eq!(line.borrow().sent, []);
+            assert!(play(&mut game, &line, 60, 0.5).is_empty());
+            assert_eq!(degrees(&game), 0.0);
+            assert!(!game.input.auto());
+        }
+
+        // What is held still counts there, and what was tapped does not.
+        say(&line, attic);
+        let inputs = play(&mut game, &line, 60, 0.5).concat();
+        assert_eq!(game.view().world, WorldKind::Attic);
+        assert!(inputs.iter().any(|input| input.mv.is_some()));
+        assert!(inputs.iter().all(|input| input.buttons == 0));
     }
 
     #[test]

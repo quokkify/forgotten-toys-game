@@ -1,7 +1,7 @@
 use protocol::{ClientMsg, encode};
 
 use crate::clock::MAX_BREAK;
-use crate::{Client, Intent, Socket, SocketEvent};
+use crate::{Client, Intent, Shelf, Socket, SocketEvent, use_shelf};
 
 /// Seconds from one attempt to connect to the next.
 const RETRY_EVERY: f64 = 1.0;
@@ -12,6 +12,7 @@ const CONNECT_LIMIT: f64 = 5.0;
 pub struct Driver {
     pub client: Client,
     connect: Box<dyn FnMut() -> Box<dyn Socket>>,
+    shelf: Box<dyn Shelf>,
     socket: Option<Box<dyn Socket>>,
     retry_at: Option<f64>,
     /// How many seconds `socket` has been waiting for the connection, `None` once it is there.
@@ -21,10 +22,15 @@ pub struct Driver {
 }
 
 impl Driver {
-    pub fn new(profile: String, connect: Box<dyn FnMut() -> Box<dyn Socket>>) -> Self {
+    pub fn new(
+        profile: String,
+        connect: Box<dyn FnMut() -> Box<dyn Socket>>,
+        shelf: Box<dyn Shelf>,
+    ) -> Self {
         Self {
             client: Client::new(profile),
             connect,
+            shelf,
             socket: None,
             retry_at: None,
             waited: None,
@@ -65,6 +71,7 @@ impl Driver {
         if self.waited.is_some_and(|secs| secs >= CONNECT_LIMIT) {
             self.hang_up();
         }
+        use_shelf(&mut self.client, &mut *self.shelf);
         for message in self.client.frame(now, intent) {
             self.send(message);
         }

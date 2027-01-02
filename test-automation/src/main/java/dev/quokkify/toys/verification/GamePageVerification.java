@@ -106,6 +106,13 @@ public class GamePageVerification extends Verification<GamePageSteps, GamePageVe
     return this;
   }
 
+  @Step("Страница ничего не скачивала с сервера по частям")
+  public GamePageVerification nothingWasDownloaded() {
+    GameState state = page.state().orElseThrow();
+    Assertions.assertThat(state.packsWanted()).as("Частей, которые страница попросила у сервера").isZero();
+    return this;
+  }
+
   private static long colours(BufferedImage picture) {
     int width = picture.getWidth();
     int height = picture.getHeight();

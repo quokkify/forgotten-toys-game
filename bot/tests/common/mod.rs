@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 
 use client::{Socket, SocketEvent, connect};
 use glam::Vec2;
-use protocol::{ClientMsg, ContentParts, PROTOCOL_VERSION, ServerMsg, Snapshot, decode, encode};
+use protocol::{ClientMsg, PROTOCOL_VERSION, ServerMsg, Snapshot, decode, encode};
 use server::store::Store;
-use server::{ServerConfig, TestHooks, copy_content, drop_pictures};
+use server::{Download, ServerConfig, TestHooks, copy_content, drop_pictures};
 use sim::bullets::Emission;
 use sim::character::{Character, CharacterId, CharacterSummary};
 use sim::defs::{Bundle, ClassId, EnemyDefId, PatternId};
@@ -98,7 +98,9 @@ pub struct Player {
     pub name: String,
     socket: Box<dyn Socket>,
     waiting: VecDeque<ServerMsg>,
-    parts: ContentParts,
+    download: Download,
+    /// The last content that is complete.
+    bundle: Option<Bundle>,
     open: bool,
     closed: bool,
     /// In the world where it has come in last.
@@ -122,7 +124,8 @@ impl Player {
             name: name.to_owned(),
             socket: connect(&format!("ws://{addr}/ws"), None),
             waiting: VecDeque::new(),
-            parts: ContentParts::default(),
+            download: Download::default(),
+            bundle: None,
             open: false,
             closed: false,
             you: EntityId(0),
@@ -141,11 +144,9 @@ impl Player {
             profile: name.to_owned(),
         });
         let characters = player.characters().await;
-        let content = player.find("the content", |m| match m {
-            ServerMsg::Content(bundle) => Some(*bundle),
-            _ => None,
-        });
-        let content = content.await;
+        let all_there = |m| matches!(m, ServerMsg::Packs(_)).then_some(());
+        player.find("the content", all_there).await;
+        let content = player.bundle.clone().unwrap();
         (player, characters, content)
     }
 
@@ -174,15 +175,27 @@ impl Player {
         self.send(&ClientMsg::Inv { you, action });
     }
 
-    /// Picks up what has come, without waiting for anything.
+    /// Picks up what has come, without waiting for anything. The list of the packs counts as there
+    /// when the last of them is.
     pub fn poll(&mut self) {
         for event in self.socket.poll() {
             match event {
                 SocketEvent::Open => self.open = true,
                 SocketEvent::Message(bytes) => match decode(&bytes).unwrap() {
+                    ServerMsg::Packs(list) => {
+                        if let Some(want) = self.download.begin(list) {
+                            self.send(&want);
+                        }
+                    }
                     ServerMsg::Part(part) => {
-                        let content = self.parts.add(part).unwrap();
-                        self.waiting.extend(content.map(ServerMsg::Content));
+                        let (answers, whole) = self.download.add(part);
+                        for answer in answers {
+                            self.send(&answer);
+                        }
+                        if let Some((list, bundle)) = whole {
+                            self.bundle = Some(bundle);
+                            self.waiting.push_back(ServerMsg::Packs(list));
+                        }
                     }
                     message => self.waiting.push_back(message),
                 },

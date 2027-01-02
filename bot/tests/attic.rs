@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use bot::{Brain, WalkTo};
-use client::{Client, Driver, Intent, Screen, ViewState, connect};
+use client::{Client, Driver, Intent, NoShelf, Screen, ViewState, connect};
 use common::{config, write_content};
 use glam::Vec2;
 use protocol::ClientMsg;
@@ -67,7 +67,11 @@ impl Bot {
     fn new(name: &str, server: SocketAddr) -> Self {
         let connect = move || connect(&format!("ws://{server}/ws"), None);
         Self {
-            driver: Driver::new(name.to_owned(), Box::new(connect)),
+            driver: Driver::new(
+                name.to_owned(),
+                Box::new(connect),
+                Box::new(NoShelf::default()),
+            ),
             brain: Box::new(Wait),
             stop: (Vec2::ZERO, 0),
         }
