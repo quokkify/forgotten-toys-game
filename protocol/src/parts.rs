@@ -11,8 +11,10 @@ use crate::DecodeError;
 use crate::packs::{Pack, PackHash};
 
 /// The most bytes of all packs together, packed and not. In memory, their lists can take 48 times
-/// that, 0.8 GB, and about half as much in a browser, where an address has 32 bits instead of 64. The
-/// game needs much less, see `./size why`.
+/// that, 0.8 GB, and about half as much in a browser, where an address has 32 bits instead of 64. A
+/// client has all of it twice, in `Held` and in the bundle that is made of it, which is up to 1.6 GB,
+/// and 2.4 GB for the moment in which a new bundle takes the place of the last one. The game needs
+/// much less, see `./size why`.
 pub const MAX_CONTENT: usize = 16 << 20;
 /// The most bytes of one part: half a second of a link with 1 Mbit/s.
 pub const MAX_PART: usize = 64 << 10;

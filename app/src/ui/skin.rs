@@ -118,7 +118,7 @@ impl Skin {
 
     /// A sprite of the game, as large as it can be in `room`, which is in points. None if `bundle`
     /// has no such item or figure, or if `cut` leaves it out. After a change of the bundle, call
-    /// `forget_sprites`.
+    /// `forget_sprites`, unless the two have the same icons: `has_same_icons`.
     pub fn sprite(
         &self,
         ctx: &Context,

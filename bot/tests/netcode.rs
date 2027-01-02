@@ -155,8 +155,9 @@ fn hits_match_across_pauses() {
         assert!(harness.world.player(PLAYER).is_some());
     };
     // Not on whole seconds: over 150 ms with a slow start, the player is then sent to town. Of 20 moments
-    // within a second, 2 were like that, and it was the same before the content came in packs. Why is not
-    // known.
+    // within a second, 2 are like that, and why is not known. Before the content came in packs, this test
+    // passed with pauses on whole seconds and with 0.9 s below. Whether that code had such moments too,
+    // nobody has measured.
     let every = |secs: u32, pause: f64| {
         let starts = (secs..60).step_by(secs as usize);
         let starts = starts.map(|start| f64::from(start) + 0.5);

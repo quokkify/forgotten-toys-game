@@ -203,7 +203,7 @@ fn map(name: &str) -> PackKind {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_bot_with_an_empty_shelf_reaches_the_town_with_three_packs() {
+async fn a_bot_with_an_empty_shelf_is_in_town_before_any_other_map_is_there() {
     use Step::{Characters, Have, Want};
     let stage = Stage::new().await;
     let mut bot = stage.bot("newcomer", &["arena", "attic"]);
