@@ -156,7 +156,7 @@ pub(crate) fn spawn(
 ) -> io::Result<(WorldHandle, JoinHandle<()>)> {
     let (sender, mut commands) = unbounded_channel();
     let mut host = Host::new(kind, content);
-    let name = LiveContent::map_name(kind);
+    let name = kind.map();
     let thread = thread::Builder::new()
         .name(name.to_owned())
         .spawn(move || {
@@ -285,7 +285,7 @@ impl Host {
         };
         let total: Duration = pauses.iter().sum();
         tracing::warn!(
-            world = LiveContent::map_name(self.kind),
+            world = self.kind.map(),
             pause_ms = longest.as_millis(),
             pauses = pauses.len(),
             total_ms = total.as_millis(),
@@ -356,8 +356,7 @@ impl Host {
                 return;
             }
         }
-        let map = LiveContent::map_name(self.kind);
-        let Some((feed, enter)) = Feed::start(&self.world, id, map) else {
+        let Some((feed, enter)) = Feed::start(&self.world, id, self.kind.map()) else {
             return;
         };
         link.client.send_content(&self.content);
@@ -608,7 +607,7 @@ mod tests {
 
     fn join(
         host: &mut Host,
-        content: &LiveContent,
+        content: &Arc<LiveContent>,
         id: EntityId,
     ) -> (Receiver<Parcel>, UnboundedReceiver<WorldEvent>) {
         let (class, def) = content.rules.classes.first_key_value().unwrap();
@@ -630,7 +629,7 @@ mod tests {
     fn next(messages: &mut Receiver<Parcel>) -> Option<ServerMsg> {
         match messages.try_recv().ok()? {
             Parcel::Message(message) | Parcel::List(message) => Some(decode(&message).unwrap()),
-            Parcel::Pack(..) => panic!("nobody wants a pack"),
+            Parcel::Pack { .. } | Parcel::Background(_) => panic!("nobody wants a pack"),
         }
     }
 

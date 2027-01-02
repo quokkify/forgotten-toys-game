@@ -20,7 +20,7 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context, anyhow};
 use axum::body::Bytes;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
-use protocol::{PackHash, PackInfo, PackPart, ServerMsg, cut, encode};
+use protocol::{PackInfo, PackKind, PackPart, ServerMsg, cut, encode};
 use sim::EntityId;
 #[cfg(feature = "test-hooks")]
 use sim::bullets::Emission;
@@ -200,8 +200,8 @@ impl LiveContent {
     }
 
     fn new(bundle: Bundle) -> anyhow::Result<Self> {
-        let map = |kind| {
-            let name = Self::map_name(kind);
+        let map = |kind: WorldKind| {
+            let name = kind.map();
             let map = bundle.maps.get(name).cloned();
             map.map(Arc::new)
                 .with_context(|| format!("there is no map {name}"))
@@ -226,18 +226,9 @@ impl LiveContent {
         })
     }
 
-    /// Its parts. `None` if there is no such pack.
-    fn pack(&self, hash: PackHash) -> Option<Vec<Bytes>> {
-        let (_, parts) = self.packs.iter().find(|(info, _)| info.hash == hash)?;
-        Some(parts.clone())
-    }
-
-    fn map_name(kind: WorldKind) -> &'static str {
-        match kind {
-            WorldKind::Town => "town",
-            WorldKind::Arena => "arena",
-            WorldKind::Attic => "attic",
-        }
+    fn pack(&self, kind: &PackKind) -> Option<&PackInfo> {
+        let mut packs = self.packs.iter().map(|(info, _)| info);
+        packs.find(|info| info.kind == *kind)
     }
 
     fn map(&self, kind: WorldKind) -> &Arc<Map> {
@@ -544,7 +535,9 @@ async fn follow_content(server: &Shared, cfg: &ServerConfig, changes: Option<Con
             Ok(mut content) => {
                 content.version = server.content.borrow().version + 1;
                 let content = Arc::new(content);
-                // The worlds first: a client must not play by rules that its world does not know.
+                // The worlds first: a client must not play by rules that its world does not know. A
+                // session that has not heard of it yet still answers for the packs of a list that a
+                // world has sent: those are in `Outgoing`.
                 for world in &server.worlds {
                     world.send(Command::SetContent(content.clone()));
                 }
@@ -558,7 +551,7 @@ async fn follow_content(server: &Shared, cfg: &ServerConfig, changes: Option<Con
 
 #[cfg(test)]
 mod tests {
-    use protocol::MAX_CONTENT;
+    use protocol::{MAX_CONTENT, PackHash, PackParts, decode};
 
     use super::*;
 
@@ -575,6 +568,37 @@ mod tests {
         let refused = LiveContent::new(bundle).err();
         let refused = format!("{:#}", refused.expect("the content is accepted"));
         assert!(refused.contains(&MAX_CONTENT.to_string()), "{refused}");
+    }
+
+    #[test]
+    fn the_content_is_kept_as_packs() {
+        let content = LiveContent::new(shipped()).unwrap();
+        let Ok(ServerMsg::Packs(list)) = decode(&content.list) else {
+            panic!("there is no list");
+        };
+        let maps = ["arena", "attic", "town"].map(|map| PackKind::Map(map.to_owned()));
+        let kinds: Vec<_> = list.iter().map(|info| info.kind.clone()).collect();
+        assert_eq!(kinds[..2], [PackKind::Numbers, PackKind::Common]);
+        assert_eq!(kinds[2..], maps);
+
+        let kept: Vec<_> = content.packs.iter().map(|(info, _)| info).collect();
+        assert_eq!(kept, Vec::from_iter(&list));
+        for (info, parts) in &content.packs {
+            assert_eq!(content.pack(&info.kind), Some(info));
+            let mut together = PackParts::default();
+            let mut whole = parts.iter().filter_map(|part| {
+                let Ok(ServerMsg::Part(part)) = decode(part) else {
+                    panic!("something else than a part");
+                };
+                together.add(part).unwrap()
+            });
+            let (hash, packed) = whole.next().expect("the pack is not whole");
+            assert!(whole.next().is_none(), "there is more than the pack");
+            assert_eq!((hash, PackHash::of(&packed)), (info.hash, info.hash));
+            assert_eq!(packed.len(), info.bytes as usize);
+            assert!(packed.len() <= MAX_CONTENT);
+        }
+        assert_eq!(content.pack(&PackKind::Map("cellar".to_owned())), None);
     }
 
     #[test]

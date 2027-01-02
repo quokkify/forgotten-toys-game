@@ -392,11 +392,13 @@ impl Client {
                 match self.ws.next().await {
                     Some(Ok(Message::Binary(bytes))) => {
                         let start = Instant::now();
-                        let message = self.unpack(&bytes);
+                        let (answers, message) = self.unpack(&bytes);
                         self.decoding += start.elapsed();
-                        match message {
-                            Ok(message) => return Some(message),
-                            Err(wants) => self.send_together(wants).await,
+                        if !answers.is_empty() {
+                            self.send_together(answers).await;
+                        }
+                        if message.is_some() {
+                            return message;
                         }
                     }
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
@@ -414,19 +416,22 @@ impl Client {
         message
     }
 
-    /// As long as packs are on their way, what has to be sent for them.
-    fn unpack(&mut self, bytes: &[u8]) -> Result<ServerMsg, Vec<ClientMsg>> {
+    /// What has to be sent for the packs, and what the test is told.
+    fn unpack(&mut self, bytes: &[u8]) -> (Vec<ClientMsg>, Option<ServerMsg>) {
         match decode(bytes).unwrap() {
             ServerMsg::Packs(list) => {
                 self.begun += 1;
-                Err(self.download.begin(list))
+                (Vec::from_iter(self.download.begin(list)), None)
             }
             ServerMsg::Part(part) => {
-                let (list, bundle) = self.download.add(part).ok_or(Vec::new())?;
-                self.bundle = Some(bundle);
-                Ok(ServerMsg::Packs(list))
+                let (answers, whole) = self.download.add(part);
+                let list = whole.map(|(list, bundle)| {
+                    self.bundle = Some(bundle);
+                    ServerMsg::Packs(list)
+                });
+                (answers, list)
             }
-            message => Ok(message),
+            message => (Vec::new(), Some(message)),
         }
     }
 
@@ -1268,15 +1273,17 @@ async fn a_slow_link_still_gets_in() {
     .unwrap();
     let mut client = Client::open(slow_link(server.addr, RATE).await).await;
     client.patience = Duration::from_secs(90);
-    client.introduce("owner").await;
+    client.send(&hello(PROTOCOL_VERSION, "owner")).await;
 
     // Asks again and again how late an answer comes.
     let start = Instant::now();
     let (mut number, mut asked, mut latest) = (0, start, Duration::ZERO);
     client.send(&ClientMsg::Ping(number)).await;
+    let mut shown = None;
     loop {
         match client.recv().await.expect("closed before the content") {
             ServerMsg::Packs(_) => break,
+            ServerMsg::Welcome { .. } => shown = Some(start.elapsed()),
             ServerMsg::Pong(heard) => {
                 assert_eq!(heard, number);
                 latest = latest.max(asked.elapsed());
@@ -1287,7 +1294,11 @@ async fn a_slow_link_still_gets_in() {
         }
     }
     let took = start.elapsed();
-    println!("the content took {took:.1?}, an answer up to {latest:.1?}, {number} answers");
+    let shown = shown.expect("there are no characters");
+    println!(
+        "the characters took {shown:.1?}, the content {took:.1?}, an answer up to {latest:.1?}, \
+         {number} answers"
+    );
     assert!(took > pong_limit, "the content came in {took:?}");
 
     let id = client.create().await;

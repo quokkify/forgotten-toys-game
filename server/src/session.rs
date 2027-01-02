@@ -2,10 +2,10 @@
 //! the disk. All writes of a character go through here one after another, so an older state can
 //! never land on top of a newer one.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::fmt::Display;
 use std::future::pending;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 use std::vec;
 
@@ -13,8 +13,8 @@ use axum::body::Bytes;
 use axum::extract::ws::Message;
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use protocol::{
-    ClientMsg, DeathReport, Notice, PROTOCOL_VERSION, PackHash, Refusal, ServerMsg, decode, encode,
-    is_profile_name,
+    ClientMsg, DeathReport, Notice, PROTOCOL_VERSION, PackHash, PackInfo, PackKind, Refusal,
+    ServerMsg, decode, encode, is_profile_name,
 };
 use sim::EntityId;
 use sim::character::{Character, CharacterId};
@@ -86,8 +86,45 @@ pub(crate) enum Parcel {
     Message(Bytes),
     /// Of the packs of new content. What is left of the old ones does not go out any more.
     List(Bytes),
-    /// In parts. What is behind them in the queue may go before them and between them.
-    Pack(PackHash, Vec<Bytes>),
+    /// What is behind it in the queue may go before its parts and between them.
+    Pack {
+        hash: PackHash,
+        parts: Vec<Bytes>,
+        /// It goes before all packs that are not.
+        urgent: bool,
+    },
+    /// Whether packs that are not urgent may go on.
+    Background(bool),
+}
+
+/// What a client has been told of the packs, and what it has said of them since.
+#[derive(Default)]
+struct Told {
+    /// Whose list was the last one. `None` before the first.
+    content: Option<Arc<LiveContent>>,
+    /// The packs of that list that the client has confirmed.
+    have: BTreeSet<PackHash>,
+    /// The packs of all lists before that.
+    older: BTreeSet<PackHash>,
+}
+
+impl Told {
+    /// One of the last list, and its parts.
+    fn pack(&self, hash: PackHash) -> Option<&(PackInfo, Vec<Bytes>)> {
+        let mut packs = self.content.iter().flat_map(|content| &content.packs);
+        packs.find(|(info, _)| info.hash == hash)
+    }
+
+    /// Whether the client has confirmed what nobody can do without: to be shown a character and to
+    /// go to town with it.
+    fn has_first_packs(&self) -> bool {
+        let town = PackKind::Map(WorldKind::Town.map().to_owned());
+        let first = [PackKind::Numbers, PackKind::Common, town];
+        first.iter().all(|kind| {
+            let pack = self.content.as_ref().and_then(|c| c.pack(kind));
+            pack.is_some_and(|pack| self.have.contains(&pack.hash))
+        })
+    }
 }
 
 /// Messages on their way to one client. Sending never waits: a client that does not keep up loses
@@ -96,8 +133,9 @@ pub(crate) enum Parcel {
 pub(crate) struct Outgoing {
     queue: mpsc::Sender<Parcel>,
     overflow: Arc<Notify>,
-    /// The version of the last content sent, `None` before the first.
-    content: Arc<Mutex<Option<u32>>>,
+    /// Here and not in the session, because a world may be the first to tell of new content. An answer
+    /// of the client can only be about a list that is in here.
+    told: Arc<Mutex<Told>>,
 }
 
 impl Outgoing {
@@ -106,7 +144,7 @@ impl Outgoing {
         let outgoing = Self {
             queue,
             overflow: Arc::default(),
-            content: Arc::default(),
+            told: Arc::default(),
         };
         (outgoing, parcels)
     }
@@ -118,16 +156,45 @@ impl Outgoing {
     /// Tells which packs there are, unless the client has been told of this content or newer already.
     /// The session and the world both tell of new content, and whoever comes second can be sure that
     /// the list is in the queue.
-    pub fn send_content(&self, content: &LiveContent) {
-        let mut sent = self.content.lock().unwrap_or_else(PoisonError::into_inner);
-        if sent.is_none_or(|version| version < content.version) {
-            *sent = Some(content.version);
-            self.push(Parcel::List(content.list.clone()));
+    pub fn send_content(&self, content: &Arc<LiveContent>) {
+        let mut told = self.told();
+        let last = told.content.as_ref();
+        if last.is_some_and(|last| last.version >= content.version) {
+            return;
+        }
+        if let Some(last) = told.content.replace(content.clone()) {
+            told.older
+                .extend(last.packs.iter().map(|(info, _)| info.hash));
+        }
+        told.have.clear();
+        self.push(Parcel::List(content.list.clone()));
+    }
+
+    pub fn send_pack(&self, hash: PackHash, parts: Vec<Bytes>, urgent: bool) {
+        self.push(Parcel::Pack {
+            hash,
+            parts,
+            urgent,
+        });
+    }
+
+    /// Whether packs that are not urgent go out too. They do until this says otherwise, and go on
+    /// from where they have stopped.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no world asks for it yet"))]
+    pub fn allow_background(&self, allowed: bool) {
+        self.push(Parcel::Background(allowed));
+    }
+
+    /// The client has this pack. Of an older list, that says nothing any more.
+    fn confirm(&self, hash: PackHash) {
+        let mut told = self.told();
+        if told.pack(hash).is_some() {
+            told.have.insert(hash);
         }
     }
 
-    pub fn send_pack(&self, hash: PackHash, parts: Vec<Bytes>) {
-        self.push(Parcel::Pack(hash, parts));
+    fn told(&self) -> MutexGuard<'_, Told> {
+        self.told.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn push(&self, parcel: Parcel) {
@@ -164,6 +231,14 @@ pub(crate) async fn run<E>(
     writer.abort();
 }
 
+/// A pack on its way to a client.
+struct Underway {
+    hash: PackHash,
+    /// Those that are left.
+    parts: vec::IntoIter<Bytes>,
+    urgent: bool,
+}
+
 /// Sends until nobody can put anything into the queue any more. Packs go out one after another and
 /// only as far as there is nothing else to send, and what is left of them at the end does not go at all.
 async fn write(
@@ -173,7 +248,8 @@ async fn write(
 ) {
     let mut ping = interval(ping_every);
     ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let mut packs: VecDeque<(PackHash, vec::IntoIter<Bytes>)> = VecDeque::new();
+    let mut packs: VecDeque<Underway> = VecDeque::new();
+    let mut background = true;
     loop {
         let message = tokio::select! {
             biased;
@@ -184,16 +260,25 @@ async fn write(
                     packs.clear();
                     Message::Binary(list)
                 }
-                Some(Parcel::Pack(hash, parts)) => {
+                Some(Parcel::Pack { hash, parts, urgent }) => {
                     // However often a client asks, no pack waits twice.
-                    if packs.iter().all(|(waiting, _)| *waiting != hash) {
-                        packs.push_back((hash, parts.into_iter()));
+                    match packs.iter_mut().find(|pack| pack.hash == hash) {
+                        Some(pack) => pack.urgent |= urgent,
+                        None => packs.push_back(Underway {
+                            hash,
+                            parts: parts.into_iter(),
+                            urgent,
+                        }),
                     }
+                    continue;
+                }
+                Some(Parcel::Background(allowed)) => {
+                    background = allowed;
                     continue;
                 }
                 None => break,
             },
-            Some(part) = async { next_part(&mut packs) } => Message::Binary(part),
+            Some(part) = async { next_part(&mut packs, background) } => Message::Binary(part),
         };
         if socket.send(message).await.is_err() {
             return;
@@ -202,12 +287,15 @@ async fn write(
     let _ = socket.close().await;
 }
 
-/// Of the first of `packs`, which is taken out with its last part.
-fn next_part(packs: &mut VecDeque<(PackHash, vec::IntoIter<Bytes>)>) -> Option<Bytes> {
-    let (_, parts) = packs.front_mut()?;
+/// Of the first urgent one of `packs`. If there is none, of the first one in the `background`, as long
+/// as they may go on. A pack keeps its place until its last part is taken.
+fn next_part(packs: &mut VecDeque<Underway>, background: bool) -> Option<Bytes> {
+    let urgent = packs.iter().position(|pack| pack.urgent);
+    let place = urgent.or(background.then_some(0))?;
+    let parts = &mut packs.get_mut(place)?.parts;
     let part = parts.next();
     if parts.as_slice().is_empty() {
-        packs.pop_front();
+        packs.remove(place);
     }
     part
 }
@@ -254,6 +342,10 @@ struct Session<'a> {
     heard: Heard,
     /// `None` until the client has introduced itself.
     profile: Option<ProfileId>,
+    /// Whether the client has been shown its characters. Before that, nobody can play.
+    is_welcome: bool,
+    /// Whether it is to see them as soon as it has the packs for that.
+    list_waits: bool,
     /// `None` at the list of characters. All saves are finished then.
     stay: Option<Stay<'a>>,
     /// Whether nothing hurts the characters of the profile.
@@ -311,6 +403,8 @@ impl<'a> Session<'a> {
             tell_at: Instant::now(),
             heard: Heard::now(),
             profile: None,
+            is_welcome: false,
+            list_waits: false,
             stay: None,
             #[cfg(feature = "test-hooks")]
             protected: false,
@@ -399,8 +493,15 @@ impl<'a> Session<'a> {
             ClientMsg::Hello { .. } => return Err(End::Malformed),
             ClientMsg::Ping(number) => self.out.send(&ServerMsg::Pong(number)),
             ClientMsg::Want(hash) => self.bring(hash)?,
-            // Nothing depends on it yet.
-            ClientMsg::Have(_) => {}
+            ClientMsg::Have(hash) => {
+                self.out.confirm(hash);
+                if self.list_waits {
+                    self.show_characters(profile).await?;
+                }
+            }
+            ClientMsg::Create { .. } | ClientMsg::Play { .. } if !self.is_welcome => {
+                return Err(End::Malformed);
+            }
             ClientMsg::Create { class } if self.stay.is_none() => {
                 self.create(profile, class).await?;
             }
@@ -489,23 +590,47 @@ impl<'a> Session<'a> {
         }
         let profile = self.ask_store(move |store| store.profile(&name)).await;
         let profile = profile.map_err(|error| self.disk_failed(error))?;
-        self.show_characters(profile).await?;
         self.out.send_content(&self.server.content.borrow());
+        self.show_characters(profile).await?;
         self.profile = Some(profile);
         Ok(())
     }
 
-    /// Only a pack of the content as it is now.
+    /// Only a pack of the last list.
     fn bring(&self, hash: PackHash) -> Result<(), End> {
-        let parts = self.server.content.borrow().pack(hash);
-        self.out.send_pack(hash, parts.ok_or(End::Malformed)?);
-        Ok(())
+        // Held until the pack is in the queue, so that no newer list gets there before it.
+        let told = self.out.told();
+        match told.pack(hash) {
+            Some((info, parts)) => {
+                let urgent = self.is_urgent(&info.kind);
+                self.out.send_pack(hash, parts.clone(), urgent);
+                Ok(())
+            }
+            // The new list has crossed with the question. Of that, the client will ask again.
+            None if told.older.contains(&hash) => Ok(()),
+            None => Err(End::Malformed),
+        }
     }
 
+    /// Whether the client cannot go on without it. Everything else is for later.
+    fn is_urgent(&self, kind: &PackKind) -> bool {
+        let PackKind::Map(map) = kind else {
+            return true;
+        };
+        let here = self.stay.as_ref().map(|stay| stay.world);
+        *map == WorldKind::Town.map() || here.is_some_and(|world| *map == world.map())
+    }
+
+    /// At once, or as soon as the client has the first packs of the last list.
     async fn show_characters(&mut self, profile: ProfileId) -> Result<(), End> {
+        self.list_waits = !self.out.told().has_first_packs();
+        if self.list_waits {
+            return Ok(());
+        }
         let characters = self.ask_store(move |store| store.list(profile)).await;
         let characters = characters.map_err(|error| self.disk_failed(error))?;
         self.out.send(&ServerMsg::Welcome { characters });
+        self.is_welcome = true;
         Ok(())
     }
 
@@ -603,6 +728,8 @@ impl<'a> Session<'a> {
         if self.protected {
             self.server.world(world).send(Command::Protect(id));
         }
+        // It would take the player out of the world.
+        self.list_waits = false;
         self.stay = Some(Stay {
             claim,
             world,

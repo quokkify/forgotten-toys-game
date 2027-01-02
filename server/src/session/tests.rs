@@ -1,7 +1,9 @@
+use std::collections::BTreeMap;
 use std::convert::Infallible;
 
 use futures_util::{sink, stream};
-use protocol::{PackHash, PackInfo, PackParts};
+use protocol::{PackHash, PackInfo, PackKind, PackPart, PackParts};
+use sim::character::CharacterSummary;
 use sim::defs::EnemyDefId;
 use sim::inventory::InvAction;
 use sim::loot::BagId;
@@ -11,7 +13,7 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use super::*;
 use crate::world_thread::{Queued, WorldHandle};
-use crate::{Download, FIXED, PONG_LIMIT};
+use crate::{Download, FIXED, PONG_LIMIT, read_bundle};
 
 const PING_EVERY: Duration = Duration::from_secs(5);
 /// For a thread of its own, which the paused clock of a test does not hurry.
@@ -100,17 +102,21 @@ fn link(
 fn heard(
     message: &Message,
     download: &mut Download,
-    ask: impl FnMut(ClientMsg),
+    mut ask: impl FnMut(ClientMsg),
 ) -> Option<ServerMsg> {
     let Message::Binary(bytes) = message else {
         return None;
     };
     match decode(bytes).unwrap() {
         ServerMsg::Packs(list) => {
-            download.begin(list).into_iter().for_each(ask);
+            download.begin(list).into_iter().for_each(&mut ask);
             None
         }
-        ServerMsg::Part(part) => download.add(part).map(|(list, _)| ServerMsg::Packs(list)),
+        ServerMsg::Part(part) => {
+            let (messages, whole) = download.add(part);
+            messages.into_iter().for_each(ask);
+            whole.map(|(list, _)| ServerMsg::Packs(list))
+        }
         message => Some(message),
     }
 }
@@ -167,19 +173,18 @@ async fn new_content_holds_up_nothing() {
     const FRAMES: u32 = 1800;
     /// Half of the first content is through by then.
     const NEWER_AT: u32 = 500;
-    let content = LiveContent::load(FIXED.as_ref()).unwrap();
-    let mut newer = LiveContent::load(FIXED.as_ref()).unwrap();
-    newer.version = 1;
+    let content = Arc::new(LiveContent::load(FIXED.as_ref()).unwrap());
+    let newer = other_numbers();
     let (out, parcels) = Outgoing::new();
     let (near_end, mut far_end) = link(MBIT);
     tokio::spawn(write(near_end, parcels, PING_EVERY));
 
     let start = Instant::now();
-    // As if the client wanted all of it at once.
-    let bring = |out: &Outgoing, content: &LiveContent| {
+    // As if the client wanted all of it at once: then the most of it waits.
+    let bring = |out: &Outgoing, content: &Arc<LiveContent>| {
         out.send_content(content);
         for (info, parts) in &content.packs {
-            out.send_pack(info.hash, parts.clone());
+            out.send_pack(info.hash, parts.clone(), false);
         }
     };
     bring(&out, &content);
@@ -221,71 +226,194 @@ async fn new_content_holds_up_nothing() {
     assert!(too_many.is_err(), "the queue was full");
 }
 
-/// A client of `visit` with a fast link: what it says, and what comes to it.
-fn client_of(visit: Visit) -> (UnboundedSender<ClientMsg>, UnboundedReceiver<Message>) {
+/// A client of `visit` with a link of this `rate`: what it says, and what comes to it.
+fn client_of(visit: Visit, rate: u32) -> (UnboundedSender<ClientMsg>, UnboundedReceiver<Message>) {
     let (sender, said) = unbounded_channel();
     let incoming = stream::unfold(said, async |mut said: UnboundedReceiver<ClientMsg>| {
         let message = Message::Binary(encode(&said.recv().await?).into());
         Some((Ok::<_, Infallible>(message), said))
     });
-    let (near_end, far_end) = link(u32::MAX);
+    let (near_end, far_end) = link(rate);
     tokio::spawn(run(Box::pin(incoming.fuse()), near_end, visit));
     (sender, far_end)
 }
 
-/// `None` once the connection is over.
-async fn next(far_end: &mut UnboundedReceiver<Message>) -> Option<ServerMsg> {
-    loop {
-        let message = timeout(PATIENCE, far_end.recv()).await;
-        match message.expect("the server says nothing")? {
-            Message::Binary(bytes) => return Some(decode(&bytes).unwrap()),
-            Message::Ping(_) => {}
-            other => panic!("{other:?}"),
+/// A client that has introduced itself and knows which packs there are. What it says of them is up to
+/// the test.
+struct Guest {
+    _data: TempDir,
+    server: Arc<Shared>,
+    voice: UnboundedSender<ClientMsg>,
+    far_end: UnboundedReceiver<Message>,
+    /// The last that it was sent.
+    list: Vec<PackInfo>,
+}
+
+impl Guest {
+    async fn new() -> Self {
+        Self::with_link(u32::MAX).await
+    }
+
+    async fn with_link(rate: u32) -> Self {
+        let (data, visit) = visit();
+        let server = visit.server.clone();
+        let (voice, far_end) = client_of(visit, rate);
+        let mut guest = Self {
+            _data: data,
+            server,
+            voice,
+            far_end,
+            list: Vec::new(),
+        };
+        guest.say(ClientMsg::Hello {
+            version: PROTOCOL_VERSION,
+            profile: "owner".to_owned(),
+        });
+        guest.hear_list().await;
+        guest
+    }
+
+    fn say(&self, message: ClientMsg) {
+        self.voice.send(message).unwrap();
+    }
+
+    /// `None` once the connection is over.
+    async fn next(&mut self) -> Option<ServerMsg> {
+        loop {
+            let message = timeout(PATIENCE, self.far_end.recv()).await;
+            match message.expect("the server says nothing")? {
+                Message::Binary(bytes) => return Some(decode(&bytes).unwrap()),
+                Message::Ping(_) => {}
+                other => panic!("{other:?}"),
+            }
         }
+    }
+
+    /// The next message must be a list of packs.
+    async fn hear_list(&mut self) {
+        match self.next().await {
+            Some(ServerMsg::Packs(list)) => self.list = list,
+            other => panic!("{other:?} instead of the list"),
+        }
+    }
+
+    /// The next message must be the characters.
+    async fn hear_characters(&mut self) -> Vec<CharacterSummary> {
+        match self.next().await {
+            Some(ServerMsg::Welcome { characters }) => characters,
+            other => panic!("{other:?} instead of the characters"),
+        }
+    }
+
+    /// The server has read everything, and has nothing to say to it.
+    async fn hear_nothing(&mut self) {
+        // Messages overtake packs, so only the second answer shows that there is none on its way.
+        for number in [1, 2] {
+            self.say(ClientMsg::Ping(number));
+            assert_eq!(self.next().await, Some(ServerMsg::Pong(number)));
+        }
+    }
+
+    async fn hear_refusal_and_end(mut self) {
+        let malformed = ServerMsg::Refused(Refusal::Malformed);
+        assert_eq!(self.next().await, Some(malformed));
+        drop(self.voice);
+        let after = timeout(PATIENCE, self.far_end.recv()).await;
+        let after = after.expect("the connection goes on");
+        assert!(after.is_none(), "{after:?}");
+    }
+
+    fn hash(&self, kind: &PackKind) -> PackHash {
+        let info = self.list.iter().find(|info| info.kind == *kind);
+        info.unwrap().hash
+    }
+
+    fn has(&self, kind: &PackKind) {
+        self.say(ClientMsg::Have(self.hash(kind)));
+    }
+
+    /// Other numbers, and the same pictures and maps.
+    async fn gets_new_numbers(&mut self) {
+        let old = self.list.clone();
+        self.server.content.send_replace(other_numbers());
+        self.hear_list().await;
+        let changed = self.list.iter().filter(|info| !old.contains(info));
+        let changed: Vec<_> = changed.map(|info| &info.kind).collect();
+        assert_eq!(changed, [&PackKind::Numbers]);
     }
 }
 
-/// The client has introduced itself and knows which packs there are.
-async fn listed() -> (
-    TempDir,
-    UnboundedSender<ClientMsg>,
-    UnboundedReceiver<Message>,
-    Vec<PackInfo>,
-) {
-    let (data, visit) = visit();
-    let (say, mut far_end) = client_of(visit);
-    let hello = ClientMsg::Hello {
-        version: PROTOCOL_VERSION,
-        profile: "owner".to_owned(),
-    };
-    say.send(hello).unwrap();
-    let first = next(&mut far_end).await;
-    assert!(
-        matches!(first, Some(ServerMsg::Welcome { .. })),
-        "{first:?}"
-    );
-    let Some(ServerMsg::Packs(list)) = next(&mut far_end).await else {
-        panic!("the second message must be the list");
-    };
-    (data, say, far_end, list)
+fn map_of(world: &str) -> PackKind {
+    PackKind::Map(world.to_owned())
+}
+
+/// What nobody can do without.
+fn first_packs() -> [PackKind; 3] {
+    [PackKind::Numbers, PackKind::Common, map_of("town")]
+}
+
+/// Newer than the content that a test begins with.
+fn other_numbers() -> Arc<LiveContent> {
+    let mut bundle = read_bundle(FIXED.as_ref()).unwrap();
+    bundle.content.rules.arena.countdown *= 2.0;
+    let mut content = LiveContent::new(bundle).unwrap();
+    content.version = 1;
+    Arc::new(content)
+}
+
+#[tokio::test]
+async fn the_list_comes_first_and_no_characters() {
+    // It has heard the list already, or there would be no guest.
+    let mut guest = Guest::new().await;
+    let more = timeout(Duration::from_millis(200), guest.next()).await;
+    assert!(more.is_err(), "{more:?}");
+}
+
+#[tokio::test]
+async fn the_characters_come_after_the_first_packs() {
+    for last in first_packs() {
+        let mut guest = Guest::new().await;
+        for info in guest.list.iter().filter(|info| info.kind != last) {
+            guest.say(ClientMsg::Have(info.hash));
+        }
+        guest.hear_nothing().await;
+        guest.has(&last);
+        assert_eq!(guest.hear_characters().await, [], "{last:?}");
+        // Once is enough.
+        guest.has(&last);
+        guest.hear_nothing().await;
+    }
+}
+
+/// It can take minutes to get the packs, and the characters may be played on another connection
+/// meanwhile.
+#[tokio::test]
+async fn the_characters_are_those_of_the_moment_they_are_shown() {
+    let mut guest = Guest::new().await;
+    let store = &guest.server.store;
+    let rules = guest.server.content.borrow().rules.clone();
+    let (class, def) = rules.classes.first_key_value().unwrap();
+    let profile = store.profile("owner").unwrap();
+    let id = store.create(profile, &newcomer(class.clone(), def));
+    first_packs().iter().for_each(|kind| guest.has(kind));
+    let characters = guest.hear_characters().await;
+    assert_eq!(characters.len(), 1);
+    assert_eq!(characters[0].id, id.unwrap());
 }
 
 #[tokio::test]
 async fn a_pack_comes_in_parts_when_it_is_wanted() {
-    let (_data, say, mut far_end, list) = listed().await;
+    let mut guest = Guest::new().await;
     // Nothing of them comes before that.
-    say.send(ClientMsg::Ping(1)).unwrap();
-    assert_eq!(next(&mut far_end).await, Some(ServerMsg::Pong(1)));
+    guest.hear_nothing().await;
 
     // Any of them in any order, one after another.
-    let wanted: Vec<_> = list.iter().rev().collect();
-    for info in &wanted {
-        say.send(ClientMsg::Want(info.hash)).unwrap();
-    }
+    let wanted: Vec<_> = guest.list.iter().rev().cloned().collect();
     let mut parts = PackParts::default();
     for info in wanted {
+        guest.say(ClientMsg::Want(info.hash));
         let (hash, packed) = loop {
-            let Some(ServerMsg::Part(part)) = next(&mut far_end).await else {
+            let Some(ServerMsg::Part(part)) = guest.next().await else {
                 panic!("{:?} is not whole", info.kind);
             };
             if let Some(pack) = parts.add(part).unwrap() {
@@ -293,21 +421,123 @@ async fn a_pack_comes_in_parts_when_it_is_wanted() {
             }
         };
         assert_eq!((hash, packed.len()), (info.hash, info.bytes as usize));
-        say.send(ClientMsg::Have(hash)).unwrap();
     }
-    say.send(ClientMsg::Ping(2)).unwrap();
-    assert_eq!(next(&mut far_end).await, Some(ServerMsg::Pong(2)));
+    guest.hear_nothing().await;
 }
 
 #[tokio::test]
 async fn an_unknown_pack_is_refused() {
-    let (_data, say, mut far_end, _) = listed().await;
-    let unknown = PackHash([7; 32]);
-    say.send(ClientMsg::Want(unknown)).unwrap();
-    let malformed = ServerMsg::Refused(Refusal::Malformed);
-    assert_eq!(next(&mut far_end).await, Some(malformed));
-    drop(say);
-    assert_eq!(next(&mut far_end).await, None);
+    let guest = Guest::new().await;
+    guest.say(ClientMsg::Want(PackHash([7; 32])));
+    guest.hear_refusal_and_end().await;
+}
+
+#[tokio::test]
+async fn nobody_plays_before_the_first_packs() {
+    let class = ClassId("soldier".to_owned());
+    for message in [ClientMsg::Play { id: 1 }, ClientMsg::Create { class }] {
+        let guest = Guest::new().await;
+        guest.say(message);
+        guest.hear_refusal_and_end().await;
+    }
+}
+
+/// The client asks for one pack after another, but what it cannot do without does not wait for the
+/// rest.
+#[tokio::test(start_paused = true)]
+async fn an_urgent_pack_goes_before_one_of_the_background() {
+    let mut guest = Guest::with_link(8 * MBIT).await;
+    let [attic, town] = ["attic", "town"].map(|map| guest.hash(&map_of(map)));
+    guest.say(ClientMsg::Want(attic));
+    let Some(ServerMsg::Part(first)) = guest.next().await else {
+        panic!("the pack does not come");
+    };
+    guest.say(ClientMsg::Want(town));
+    let mut arrived = Arrived::default();
+    arrived.add(first);
+    while ![attic, town].iter().all(|pack| arrived.is_whole(*pack)) {
+        let Some(ServerMsg::Part(part)) = guest.next().await else {
+            panic!("not both of them are whole");
+        };
+        arrived.add(part);
+    }
+    assert_eq!(arrived.order, [attic, town, attic]);
+}
+
+#[tokio::test]
+async fn new_content_asks_for_the_packs_again() {
+    let mut guest = Guest::new().await;
+    let [numbers, common, town] = first_packs();
+    let old = guest.hash(&numbers);
+    for kind in [&numbers, &common] {
+        guest.has(kind);
+    }
+    // What the server reads only after the new list would count for that one.
+    guest.hear_nothing().await;
+    guest.gets_new_numbers().await;
+    guest.has(&town);
+    guest.say(ClientMsg::Have(old));
+    guest.hear_nothing().await;
+    guest.has(&numbers);
+    // This pack is the same as before, but the client has not said so since.
+    guest.hear_nothing().await;
+    guest.has(&common);
+    assert_eq!(guest.hear_characters().await, []);
+}
+
+/// New content can cross with the question for a pack, and then it is nobody's fault.
+#[tokio::test]
+async fn a_want_for_a_pack_of_an_older_list_is_ignored() {
+    let mut guest = Guest::new().await;
+    let old = guest.hash(&PackKind::Numbers);
+    guest.gets_new_numbers().await;
+    guest.say(ClientMsg::Want(old));
+    guest.hear_nothing().await;
+    guest.say(ClientMsg::Want(PackHash([7; 32])));
+    guest.hear_refusal_and_end().await;
+}
+
+/// Every list of characters, not only the first.
+#[tokio::test]
+async fn whoever_goes_back_to_the_list_waits_for_new_content_too() {
+    let mut guest = Guest::new().await;
+    first_packs().iter().for_each(|kind| guest.has(kind));
+    assert_eq!(guest.hear_characters().await, []);
+    guest.gets_new_numbers().await;
+    guest.say(ClientMsg::ToMenu);
+    guest.hear_nothing().await;
+    first_packs().iter().for_each(|kind| guest.has(kind));
+    assert_eq!(guest.hear_characters().await, []);
+}
+
+/// The list would take the player out of the world.
+#[tokio::test]
+async fn whoever_plays_is_shown_no_list_that_has_waited() {
+    let mut guest = Guest::new().await;
+    first_packs().iter().for_each(|kind| guest.has(kind));
+    guest.hear_characters().await;
+    let class = ClassId("soldier".to_owned());
+    guest.say(ClientMsg::Create { class });
+    let id = guest.hear_characters().await[0].id;
+    guest.gets_new_numbers().await;
+    guest.say(ClientMsg::ToMenu);
+    guest.hear_nothing().await;
+
+    guest.say(ClientMsg::Play { id });
+    let entered = guest.next().await;
+    assert!(
+        matches!(entered, Some(ServerMsg::Enter { .. })),
+        "{entered:?}"
+    );
+    first_packs().iter().for_each(|kind| guest.has(kind));
+    guest.say(ClientMsg::Ping(3));
+    loop {
+        match guest.next().await {
+            Some(ServerMsg::Pong(3)) => break,
+            Some(ServerMsg::Snapshot(_)) => {}
+            other => panic!("{other:?}"),
+        }
+    }
 }
 
 /// Or a client could make what waits for it as long as it likes.
@@ -316,7 +546,9 @@ async fn a_pack_that_is_on_its_way_already_does_not_come_twice() {
     let content = LiveContent::load(FIXED.as_ref()).unwrap();
     let (out, parcels) = Outgoing::new();
     let (near_end, mut far_end) = link(MBIT);
-    let send = |(info, parts): &(PackInfo, Vec<Bytes>)| out.send_pack(info.hash, parts.clone());
+    let send = |(info, parts): &(PackInfo, Vec<Bytes>)| {
+        out.send_pack(info.hash, parts.clone(), false);
+    };
     let mut begun = async || {
         let mut begun = Vec::new();
         let hears = async {
@@ -342,6 +574,119 @@ async fn a_pack_that_is_on_its_way_already_does_not_come_twice() {
     // It is there by now, and may be wanted again.
     send(&content.packs[0]);
     assert_eq!(begun().await, [content.packs[0].0.hash]);
+}
+
+/// What has come of some packs, whatever came between their parts.
+#[derive(Default)]
+struct Arrived {
+    /// A pack is in here once for every time that it has begun or gone on.
+    order: Vec<PackHash>,
+    packs: BTreeMap<PackHash, Vec<u8>>,
+}
+
+impl Arrived {
+    fn add(&mut self, part: PackPart) {
+        if self.order.last() != Some(&part.pack) {
+            self.order.push(part.pack);
+        }
+        let bytes = self.packs.entry(part.pack).or_default();
+        assert_eq!(bytes.len(), part.start as usize, "a part is missing");
+        bytes.extend(part.bytes);
+    }
+
+    /// Until nothing more comes. The clock has to be one that stands while there is anything to do.
+    /// Returns the packs that have come.
+    async fn hear(&mut self, far_end: &mut UnboundedReceiver<Message>) -> Vec<PackHash> {
+        self.order.clear();
+        while let Ok(message) = timeout(PING_EVERY / 2, far_end.recv()).await {
+            if let Message::Binary(bytes) = message.expect("the connection is over")
+                && let Ok(ServerMsg::Part(part)) = decode(&bytes)
+            {
+                self.add(part);
+            }
+        }
+        self.order.clone()
+    }
+
+    fn is_whole(&self, pack: PackHash) -> bool {
+        let bytes = self.packs.get(&pack);
+        bytes.is_some_and(|bytes| PackHash::of(bytes) == pack)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_waits_in_the_background_goes_on_from_where_it_has_stopped() {
+    let content = LiveContent::load(FIXED.as_ref()).unwrap();
+    let (out, parcels) = Outgoing::new();
+    let (near_end, mut far_end) = link(MBIT);
+    tokio::spawn(write(near_end, parcels, PING_EVERY));
+    let send = |kind: &PackKind, urgent| {
+        let mut packs = content.packs.iter();
+        let (info, parts) = packs.find(|(info, _)| info.kind == *kind).unwrap();
+        out.send_pack(info.hash, parts.clone(), urgent);
+        info.hash
+    };
+    let attic = send(&map_of("attic"), false);
+    sleep(Duration::from_secs(1)).await;
+    out.allow_background(false);
+    let mut arrived = Arrived::default();
+    assert_eq!(arrived.hear(&mut far_end).await, [attic]);
+    assert!(!arrived.is_whole(attic));
+
+    // What is urgent comes all the same, and a pack that waits already may become so.
+    let arena = send(&map_of("arena"), false);
+    assert_eq!(arrived.hear(&mut far_end).await, []);
+    let town = send(&map_of("town"), true);
+    assert_eq!(arrived.hear(&mut far_end).await, [town]);
+    assert_eq!(send(&map_of("arena"), true), arena);
+    assert_eq!(arrived.hear(&mut far_end).await, [arena]);
+
+    out.allow_background(true);
+    assert_eq!(arrived.hear(&mut far_end).await, [attic]);
+    for pack in [town, arena, attic] {
+        assert!(arrived.is_whole(pack));
+    }
+}
+
+/// A world tells its guests of new content before the sessions know of it, and the client answers at
+/// once.
+#[tokio::test]
+async fn a_list_that_a_world_has_told_of_counts_at_once() {
+    let (_data, visit) = visit();
+    let server = &*visit.server;
+    let (out, mut parcels) = Outgoing::new();
+    let mut session = Session::new(server, out);
+    let hello = ClientMsg::Hello {
+        version: PROTOCOL_VERSION,
+        profile: "owner".to_owned(),
+    };
+    session.obey(hello).await.unwrap();
+    let newer = other_numbers();
+    session.out.send_content(&newer);
+    for _ in 0..2 {
+        let list = parcels.try_recv();
+        assert!(matches!(list, Ok(Parcel::List(_))), "{list:?}");
+    }
+
+    let first = first_packs().map(|kind| newer.pack(&kind).unwrap().hash);
+    session.obey(ClientMsg::Want(first[0])).await.unwrap();
+    let pack = parcels.try_recv();
+    assert!(
+        matches!(pack, Ok(Parcel::Pack { hash, .. }) if hash == first[0]),
+        "{pack:?}"
+    );
+    for hash in first {
+        assert!(parcels.try_recv().is_err());
+        session.obey(ClientMsg::Have(hash)).await.unwrap();
+    }
+    assert!(matches!(parcels.try_recv(), Ok(Parcel::Message(_))));
+
+    // When the session hears of it too, the client does not have to say all of that again.
+    server.content.send_replace(newer.clone());
+    session.out.send_content(&newer);
+    session.obey(ClientMsg::ToMenu).await.unwrap();
+    assert!(matches!(parcels.try_recv(), Ok(Parcel::Message(_))));
+    assert!(parcels.try_recv().is_err());
 }
 
 #[tokio::test]
@@ -713,6 +1058,37 @@ async fn whoever_turns_back_from_a_full_attic_is_not_lost() {
         // Nobody holds a character at the list.
         assert_eq!(visit.server.taken().len(), usize::from(goes_home));
     }
+}
+
+#[tokio::test]
+async fn what_a_player_cannot_go_on_without_is_urgent() {
+    let (_data, visit) = visit_at_the_attic(1);
+    let content = visit.server.content.borrow().clone();
+    let mut player = Player::new(&visit.server, "owner").await;
+    let urgent = async |player: &mut Player| {
+        let mut urgent = Vec::new();
+        for (info, _) in &content.packs {
+            player.ask(ClientMsg::Want(info.hash)).await;
+            let pack =
+                std::iter::from_fn(|| player.told.try_recv().ok()).find_map(
+                    |parcel| match parcel {
+                        Parcel::Pack { hash, urgent, .. } => Some((hash, urgent)),
+                        _ => None,
+                    },
+                );
+            let (hash, is_urgent) = pack.expect("the pack does not come");
+            assert_eq!(hash, info.hash);
+            urgent.extend(is_urgent.then(|| info.kind.clone()));
+        }
+        urgent
+    };
+    let first = first_packs();
+    assert_eq!(urgent(&mut player).await, first);
+    player.ask(ClientMsg::EnterPortal).await;
+    assert_eq!(player.entered().await, WorldKind::Attic);
+    let [numbers, common, town] = first;
+    let there = [numbers, common, map_of("attic"), town];
+    assert_eq!(urgent(&mut player).await, there);
 }
 
 #[tokio::test]

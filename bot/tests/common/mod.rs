@@ -183,12 +183,16 @@ impl Player {
                 SocketEvent::Open => self.open = true,
                 SocketEvent::Message(bytes) => match decode(&bytes).unwrap() {
                     ServerMsg::Packs(list) => {
-                        for want in self.download.begin(list) {
+                        if let Some(want) = self.download.begin(list) {
                             self.send(&want);
                         }
                     }
                     ServerMsg::Part(part) => {
-                        if let Some((list, bundle)) = self.download.add(part) {
+                        let (answers, whole) = self.download.add(part);
+                        for answer in answers {
+                            self.send(&answer);
+                        }
+                        if let Some((list, bundle)) = whole {
                             self.bundle = Some(bundle);
                             self.waiting.push_back(ServerMsg::Packs(list));
                         }
