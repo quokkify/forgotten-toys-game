@@ -190,7 +190,7 @@ struct Stay<'a> {
     /// Whether going through the portal is the last thing the client has asked for.
     wants_portal: bool,
     /// Set once the character has left `world`, or has not been let in: who it is now and where the
-    /// world has sent it. It goes there when it is on disk and the client has the map.
+    /// world has sent it. It goes there when it is on disk and the client has the packs for it.
     leaving: Option<(Character, WorldKind)>,
     /// What the player is to read there.
     notice: Option<Notice>,
@@ -517,7 +517,8 @@ impl<'a> Session<'a> {
         timeout(HANDOVER_LIMIT, claimed).await.ok().flatten()
     }
 
-    /// Sends a character that is in no world to this one. It is there at once if the client has the map.
+    /// Sends a character that is in no world to this one. It is there at once if the client has the
+    /// packs for it.
     fn go_to(&mut self, world: WorldKind, character: Character, claim: Claim<'a>) {
         self.stay = Some(Stay {
             claim,
@@ -535,7 +536,7 @@ impl<'a> Session<'a> {
         self.move_on();
     }
 
-    /// Only for a client that has the map. Returns what stands for the character there.
+    /// Only for a client that has the packs for it. Returns what stands for the character there.
     fn enter(&mut self, world: WorldKind, character: Character, claim: Claim<'a>) -> EntityId {
         // A new one every time: a world may still remember the shots of an earlier stay.
         let id = self.server.new_entity();
