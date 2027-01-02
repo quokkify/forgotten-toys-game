@@ -34,6 +34,7 @@ use crate::settings::Settings;
 
 use settings::{Change, Open};
 pub use skin::Skin;
+pub(crate) use skin::has_same_icons;
 
 /// Of the panel in the middle, in points.
 const MENU_WIDTH: f32 = 284.0;

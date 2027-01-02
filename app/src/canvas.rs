@@ -41,7 +41,7 @@ struct Loaded(Option<(Arc<Bundle>, Option<String>)>);
 #[derive(Debug, PartialEq)]
 enum Change {
     Nothing,
-    /// Only the map.
+    /// The map, or something that no icon is from, like the pack of another map.
     Place,
     Content,
 }
@@ -50,7 +50,12 @@ impl Loaded {
     /// Takes note of what is needed now, and tells how it differs from the last time.
     fn change_to(&mut self, bundle: &Arc<Bundle>, map: Option<&str>) -> Change {
         let change = match &self.0 {
-            Some((known, _)) if !Arc::ptr_eq(known, bundle) => Change::Content,
+            Some((known, _)) if !Arc::ptr_eq(known, bundle) => {
+                match ui::has_same_icons(known, bundle) {
+                    true => Change::Place,
+                    false => Change::Content,
+                }
+            }
             Some((_, place)) if place.as_deref() != map => Change::Place,
             Some(_) => return Change::Nothing,
             None => Change::Content,
@@ -132,7 +137,7 @@ impl Canvas {
         match self.loaded.change_to(bundle, map) {
             Change::Nothing => return,
             Change::Place => {}
-            // The icons are from all of its pages, wherever the player is.
+            // To cut the icons once more takes longer than a frame.
             Change::Content => Skin::of(self.egui.egui_ctx()).forget_sprites(),
         }
         self.renderer.load(bundle, map);
@@ -192,13 +197,18 @@ impl Canvas {
 mod tests {
     use super::*;
 
+    fn bundle() -> Bundle {
+        let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../data");
+        content::load(data.as_ref()).unwrap()
+    }
+
     /// Pages take long to load, and icons to cut.
     #[test]
     fn only_what_has_changed_is_loaded() {
-        let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../data");
-        let first = Arc::new(content::load(data.as_ref()).unwrap());
-        // What has come again is new, even if it says the same.
-        let second = Arc::new(Bundle::clone(&first));
+        let first = Arc::new(bundle());
+        let mut second = Bundle::clone(&first);
+        second.content.items.pop_first();
+        let second = Arc::new(second);
         let mut loaded = Loaded::default();
         for (bundle, map, change) in [
             (&first, None, Change::Content),
@@ -212,6 +222,68 @@ mod tests {
             (&first, Some("town"), Change::Content),
         ] {
             assert_eq!(loaded.change_to(bundle, map), change, "{map:?}");
+        }
+    }
+
+    /// Every pack that comes while the player walks in the town makes another bundle, and to cut the
+    /// icons takes longer than a frame.
+    #[test]
+    fn icons_are_cut_again_only_if_they_may_look_different() {
+        let whole = bundle();
+        let changed = |change: fn(&mut Bundle)| {
+            let mut bundle = whole.clone();
+            change(&mut bundle);
+            Arc::new(bundle)
+        };
+        // Before the packs of the other maps are there.
+        let town = changed(|bundle| {
+            bundle.maps.retain(|map, _| map == "town");
+            bundle.grounds.retain(|map, _| map == "town");
+            let pages = bundle.pages.iter_mut();
+            pages
+                .filter(|page| page.map.as_ref().is_some_and(|map| map != "town"))
+                .for_each(|page| page.strips.clear());
+        });
+        let whole = Arc::new(whole.clone());
+        let cases: [(_, _, fn(&mut Bundle)); 7] = [
+            ("the same once more", Change::Place, |_| {}),
+            ("a number", Change::Place, |bundle| {
+                bundle.content.rules.player.speed_base += 1.0;
+            }),
+            ("a page of a map", Change::Place, |bundle| {
+                let page = bundle.pages.iter_mut().find(|page| page.map.is_some());
+                page.unwrap().strips[0].push(0);
+            }),
+            ("the page of an icon", Change::Content, |bundle| {
+                let page = bundle.sprites["heal"].page;
+                bundle.pages[usize::from(page)].strips[0].push(0);
+            }),
+            ("the place of an icon", Change::Content, |bundle| {
+                bundle.sprites.get_mut("heal").unwrap().rect[0] += 1;
+            }),
+            ("the icon of an item", Change::Content, |bundle| {
+                let item = bundle.content.items.values_mut().next();
+                item.unwrap().sprite = "bag".to_owned();
+            }),
+            ("the figure of a class", Change::Content, |bundle| {
+                let class = bundle.content.classes.values_mut().next();
+                class.unwrap().sprite = "bag".to_owned();
+            }),
+        ];
+
+        let mut loaded = Loaded::default();
+        // The pages of the attic are still missing, so they are loaded as soon as they are there.
+        for (bundle, map, change) in [
+            (&town, "town", Change::Content),
+            (&town, "attic", Change::Place),
+            (&whole, "attic", Change::Place),
+        ] {
+            assert_eq!(loaded.change_to(bundle, Some(map)), change, "{map}");
+        }
+        for (what, change, make) in cases {
+            let mut loaded = Loaded::default();
+            loaded.change_to(&whole, None);
+            assert_eq!(loaded.change_to(&changed(make), None), change, "{what}");
         }
     }
 }
