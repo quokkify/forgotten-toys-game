@@ -208,7 +208,8 @@ impl Stay {
         self.loot = loot;
     }
 
-    pub fn hear(&mut self, now: f64, snapshot: Snapshot, trip: f64, bundle: &Bundle) {
+    /// Returns the level that the player has reached, if the snapshot tells of a new one.
+    pub fn hear(&mut self, now: f64, snapshot: Snapshot, trip: f64, bundle: &Bundle) -> Option<u8> {
         self.clock.advance(now);
         if self.is_silent(now) {
             self.clock.excuse_late();
@@ -234,11 +235,17 @@ impl Stay {
             self.prediction.gear = gear;
         }
         self.settled = snapshot.me.tick;
+        let mut leveled = None;
         for (number, event) in snapshot.events {
             self.seen_event = number;
             // Not so in `new`: what is told there is over.
             if matches!(event, CombatEvent::EnemyHit { by, .. } if by == self.you()) {
                 self.dealt += 1;
+            }
+            if let CombatEvent::LevelUp { who, level, .. } = event
+                && who == self.you()
+            {
+                leveled = Some(level);
             }
             self.hear_event(now, event, true);
         }
@@ -257,6 +264,7 @@ impl Stay {
                 self.offset = (before + self.offset_at(now) - after, now);
             }
         }
+        leveled
     }
 
     /// The gear or the stats have changed on the server at some tick after `settled`. Those shots of
@@ -299,8 +307,6 @@ impl Stay {
                 self.phase = phase;
                 self.lap = lap;
             }
-            // The level and the stats come with `ServerMsg::Character`; nothing shows this yet.
-            CombatEvent::LevelUp { .. } => {}
             // What the rest means is in the timeline or in the state of this player.
             _ => {}
         }

@@ -46,6 +46,8 @@ use stay::{Entry, News, Stay};
 
 /// How many seconds a notice is shown.
 const NOTICE_TIME: f64 = 5.0;
+/// The same for the news of a new level.
+const LEVEL_UP_TIME: f64 = 3.0;
 /// For how many seconds the player can do nothing but wait for an answer.
 const LONGEST_WAIT: f64 = 5.0;
 /// The average way there and back, in seconds, from which on the link is bad.
@@ -281,8 +283,11 @@ impl Client {
                 self.show(now, &Intent::NOTHING);
             }
             ServerMsg::Snapshot(snapshot) => {
-                if let (Some(stay), Some(bundle)) = (&mut self.stay, &self.bundle) {
-                    stay.hear(now, snapshot, self.pings.middle(), bundle);
+                if let (Some(stay), Some(bundle)) = (&mut self.stay, &self.bundle)
+                    && let Some(level) = stay.hear(now, snapshot, self.pings.middle(), bundle)
+                {
+                    let text = format!("Новый уровень: {level}");
+                    self.notify_for(now, &text, LEVEL_UP_TIME);
                 }
             }
             ServerMsg::Loot(loot) => {
@@ -358,8 +363,13 @@ impl Client {
     }
 
     fn notify(&mut self, now: f64, text: &str) {
+        self.notify_for(now, text, NOTICE_TIME);
+    }
+
+    /// For `seconds` from now, in the place of what was said before.
+    fn notify_for(&mut self, now: f64, text: &str, seconds: f64) {
         self.view.notice = Some(text.to_owned());
-        self.notice_until = now + NOTICE_TIME;
+        self.notice_until = now + seconds;
     }
 
     pub fn view(&self) -> &ViewState {

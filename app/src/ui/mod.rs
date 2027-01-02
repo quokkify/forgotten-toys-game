@@ -29,7 +29,7 @@ use sim::defs::{Bundle, ClassId, Ground};
 use sim::map::Map;
 
 use crate::frames::Pace;
-use crate::hands::{Hands, Press, Things};
+use crate::hands::{Dragged, Hands, Press, Target, Things};
 use crate::settings::Settings;
 
 use settings::{Change, Open};
@@ -44,6 +44,8 @@ const ACCENT: Color32 = Color32::from_rgb(0xf0, 0xc9, 0xa0);
 const WARNING: Color32 = Color32::from_rgb(0xff, 0x9a, 0x86);
 /// What a thing is better by.
 const GOOD: Color32 = Color32::from_rgb(0xa9, 0xd6, 0x8c);
+/// The stat that the class of the character is about.
+const MAIN_STAT: Color32 = Color32::from_rgb(0xcf, 0xae, 0xff);
 
 const ARROWS: &str = "Hack";
 /// Of a mouse, as egui knows them.
@@ -185,8 +187,10 @@ pub(crate) struct Answer {
     /// What the player asks the server for.
     pub request: Option<ClientMsg>,
     pub change: Option<Change>,
-    /// What the player does with a thing.
-    pub press: Option<Press>,
+    /// What the player does with a thing: every click of this frame, in order.
+    pub presses: Vec<Press>,
+    /// A thing that was let go in this frame, and where.
+    pub drag: Option<(Dragged, Target)>,
 }
 
 pub(crate) fn show(ui: &mut Ui, viewport: Viewport, shown: &Shown) -> Answer {
@@ -206,6 +210,7 @@ pub(crate) fn show(ui: &mut Ui, viewport: Viewport, shown: &Shown) -> Answer {
         cursor(ui, &skin, shown.open.is_none() && !has_mouse);
         return answer;
     }
+    inventory::forget(ui);
     cursor(ui, &skin, false);
     match (&shown.view.screen, &shown.open) {
         (_, Some(open)) => {

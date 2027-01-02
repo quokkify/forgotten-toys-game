@@ -76,6 +76,7 @@ pub fn all() -> Vec<(String, RgbaImage)> {
         ("pot_vit", pot(0x2a9a5a)),
         ("pot_wis", pot(0x6a40b0)),
         ("heal", heal()),
+        ("bar_xp", bar_xp()),
         ("shadow", shadow()),
         ("white", white()),
     ]
@@ -563,6 +564,15 @@ fn heal() -> Pen {
 fn shadow() -> Pen {
     let mut p = Pen::new(32, 12);
     p.ellipse(alpha(0x000000, 90), 15.5, 5.5, 15.0, 5.0);
+    p
+}
+
+/// The fill of the bar of experience, with light from above.
+fn bar_xp() -> Pen {
+    let mut p = Pen::new(110, 3);
+    for (y, colour) in [0xcdb4ff, 0x9a70e0, 0x6a46a8].into_iter().enumerate() {
+        p.rect(hex(colour), 0.0, y as f32, 110.0, 1.0);
+    }
     p
 }
 
