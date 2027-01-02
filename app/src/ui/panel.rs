@@ -39,6 +39,11 @@ const MANA_SIGN: Rect = place(15.5, 341.0, 12.0, 12.0);
 const MAP_FRAME: Rect = place(27.0, 7.0, 118.0, 118.0);
 /// The window of the frame.
 pub(super) const MAP: Rect = place(31.0, 11.0, 110.0, 110.0);
+/// In the upper right corner of the map: closer, and below it farther.
+pub(super) const MAP_BUTTONS: [Rect; 2] = [
+    place(127.0, 13.0, 13.0, 13.0),
+    place(127.0, 28.0, 13.0, 13.0),
+];
 /// The name of the map and the round, on the map.
 const WHERE: Rect = place(31.0, 110.6, 110.0, 11.0);
 /// The name of the boss, or when it comes.
@@ -118,6 +123,8 @@ pub(super) fn show(ui: &Ui, at: Rect, shown: &Shown) -> Answer {
             draw_at(ui, &piece(ui, name), Align2::CENTER_CENTER, sign);
         }
         map(ui, shown, to(MAP), to(WHERE), to(MAP_FRAME));
+        let corner = at.min.to_vec2();
+        let (zoom, zoom_asked) = super::map::controls(ui, shown, to(MAP), corner);
         let (request, change) = match shown.view.world {
             WorldKind::Town => buttons(ui, shown, BUTTONS.map(to)),
             WorldKind::Arena => {
@@ -136,6 +143,9 @@ pub(super) fn show(ui: &Ui, at: Rect, shown: &Shown) -> Answer {
                 asked = asked.or(asks_at(ui, place, what));
             }
         }
+
+        let change = change.or(zoom);
+        asked = asked.or(zoom_asked);
 
         let mut in_bag = None;
         let mut touched = Touched::default();
@@ -184,7 +194,7 @@ pub(super) fn show(ui: &Ui, at: Rect, shown: &Shown) -> Answer {
 
 /// `what` if the player wants to know more of it at `place`. Whoever holds a button may be shooting
 /// and only passes it.
-fn asks_at(ui: &Ui, place: Rect, what: What) -> Option<Pointed> {
+pub(super) fn asks_at(ui: &Ui, place: Rect, what: What) -> Option<Pointed> {
     let held = ui.input(|input| input.pointer.any_down());
     (ui.rect_contains_pointer(place) && !held).then_some(Pointed {
         what,

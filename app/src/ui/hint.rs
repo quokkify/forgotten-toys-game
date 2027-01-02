@@ -9,9 +9,11 @@ use sim::levels::xp_to_leave;
 use sim::player::damage_to_enemy;
 
 use super::inventory::{Pointed, What};
+use super::keys::small_key_of;
 use super::widgets::{self, Mouse, SLOT_SIZE, area_at, height_of, icon, note_at, panel_at, row};
 use super::{ACCENT, DIM, GOOD, Shown, TEXT, TITLE, WARNING, bold, item_name};
 use crate::hands::{Spot, Things};
+use crate::settings::Command;
 
 /// In points.
 const WIDTH: f32 = 130.0;
@@ -88,7 +90,20 @@ pub(super) fn card(ui: &Ui, panel: Rect, shown: &Shown, pointed: Pointed) {
         What::Experience => experience(ui, shown, false),
         // A bare number has to say what it is.
         What::Level => experience(ui, shown, true),
+        What::Zoom(closer) => zoom(ui, shown, closer),
         What::Thing(spot) => thing(ui, shown, spot),
+    });
+}
+
+/// What a button of the map does, and its key.
+fn zoom(ui: &mut Ui, shown: &Shown, closer: bool) {
+    let (command, what) = match closer {
+        true => (Command::MapCloser, "Карта ближе"),
+        false => (Command::MapFarther, "Карта дальше"),
+    };
+    row(ui, ICON_LINE, |ui| {
+        small_key_of(ui, shown, command);
+        ui.label(what);
     });
 }
 

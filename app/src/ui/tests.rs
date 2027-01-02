@@ -2468,6 +2468,8 @@ fn every_command_but_the_way_to_the_characters_has_a_row() {
         ("H", Command::Hints),
         ("C", Command::Sight),
         ("F3", Command::Debug),
+        ("=", Command::MapCloser),
+        ("-", Command::MapFarther),
     ];
     for (key, command) in rows {
         assert_eq!(stage.change(key), Some(Change::Choose(command)), "{key}");
