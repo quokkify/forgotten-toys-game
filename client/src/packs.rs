@@ -77,8 +77,11 @@ pub(crate) struct Packs {
     place: Place,
     /// Of the packs that are not whole yet. One that is urgent may come between the parts of another.
     parts: BTreeMap<PackHash, PackParts>,
-    /// Every pack that this connection has asked for. One of an older list may come after a new one.
+    /// The packs of this list and the last one that this connection has asked for. One of the last list
+    /// may come after this one.
     asked: BTreeSet<PackHash>,
+    /// How many packs this connection has asked for.
+    wanted: u32,
     /// Whether `held` has more than the last `news`.
     has_news: bool,
     /// What the next frame has to send.
@@ -110,7 +113,11 @@ impl Packs {
         // The server sends nothing more of that one. A pack that this one names too comes again from its
         // beginning.
         self.parts.clear();
-        self.steps.clear();
+        // Content may be edited for hours, and every time all packs that were asked for may be new.
+        let last = mem::take(&mut self.steps);
+        let is_listed = |hash| held.list().iter().any(|info| info.hash == hash);
+        self.asked
+            .retain(|hash| last.contains_key(hash) || is_listed(*hash));
         let hashes = held.list().iter().map(|info| info.hash);
         self.shelf_asks.push(ShelfAsk::Keep(hashes.collect()));
         for PackInfo { kind, hash, .. } in held.list() {
@@ -229,7 +236,7 @@ impl Packs {
 
     /// Of packs, not of questions.
     pub fn wanted(&self) -> u32 {
-        self.asked.len() as u32
+        self.wanted
     }
 
     /// Whether nothing is missing that the character needs where it is or in the town, to which it may
@@ -285,7 +292,7 @@ impl Packs {
             && let Some(step @ Step::Missing) = self.steps.get_mut(&hash)
         {
             *step = Step::Wanted;
-            self.asked.insert(hash);
+            self.wanted += u32::from(self.asked.insert(hash));
             self.messages.push(ClientMsg::Want(hash));
         }
     }
@@ -297,6 +304,54 @@ mod tests {
 
     use super::*;
 
+    fn list(packs: &[Pack]) -> Vec<PackInfo> {
+        packs.iter().map(|pack| pack.info.clone()).collect()
+    }
+
+    fn half_of(pack: &Pack) -> PackPart {
+        PackPart {
+            pack: pack.info.hash,
+            total: pack.info.bytes,
+            start: 0,
+            bytes: pack.packed[..pack.packed.len() / 2].to_vec(),
+        }
+    }
+
+    /// Whoever edits the content for a whole evening brings a new list with every change.
+    #[test]
+    fn what_was_asked_for_is_forgotten_with_the_list_after_the_next() {
+        let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../content/tests/data");
+        let mut bundle = content::load(data.as_ref()).unwrap();
+        let mut packs = Packs::default();
+        let mut numbers: Vec<Pack> = Vec::new();
+        for edit in 1..=5 {
+            bundle.content.rules.player.speed_base = edit as f32;
+            let new = cut(&bundle).unwrap();
+            packs.on_list(list(&new)).unwrap();
+            packs.on_shelf(new[0].info.hash, None);
+            // The value does not go down with what is forgotten.
+            assert_eq!(packs.wanted(), edit);
+            numbers.push(new[0].clone());
+            let [older @ .., last, _] = &numbers[..] else {
+                continue;
+            };
+            // The server may have sent it before the new list.
+            packs.on_part(half_of(last)).unwrap();
+            for pack in older {
+                let error = Err(PartError::OtherPack.into());
+                assert_eq!(packs.on_part(half_of(pack)), error);
+            }
+            assert_eq!(packs.asked.len(), 2);
+        }
+        // The last edit is undone. That pack is wanted again, but it is not another one.
+        let undone = &numbers[3];
+        bundle.content.rules.player.speed_base = 4.0;
+        packs.on_list(list(&cut(&bundle).unwrap())).unwrap();
+        packs.on_shelf(undone.info.hash, None);
+        packs.on_part(half_of(undone)).unwrap();
+        assert_eq!(packs.wanted(), 5);
+    }
+
     /// Nobody else can see it, but a pack may have megabytes.
     #[test]
     fn nothing_is_kept_of_a_pack_that_is_there_or_not_listed() {
@@ -305,14 +360,8 @@ mod tests {
         let old = cut(&bundle).unwrap();
         bundle.content.rules.player.speed_base = 2.0;
         let new = cut(&bundle).unwrap();
-        let list = |packs: &[Pack]| packs.iter().map(|pack| pack.info.clone()).collect();
         let (numbers, packed) = (old[0].info.hash, &old[0].packed);
-        let half = || PackPart {
-            pack: numbers,
-            total: old[0].info.bytes,
-            start: 0,
-            bytes: packed[..packed.len() / 2].to_vec(),
-        };
+        let half = || half_of(&old[0]);
 
         let mut packs = Packs::default();
         packs.on_list(list(&old)).unwrap();
