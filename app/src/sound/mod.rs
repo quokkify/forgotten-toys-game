@@ -1,16 +1,20 @@
-//! What is heard of the game: which sounds there are, which take of one comes next and how loud it is.
-//! `Speaker` only plays them, through the system in the app and through the browser in a page.
+//! What is heard of the game: which sounds there are, which take of one comes next, whether there is
+//! music and how loud it all is. `Speaker` only plays it, through the system in the app and through
+//! the browser in a page.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use client::Client;
+use client::{Client, Screen};
 use sim::defs::{ItemKind, Slot};
+use sim::world::WorldKind;
 
 use crate::settings::Volume;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
+#[cfg(not(target_arch = "wasm32"))]
+mod tape;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
@@ -52,8 +56,17 @@ const FILES: [&[u8]; 29] = [
     include_bytes!("../../sounds/warning_4.ogg"),
 ];
 
+/// The music of the attic, the only one so far, from the folder `sounds/`. It is a whole round: its end
+/// already sounds over its beginning. The app has it built in, and the page loads it under this name.
+#[cfg(any(test, target_arch = "wasm32"))]
+const MUSIC: &str = "music/attic.ogg";
+
 /// In so many seconds, the rest falls silent for a sound that is heard alone. At once, it would click.
 const HUSH: f32 = 0.03;
+/// How long the music gets louder when it begins, in seconds.
+const BEGIN: f32 = 1.5;
+/// In so many seconds it falls silent when the player leaves.
+const LEAVE: f32 = 0.5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Sound {
@@ -147,6 +160,35 @@ pub(crate) struct Played {
     pub alone: bool,
 }
 
+/// What has to be heard of the music now.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Music {
+    /// It plays round and round.
+    Plays {
+        /// What its samples are multiplied by.
+        gain: f32,
+    },
+    Silent {
+        /// In so many seconds it stops if it has been heard until now.
+        within: f32,
+    },
+}
+
+impl Music {
+    /// For whoever has left the place that has it.
+    pub const OVER: Self = Self::Silent { within: LEAVE };
+
+    /// `world` counts only on `Screen::World`.
+    pub fn of(screen: &Screen, world: WorldKind, volume: Volume) -> Self {
+        let gain = volume.of_music();
+        match (screen, world) {
+            (Screen::World, WorldKind::Attic) if gain > 0.0 => Self::Plays { gain },
+            (Screen::Dead(_), _) => Self::Silent { within: HUSH },
+            _ => Self::OVER,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Mixer {
     /// The last take of each sound, and when it began.
@@ -202,6 +244,7 @@ mod tests {
     use std::collections::BTreeSet;
     use std::fs;
 
+    use protocol::DeathReport;
     use sha2::{Digest, Sha256};
 
     use super::*;
@@ -209,6 +252,7 @@ mod tests {
     const LOUD: Volume = Volume {
         all: 100,
         effects: 100,
+        music: 100,
     };
 
     #[test]
@@ -286,7 +330,11 @@ mod tests {
     #[test]
     fn a_sound_is_as_loud_as_the_player_wants() {
         let gain = |all, effects| {
-            let volume = Volume { all, effects };
+            let volume = Volume {
+                all,
+                effects,
+                music: 100,
+            };
             let played = Mixer::default().mix(&[Sound::Shot], volume, 0.0);
             played.first().map(|played| played.gain)
         };
@@ -298,28 +346,99 @@ mod tests {
         assert_eq!(gain(255, 200), Some(1.0));
     }
 
+    #[test]
+    fn the_music_plays_only_in_the_attic() {
+        let now = |screen: &Screen, world| Music::of(screen, world, LOUD);
+        let plays = Music::Plays { gain: 1.0 };
+        assert_eq!(now(&Screen::World, WorldKind::Attic), plays, "as approved");
+        for world in [WorldKind::Town, WorldKind::Arena] {
+            assert_eq!(now(&Screen::World, world), Music::OVER, "{world:?}");
+        }
+        // The view still has the world where the player has been.
+        for screen in [
+            Screen::Connecting,
+            Screen::ServerDown,
+            Screen::WrongVersion,
+            Screen::Characters(Vec::new()),
+        ] {
+            assert_eq!(now(&screen, WorldKind::Attic), Music::OVER, "{screen:?}");
+        }
+    }
+
+    /// The clock in the music is the one that stops in the sound of a death.
+    #[test]
+    fn with_a_death_the_music_stops_as_fast_as_the_rest() {
+        let dead = Screen::Dead(DeathReport {
+            killer: "Заводная мышь".to_owned(),
+            rounds: 0,
+            level: 1,
+            gear: Default::default(),
+        });
+        let music = Music::of(&dead, WorldKind::Attic, LOUD);
+        assert_eq!(music, Music::Silent { within: HUSH });
+    }
+
+    #[test]
+    fn the_music_is_as_loud_as_the_player_wants() {
+        let gain = |all, music| {
+            let volume = Volume {
+                all,
+                effects: 0,
+                music,
+            };
+            match Music::of(&Screen::World, WorldKind::Attic, volume) {
+                Music::Plays { gain } => Some(gain),
+                Music::Silent { .. } => None,
+            }
+        };
+        assert_eq!(gain(100, 100), Some(1.0));
+        assert_eq!(gain(100, 50), gain(50, 100));
+        assert!(gain(50, 50) < gain(50, 100) && gain(50, 100) < gain(100, 100));
+        // What cannot be heard is not played.
+        assert_eq!((gain(0, 100), gain(100, 0)), (None, None));
+        assert_eq!(gain(255, 200), Some(1.0));
+    }
+
+    /// The page gets the music as a file of its own, under the name that the game asks for.
+    #[test]
+    fn the_page_has_the_music() {
+        let page = include_str!("../../index.html");
+        let (folder, file) = MUSIC.split_once('/').unwrap();
+        let link = format!(
+            r#"<link data-trunk rel="copy-file" href="sounds/{folder}/{file}" data-target-path="{folder}">"#
+        );
+        assert!(page.contains(&link), "no {link}");
+    }
+
     /// The player of the game has to hear what the owner has approved, and nothing else.
     #[test]
     fn every_file_is_one_that_is_approved() {
         let game = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
         let list = fs::read_to_string(format!("{game}/docs/audio/README.md")).unwrap();
-        let files = fs::read_dir(format!("{game}/app/sounds")).unwrap();
-        let mut count = 0;
-        for file in files {
-            let file = file.unwrap();
-            let name = file.file_name().into_string().unwrap();
+        let names = |folder: &str| {
+            let files = fs::read_dir(format!("{game}/app/sounds/{folder}")).unwrap();
+            let files = files.map(|file| file.unwrap());
+            let files = files.filter(|file| file.file_type().unwrap().is_file());
+            let names = files.map(|file| format!("{folder}{}", file.file_name().display()));
+            names.collect::<Vec<_>>()
+        };
+        let (short, music) = (names(""), names("music/"));
+        assert_eq!(
+            (short.len(), &music[..]),
+            (FILES.len(), &[MUSIC.to_owned()][..])
+        );
+        for name in short.iter().chain(&music) {
             let link = format!("../../app/sounds/{name}");
             let row = list.lines().find(|line| line.contains(&link));
             let row = row.unwrap_or_else(|| panic!("{name} is not in the list"));
             assert!(row.contains("| интегрирован |"), "{row}");
-            let bytes = fs::read(file.path()).unwrap();
-            let played = FILES.iter().filter(|known| **known == bytes);
+            let bytes = fs::read(format!("{game}/app/sounds/{name}")).unwrap();
+            let played = FILES.iter().chain([&native::RECORDING]);
+            let played = played.filter(|known| **known == bytes);
             assert_eq!(played.count(), 1, "{name} is not played, or twice");
             let sum = Sha256::digest(&bytes);
             let sum: String = sum.iter().map(|byte| format!("{byte:02x}")).collect();
             assert!(row.contains(&sum), "{name} is another file now: {sum}");
-            count += 1;
         }
-        assert_eq!(count, FILES.len());
     }
 }

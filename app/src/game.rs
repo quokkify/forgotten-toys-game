@@ -24,7 +24,7 @@ use crate::frames::FrameTimes;
 use crate::hands::{Hands, Press, Things};
 use crate::input::InputState;
 use crate::settings::{Binding, Command, MouseKey, Settings, Turning};
-use crate::sound::{self, Mixer, Played};
+use crate::sound::{self, Mixer, Music, Played};
 use crate::ui::settings::{Change, Choosing, Open, Page, Place};
 use crate::ui::{self, Shown};
 
@@ -488,6 +488,11 @@ impl Game {
     /// What begins with the last frame. Nobody hears it a second time.
     pub(crate) fn heard(&self) -> &[Played] {
         &self.heard
+    }
+
+    pub(crate) fn music(&self) -> Music {
+        let view = self.view();
+        Music::of(&view.screen, view.world, self.input.settings().volume)
     }
 
     pub fn camera(&self) -> &Camera {
@@ -2950,6 +2955,44 @@ pub(crate) mod tests {
             panic!("one sound expected, got {heard:?}");
         };
         assert!(Sound::Death.takes().contains(&file) && alone);
+    }
+
+    #[test]
+    fn the_music_plays_from_the_way_into_the_attic_until_the_way_out() {
+        let (mut game, line) = in_town();
+        let silent = |game: &Game| matches!(game.music(), Music::Silent { .. });
+        assert!(silent(&game));
+        let bundle = game.bundle().unwrap().clone();
+        for (world, map) in [(WorldKind::Attic, "attic"), (WorldKind::Town, "town")] {
+            say(&line, enter(&bundle, world, map));
+            game.frame(game.now + 0.1);
+            assert_eq!(game.view().world, world);
+            assert_eq!(silent(&game), world != WorldKind::Attic);
+        }
+
+        // The page is hidden, and the server takes the player home.
+        say(&line, enter(&bundle, WorldKind::Attic, "attic"));
+        game.frame(game.now + 0.1);
+        assert!(!silent(&game));
+        game.hide_page(game.now);
+        say(&line, enter(&bundle, WorldKind::Town, "town"));
+        game.frame_unseen(game.now + 0.1);
+        assert!(silent(&game));
+
+        say(&line, enter(&bundle, WorldKind::Attic, "attic"));
+        game.frame(game.now + 0.1);
+        assert_eq!(game.music(), Music::Plays { gain: 1.0 });
+        let volume = Volume {
+            music: 0,
+            ..Volume::default()
+        };
+        game.change(Change::Volume(volume));
+        assert!(silent(&game), "it counts at once");
+        game.change(Change::Volume(Volume::default()));
+        assert!(!silent(&game));
+        line.borrow_mut().events.push(SocketEvent::Closed);
+        game.frame(game.now + 0.1);
+        assert!(silent(&game));
     }
 
     #[test]

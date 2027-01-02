@@ -9,9 +9,13 @@ use anyhow::{Context, anyhow};
 use kira::backend::Backend;
 use kira::sound::PlaybackState;
 use kira::sound::static_sound::{StaticSoundData, StaticSoundHandle};
+use kira::sound::streaming::{StreamingSoundData, StreamingSoundHandle};
 use kira::{AudioManager, AudioManagerSettings, DefaultBackend, Tween};
 
-use super::{FILES, HUSH, Played};
+use super::tape::Tape;
+use super::{BEGIN, FILES, HUSH, Music, Played};
+
+pub(super) const RECORDING: &[u8] = include_bytes!("../../sounds/music/attic.ogg");
 
 pub(crate) struct Speaker(Option<Ready>);
 
@@ -20,8 +24,16 @@ struct Ready<B: Backend = DefaultBackend> {
     files: Vec<StaticSoundData>,
     /// What may still be heard.
     voices: Vec<StaticSoundHandle>,
+    /// As long as there has to be music.
+    tune: Option<Tune>,
     /// Whether a sound could not be played. The next ones will not be better off.
     failed: bool,
+}
+
+struct Tune {
+    /// `None` if it cannot be played.
+    handle: Option<StreamingSoundHandle<anyhow::Error>>,
+    gain: f32,
 }
 
 impl Speaker {
@@ -39,6 +51,13 @@ impl Speaker {
             log::warn!("a sound is not played: {error:#}");
         }
     }
+
+    /// For every frame.
+    pub fn music(&mut self, music: Music) {
+        if let Some(error) = self.0.as_mut().and_then(|ready| ready.music(music)) {
+            log::warn!("the music is not played: {error:#}");
+        }
+    }
 }
 
 impl<B: Backend> Ready<B>
@@ -51,6 +70,7 @@ where
         Ok(Self {
             files: decoded()?,
             voices: Vec::new(),
+            tune: None,
             manager: manager.map_err(|error| anyhow!("no device: {error:?}"))?,
             failed: false,
         })
@@ -61,24 +81,73 @@ where
         self.voices
             .retain(|voice| voice.state() != PlaybackState::Stopped);
         if played.iter().any(|played| played.alone) {
-            let hush = Tween {
-                duration: Duration::from_secs_f32(HUSH),
-                ..Tween::default()
-            };
             for voice in &mut self.voices {
-                voice.stop(hush);
+                voice.stop(within(HUSH));
             }
         }
         let mut trouble = None;
         for Played { file, gain, .. } in played {
-            let sound = self.files[*file].volume(20.0 * gain.log10());
+            let sound = self.files[*file].volume(decibels(*gain));
             match self.manager.play(sound) {
                 Ok(voice) => self.voices.push(voice),
                 Err(error) => trouble = Some(anyhow!("{error}")),
             }
         }
+        self.once(trouble)
+    }
+
+    /// Returns what has gone wrong, like `play`. Then there is no other attempt until the next time
+    /// that the music begins.
+    fn music(&mut self, music: Music) -> Option<anyhow::Error> {
+        match (music, &mut self.tune) {
+            (Music::Silent { within: time }, tune) => {
+                if let Some(mut handle) = tune.take().and_then(|tune| tune.handle) {
+                    handle.stop(within(time));
+                }
+                None
+            }
+            (Music::Plays { gain }, Some(tune)) => {
+                if let Some(handle) = &mut tune.handle
+                    && tune.gain != gain
+                {
+                    handle.set_volume(decibels(gain), within(HUSH));
+                }
+                tune.gain = gain;
+                None
+            }
+            (Music::Plays { gain }, None) => {
+                let (handle, trouble) = match self.begin(gain) {
+                    Ok(handle) => (Some(handle), None),
+                    Err(error) => (None, Some(error)),
+                };
+                self.tune = Some(Tune { handle, gain });
+                self.once(trouble)
+            }
+        }
+    }
+
+    fn begin(&mut self, gain: f32) -> anyhow::Result<StreamingSoundHandle<anyhow::Error>> {
+        let sound = StreamingSoundData::from_decoder(Tape::new(RECORDING)?)
+            .loop_region(..)
+            .volume(decibels(gain))
+            .fade_in_tween(within(BEGIN));
+        self.manager.play(sound).map_err(|error| anyhow!("{error}"))
+    }
+
+    fn once(&mut self, trouble: Option<anyhow::Error>) -> Option<anyhow::Error> {
         trouble.filter(|_| !std::mem::replace(&mut self.failed, true))
     }
+}
+
+fn within(seconds: f32) -> Tween {
+    Tween {
+        duration: Duration::from_secs_f32(seconds),
+        ..Tween::default()
+    }
+}
+
+fn decibels(gain: f32) -> f32 {
+    20.0 * gain.log10()
 }
 
 fn decoded() -> anyhow::Result<Vec<StaticSoundData>> {
@@ -94,7 +163,7 @@ mod tests {
     use kira::backend::mock::MockBackend;
 
     use super::*;
-    use crate::sound::Sound;
+    use crate::sound::{LEAVE, Sound};
 
     const SHOT: Played = Played {
         file: 13,
@@ -163,8 +232,39 @@ mod tests {
     }
 
     #[test]
+    fn the_music_begins_once_and_falls_silent_in_time() {
+        let mut ready = Ready::<MockBackend>::new().unwrap();
+        ready.manager.backend_mut().set_sample_rate(48_000);
+        let plays = Music::Plays { gain: 0.5 };
+        // So many frames of the game go by, and how many sounds are played then.
+        let mut pass = |music, frames: usize| {
+            for _ in 0..frames {
+                assert!(ready.music(music).is_none());
+                // Nearly a sixtieth of a second.
+                for _ in 0..6 {
+                    let backend = ready.manager.backend_mut();
+                    backend.on_start_processing();
+                    backend.process();
+                }
+            }
+            ready.manager.main_track().num_sounds()
+        };
+        assert_eq!(pass(plays, 60), 1);
+        assert_eq!(pass(Music::Plays { gain: 1.0 }, 60), 1, "only louder");
+        // With a death, and on the way home.
+        for (time, still, over) in [(HUSH, 1, 4), (LEAVE, 25, 10)] {
+            assert_eq!(pass(plays, 1), 1);
+            let silent = Music::Silent { within: time };
+            assert_eq!(pass(silent, still), 1, "{time}");
+            assert_eq!(pass(silent, over), 0, "{time}");
+        }
+    }
+
+    #[test]
     fn without_a_device_nothing_happens() {
-        Speaker(None).play(&[SHOT]);
+        let mut speaker = Speaker(None);
+        speaker.play(&[SHOT]);
+        speaker.music(Music::Plays { gain: 1.0 });
     }
 
     /// Regression guard: nothing comes to an end on a device that is gone, and there is no room for
@@ -174,5 +274,9 @@ mod tests {
         let mut ready = Ready::<MockBackend>::new().unwrap();
         let told = (0..1000).filter_map(|_| ready.play(&[SHOT]));
         assert_eq!(told.count(), 1);
+        for _ in 0..3 {
+            assert!(ready.music(Music::Plays { gain: 1.0 }).is_none());
+            assert!(ready.music(Music::Silent { within: LEAVE }).is_none());
+        }
     }
 }

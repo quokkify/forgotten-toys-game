@@ -1,6 +1,7 @@
 #!/bin/sh
 # What a player of a browser downloads: every file of the page, compressed as a web server would,
 # and the content as the server sends it. Fails if that is more than the limit. `./check` runs it.
+# The music of the attic is told apart and does not count.
 # `./size why` tells in Russian what weighs how much, and `./size why --with art/attic` whether that
 # would fit too. It is only a question, so then too much is no failure.
 set -eu
@@ -15,6 +16,8 @@ case "${1-}" in
 esac
 
 LIMIT=10000000
+# Comes only when the player gets to the attic for the first time. `xtask weight` leaves it out, too.
+LATER=music/attic.ogg
 # Not `app/dist`: a server that is running hands that one out.
 PAGE="$PWD/target/page"
 PACKED="$PWD/target/page.gz"
@@ -44,18 +47,25 @@ for name in index.html '*.js' '*.wasm' '*.webp'; do
         exit 1
     fi
 done
+# The game goes on without it, so nobody else would notice.
+if [ ! -s "$PAGE/$LATER" ]; then
+    echo "size: the page has no $LATER" >&2
+    exit 1
+fi
 # Not through a pipe: nobody would notice there that gzip has failed.
-if ! find "$PAGE" -type f ! -name '.*' -exec gzip -9 -c {} + >"$PACKED"; then
+if ! (cd "$PAGE" && find . -type f ! -name '.*' ! -path "./$LATER" -exec gzip -9 -c {} +) >"$PACKED"; then
     echo "size: gzip has failed" >&2
     exit 1
 fi
 page=$(wc -c <"$PACKED")
+later=$(wc -c <"$PAGE/$LATER")
 total=$((page + content))
 
 if [ -n "$why" ]; then
     exec cargo run --locked --release --quiet -p xtask -- weight "$PAGE" "$LIMIT" "$total" "$@"
 fi
 echo "download: $total of $LIMIT bytes (page $((page)), content $content)"
+echo "later, not within the limit: $((later)) bytes of $LATER"
 if [ "$total" -gt "$LIMIT" ]; then
     echo "size: the download is $((total - LIMIT)) bytes too large" >&2
     exit 1

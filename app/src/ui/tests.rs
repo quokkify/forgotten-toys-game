@@ -2568,15 +2568,19 @@ fn every_volume_has_its_own_buttons() {
         stage.settings.volume = Volume {
             all: 75,
             effects: 25,
+            music: 50,
         };
         let painted = stage.settled();
-        for (what, text, all, effects) in [
-            ("Общая громкость", "Выкл", 0, 25),
-            ("Общая громкость", "50", 50, 25),
-            ("Общая громкость", "100", 100, 25),
-            ("Эффекты", "Выкл", 75, 0),
-            ("Эффекты", "75", 75, 75),
-            ("Эффекты", "100", 75, 100),
+        for (what, text, all, effects, music) in [
+            ("Общая громкость", "Выкл", 0, 25, 50),
+            ("Общая громкость", "50", 50, 25, 50),
+            ("Общая громкость", "100", 100, 25, 50),
+            ("Эффекты", "Выкл", 75, 0, 50),
+            ("Эффекты", "75", 75, 75, 50),
+            ("Эффекты", "100", 75, 100, 50),
+            ("Музыка", "Выкл", 75, 25, 0),
+            ("Музыка", "25", 75, 25, 25),
+            ("Музыка", "100", 75, 25, 100),
         ] {
             let label = painted.find(what);
             // The panel has such a number, too.
@@ -2585,7 +2589,11 @@ fn every_volume_has_its_own_buttons() {
             let button = buttons.find(|(t, rect)| t == text && below.contains_rect(*rect));
             let button = button.expect("no such button").1.center();
             let change = stage.click_at(button).change;
-            let expected = Change::Volume(Volume { all, effects });
+            let expected = Change::Volume(Volume {
+                all,
+                effects,
+                music,
+            });
             assert_eq!(change, Some(expected), "{what}: {text}");
         }
     }

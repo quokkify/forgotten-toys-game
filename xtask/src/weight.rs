@@ -16,6 +16,9 @@ use sim::defs::{Bundle, Page, Sprite};
 const USAGE: &str = "Как спросить: ./size why [--all] [--with <файл или папка из art/> ...]
   --all    показать все картинки, а не только самые тяжёлые
   --with   посчитать, сколько станет вместе с этими картинками";
+/// The music of the attic. It comes only when the player gets there for the first time, so it is not
+/// within the limit. `./size` leaves it out, too.
+const LATER: &str = "music/attic.ogg";
 /// How many pictures are shown without `--all`.
 const HEAVIEST: usize = 20;
 /// How many bytes of a font are looked for in the program. The sums of its tables are among them, and
@@ -35,14 +38,17 @@ pub fn run(data: &Path, args: &[String]) -> anyhow::Result<()> {
     let counted: i64 = total.parse().context("total")?;
     let Options { all, with } = Options::read(options)?;
 
-    let files = files_of(Path::new(page), &data.join("../art"))?;
+    let page = Path::new(page);
+    let files = files_of(page, &data.join("../art"))?;
+    // It is packed as it is, and hardly gets any smaller.
+    let later = fs::metadata(page.join(LATER)).context(LATER)?.len() as i64;
     let now = Weight::of(data, &[]).context("папка data не загружается")?;
     let total = sum(&files) + now.content;
     ensure!(
         total == counted,
         "разбор насчитал {total} байт, а ./size – {counted}"
     );
-    print!("{}", report(&files, &now, limit, all));
+    print!("{}", report(&files, later, &now, limit, all));
     if !with.is_empty() {
         let drawn = || with.iter().flat_map(|named| &named.drawn);
         let then = Weight::with(data, drawn())?;
@@ -342,7 +348,10 @@ fn files_of(page: &Path, art: &Path) -> anyhow::Result<Vec<File>> {
             let (path, kind) = (entry.path(), entry.file_type()?);
             if kind.is_dir() {
                 folders.push(path);
-            } else if kind.is_file() && !entry.file_name().to_string_lossy().starts_with('.') {
+            } else if kind.is_file()
+                && !entry.file_name().to_string_lossy().starts_with('.')
+                && path != page.join(LATER)
+            {
                 let bytes = gzip(&path)?;
                 let inside = match path.extension() {
                     Some(end) if end == "wasm" => inside(&path, bytes, art)?,
@@ -448,7 +457,8 @@ fn pieces(program: &[u8]) -> Vec<i64> {
     sizes
 }
 
-fn report(files: &[File], now: &Weight, limit: i64, all: bool) -> String {
+/// `later` is the size of the file `LATER`.
+fn report(files: &[File], later: i64, now: &Weight, limit: i64, all: bool) -> String {
     let total = sum(files) + now.content;
     let mut text = format!(
         "Сколько байт скачивает игрок браузера\n\
@@ -473,6 +483,8 @@ fn report(files: &[File], now: &Weight, limit: i64, all: bool) -> String {
             }
         }
     }
+    text += "\nПриходит отдельно, когда игрок первый раз попал на чердак, и в предел не входит\n";
+    text += &line(LATER, later);
 
     text += "\nЛисты: игра склеивает картинки в большие листы и сжимает каждый лист целиком\n";
     for (number, sheet) in (1..).zip(&now.sheets) {
@@ -908,21 +920,31 @@ mod tests {
     fn the_page_is_counted_as_the_script_does() {
         let (page, art) = page_of(&[b"code", PIECE, FONT.as_bytes(), &[7; 5000]]);
         fs::create_dir(page.path().join("more")).unwrap();
+        fs::create_dir(page.path().join("music")).unwrap();
         for (file, bytes) in [
             (".lock", &b"not of the page"[..]),
             ("index.html", b"<html></html>"),
             ("more/a.js", b"let a = 1; let b = 1; let c = 1; let d = 1;"),
+            (LATER, &[7; 900]),
         ] {
             fs::write(page.path().join(file), bytes).unwrap();
         }
         let files = files_of(page.path(), art.path()).unwrap();
         assert_eq!(files.len(), 3);
         assert!(files.is_sorted_by_key(|file| -file.bytes));
-        let script = "find \"$0\" -type f ! -name '.*' -exec gzip -9 -c {} + | wc -c";
+        let script = "cd \"$0\" && find . -type f ! -name '.*' ! -path \"./$1\" -exec gzip -9 -c {} + | wc -c";
         let mut counted = Command::new("sh");
-        let counted = counted.args(["-c", script]).arg(page.path()).output();
-        let counted = String::from_utf8(counted.unwrap().stdout).unwrap();
+        let counted = counted.args(["-c", script]).arg(page.path()).arg(LATER);
+        let counted = String::from_utf8(counted.output().unwrap().stdout).unwrap();
         assert_eq!(sum(&files), counted.trim().parse::<i64>().unwrap());
+    }
+
+    /// Both leave out the same file, or `./size why` would not work.
+    #[test]
+    fn the_script_leaves_out_the_same_file() {
+        let script = include_str!("../../size");
+        let line = format!("LATER={LATER}");
+        assert!(script.lines().any(|known| known == line), "no {line}");
     }
 
     #[test]
@@ -1003,7 +1025,9 @@ mod tests {
                 note: Some("нашлось 2 из 3".to_owned()),
             }],
         }];
-        let text = report(&files, &weight(), 12_000, false);
+        let text = report(&files, 3_456, &weight(), 12_000, false);
+        let later = text.lines().find(|line| line.contains(LATER)).unwrap();
+        assert!(later.ends_with(" 3 456"), "{later}");
         for part in [
             "7 400",
             "2 600",
@@ -1030,7 +1054,7 @@ mod tests {
         let rest = text.lines().find(|line| line.contains("--all")).unwrap();
         assert!(rest.contains("ещё 5") && rest.contains("500"), "{rest}");
 
-        let text = report(&files, &weight(), 12_000, true);
+        let text = report(&files, 3_456, &weight(), 12_000, true);
         assert_eq!(text.matches("toy_").count(), 25);
         assert!(!text.contains("--all"));
     }
