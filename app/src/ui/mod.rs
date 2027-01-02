@@ -32,6 +32,7 @@ use crate::frames::Pace;
 use crate::hands::{Dragged, Hands, Press, Target, Things};
 use crate::settings::Settings;
 
+pub(crate) use map::zoomed;
 use settings::{Change, Open};
 pub use skin::Skin;
 pub(crate) use skin::has_same_icons;

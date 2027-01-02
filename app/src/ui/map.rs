@@ -4,15 +4,17 @@
 use std::f32::consts::FRAC_PI_2;
 
 use egui::emath::Rot2;
-use egui::{Align2, Rect, Ui, UiBuilder};
+use egui::{Align2, Event, Id, MouseWheelUnit, Rect, Ui, UiBuilder};
 use glam::Vec2;
 use sim::map::Map;
 
 use super::Shown;
-use super::panel::MAP;
+use super::inventory::{Pointed, What};
+use super::panel::{MAP, MAP_BUTTONS, asks_at};
+use super::settings::Change;
 use super::skin::{ARROW, Skin};
-use super::widgets::{draw_at, draw_turned, piece, size_of};
-use crate::settings::MapView;
+use super::widgets::{draw_at, draw_turned, piece, sign_button, size_of};
+use crate::settings::{MapView, MapZoom};
 
 /// Of a map with a longer side, only so many tiles around the player are shown.
 const MOST_TILES: f32 = 64.0;
@@ -21,6 +23,34 @@ const AROUND_CIRCLE: f32 = 2.0;
 /// Of the place where the next boss appears, in seconds: half of them it is there, half of them not.
 /// Whoever makes it shorter looks at `BLINK` in `render/src/scene/signs.rs` first: both blink at once.
 const BLINK: f64 = 1.0;
+/// From the farthest to the closest.
+const ZOOMS: [MapZoom; 4] = [
+    MapZoom::Far,
+    MapZoom::Usual,
+    MapZoom::Near,
+    MapZoom::Nearest,
+];
+/// So far a finger goes on a pad for one step, in points. A notch of a wheel is a step by itself.
+const WHEEL_STEP: f32 = 30.0;
+
+/// Farther than usual only where even then the map is larger than what is shown.
+fn farthest(map: &Map) -> MapZoom {
+    match map.size.as_vec2().max_element() >= 2.0 * MOST_TILES {
+        true => MapZoom::Far,
+        false => MapZoom::Usual,
+    }
+}
+
+/// One step closer if `by` is 1, or farther if it is -1. `None` if `map` has no such step. Whatever
+/// changes the zoom goes through here.
+pub(crate) fn zoomed(map: &Map, from: MapZoom, by: i32) -> Option<MapZoom> {
+    let lowest = farthest(map);
+    let from = from.max(lowest);
+    let at = ZOOMS.iter().position(|zoom| *zoom == from)?;
+    let to = at.checked_add_signed(by as isize)?;
+    let to = *ZOOMS.get(to)?;
+    (to >= lowest && to != from).then_some(to)
+}
 
 /// How the world lies on the map.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -50,6 +80,27 @@ impl Look {
         }
     }
 
+    /// As the player has chosen to look. Closer than usual, the player at `me` is in the middle of
+    /// every map.
+    pub fn zoomed(self, map: &Map, me: Vec2, zoom: MapZoom) -> Self {
+        let zoom = zoom.max(farthest(map));
+        let times = match zoom {
+            MapZoom::Far => 0.5,
+            MapZoom::Usual => 1.0,
+            MapZoom::Near => 2.0,
+            MapZoom::Nearest => 4.0,
+        };
+        Self {
+            middle: if zoom > MapZoom::Usual {
+                me
+            } else {
+                self.middle
+            },
+            per_tile: self.per_tile * times,
+            ..self
+        }
+    }
+
     /// In points from the middle of the window, Y down.
     pub fn place(&self, world: Vec2) -> egui::Vec2 {
         let way = Vec2::from_angle(-self.angle).rotate(world - self.middle);
@@ -70,6 +121,7 @@ pub(super) fn show(ui: &mut Ui, shown: &Shown, window: Rect, name: impl FnOnce(&
     };
     let view = shown.view;
     let look = Look::of(map, view.me.pos, angle);
+    let look = look.zoomed(map, view.me.pos, shown.settings.map_zoom);
     let place = |world| window.center() + look.place(world);
     let ui = &mut ui.new_child(UiBuilder::new().max_rect(window));
     ui.set_clip_rect(window);
@@ -111,6 +163,76 @@ pub(super) fn show(ui: &mut Ui, shown: &Shown, window: Rect, name: impl FnOnce(&
     draw_turned(ui, &arrow, |share| {
         me + turned * ((share - egui::Pos2::new(0.5, 0.5)) * size)
     });
+}
+
+/// Which way the wheel has gone over `window`: 1 is a step closer, -1 one farther.
+fn wheel(ui: &Ui, window: Rect) -> i32 {
+    let id = Id::unique("wheel over the map");
+    if !ui.rect_contains_pointer(window) {
+        ui.data_mut(|data| data.remove::<f32>(id));
+        return 0;
+    }
+    let mut way: f32 = ui.data(|data| data.get_temp(id)).unwrap_or_default();
+    let mut steps = 0;
+    ui.input(|input| {
+        for event in &input.events {
+            let Event::MouseWheel { unit, delta, .. } = event else {
+                continue;
+            };
+            // A pad also tells where a swipe begins and ends.
+            if delta.y == 0.0 {
+                continue;
+            }
+            way += match unit {
+                MouseWheelUnit::Point => delta.y,
+                MouseWheelUnit::Line | MouseWheelUnit::Page => WHEEL_STEP * delta.y.signum(),
+            };
+            if way.abs() >= WHEEL_STEP {
+                steps += way.signum() as i32;
+                way = 0.0;
+            }
+        }
+    });
+    ui.data_mut(|data| data.insert_temp(id, way));
+    steps.signum()
+}
+
+/// The buttons in the corner of the map, and the wheel over its `window`. Returns what the player
+/// has done, and what they want to know more of. `at` is the corner of the panel.
+pub(super) fn controls(
+    ui: &mut Ui,
+    shown: &Shown,
+    window: Rect,
+    at: egui::Vec2,
+) -> (Option<Change>, Option<Pointed>) {
+    let (Some(map), false) = (shown.map, shown.settings.map == MapView::Hidden) else {
+        return (None, None);
+    };
+    // Below the settings, all of it is only a picture.
+    let closed = shown.open.is_none();
+    let now = shown.settings.map_zoom;
+    let mut wanted = match closed {
+        true => zoomed(map, now, wheel(ui, window)),
+        false => None,
+    };
+    let mut asked = None;
+    for ((sign, by), place) in [("+", 1), ("−", -1)].into_iter().zip(MAP_BUTTONS) {
+        let place = place.translate(at);
+        let to = zoomed(map, now, by);
+        let button = ui.scope_builder(UiBuilder::new().max_rect(place), |ui| {
+            if !closed || to.is_none() {
+                ui.disable();
+            }
+            sign_button(ui, place, sign)
+        });
+        // Or the key of the volley would press it.
+        button.inner.surrender_focus();
+        if button.inner.clicked() {
+            wanted = to;
+        }
+        asked = asked.or(asks_at(ui, place, What::Zoom(by > 0)));
+    }
+    (wanted.map(Change::MapZoom), asked)
 }
 
 #[cfg(test)]
@@ -204,5 +326,68 @@ mod tests {
         // That is the largest one that stays.
         let small = of(uvec2(64, 64));
         assert_eq!(Look::of(&small, ME, 0.0), Look::of(&small, THERE, 0.0));
+    }
+
+    fn look(map: &Map, me: Vec2, zoom: MapZoom) -> Look {
+        Look::of(map, me, 0.0).zoomed(map, me, zoom)
+    }
+
+    #[test]
+    fn a_large_map_comes_closer_and_farther() {
+        let large = Map {
+            size: uvec2(512, 512),
+            ..town()
+        };
+        let edge = |zoom, tiles| {
+            let look = look(&large, ME, zoom);
+            assert_eq!(look.place(ME), egui::Vec2::ZERO, "{zoom:?}");
+            let edge = look.place(ME + vec2(tiles, 0.0));
+            assert!((edge.x - 55.0).abs() < 1e-3, "{zoom:?}: {edge}");
+        };
+        edge(MapZoom::Far, 64.0);
+        edge(MapZoom::Usual, 32.0);
+        edge(MapZoom::Near, 16.0);
+        edge(MapZoom::Nearest, 8.0);
+    }
+
+    #[test]
+    fn a_small_map_follows_the_player_only_when_it_is_closer() {
+        let town = town();
+        let usual = Look::of(&town, ME, 0.0);
+        assert_eq!(look(&town, ME, MapZoom::Usual), usual);
+        // It is all there already.
+        assert_eq!(look(&town, ME, MapZoom::Far), usual);
+        for (zoom, times) in [(MapZoom::Near, 2.0), (MapZoom::Nearest, 4.0)] {
+            let near = look(&town, ME, zoom);
+            assert_eq!(near.place(ME), egui::Vec2::ZERO);
+            assert_eq!(near.per_tile, usual.per_tile * times);
+        }
+    }
+
+    #[test]
+    fn the_zoom_stops_at_both_ends() {
+        use MapZoom::{Far, Near, Nearest, Usual};
+        let large = Map {
+            size: uvec2(512, 512),
+            ..town()
+        };
+        let all = |map: &Map, by| [Far, Usual, Near, Nearest].map(|zoom| zoomed(map, zoom, by));
+        assert_eq!(
+            all(&large, 1),
+            [Some(Usual), Some(Near), Some(Nearest), None]
+        );
+        assert_eq!(all(&large, -1), [None, Some(Far), Some(Usual), Some(Near)]);
+        // The whole of the town is there at the usual step, even if the settings say farther.
+        assert_eq!(
+            all(&town(), 1),
+            [Some(Near), Some(Near), Some(Nearest), None]
+        );
+        assert_eq!(all(&town(), -1), [None, None, Some(Usual), Some(Near)]);
+        // Nor does a map go beyond its own edges that is not twice as large as what is shown.
+        let long = Map {
+            size: uvec2(30, 65),
+            ..town()
+        };
+        assert_eq!(zoomed(&long, Usual, -1), None);
     }
 }
