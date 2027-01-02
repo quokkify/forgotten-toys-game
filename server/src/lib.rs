@@ -2,6 +2,7 @@
 
 mod bench;
 mod http;
+mod outgoing;
 mod session;
 pub mod store;
 #[cfg(feature = "test-hooks")]

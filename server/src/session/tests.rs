@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 
+use axum::body::Bytes;
 use futures_util::{sink, stream};
-use protocol::{PackHash, PackInfo, PackKind, PackPart, PackParts};
+use protocol::{PackInfo, PackPart, PackParts, encode};
 use sim::character::CharacterSummary;
 use sim::defs::EnemyDefId;
 use sim::inventory::InvAction;
@@ -12,8 +13,9 @@ use tempfile::{TempDir, tempdir};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use super::*;
+use crate::outgoing::Parcel;
 use crate::world_thread::{Queued, WorldHandle};
-use crate::{Download, FIXED, PONG_LIMIT, read_bundle};
+use crate::{Download, FIXED, LiveContent, PONG_LIMIT, read_bundle};
 
 const PING_EVERY: Duration = Duration::from_secs(5);
 /// For a thread of its own, which the paused clock of a test does not hurry.

@@ -2,19 +2,17 @@
 //! the disk. All writes of a character go through here one after another, so an older state can
 //! never land on top of a newer one.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use std::fmt::Display;
 use std::future::pending;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
-use std::vec;
 
-use axum::body::Bytes;
 use axum::extract::ws::Message;
-use futures_util::{Sink, SinkExt, Stream, StreamExt};
+use futures_util::{Sink, Stream, StreamExt};
 use protocol::{
-    ClientMsg, DeathReport, Notice, PROTOCOL_VERSION, PackHash, PackInfo, PackKind, Refusal,
-    ServerMsg, decode, encode, is_profile_name,
+    ClientMsg, DeathReport, Notice, PROTOCOL_VERSION, PackHash, PackKind, Refusal, ServerMsg,
+    decode, is_profile_name,
 };
 use sim::EntityId;
 use sim::character::{Character, CharacterId};
@@ -26,14 +24,13 @@ use sim::world::{Death, WorldKind};
 use tokio::sync::mpsc::{self, UnboundedReceiver};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, oneshot};
 use tokio::task::{JoinHandle, spawn_blocking};
-use tokio::time::{Instant, MissedTickBehavior, interval, sleep, sleep_until, timeout};
+use tokio::time::{Instant, sleep, sleep_until, timeout};
 
+use crate::outgoing::{Outgoing, write};
 use crate::store::{CreateError, DeathRecord, ProfileId, SaveError, Store};
 use crate::world_thread::{Closed, Command, Link, WorldEvent};
-use crate::{Claim, LiveContent, Shared, StopReason, Visit};
+use crate::{Claim, Shared, StopReason, Visit};
 
-/// Messages that may wait for a client: about eight seconds of snapshots.
-const QUEUE_LIMIT: usize = 256;
 /// Commands of one client that may wait in the worlds: about four seconds of inputs, all of which
 /// come at once after a stall of the network.
 const COMMAND_LIMIT: usize = 256;
@@ -80,130 +77,6 @@ enum End {
     ServerStops,
 }
 
-/// Something that waits to be sent to a client.
-#[derive(Debug)]
-pub(crate) enum Parcel {
-    Message(Bytes),
-    /// Of the packs of new content. What is left of the old ones does not go out any more.
-    List(Bytes),
-    /// What is behind it in the queue may go before its parts and between them.
-    Pack {
-        hash: PackHash,
-        parts: Vec<Bytes>,
-        /// It goes before all packs that are not.
-        urgent: bool,
-    },
-    /// Whether packs that are not urgent may go on.
-    Background(bool),
-}
-
-/// What a client has been told of the packs, and what it has said of them since.
-#[derive(Default)]
-struct Told {
-    /// Whose list was the last one. `None` before the first.
-    content: Option<Arc<LiveContent>>,
-    /// The packs of that list that the client has confirmed.
-    have: BTreeSet<PackHash>,
-    /// The packs of all lists before that.
-    older: BTreeSet<PackHash>,
-}
-
-impl Told {
-    /// One of the last list, and its parts.
-    fn pack(&self, hash: PackHash) -> Option<&(PackInfo, Vec<Bytes>)> {
-        let mut packs = self.content.iter().flat_map(|content| &content.packs);
-        packs.find(|(info, _)| info.hash == hash)
-    }
-
-    /// Whether the client has confirmed what nobody can do without: to be shown a character and to
-    /// go to town with it.
-    fn has_first_packs(&self) -> bool {
-        let town = PackKind::Map(WorldKind::Town.map().to_owned());
-        let first = [PackKind::Numbers, PackKind::Common, town];
-        first.iter().all(|kind| {
-            let pack = self.content.as_ref().and_then(|c| c.pack(kind));
-            pack.is_some_and(|pack| self.have.contains(&pack.hash))
-        })
-    }
-}
-
-/// Messages on their way to one client. Sending never waits: a client that does not keep up loses
-/// its connection.
-#[derive(Clone)]
-pub(crate) struct Outgoing {
-    queue: mpsc::Sender<Parcel>,
-    overflow: Arc<Notify>,
-    /// Here and not in the session, because a world may be the first to tell of new content. An answer
-    /// of the client can only be about a list that is in here.
-    told: Arc<Mutex<Told>>,
-}
-
-impl Outgoing {
-    pub fn new() -> (Self, mpsc::Receiver<Parcel>) {
-        let (queue, parcels) = mpsc::channel(QUEUE_LIMIT);
-        let outgoing = Self {
-            queue,
-            overflow: Arc::default(),
-            told: Arc::default(),
-        };
-        (outgoing, parcels)
-    }
-
-    pub fn send(&self, message: &ServerMsg) {
-        self.push(Parcel::Message(encode(message).into()));
-    }
-
-    /// Tells which packs there are, unless the client has been told of this content or newer already.
-    /// The session and the world both tell of new content, and whoever comes second can be sure that
-    /// the list is in the queue.
-    pub fn send_content(&self, content: &Arc<LiveContent>) {
-        let mut told = self.told();
-        let last = told.content.as_ref();
-        if last.is_some_and(|last| last.version >= content.version) {
-            return;
-        }
-        if let Some(last) = told.content.replace(content.clone()) {
-            told.older
-                .extend(last.packs.iter().map(|(info, _)| info.hash));
-        }
-        told.have.clear();
-        self.push(Parcel::List(content.list.clone()));
-    }
-
-    pub fn send_pack(&self, hash: PackHash, parts: Vec<Bytes>, urgent: bool) {
-        self.push(Parcel::Pack {
-            hash,
-            parts,
-            urgent,
-        });
-    }
-
-    /// Whether packs that are not urgent go out too. They do until this says otherwise, and go on
-    /// from where they have stopped.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no world asks for it yet"))]
-    pub fn allow_background(&self, allowed: bool) {
-        self.push(Parcel::Background(allowed));
-    }
-
-    /// The client has this pack. Of an older list, that says nothing any more.
-    fn confirm(&self, hash: PackHash) {
-        let mut told = self.told();
-        if told.pack(hash).is_some() {
-            told.have.insert(hash);
-        }
-    }
-
-    fn told(&self) -> MutexGuard<'_, Told> {
-        self.told.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn push(&self, parcel: Parcel) {
-        if let Err(mpsc::error::TrySendError::Full(_)) = self.queue.try_send(parcel) {
-            self.overflow.notify_one();
-        }
-    }
-}
-
 /// Serves one client until the connection is over and its character is on disk.
 pub(crate) async fn run<E>(
     mut incoming: impl Stream<Item = Result<Message, E>> + Unpin,
@@ -229,75 +102,6 @@ pub(crate) async fn run<E>(
         let _ = timeout(GOODBYE_LIMIT, goodbye).await;
     }
     writer.abort();
-}
-
-/// A pack on its way to a client.
-struct Underway {
-    hash: PackHash,
-    /// Those that are left.
-    parts: vec::IntoIter<Bytes>,
-    urgent: bool,
-}
-
-/// Sends until nobody can put anything into the queue any more. Packs go out one after another and
-/// only as far as there is nothing else to send, and what is left of them at the end does not go at all.
-async fn write(
-    mut socket: impl Sink<Message> + Unpin,
-    mut parcels: mpsc::Receiver<Parcel>,
-    ping_every: Duration,
-) {
-    let mut ping = interval(ping_every);
-    ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let mut packs: VecDeque<Underway> = VecDeque::new();
-    let mut background = true;
-    loop {
-        let message = tokio::select! {
-            biased;
-            _ = ping.tick() => Message::Ping(Bytes::new()),
-            parcel = parcels.recv() => match parcel {
-                Some(Parcel::Message(message)) => Message::Binary(message),
-                Some(Parcel::List(list)) => {
-                    packs.clear();
-                    Message::Binary(list)
-                }
-                Some(Parcel::Pack { hash, parts, urgent }) => {
-                    // However often a client asks, no pack waits twice.
-                    match packs.iter_mut().find(|pack| pack.hash == hash) {
-                        Some(pack) => pack.urgent |= urgent,
-                        None => packs.push_back(Underway {
-                            hash,
-                            parts: parts.into_iter(),
-                            urgent,
-                        }),
-                    }
-                    continue;
-                }
-                Some(Parcel::Background(allowed)) => {
-                    background = allowed;
-                    continue;
-                }
-                None => break,
-            },
-            Some(part) = async { next_part(&mut packs, background) } => Message::Binary(part),
-        };
-        if socket.send(message).await.is_err() {
-            return;
-        }
-    }
-    let _ = socket.close().await;
-}
-
-/// Of the first urgent one of `packs`. If there is none, of the first one in the `background`, as long
-/// as they may go on. A pack keeps its place until its last part is taken.
-fn next_part(packs: &mut VecDeque<Underway>, background: bool) -> Option<Bytes> {
-    let urgent = packs.iter().position(|pack| pack.urgent);
-    let place = urgent.or(background.then_some(0))?;
-    let parts = &mut packs.get_mut(place)?.parts;
-    let part = parts.next();
-    if parts.as_slice().is_empty() {
-        packs.remove(place);
-    }
-    part
 }
 
 /// When a client was last heard. `None` while the server is busy with what it has said: whoever

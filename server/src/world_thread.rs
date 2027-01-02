@@ -29,7 +29,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 
 use crate::bench::Ticks;
-use crate::session::Outgoing;
+use crate::outgoing::Outgoing;
 use crate::{LiveContent, Stop, StopReason};
 
 const SNAPSHOT_EVERY: Tick = 2;
@@ -526,7 +526,8 @@ mod tests {
 
     use super::*;
     use crate::FIXED;
-    use crate::session::{Parcel, newcomer};
+    use crate::outgoing::Parcel;
+    use crate::session::newcomer;
     use sim::map::{Map, Portal};
 
     const ME: EntityId = EntityId(1);
