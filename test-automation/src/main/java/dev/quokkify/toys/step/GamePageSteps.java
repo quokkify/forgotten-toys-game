@@ -52,11 +52,16 @@ public class GamePageSteps extends PageSteps<GamePageSteps, GamePageVerification
     return this;
   }
 
-  /** What has come from the server is kept a moment later, and the next part is asked for at once. */
+  /**
+   * What has come from the server is kept a moment later, and the next part is asked for at once. So the kept ones are
+   * counted before the state is read: one that came in between would otherwise look like the last.
+   */
   @Step("Дождаться, пока браузер сохранит всё скачанное")
   public GamePageSteps waitUntilPacksAreKept() {
-    awaitInWorld("Браузер сохранил всё, что скачал",
-        state -> state.packsWanted() > 0 && page.packsKept() == state.packsWanted());
+    awaitInWorld("Браузер сохранил всё, что скачал", before -> {
+      int kept = page.packsKept();
+      return kept > 0 && page.state().filter(now -> now.packsWanted() == kept).isPresent();
+    });
     return this;
   }
 
