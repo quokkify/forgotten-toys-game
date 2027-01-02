@@ -56,7 +56,10 @@ pub fn run(data: &Path, args: &[String]) -> anyhow::Result<()> {
 /// The bytes of all messages with the content.
 pub fn content_size(bundle: Bundle) -> usize {
     let whole = encode(&ServerMsg::Content(Box::new(bundle)));
-    let parts = ContentPart::split(&whole).map(|part| encode(&ServerMsg::Part(part)).len());
+    let parts = ContentPart::split(&whole).expect("content that a client takes");
+    let parts = parts
+        .into_iter()
+        .map(|part| encode(&ServerMsg::Part(part)).len());
     parts.sum()
 }
 
@@ -683,8 +686,9 @@ mod tests {
             let content = content_size(bundle.clone()) as i64;
             assert_eq!(weight.content, content);
             assert_eq!(pages.iter().sum::<i64>() + weight.rest(), content);
-            // The rest has the content without its pictures, and little more: a few bytes for every
-            // strip and every message.
+            // The rest has the content without its pictures, packed as it is sent, and little more or
+            // less: a few bytes for every strip and every message, and what packing makes of the
+            // pictures, which is a hundredth or two of them.
             let count = bundle
                 .pages
                 .iter()
@@ -693,9 +697,14 @@ mod tests {
             for page in &mut bundle.pages {
                 page.strips.clear();
             }
-            let bare = encode(&ServerMsg::Content(Box::new(bundle))).len() as i64;
+            let bare = content_size(bundle) as i64;
             let frames = 5 * count + 16 * (content / protocol::MAX_PART as i64 + 1);
-            assert!((bare..bare + frames).contains(&weight.rest()));
+            let near = frames + pages.iter().sum::<i64>() / 50;
+            let rest = weight.rest();
+            assert!(
+                (bare - near..bare + near).contains(&rest),
+                "{rest} {bare} {near} {content} {count}"
+            );
         }
     }
 

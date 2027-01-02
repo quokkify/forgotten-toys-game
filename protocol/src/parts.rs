@@ -1,21 +1,27 @@
-//! The way of the content to a client. It is by far the largest thing there is to tell, so it goes in
-//! parts, and everything else goes between them.
+//! The way of the content to a client. It is by far the largest thing there is to tell, so it goes
+//! packed and in parts, and everything else goes between them.
 
-use std::mem;
+use std::{iter, mem};
 
+use miniz_oxide::deflate::compress_to_vec;
+use miniz_oxide::inflate::decompress_slice_iter_to_slice;
 use serde::{Deserialize, Serialize};
 use sim::defs::Bundle;
 
 use crate::{DecodeError, ServerMsg, decode};
 
-/// The most bytes of the whole content. In memory, its lists can take 48 times that, 0.8 GB, and about
-/// half as much in a browser, where an address has 32 bits instead of 64. The game never needs more:
-/// all that a browser downloads has to stay below 10 MB, see `./size`.
+/// The most bytes of the whole content, packed and not. In memory, its lists can take 48 times that,
+/// 0.8 GB, and about half as much in a browser, where an address has 32 bits instead of 64. The game
+/// never needs more: all that a browser downloads has to stay below 10 MB, see `./size`.
 pub const MAX_CONTENT: usize = 16 << 20;
 /// The most bytes of one part: half a second of a link with 1 Mbit/s.
 pub const MAX_PART: usize = 64 << 10;
+/// How many bytes at the start of packed content say how long it is without packing.
+const LENGTH: usize = 4;
+/// Of 10. The most of it takes a third longer and saves a thousand bytes of four million.
+const EFFORT: u8 = 6;
 
-/// A piece of an encoded `ServerMsg::Content`.
+/// A piece of a packed `ServerMsg::Content`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContentPart {
     /// How many bytes all parts have together.
@@ -27,16 +33,53 @@ pub struct ContentPart {
 }
 
 impl ContentPart {
-    /// `content` is an encoded `ServerMsg::Content` of at most `MAX_CONTENT` bytes.
-    pub fn split(content: &[u8]) -> impl Iterator<Item = Self> {
-        let starts = (0..).step_by(MAX_PART);
-        starts
-            .zip(content.chunks(MAX_PART))
-            .map(|(start, bytes)| Self {
-                total: content.len() as u32,
-                start,
-                bytes: bytes.to_vec(),
-            })
+    /// `content` is an encoded `ServerMsg::Content`. The parts carry it packed: the maps are long
+    /// rows of the same few numbers. No client takes more than `MAX_CONTENT` bytes, packed or not,
+    /// and pictures alone get a little larger by packing.
+    pub fn split(content: &[u8]) -> Result<Vec<Self>, PartError> {
+        let too_large =
+            |bytes: usize| PartError::ContentTooLarge(bytes.try_into().unwrap_or(u32::MAX));
+        if content.len() > MAX_CONTENT {
+            return Err(too_large(content.len()));
+        }
+        let packed = pack(content);
+        if packed.len() > MAX_CONTENT {
+            return Err(too_large(packed.len()));
+        }
+        let total = packed.len() as u32;
+        let parts = (0..).step_by(MAX_PART).zip(packed.chunks(MAX_PART));
+        let parts = parts.map(|(start, bytes)| Self {
+            total,
+            start,
+            bytes: bytes.to_vec(),
+        });
+        Ok(parts.collect())
+    }
+}
+
+/// The length of `content`, which is at most `MAX_CONTENT`, and then its bytes as DEFLATE writes
+/// them.
+fn pack(content: &[u8]) -> Vec<u8> {
+    let length = content.len() as u32;
+    let mut packed = length.to_le_bytes().to_vec();
+    packed.extend(compress_to_vec(content, EFFORT));
+    packed
+}
+
+/// What `pack` was given. Whoever sent `packed` may have made it anything: memory is taken only for
+/// as many bytes as it says, and never for more than `MAX_CONTENT`.
+fn unpack(packed: &[u8]) -> Result<Vec<u8>, PartError> {
+    let (length, stream) = packed.split_first_chunk().ok_or(PartError::Unpacked)?;
+    let length: [u8; LENGTH] = *length;
+    let length = u32::from_le_bytes(length);
+    if length as usize > MAX_CONTENT {
+        return Err(PartError::ContentTooLarge(length));
+    }
+    let mut content = vec![0; length as usize];
+    let written = decompress_slice_iter_to_slice(&mut content, iter::once(stream), false, true);
+    match written {
+        Ok(written) if written == content.len() => Ok(content),
+        _ => Err(PartError::Unpacked),
     }
 }
 
@@ -53,6 +96,8 @@ pub enum PartError {
     OutOfOrder { start: u32, known: usize },
     #[error("the part goes beyond the {0} bytes of the content")]
     BeyondTheEnd(u32),
+    #[error("the content cannot be unpacked, or is not as long as it says")]
+    Unpacked,
     #[error("the parts make up something else than content")]
     NoContent,
 }
@@ -101,7 +146,10 @@ impl ContentParts {
             self.bytes = bytes;
             return Ok(None);
         }
-        match decode(&bytes)? {
+        let content = unpack(&bytes)?;
+        // Not three at once, packed, unpacked and read: a browser never gives memory back.
+        drop(bytes);
+        match decode(&content)? {
             ServerMsg::Content(bundle) => Ok(Some(bundle)),
             _ => Err(PartError::NoContent.into()),
         }
@@ -110,6 +158,8 @@ impl ContentParts {
 
 #[cfg(test)]
 mod tests {
+    use std::iter;
+
     use glam::uvec2;
 
     use super::*;
@@ -122,15 +172,42 @@ mod tests {
             unreachable!();
         };
         let mut page = webp(8, 8);
-        // What comes after the end of a WebP file does not make it another picture.
-        page.resize(3 * MAX_PART, 7);
+        // What comes after the end of a WebP file does not make it another picture. It is as a
+        // picture is: nothing that packing makes smaller.
+        page.extend(noise(3 * MAX_PART - page.len()));
         bundle.pages.push(single(page));
         let wood = bundle.sprites["wood"];
         bundle.sprites.insert(sprite.to_owned(), wood);
         let whole = encode(&ServerMsg::Content(bundle));
-        let parts: Vec<_> = ContentPart::split(&whole).collect();
+        let parts = ContentPart::split(&whole).unwrap();
         assert_eq!(parts.len(), 4);
         (whole, parts)
+    }
+
+    /// Bytes that do not repeat.
+    fn noise(len: usize) -> impl Iterator<Item = u8> {
+        let mut state = 0x9e37_79b9_u32;
+        let next = move || {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            (state >> 24) as u8
+        };
+        iter::repeat_with(next).take(len)
+    }
+
+    /// `bytes` as the only part of something.
+    fn alone(bytes: Vec<u8>) -> Result<Option<Box<Bundle>>, DecodeError> {
+        ContentParts::default().add(ContentPart {
+            total: bytes.len() as u32,
+            start: 0,
+            bytes,
+        })
+    }
+
+    /// What says to be `length` bytes once it is unpacked, and is `packed` before that.
+    fn said(length: u32, packed: &[u8]) -> Vec<u8> {
+        [&length.to_le_bytes()[..], packed].concat()
     }
 
     fn whole(bundle: Option<Box<Bundle>>) -> Vec<u8> {
@@ -236,15 +313,7 @@ mod tests {
 
     #[test]
     fn nothing_but_content_comes_in_parts() {
-        let add = |bytes: Vec<u8>| {
-            let total = bytes.len() as u32;
-            let start = 0;
-            ContentParts::default().add(ContentPart {
-                total,
-                start,
-                bytes,
-            })
-        };
+        let add = |message: Vec<u8>| alone(pack(&message));
         let pong = add(encode(&ServerMsg::Pong(1)));
         assert_eq!(pong, Err(PartError::NoContent.into()));
         // Nor parts of parts.
@@ -257,5 +326,110 @@ mod tests {
         let nested = add(encode(&ServerMsg::Part(nested)));
         assert_eq!(nested, Err(PartError::NoContent.into()));
         assert!(matches!(add(vec![200; 9]), Err(DecodeError::Malformed(_))));
+    }
+
+    #[test]
+    fn a_large_map_takes_few_bytes_on_its_way() {
+        let side = 512;
+        let tiles = side * side;
+        let ServerMsg::Content(bundle) = bundle(uvec2(side as u32, side as u32), tiles, tiles)
+        else {
+            unreachable!();
+        };
+        let sent = encode(&ServerMsg::Content(bundle));
+        assert!(sent.len() > 2 * tiles);
+        let parts = ContentPart::split(&sent).unwrap();
+        let bytes: usize = parts.iter().map(|part| part.bytes.len()).sum();
+        assert!(bytes < tiles / 100, "{bytes}");
+        assert!(parts.iter().all(|part| part.total as usize == bytes));
+        let mut together = ContentParts::default();
+        let (last, first) = parts.split_last().unwrap();
+        for part in first {
+            assert_eq!(together.add(part.clone()), Ok(None));
+        }
+        assert!(whole(together.add(last.clone()).unwrap()) == sent);
+    }
+
+    #[test]
+    fn content_that_no_client_would_take_is_not_sent() {
+        let most = MAX_CONTENT;
+        let refused = |content: &[u8]| match ContentPart::split(content) {
+            Err(PartError::ContentTooLarge(bytes)) => bytes as usize,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(refused(&vec![0; most + 1]), most + 1);
+        assert_eq!(ContentPart::split(&vec![0; most]).unwrap().len(), 1);
+        // Short enough, but not any more once it is packed.
+        let pictures: Vec<u8> = noise(most).collect();
+        let packed = refused(&pictures);
+        assert!((most + 1..most + most / 1000).contains(&packed), "{packed}");
+    }
+
+    /// What pictures are made of gets no smaller, and should get hardly any larger.
+    #[test]
+    fn what_cannot_be_packed_hardly_grows() {
+        let bytes: Vec<u8> = noise(1 << 20).collect();
+        let packed = pack(&bytes);
+        assert!(
+            packed.len() < bytes.len() + bytes.len() / 1000,
+            "{}",
+            packed.len()
+        );
+        assert_eq!(unpack(&packed), Ok(bytes));
+    }
+
+    #[test]
+    fn what_is_packed_wrongly_is_refused() {
+        let message = encode(&bundle(uvec2(2, 3), 6, 6));
+        let length = message.len() as u32;
+        let packed = pack(&message);
+        let stream = &packed[LENGTH..];
+        assert_eq!(packed, said(length, stream));
+        assert!(alone(packed.clone()).unwrap().is_some());
+
+        let refused = |bytes: Vec<u8>| match alone(bytes) {
+            Err(DecodeError::Part(error)) => error,
+            other => panic!("{other:?}"),
+        };
+        // It is longer or shorter than it says.
+        for wrong in [length - 1, length + 1, 0] {
+            assert_eq!(refused(said(wrong, stream)), PartError::Unpacked);
+        }
+        // It breaks off, or is nothing that was ever packed.
+        for end in [0, 1, stream.len() / 2, stream.len() - 1] {
+            assert_eq!(refused(said(length, &stream[..end])), PartError::Unpacked);
+        }
+        assert_eq!(refused(said(length, &[0xff; 64])), PartError::Unpacked);
+        // There is no room for its length.
+        for short in 1..LENGTH {
+            assert_eq!(refused(packed[..short].to_vec()), PartError::Unpacked);
+        }
+        let most = MAX_CONTENT as u32;
+        for large in [most + 1, u32::MAX] {
+            assert_eq!(
+                refused(said(large, stream)),
+                PartError::ContentTooLarge(large)
+            );
+        }
+    }
+
+    /// A few bytes that stand for very many: memory is taken for no more than they say, and that is
+    /// never more than a client takes anyway.
+    #[test]
+    fn what_unpacks_to_too_much_is_refused() {
+        let most = MAX_CONTENT;
+        let bomb = pack(&vec![0; most + 1]);
+        assert!(bomb.len() < MAX_PART, "{}", bomb.len());
+        let stream = &bomb[LENGTH..];
+        assert_eq!(
+            alone(bomb.clone()),
+            Err(PartError::ContentTooLarge(most as u32 + 1).into())
+        );
+        for less in [most as u32, 1 << 10, 1] {
+            let lying = said(less, stream);
+            assert_eq!(alone(lying), Err(PartError::Unpacked.into()));
+        }
+        // As much as is allowed is no content either, but it is read.
+        assert_eq!(alone(pack(&vec![0; most])), Err(DecodeError::TrailingBytes));
     }
 }

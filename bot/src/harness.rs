@@ -264,7 +264,7 @@ impl Harness {
             grounds: BTreeMap::new(),
         };
         let content = encode(&ServerMsg::Content(Box::new(bundle)));
-        for part in ContentPart::split(&content) {
+        for part in ContentPart::split(&content).expect("a client takes what has no pictures") {
             self.to_client.push(now, ServerMsg::Part(part));
         }
     }
