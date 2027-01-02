@@ -220,6 +220,7 @@ impl Game {
                 Command::TurnRight if playing && steps => self.camerawork.step(1),
                 Command::ResetView if playing => self.camerawork.straighten(),
                 Command::Debug => self.debug = !self.debug,
+                Command::Settings if Place::of(self.view()).is_some() => self.change(Change::Open),
                 Command::Hints if in_town => {
                     self.change(Change::Hints(!self.input.settings().hints));
                 }
@@ -247,7 +248,11 @@ impl Game {
             (Binding::Key(KeyCode::Escape), Some(_)) => self.choose(None),
             (Binding::Key(KeyCode::Escape), None) => self.change(Change::Close),
             // It works the settings themselves, and they tell when it is chosen.
-            (Binding::Mouse(MouseKey::Left), _) | (_, None) => {}
+            (Binding::Mouse(MouseKey::Left), _) => {}
+            (_, None) if self.input.commands(binding).contains(&Command::Settings) => {
+                self.change(Change::Close);
+            }
+            (_, None) => {}
             _ if self.command_held || binding.is_reserved() => self.refuse(),
             (_, Some(choosing)) => self.change(Change::Bind(choosing.command, binding)),
         }
@@ -2729,7 +2734,8 @@ pub(crate) mod tests {
             let corner = ui::field(page.viewport).left_bottom() + egui::vec2(5.0, -5.0);
             for (command, binding) in Settings::default().keys {
                 // It is the only key that does something here.
-                if command == Command::Menu {
+                // Neither does the one that closes them.
+                if command == Command::Menu || command == Command::Settings {
                     continue;
                 }
                 if let Some(command) = choice {
@@ -2769,7 +2775,7 @@ pub(crate) mod tests {
         game.change(Change::Open);
         for (command, binding) in Settings::default().keys {
             if let Binding::Key(key) = binding
-                && command != Command::Menu
+                && ![Command::Menu, Command::Settings].contains(&command)
             {
                 press(&mut game, key);
             }
@@ -2802,12 +2808,69 @@ pub(crate) mod tests {
         assert_eq!(game.view().screen, Screen::World);
         assert_eq!(game.open, None);
 
-        // On the rug they would cover bullets.
-        let (mut game, _line) = in_world(WorldKind::Arena, "arena");
-        game.change(Change::Open);
-        assert_eq!(game.open, None);
+        // On the rug there is no button for them: only the key opens them there.
+        let (mut game, line) = in_world(WorldKind::Arena, "arena");
         let texts = Page::new().draw(&mut game, Vec::new());
         assert!(texts.iter().all(|(text, _)| text != "Настройки"));
+        press(&mut game, KeyCode::KeyO);
+        assert!(game.open.is_some());
+        enter_town(&line);
+        game.frame(1.2);
+        assert_eq!(game.open, None);
+    }
+
+    #[test]
+    fn a_key_opens_and_closes_the_settings_everywhere() {
+        let attic = || in_world(WorldKind::Attic, "attic");
+        let arena = || in_world(WorldKind::Arena, "arena");
+        let all: [&dyn Fn() -> (Game, Rc<RefCell<Line>>); 4] =
+            [&in_town, &at_the_list, &arena, &attic];
+        for (number, begin) in all.into_iter().enumerate() {
+            let (mut game, line) = begin();
+            for _ in 0..2 {
+                press(&mut game, KeyCode::KeyO);
+                assert!(game.open.is_some(), "{number}");
+                let texts = Page::new().draw(&mut game, Vec::new());
+                assert!(texts.iter().any(|(text, _)| text == "Готово"), "{number}");
+                press(&mut game, KeyCode::KeyO);
+                assert_eq!(game.open, None, "{number}");
+            }
+            assert_eq!(line.borrow().sent, [], "{number}");
+        }
+    }
+
+    #[test]
+    fn while_a_key_is_chosen_the_key_of_the_settings_is_taken() {
+        let (mut game, _line) = in_world(WorldKind::Arena, "arena");
+        press(&mut game, KeyCode::KeyO);
+        choose(&mut game, Command::Heal);
+        press(&mut game, KeyCode::KeyO);
+        assert_eq!(choosing(&game), None);
+        let keys = &game.input.settings().keys;
+        assert_eq!(keys[&Command::Heal], KeyCode::KeyO.into());
+        // It has changed places with the tea, so the settings have that key now.
+        assert_eq!(keys[&Command::Settings], KeyCode::KeyF.into());
+        press(&mut game, KeyCode::KeyF);
+        assert_eq!(game.open, None);
+        press(&mut game, KeyCode::KeyF);
+        assert!(game.open.is_some());
+    }
+
+    /// The world goes on for the others, but the character does nothing, as it does in the town.
+    #[test]
+    fn with_the_settings_open_the_character_stands_still_in_a_fight() {
+        for (kind, map) in [(WorldKind::Arena, "arena"), (WorldKind::Attic, "attic")] {
+            let (mut game, line) = in_world(kind, map);
+            game.key(KeyCode::KeyW, true);
+            game.mouse_button(MouseButton::Left, true, false);
+            press(&mut game, KeyCode::KeyI);
+            let inputs = play(&mut game, &line, 60, 0.05);
+            assert!(inputs.iter().flatten().any(does_something));
+            press(&mut game, KeyCode::KeyO);
+            let inputs = play(&mut game, &line, 60, 0.1);
+            assert!(!inputs.is_empty(), "the connection lives on");
+            assert!(!inputs.iter().flatten().any(does_something), "{kind:?}");
+        }
     }
 
     /// How often something is heard within a second, with `key` held all the time.
@@ -3237,11 +3300,12 @@ pub(crate) mod tests {
             }
             let (debug, hints) = (game.debug, game.input.settings().hints);
             let auto = game.input.auto();
+            let open = game.open.is_some();
             let asked = line.borrow().sent.clone();
             let inputs = play(&mut game, &line, 60, 0.1);
             let first = inputs[0][0];
             let Camera { angle, player, .. } = game.camera();
-            format!("{debug} {hints} {auto} {asked:?} {first:?} {angle} {player}")
+            format!("{debug} {hints} {auto} {open} {asked:?} {first:?} {angle} {player}")
         }
         let usual = Settings::default();
         let buttons = [

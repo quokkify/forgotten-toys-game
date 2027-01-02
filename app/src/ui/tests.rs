@@ -2207,6 +2207,7 @@ fn settings(place: Place, choosing: Option<Command>) -> Stage {
     let mut stage = match place {
         Place::List => characters(vec![soldier(1, 0)]),
         Place::Town => Stage::new(world(WorldKind::Town, vec2(20.0, 15.0))),
+        Place::Field => Stage::new(world(WorldKind::Arena, vec2(20.0, 20.0))),
     };
     let choosing = choosing.map(|command| Choosing {
         command,
@@ -2468,6 +2469,7 @@ fn every_command_but_the_way_to_the_characters_has_a_row() {
         ("H", Command::Hints),
         ("C", Command::Sight),
         ("F3", Command::Debug),
+        ("O", Command::Settings),
     ];
     for (key, command) in rows {
         assert_eq!(stage.change(key), Some(Change::Choose(command)), "{key}");
@@ -2749,7 +2751,7 @@ fn the_settings_fit_into_the_field() {
             assert_says(&painted, &["Не удалось сохранить настройки"]);
             let area = match place {
                 Place::List => stage.screen(),
-                Place::Town => stage.field(),
+                Place::Town | Place::Field => stage.field(),
             };
             let panel = stage.ctx.memory(|memory| {
                 let panel = memory.area_rect(egui::Id::unique("settings"));

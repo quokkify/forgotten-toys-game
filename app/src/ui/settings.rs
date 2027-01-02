@@ -23,11 +23,13 @@ pub(crate) struct Open {
     pub choosing: Option<Choosing>,
 }
 
-/// Where they can be opened. On the rug, they would cover bullets.
+/// Where they can be opened. In a fight they cover bullets, so only a key does it there.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Place {
     List,
     Town,
+    /// On the rug or in the attic.
+    Field,
 }
 
 /// What does not fit on one panel.
@@ -73,6 +75,7 @@ impl Place {
         match (&view.screen, view.world) {
             (Screen::Characters(_), _) => Some(Self::List),
             (Screen::World, WorldKind::Town) => Some(Self::Town),
+            (Screen::World, WorldKind::Arena | WorldKind::Attic) => Some(Self::Field),
             _ => None,
         }
     }
@@ -119,6 +122,7 @@ const COMMANDS: [&[(Command, &str)]; 2] = [
         (Command::Sight, "Обзор"),
         (Command::Hints, "Подсказки"),
         (Command::Debug, "Отладка"),
+        (Command::Settings, "Настройки"),
     ],
 ];
 
