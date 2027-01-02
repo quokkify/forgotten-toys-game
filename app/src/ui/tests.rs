@@ -1484,7 +1484,13 @@ fn the_level_says_that_it_is_one() {
         }
         assert_level_stands_apart(&stage, &painted, &format!("Ур. {max}"));
         assert_panel_is_tidy(&stage, &painted);
-        assert!(stage.on_panel(&painted, "bar_xp")[0].height() >= 5.9);
+        // Its picture is drawn pixel for pixel, so the height is that of whole pixels.
+        let pixel = 1.0 / viewport(window).scale;
+        let height = stage.on_panel(&painted, "bar_xp")[0].height();
+        assert!(
+            (height - 6.0).abs() <= pixel / 2.0 + 0.01,
+            "{height} in {window}"
+        );
     }
 }
 
