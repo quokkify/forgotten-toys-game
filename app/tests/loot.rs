@@ -40,7 +40,7 @@ impl Server {
         match message {
             ClientMsg::Hello { .. } => {
                 let content = encode(&ServerMsg::Content(Box::new(self.bundle.clone())));
-                for part in ContentPart::split(&content) {
+                for part in ContentPart::split(&content).unwrap() {
                     self.say(ServerMsg::Part(part));
                 }
                 let (class, def) = self.bundle.content.classes.first_key_value().unwrap();
