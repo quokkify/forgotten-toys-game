@@ -466,6 +466,7 @@ version = "0.1.0"
 dependencies = [
  "client",
  "content",
+ "directories",
  "futures-util",
  "glam",
  "js-sys",
@@ -475,6 +476,7 @@ dependencies = [
  "rand_pcg",
  "serde",
  "sim",
+ "tempfile",
  "tokio",
  "tokio-tungstenite 0.30.0",
  "wasm-bindgen",

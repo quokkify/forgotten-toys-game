@@ -7,7 +7,7 @@ mod toys;
 use std::sync::Arc;
 use std::time::Duration;
 
-use client::connect;
+use client::{NoShelf, connect};
 use glam::uvec2;
 use protocol::bench::ClientReport;
 use render::Renderer;
@@ -75,11 +75,12 @@ pub fn run() {
     };
     let url = page::socket_url();
     let connect = Box::new(move || connect(&url, None));
+    let shelf = Box::new(NoShelf::default());
     let settings = Settings::load_from(&page::Storage, USUAL_PROFILE);
     let save = Box::new(|settings: &Settings| settings.save_to(&page::Storage, USUAL_PROFILE));
     event_loop.set_control_flow(ControlFlow::Wait);
     let app = App {
-        game: Game::new(USUAL_PROFILE.to_owned(), settings, save, connect),
+        game: Game::new(USUAL_PROFILE.to_owned(), settings, save, connect, shelf),
         speaker: Speaker::new(),
         start: Instant::now(),
         metronome: Metronome::default(),

@@ -13,6 +13,7 @@ mod others;
 mod packs;
 mod ping;
 mod predict;
+mod shelf;
 mod socket;
 mod stay;
 mod view;
@@ -38,6 +39,9 @@ pub use camera::{Camera, ENEMY_FOOT, HALF, PANEL_WIDTH, Sight, TILE, in_sight};
 pub use driver::Driver;
 pub use numbers::BLOW;
 pub use packs::ShelfAsk;
+#[cfg(not(target_arch = "wasm32"))]
+pub use shelf::DiskShelf;
+pub use shelf::{NoShelf, Shelf, use_shelf};
 pub use socket::{FakeLag, LagQueue, Socket, SocketEvent, connect};
 pub use view::{
     BulletView, EnemyView, MeView, NumberView, OtherView, Screen, ViewState, nearest_bag,

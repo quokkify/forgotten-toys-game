@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use client::{Camera, Client, Driver, Screen, Sight, Socket, ViewState, nearest_bag};
+use client::{Camera, Client, Driver, Screen, Shelf, Sight, Socket, ViewState, nearest_bag};
 use glam::Vec2;
 use protocol::ClientMsg;
 use protocol::bench::SCENE;
@@ -88,9 +88,10 @@ impl Game {
         (settings, trouble): (Settings, Option<String>),
         save: Save,
         connect: Box<dyn FnMut() -> Box<dyn Socket>>,
+        shelf: Box<dyn Shelf>,
     ) -> Self {
         Self {
-            driver: Driver::new(profile, connect),
+            driver: Driver::new(profile, connect, shelf),
             camerawork: Camerawork::new(settings.sight),
             input: InputState::new(settings),
             hands: Hands::default(),
@@ -635,7 +636,7 @@ pub(crate) mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use client::SocketEvent;
+    use client::{NoShelf, SocketEvent};
     use egui::{Event, Modifiers, PointerButton, Pos2, Rect, Shape};
     use glam::vec2;
     use protocol::bench::{BULLETS, Display, ENEMIES};
@@ -701,7 +702,14 @@ pub(crate) mod tests {
             Box::new(LineSocket(end.clone())) as Box<dyn Socket>
         });
         let save = Box::new(|_: &Settings| Ok(()));
-        let mut game = Game::new("player".to_owned(), Default::default(), save, connect);
+        let shelf = Box::new(NoShelf::default());
+        let mut game = Game::new(
+            "player".to_owned(),
+            Default::default(),
+            save,
+            connect,
+            shelf,
+        );
         game.frame(1.0);
         (game, line)
     }
@@ -1399,7 +1407,8 @@ pub(crate) mod tests {
         };
         let connect = Box::new(|| Box::new(LineSocket(Rc::default())) as Box<dyn Socket>);
         let save = Box::new(|_: &Settings| Ok(()));
-        let mut game = Game::new("player".to_owned(), (settings, None), save, connect);
+        let shelf = Box::new(NoShelf::default());
+        let mut game = Game::new("player".to_owned(), (settings, None), save, connect, shelf);
         game.frame(0.01);
         assert_eq!(sees(&game), centered);
     }

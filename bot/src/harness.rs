@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use client::{Client, FakeLag, Intent, LagQueue, Screen, ShelfAsk, ViewState};
+use client::{Client, FakeLag, Intent, LagQueue, NoShelf, Screen, Shelf, ViewState, use_shelf};
 use protocol::{ClientMsg, Feed, Notice, Pack, PackHash, PackPart, ServerMsg, cut, encode};
 use rand::{RngExt, SeedableRng};
 use rand_pcg::Pcg32;
@@ -50,6 +50,7 @@ pub type Hook = Box<dyn FnMut(&mut World)>;
 pub struct Harness {
     pub world: World,
     pub client: Client,
+    shelf: Box<dyn Shelf>,
     /// Called before every step of the world.
     pub before_step: Option<Hook>,
     /// When nothing gets through in either direction, in seconds since the player came in. What was
@@ -85,10 +86,16 @@ pub struct Harness {
 impl Harness {
     /// Brings a new character of the first class into `world`.
     pub fn new(world: World, lag: FakeLag, seed: u64) -> Self {
+        Self::with_shelf(world, lag, seed, Box::new(NoShelf::default()))
+    }
+
+    /// The same for a client that may have been here before.
+    pub fn with_shelf(world: World, lag: FakeLag, seed: u64, shelf: Box<dyn Shelf>) -> Self {
         let mut random = Pcg32::seed_from_u64(seed);
         let mut harness = Self {
             world,
             client: Client::new("bot".to_owned()),
+            shelf,
             before_step: None,
             outages: Vec::new(),
             connected: true,
@@ -197,12 +204,7 @@ impl Harness {
                 heard.expect("the client is of the same version");
             }
         }
-        // It has no shelf.
-        for ask in self.client.shelf_asks() {
-            if let ShelfAsk::Look(hash) = ask {
-                self.client.on_shelf(hash, None);
-            }
-        }
+        use_shelf(&mut self.client, &mut *self.shelf);
         let intent = brain.think(self.client.view());
         for message in self.client.frame(now, &intent) {
             self.to_server.push(now, message);

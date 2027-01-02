@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use client::connect;
+use client::{DiskShelf, NoShelf, Shelf, connect};
 use glam::uvec2;
 use render::Renderer;
 use winit::application::ApplicationHandler;
@@ -41,9 +41,13 @@ pub fn run(url: String, opts: AppOptions) -> anyhow::Result<()> {
     let (profile, dir) = (opts.profile.clone(), opts.settings_dir);
     let settings = Settings::load(&dir, &profile);
     let save = Box::new(move |settings: &Settings| settings.save(&dir, &profile));
+    let shelf: Box<dyn Shelf> = match DiskShelf::of_server(&url) {
+        Some(shelf) => Box::new(shelf),
+        None => Box::new(NoShelf::default()),
+    };
     let connect = Box::new(move || connect(&url, None));
     let mut app = App {
-        game: Game::new(opts.profile, settings, save, connect),
+        game: Game::new(opts.profile, settings, save, connect, shelf),
         speaker: Speaker::new(),
         start: Instant::now(),
         metronome: Metronome::default(),

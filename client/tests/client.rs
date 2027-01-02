@@ -7,8 +7,8 @@ use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 use client::{
-    Camera, Client, Driver, Intent, OtherView, Screen, ShelfAsk, Socket, SocketEvent, ViewState,
-    nearest_bag,
+    Camera, Client, Driver, Intent, NoShelf, OtherView, Screen, ShelfAsk, Socket, SocketEvent,
+    ViewState, nearest_bag,
 };
 use glam::{IVec2, Vec2, ivec2, vec2};
 use protocol::{
@@ -915,6 +915,38 @@ fn what_the_shelf_has_is_not_wanted() {
         assert_eq!(client.view().screen, Screen::Characters(Vec::new()));
         assert!(**client.bundle().unwrap() == bundle);
     }
+}
+
+/// Regression guard: the shelf forgot what only the last list names, and looked for packs of the first.
+#[test]
+fn of_two_lists_at_once_the_shelf_hears_only_of_the_last() {
+    let old = cut(&small_bundle()).unwrap();
+    let mut newer = small_bundle();
+    newer.content.rules.player.speed_base = 2.0;
+    let new = cut(&newer).unwrap();
+    let turns = in_turn(&old);
+    let mut client = open();
+    hear(&mut client, list_of(&old)).unwrap();
+    hear_pack(&mut client, turns[0]);
+    hear_pack(&mut client, turns[1]);
+    for part in PackPart::split(turns[2]) {
+        tell(&mut client, ServerMsg::Part(part)).unwrap();
+    }
+    tell(&mut client, list_of(&old)).unwrap();
+    tell(&mut client, list_of(&new)).unwrap();
+    // Only the numbers differ. What has come from the server is not lost for that.
+    let hashes = new.iter().map(|pack| pack.info.hash).collect();
+    let put = ShelfAsk::Put(turns[2].info.hash, turns[2].packed.clone());
+    let look = |pack: &Pack| ShelfAsk::Look(pack.info.hash);
+    let [arena, attic] = ["arena", "attic"].map(|map| look(map_pack(&new, map)));
+    let expected = [
+        put,
+        ShelfAsk::Keep(hashes),
+        look(numbers_of(&new)),
+        arena,
+        attic,
+    ];
+    assert_eq!(client.shelf_asks(), expected);
 }
 
 /// A slow shelf would otherwise cost a download, and what comes first must not wait for a pack that
@@ -3263,7 +3295,8 @@ fn driver() -> (Driver, Rc<RefCell<Line>>) {
         };
         Box::new(FakeSocket(far_end.clone()))
     };
-    let driver = Driver::new("owner".to_owned(), Box::new(connect));
+    let shelf = Box::new(NoShelf::default());
+    let driver = Driver::new("owner".to_owned(), Box::new(connect), shelf);
     (driver, line)
 }
 

@@ -104,6 +104,9 @@ impl Packs {
         };
         // Not sent yet, so it is about an older list.
         self.messages.clear();
+        // The same, except for what has come from the server already.
+        self.shelf_asks
+            .retain(|ask| matches!(ask, ShelfAsk::Put(..)));
         // The server sends nothing more of that one. A pack that this one names too comes again from its
         // beginning.
         self.parts.clear();

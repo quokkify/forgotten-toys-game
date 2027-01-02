@@ -8,7 +8,7 @@ use std::fmt::{self, Debug, Formatter};
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
-use client::{Client, Driver, Intent, OtherView, Screen, ViewState, connect, nearest_bag};
+use client::{Client, Driver, Intent, NoShelf, OtherView, Screen, ViewState, connect, nearest_bag};
 use common::{config, on_disk, write_content};
 use glam::Vec2;
 use protocol::{ClientMsg, DeathReport};
@@ -69,7 +69,11 @@ impl Bot {
         Self {
             name,
             server,
-            driver: Driver::new(name.to_owned(), Box::new(connect)),
+            driver: Driver::new(
+                name.to_owned(),
+                Box::new(connect),
+                Box::new(NoShelf::default()),
+            ),
             plan: Plan::Wait,
         }
     }

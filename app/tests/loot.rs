@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use app::{Game, Settings, set_style};
-use client::{Screen, Socket, SocketEvent};
+use client::{NoShelf, Screen, Socket, SocketEvent};
 use egui::{Event, Modifiers, PointerButton, Pos2, Shape};
 use glam::{UVec2, Vec2};
 use protocol::{ClientMsg, Feed, Notice, Pack, PackKind, PackPart, ServerMsg, cut, decode, encode};
@@ -159,7 +159,8 @@ impl Player {
         let settings = (Settings::default(), None);
         let save = Box::new(|_: &Settings| Ok(()));
         let connect = Box::new(move || Box::new(Line(line.clone())) as Box<dyn Socket>);
-        let game = Game::new("player".to_owned(), settings, save, connect);
+        let shelf = Box::new(NoShelf::default());
+        let game = Game::new("player".to_owned(), settings, save, connect, shelf);
         let ctx = egui::Context::default();
         set_style(&ctx);
         let mut player = Self {

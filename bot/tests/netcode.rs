@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 use std::thread;
 
 use bot::{Brain, Harness, PLAYER, RandomWalk};
-use client::{FakeLag, Intent, ViewState};
+use client::{DiskShelf, FakeLag, Intent, ViewState};
 use glam::Vec2;
 use protocol::{Feed, Notice, ServerMsg, decode, encode};
 use rand::{RngExt, SeedableRng};
@@ -27,6 +27,7 @@ use sim::player::{Hit, InputFrame, PlayerShot, SHOOT, shot_def, shot_pos};
 use sim::timeline::Timeline;
 use sim::world::{CombatEvent, PLAN_AHEAD, World, WorldKind};
 use sim::{EntityId, TICK_RATE, Tick};
+use tempfile::tempdir;
 
 const RING: &str = "mouse_ring";
 /// Ticks from one ring to the next.
@@ -1148,4 +1149,17 @@ fn clients_that_came_at_different_times_agree_on_the_boss() {
     assert_eq!(viewers.len(), 4);
     assert!(viewers.iter().all(|viewer| viewer.boss().is_none()));
     assert!(fought > 1000 && moved > 1000 && bullets > 1000);
+}
+
+#[test]
+fn whoever_comes_back_has_everything_on_the_shelf() {
+    let dir = tempdir().unwrap();
+    let wanted = || {
+        let town = world(WorldKind::Town, quiet());
+        let shelf = Box::new(DiskShelf::new(dir.path().to_owned()));
+        let harness = Harness::with_shelf(town, FakeLag::default(), 7, shelf);
+        harness.client.wanted()
+    };
+    // The numbers, the common pages and the map.
+    assert_eq!([wanted(), wanted()], [3, 0]);
 }
